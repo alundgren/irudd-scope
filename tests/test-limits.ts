@@ -1,5 +1,5 @@
 // Only the repository owner raises this limit. Each new test replaces a weaker one.
-export const maxTests = 247;
+export const maxTests = 154;
 
 // Test files written before tests were limited to Scope's public entry points.
 // Each keeps only these product imports. Remove entries as imports disappear.
@@ -70,28 +70,10 @@ export const frontDoorExceptions: Record<string, { imports: string[] }> = {
     ],
   },
   "tests/maintenance.test.ts": {
-    imports: [
-      "apps/desktop/src/desktop-store.ts",
-      "apps/desktop/src/library/server.ts",
-      "apps/desktop/src/lifecycle.ts",
-      "packages/sqlite/src/maintenance.ts",
-    ],
+    imports: ["packages/sqlite/src/maintenance.ts"],
   },
   "tests/memory-commands.test.ts": {
     imports: ["packages/memory-sync/src/commands.ts"],
-  },
-  "tests/memory-remotes.test.ts": {
-    imports: [
-      "@irudd-scope/memory-sync",
-      "apps/desktop/src/credentials.ts",
-      "apps/desktop/src/desktop-store.ts",
-      "apps/desktop/src/library/server.ts",
-      "apps/desktop/src/lifecycle.ts",
-      "apps/desktop/src/memory.ts",
-      "apps/desktop/src/remotes.ts",
-      "apps/hub/src/paired-server.ts",
-      "apps/hub/src/state.ts",
-    ],
   },
   "tests/memory-service.test.ts": {
     imports: [
@@ -102,12 +84,6 @@ export const frontDoorExceptions: Record<string, { imports: string[] }> = {
   },
   "tests/memory-sync.test.ts": {
     imports: ["@irudd-scope/memory-sync"],
-  },
-  "tests/memory-ui.test.ts": {
-    imports: ["@irudd-scope/memory-sync"],
-  },
-  "tests/plan-cli.test.ts": {
-    imports: ["apps/desktop/src/library/server.ts"],
   },
   "tests/pressure-fixture.ts": {
     imports: ["apps/hub/src/paired-server.ts", "apps/hub/src/state.ts"],
@@ -171,9 +147,6 @@ export const frontDoorExceptions: Record<string, { imports: string[] }> = {
   },
   "tests/remote-updates.test.ts": {
     imports: ["apps/desktop/src/remote-updates.ts"],
-  },
-  "tests/remotes-ui.test.ts": {
-    imports: ["apps/hub/src/paired-server.ts", "apps/hub/src/state.ts"],
   },
   "tests/remotes.test.ts": {
     imports: [

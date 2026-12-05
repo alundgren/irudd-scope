@@ -1,5 +1,6 @@
 import { defineConfig } from "vite-plus";
 import { readdirSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { promises } from "./tests/promises.ts";
 
 const plugins = readdirSync(new URL("./apps/desktop/src/plugins/", import.meta.url), {
@@ -46,10 +47,10 @@ export default defineConfig({
     })),
   },
   test: {
-    // Native macOS fullscreen windows share one display and compete for focus.
-    maxWorkers: process.platform === "darwin" ? 1 : 2,
+    maxWorkers: Math.min(4, Math.max(2, availableParallelism())),
     testTimeout: 30_000,
     reporters: ["minimal"],
+    experimental: { recordDependencies: true },
     tags: promises.map(({ name, description }) => ({ name, description })),
     // Project inheritance combines include lists, so each project defines its own.
     projects: [

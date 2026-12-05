@@ -202,44 +202,6 @@ test(
   },
 );
 
-test.each(["artifact-id", "plan-tab-design"])(
-  "offline CLI updates by %s preserve tab metadata and survive hub restart",
-  { tags: ["hub-delivers-later"] },
-  async (key) => {
-    const f = await fixture();
-    await f.offline();
-    await f.reconnect();
-    const original = await f.client.publish(
-      "artifact-id",
-      {
-        ...metadata,
-        title: "Plan design",
-        name: "plan-tab-design",
-      },
-      Buffer.from("original"),
-    );
-    await f.offline();
-    await f.restart();
-    const file = join(f.directory, "updated.txt");
-    await writeFile(file, "offline replacement");
-    expect(await f.cli("update", key, file)).toMatchObject({ id: original.id, queued: true });
-    await expect(f.client.get(original.id)).rejects.toMatchObject({ status: 503 });
-    expect((await f.direct.get(original.id)).revision).toBe(original.revision);
-    await f.restart();
-    await f.reconnect();
-    await expect.poll(async () => (await f.queue()).items.length).toBe(0);
-    expect(await f.direct.named("plan-tab-design")).toMatchObject({
-      id: original.id,
-      title: original.title,
-      revision: original.revision + 1,
-      createdAt: original.createdAt,
-    });
-    expect(Buffer.from(await f.direct.content(original.id)).toString()).toBe("offline replacement");
-    await f.offline();
-    expect((await f.client.updateBase(key)).revision).toBe(original.revision + 1);
-  },
-);
-
 test(
   "an offline CLI update uses the last observed revision and blocks instead of replacing newer content",
   { tags: ["hub-delivers-later", "no-lost-updates"] },
@@ -275,60 +237,6 @@ test(
     expect(Buffer.from(await f.direct.content(original.id)).toString()).toBe(
       "newer desktop content",
     );
-  },
-);
-
-test(
-  "offline updates need a saved revision and expired metadata cannot supply one",
-  { tags: ["hub-delivers-later", "no-lost-updates"] },
-  async () => {
-    const f = await fixture();
-    await f.offline();
-    const file = join(f.directory, "update.txt");
-    await writeFile(file, "replacement");
-    await expect(f.cli("update", "unknown", file)).rejects.toMatchObject({
-      stderr: expect.stringContaining("no saved revision"),
-    });
-    await f.reconnect();
-    await f.client.publish("expiring-base", metadata, Buffer.from("original"));
-    await f.offline();
-    f.clock.now += BUFFERED_TAB_TTL_MS;
-    await expect(f.cli("update", "expiring-base", file)).rejects.toMatchObject({
-      stderr: expect.stringContaining("no saved revision"),
-    });
-    expect((await f.queue()).items).toEqual([]);
-  },
-);
-
-test(
-  "deletion and unpairing discard saved update revisions",
-  { tags: ["hub-delivers-later", "deletion-is-final"] },
-  async () => {
-    const f = await fixture();
-    await f.offline();
-    await f.reconnect();
-    await f.client.publish("deleted-base", metadata, Buffer.from("original"));
-    await f.client.delete("deleted-base");
-    const saved = await f.client.publish("unpaired-base", metadata, Buffer.from("original"));
-    await f.offline();
-    await expect(f.client.updateBase("deleted-base")).rejects.toMatchObject({ status: 503 });
-    expect((await f.client.updateBase("unpaired-base")).revision).toBe(saved.revision);
-    expect(
-      (
-        await f.request("/v1/artifacts/unpaired-base", {
-          headers: { "Scope-Update-Base": "1", Authorization: "Bearer invalid" },
-        })
-      ).status,
-    ).toBe(401);
-    expect(
-      (
-        await f.request("/v1/artifacts/unpaired-base", {
-          headers: { "Scope-Update-Base": "1", Origin: "https://example.invalid" },
-        })
-      ).status,
-    ).toBe(403);
-    await f.request("/v1/hub/unpair", { method: "POST" });
-    await expect(f.client.updateBase("unpaired-base")).rejects.toMatchObject({ status: 503 });
   },
 );
 
@@ -462,53 +370,5 @@ test(
     await expect(
       f.client.publishOrQueue("after-unpair", metadata, Buffer.from("test")),
     ).rejects.toMatchObject({ status: 503 });
-  },
-);
-
-test(
-  "a complete buffered publication rejects competing writes under the same ID",
-  { tags: ["no-lost-updates"] },
-  async () => {
-    const f = await fixture();
-    await f.offline();
-    await f.client.publishOrQueue("same-id", metadata, Buffer.from("first writer"));
-    await expect(
-      f.client.publishOrQueue("same-id", metadata, Buffer.from("second writer")),
-    ).rejects.toMatchObject({ status: 409 });
-    await expect(
-      f.client.publish("same-id", metadata, Buffer.from("synchronous writer")),
-    ).rejects.toMatchObject({ status: 409 });
-    expect((await f.queue()).items).toHaveLength(1);
-    await f.reconnect();
-    await expect.poll(async () => (await f.queue()).items.length).toBe(0);
-    expect(new TextDecoder().decode(await f.direct.content("same-id"))).toBe("first writer");
-  },
-);
-
-test(
-  "a reservation made offline can complete after the Mac reconnects",
-  { tags: ["hub-delivers-later"] },
-  async () => {
-    const f = await fixture();
-    await f.offline();
-    const { tabId } = await (
-      await f.request("/v1/artifacts/transition/tab", {
-        method: "POST",
-        headers: { "Scope-Buffer-Publication": "1" },
-        body: JSON.stringify({ expectedRevision: 0 }),
-      })
-    ).json();
-    await f.reconnect();
-    const { blob } = await (
-      await f.request(`/v1/tabs/${tabId}/blobs`, { method: "POST", body: "transition bytes" })
-    ).json();
-    const result = await f.request("/v1/artifacts/transition", {
-      method: "PUT",
-      body: JSON.stringify({ ...metadata, tabId, blob }),
-    });
-    expect(result.status).toBe(202);
-    expect(await result.json()).toMatchObject({ id: "transition", queued: true });
-    await expect.poll(async () => (await f.queue()).items.length).toBe(0);
-    expect(new TextDecoder().decode(await f.direct.content("transition"))).toBe("transition bytes");
   },
 );

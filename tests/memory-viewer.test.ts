@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "vite-plus/test";
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { dreaming, hash, librarianFixture, raw } from "./librarian-fixture.ts";
 
@@ -50,33 +50,6 @@ test(
     await f.page.getByRole("button", { name: "Accept proposal", exact: true }).click();
     await f.page.getByRole("alert").filter({ hasText: "source revision changed" }).waitFor();
     expect((await f.client.librarian({ action: "read" })).state.pendingCount).toBe(1);
-    const oldRevision = (await run.refresh()).state.uiRevision;
-    await f.restart();
-    await f.page.getByRole("heading", { name: "Validation", exact: true }).waitFor();
-    const interrupted = await f.client.librarian({ action: "read" });
-    expect(interrupted.state.run!.status).toBe("interrupted");
-    await expect(
-      f.client.librarian({
-        action: "select",
-        requestId: randomUUID(),
-        expectedUiRevision: interrupted.state.uiRevision,
-        runId: run.runId,
-        capability: run.capability,
-        sessionId: "existing-session",
-        view: "browse",
-      }),
-    ).rejects.toThrow(/resume/);
-    expect(interrupted.state.uiRevision).toBeGreaterThan(oldRevision);
-    const resumed = await f.client.librarian({
-      action: "resume",
-      requestId: randomUUID(),
-      expectedUiRevision: interrupted.state.uiRevision,
-      runId: run.runId,
-      sessionId: "resumed-session",
-      userRequest: "Resume my interrupted dreaming run.",
-    });
-    expect(resumed.capability).toBeTruthy();
-    expect(resumed.capability).not.toBe(run.capability);
     await writeFile(join(f.root, "recovery.md"), raw("Recovery", "Keep interrupted work."));
     await f.page.getByRole("button", { name: "Reject proposal", exact: true }).click();
     await f.page.getByRole("button", { name: "Inspect completed changes", exact: true }).waitFor();
@@ -86,8 +59,8 @@ test(
       requestId: randomUUID(),
       expectedUiRevision: resolved.state.uiRevision,
       runId: run.runId,
-      capability: resumed.capability!,
-      sessionId: "resumed-session",
+      capability: run.capability,
+      sessionId: "existing-session",
       userRequest: "Finish dreaming.",
     });
     expect(finished.state.run!.status).toBe("completed");

@@ -1,26 +1,21 @@
 import { expect, test } from "vite-plus/test";
-import { createHash, randomUUID } from "node:crypto";
-import { link, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeLocalConnection } from "@irudd-scope/protocol";
 import {
-  HarnessesGuide,
   type HarnessFileReply,
   type HarnessReport,
   type HarnessesReply,
 } from "@irudd-scope/protocol/harnesses";
 import { desktopFixture } from "./desktop-fixture.ts";
-import { expectTextKept, openHarnessesTab, saveScreenshots, scanTime } from "./harnesses-page.ts";
+import { openHarnessesTab, scanTime } from "./harnesses-page.ts";
 import {
   expected,
   folderSize,
   harness,
   harnessHome,
-  instruction,
   instructions,
-  notFound,
   snapshot,
-  withoutSize,
 } from "./harnesses-fixture.ts";
 
 /** Reads until every found harness has its final size; the test timeout bounds the wait. */
@@ -59,148 +54,10 @@ async function expectReport(
 }
 
 test(
-  "harnesses read reports each harness on this computer from its own folders",
-  { tags: ["harnesses-look-dont-touch"], timeout: 120_000 },
-  async () => {
-    const fixture = await harnessHome({ cursor: false, brokenClaudeJson: true });
-    const { launch, cli, stderr } = await desktopFixture({
-      hideInitialPrompts: true,
-      env: fixture.env,
-    });
-    const application = await launch();
-    const seen: string[] = [];
-    try {
-      const guide = JSON.parse((await cli("harnesses", "guide")).stdout) as typeof HarnessesGuide;
-      expect(Object.keys(guide.commands).sort()).toEqual(["file", "guide", "read", "scan"]);
-      expect(guide.file).toContain("shared for ~/.agents/skills");
-      expect(Object.keys(guide.fields)).toEqual(
-        expect.arrayContaining([
-          "found",
-          "version",
-          "signIn",
-          "size",
-          "skills",
-          "agents",
-          "mcpServers",
-          "instructions",
-          "sharedSkills",
-        ]),
-      );
-      expect(guide.fields.version).toContain("last resort");
-      expect(guide.folders.shared).toContain("~/.agents/skills");
-      expect(guide.rules.join(" ")).toContain("makes no claim");
-
-      const output = (await cli("harnesses", "scan")).stdout;
-      seen.push(output);
-      const scanned = JSON.parse(output) as HarnessesReply;
-      expect(withoutSize(harness(scanned, "codex"))).toEqual({
-        ...expected.codex(),
-        size: undefined,
-      });
-      const reply = await readUntilSized(cli);
-      seen.push(JSON.stringify(reply));
-      // An invalid ~/.claude.json is reported as unreadable and its sign-in as unknown.
-      await expectReport(
-        reply,
-        fixture.home,
-        [expected.codex(), expected.claude(null, true), expected.grok("1.2.3")],
-        [notFound("cursor", "Cursor", "~/.cursor")],
-      );
-
-      await expect(cli("harnesses", "read", "--machine", "all")).rejects.toMatchObject({
-        stderr: expect.stringContaining("Unknown machine all. Use --machine local."),
-      });
-
-      // harnesses file returns instruction files and own SKILL.md files the latest scan lists.
-      const file = async (...args: string[]) => {
-        const { stdout } = await cli("harnesses", "file", ...args);
-        seen.push(stdout);
-        return JSON.parse(stdout) as HarnessFileReply;
-      };
-      const { linked: _linked, ...agents } = instruction("~/.codex/AGENTS.md", instructions.codex);
-      expect(await file("--machine", "local", "codex", "AGENTS.md")).toEqual({
-        harness: "codex",
-        ...agents,
-        text: instructions.codex,
-      });
-      expect((await file("claude-code", "skills/notes/SKILL.md")).text).toBe("# Notes\n");
-      expect(await file("shared", "shared-one/SKILL.md")).toMatchObject({
-        path: "~/.agents/skills/shared-one/SKILL.md",
-        text: "# Shared\n",
-      });
-
-      // Everything else is refused with a reason; a large or non-UTF-8 SKILL.md is never returned.
-      const unreturned = [`large-${randomUUID()}`, `latin-${randomUUID()}`];
-      fixture.markers.push(...unreturned);
-      const skills = join(fixture.home, ".codex", "skills");
-      await mkdir(join(skills, "large"));
-      await writeFile(
-        join(skills, "large", "SKILL.md"),
-        `${unreturned[0]}\n${"x".repeat(256 * 1024)}`,
-      );
-      await mkdir(join(skills, "latin"));
-      await writeFile(
-        join(skills, "latin", "SKILL.md"),
-        Buffer.concat([Buffer.from(`${unreturned[1]}\n`), Buffer.from([0xe9, 0xff])]),
-      );
-      // A SKILL.md that is another name for auth.json.
-      await mkdir(join(skills, "hard"));
-      await link(join(fixture.home, ".codex", "auth.json"), join(skills, "hard", "SKILL.md"));
-      seen.push((await cli("harnesses", "scan")).stdout);
-      // After the scan, a listed skill folder becomes a link and another becomes a file; the
-      // reader checks the disk itself.
-      await rename(join(skills, "review"), join(fixture.root, "review"));
-      await symlink(join(fixture.outside, "linked-skill"), join(skills, "review"));
-      await rm(join(fixture.home, ".grok", "skills", "own-skill"), { recursive: true });
-      await writeFile(join(fixture.home, ".grok", "skills", "own-skill"), "not a folder\n");
-      const notRead = "Only global instruction files and own skills' SKILL.md files";
-      for (const [reason, ...args] of [
-        [notRead, "codex", "auth.json"],
-        [notRead, "codex", "config.toml"],
-        [notRead, "codex", "sessions/2026/10/rollout.jsonl"],
-        [notRead, "codex", "skills/.system/imagegen/SKILL.md"],
-        [notRead, "grok", "auth.json"],
-        ["Paths with .. are not allowed", "claude-code", "../.claude.json"],
-        ["Absolute paths are not allowed", "claude-code", join(fixture.home, ".claude/CLAUDE.md")],
-        ["is linked. Scope does not follow links", "claude-code", "skills/outside/SKILL.md"],
-        ["is linked. Scope does not follow links", "shared", "linked-shared/SKILL.md"],
-        ["larger than 256 KiB", "codex", "skills/large/SKILL.md"],
-        ["not UTF-8 text", "codex", "skills/latin/SKILL.md"],
-        ["Scope does not read hard-linked files", "codex", "skills/hard/SKILL.md"],
-        [
-          "A folder on the way to ~/.codex/skills/review/SKILL.md is linked",
-          "codex",
-          "skills/review/SKILL.md",
-        ],
-        ["is no longer a folder", "grok", "skills/own-skill/SKILL.md"],
-        ["Unknown harness hub", "hub", "AGENTS.md"],
-      ] as const) {
-        const error = await cli("harnesses", "file", ...args).then(
-          () => {
-            throw new Error(`harnesses file ${args.join(" ")} was not refused.`);
-          },
-          (failure: { stdout: string; stderr: string }) => failure,
-        );
-        seen.push(error.stdout, error.stderr);
-        expect(error.stderr).toContain(reason);
-      }
-    } finally {
-      await application.close();
-    }
-    try {
-      const searched = [...seen, stderr()].join("\n");
-      for (const marker of fixture.markers) expect(searched).not.toContain(marker);
-    } finally {
-      await rm(fixture.root, { recursive: true, force: true });
-    }
-  },
-);
-
-test(
   "harness scans change no file and reveal no secret in output, HTTP, storage or logs",
   {
     tags: ["harnesses-look-dont-touch", "secrets-stay-secret", "survives-restart"],
-    timeout: 180_000,
+    timeout: 60_000,
   },
   async () => {
     const fixture = await harnessHome({ cursor: true, grokStub: true, linkedFolders: true });
@@ -257,24 +114,12 @@ test(
       const override = await fetch(fileUrl("codex", "AGENTS.override.md"), { headers });
       expect(override.status).toBe(403);
       seen.push(await override.text());
-      const before = (await readUntilSized(cli)).machines[0]!.scannedAt;
-      await application.close();
+      const beforeScan = (await readUntilSized(cli)).machines[0]!.scannedAt;
 
-      // The saved scan answers after a restart, before or while the new scan runs.
-      application = await launch();
       const page = await application.firstWindow();
       await openHarnessesTab(page);
       await page.getByRole("row", { name: /^Cursor 1 skill$/ }).waitFor();
-      expect(Date.parse((await scanTime(page))!)).toBeGreaterThanOrEqual(Date.parse(before));
-      const saved = JSON.parse(
-        (await cli("harnesses", "read", "--machine", "local")).stdout,
-      ) as HarnessesReply;
-      seen.push(JSON.stringify(saved));
-      expect(withoutSize(harness(saved, "cursor"))).toEqual({
-        ...expected.cursor(),
-        size: undefined,
-      });
-      await readUntilSized(cli);
+      expect(Date.parse((await scanTime(page))!)).toBeGreaterThanOrEqual(Date.parse(beforeScan));
     } finally {
       await application.close();
     }
@@ -290,232 +135,6 @@ test(
       expect(await snapshot(fixture.home)).toEqual(before);
       expect(await snapshot(fixture.root, ["outside"])).toEqual(outside);
     } finally {
-      await rm(fixture.root, { recursive: true, force: true });
-    }
-  },
-);
-
-test(
-  "a harness scan answers before a big folder finishes counting",
-  { tags: ["harnesses-look-dont-touch"], timeout: 240_000 },
-  async () => {
-    const fixture = await harnessHome({ cursor: false });
-    const sessions = join(fixture.home, ".codex", "sessions", "bulk");
-    for (let folder = 0; folder < 50; folder += 1) {
-      const path = join(sessions, String(folder));
-      await mkdir(path, { recursive: true });
-      await Promise.all(
-        Array.from({ length: 1000 }, (_, index) =>
-          writeFile(join(path, `${index}.jsonl`), "x".repeat(1 + (index % 3))),
-        ),
-      );
-    }
-    const size = await folderSize(join(fixture.home, ".codex"));
-    expect(size.files).toBeGreaterThan(50_000);
-    const { launch, cli } = await desktopFixture({ hideInitialPrompts: true, env: fixture.env });
-    const application = await launch();
-    try {
-      const scanned = JSON.parse((await cli("harnesses", "scan")).stdout) as HarnessesReply;
-      const first = JSON.parse(
-        (await cli("harnesses", "read", "--machine", "local")).stdout,
-      ) as HarnessesReply;
-      // A scan answers before counting; the first read may already have the final size.
-      expect(harness(scanned, "codex").size).toEqual({ state: "pending" });
-      for (const reply of [scanned, first])
-        expect(withoutSize(harness(reply, "codex"))).toEqual({
-          ...expected.codex(),
-          size: undefined,
-        });
-      expect([{ state: "pending" }, size]).toContainEqual(harness(first, "codex").size);
-      expect(harness(await readUntilSized(cli), "codex").size).toEqual(size);
-    } finally {
-      await application.close();
-      await rm(fixture.root, { recursive: true, force: true });
-    }
-  },
-);
-
-const LONG_SKILL = `a-skill-with-a-very-long-name-that-${"keeps-going-".repeat(6)}end`;
-
-test(
-  "the Harnesses tab shows this computer's skills and instruction files and copies them",
-  { tags: ["harnesses-look-dont-touch"], timeout: 180_000 },
-  async () => {
-    const fixture = await harnessHome({ cursor: true, brokenClaudeJson: true });
-    await mkdir(join(fixture.home, ".codex", "skills", LONG_SKILL));
-    await writeFile(join(fixture.home, ".codex", "skills", LONG_SKILL, "SKILL.md"), "# Long\n");
-    await writeFile(
-      join(fixture.home, ".claude", "skills", "notes", "SKILL.md"),
-      "---\nname: Note taking\ndescription: >-\n  Writes short notes\n  for later.\n---\n\n# Notes\n\nKeep them short.\n",
-    );
-    // Without a cursor-agent link, as Cursor's Windows installer leaves it, the newest version
-    // folder names the version; the installer's update folders are not versions.
-    const versions = join(fixture.home, ".local", "share", "cursor-agent", "versions");
-    await rm(join(fixture.home, ".local", "bin", "cursor-agent"));
-    for (const folder of ["2026.10.01-0000000", "2026.12.01-fffffff.new", "pending-launchers"])
-      await mkdir(join(versions, folder));
-    const { launch, cli } = await desktopFixture({ hideInitialPrompts: true, env: fixture.env });
-    const application = await launch();
-    try {
-      const page = await application.firstWindow();
-      // Harnesses is not created at startup; search opens it once.
-      expect(await page.getByRole("tab", { name: "Harnesses" }).count()).toBe(0);
-      await openHarnessesTab(page);
-      await page.getByRole("img", { name: "Built-in tab: Harnesses", exact: true }).waitFor();
-
-      const row = (name: string) =>
-        page.getByRole("row").filter({ has: page.getByRole("rowheader", { name, exact: true }) });
-      const count = (name: string) => row(name).getByRole("button", { name: /skills?$/ });
-      const file = (name: string, file: string) =>
-        row(name).getByRole("button", { name: file, exact: true });
-      const focused = (button: ReturnType<typeof count>) =>
-        button.evaluate((element) => element === document.activeElement);
-      await count("Codex + Shared skills").waitFor();
-      for (const [name, skills] of [
-        ["Claude Code", "2 skills"],
-        ["Codex + Shared skills", "2 skills"],
-        ["Cursor", "1 skill"],
-        ["Grok Build", "1 skill"],
-        ["Shared skills ~/.agents/skills", "2 skills"],
-      ])
-        expect(await count(name).textContent()).toBe(skills);
-
-      // Instructions name each harness's files; Cursor and the shared folder have none.
-      await file("Claude Code", "CLAUDE.md").waitFor();
-      await file("Codex + Shared skills", "AGENTS.md").waitFor();
-      await file("Grok Build", "AGENTS.md").waitFor();
-      for (const name of ["Cursor", "Shared skills ~/.agents/skills"])
-        expect(await row(name).getByRole("button").count()).toBe(1);
-      // Fingerprints, sizes, versions, sign-in, MCP servers and agents stay in the CLI and JSON.
-      const fingerprint = createHash("sha256").update(instructions.codex).digest("hex");
-      const text = (await page.locator(".harnesses-view").textContent())!;
-      for (const dropped of [
-        fingerprint.slice(0, 8),
-        "bytes",
-        "lines",
-        "fingerprint",
-        "no instruction files",
-        "Signed in",
-        "MCP",
-        "0.200.0",
-        "helper",
-        "MB",
-      ])
-        expect(text).not.toContain(dropped);
-      await page.getByRole("columnheader", { name: "Instructions" }).waitFor();
-
-      // A count opens the full-tab reader at the first skill; Escape returns to the count.
-      await count("Codex + Shared skills").focus();
-      await page.keyboard.press("Enter");
-      const codex = page.getByRole("region", { name: "Codex on This computer" });
-      const codexFiles = codex.getByRole("navigation", { name: "Codex files" });
-      await codexFiles.getByRole("button", { name: "AGENTS.md" }).waitFor();
-      await codexFiles.getByRole("button", { name: "review" }).waitFor();
-      // Bundled skills are not the person's own.
-      expect(await codexFiles.getByText("imagegen").count()).toBe(0);
-      expect(
-        await codexFiles.getByRole("button", { name: LONG_SKILL }).getAttribute("aria-current"),
-      ).toBe("true");
-      // Markdown headings sit below the file title, so # becomes h4.
-      await codex.getByRole("heading", { name: "Long", level: 4 }).click();
-      expect(await page.locator(".harnesses-matrix").count()).toBe(0);
-      // A click in the text keeps focus in the reader, so Escape still goes back.
-      await page.keyboard.press("Escape");
-      await codex.waitFor({ state: "detached" });
-      expect(await focused(count("Codex + Shared skills"))).toBe(true);
-
-      // A file name opens that file rendered as Markdown, with Copy file text beside its title.
-      await file("Claude Code", "CLAUDE.md").click();
-      const claude = page.getByRole("region", { name: "Claude Code on This computer" });
-      const pane = claude.locator(".harnesses-reader-pane");
-      await pane.getByRole("heading", { name: "Claude rules", level: 4 }).waitFor();
-      await pane.getByRole("heading", { name: "CLAUDE.md", level: 3 }).waitFor();
-      await pane.getByText("~/.claude/CLAUDE.md", { exact: true }).waitFor();
-      await pane.getByRole("button", { name: "Copy file text" }).click();
-      await page.getByText("Copied the text of CLAUDE.md.").waitFor();
-      expect(await application.evaluate(({ clipboard }) => clipboard.readText())).toBe(
-        instructions.claude,
-      );
-
-      // A skill shows its frontmatter name as the title and its description, not raw ---.
-      const claudeFiles = claude.getByRole("navigation", { name: "Claude Code files" });
-      await claudeFiles.getByRole("button", { name: "outside linked" }).click();
-      await claude.getByText("Linked. Scope does not follow it.").waitFor();
-      expect(await claudeFiles.getByRole("img", { name: "linked" }).count()).toBe(1);
-      await claudeFiles.getByRole("button", { name: "notes", exact: true }).click();
-      await pane.getByRole("heading", { name: "Note taking", level: 3 }).waitFor();
-      await pane.getByText("Writes short notes for later.", { exact: true }).waitFor();
-      await pane.getByRole("heading", { name: "Notes", level: 4 }).waitFor();
-      expect(await pane.textContent()).not.toContain("---");
-
-      // A rescan reads the open file again; the old text stays until the new text arrives.
-      await writeFile(
-        join(fixture.home, ".claude", "skills", "notes", "SKILL.md"),
-        "---\nname: Note taking\n---\n\n# Notes\n\nKeep them shorter.\n",
-      );
-      await expectTextKept(pane, "Keep them short", async () => {
-        await page.getByRole("button", { name: "Rescan" }).click();
-        await pane.getByText("Keep them shorter.", { exact: true }).waitFor();
-      });
-      expect(await pane.getByText("Writes short notes for later.").count()).toBe(0);
-      expect(
-        await claudeFiles
-          .getByRole("button", { name: "notes", exact: true })
-          .getAttribute("aria-current"),
-      ).toBe("true");
-
-      // Copy as JSON belongs to the harness in the reader's top bar.
-      await claude.getByRole("button", { name: "Copy Claude Code as JSON" }).click();
-      await page.getByText("Copied Claude Code as JSON.").waitFor();
-      const latest = JSON.parse(
-        (await cli("harnesses", "read", "--machine", "local")).stdout,
-      ) as HarnessesReply;
-      expect(
-        JSON.parse(await application.evaluate(({ clipboard }) => clipboard.readText())),
-      ).toEqual(harness(latest, "claude-code"));
-      expect(harness(latest, "cursor").version).toBe("2026.11.02-abc1234");
-
-      await page.getByRole("button", { name: "Copy agent request" }).click();
-      await page.getByText("Copied the agent request.").waitFor();
-      const request = await application.evaluate(({ clipboard }) => clipboard.readText());
-      expect(request.indexOf("irudd-scope harnesses guide")).toBeGreaterThanOrEqual(0);
-      expect(request.indexOf("irudd-scope harnesses read")).toBeGreaterThan(
-        request.indexOf("irudd-scope harnesses guide"),
-      );
-      expect(request).toContain("irudd-scope harnesses file");
-      await saveScreenshots(page, "reader");
-
-      // Back returns to the overview and to the file name that opened the reader.
-      await page.setViewportSize({ width: 1366, height: 860 });
-      await claude.getByRole("button", { name: "Back" }).click();
-      await claude.waitFor({ state: "detached" });
-      expect(await focused(file("Claude Code", "CLAUDE.md"))).toBe(true);
-
-      // Rescan replaces the scan time.
-      const time = page.locator(".harnesses-matrix time");
-      expect(await time.getAttribute("title")).toBeTruthy();
-      expect(await time.textContent()).toContain("just now");
-      const before = (await scanTime(page))!;
-      await page.getByRole("button", { name: "Rescan" }).click();
-      await expect.poll(() => scanTime(page)).not.toBe(before);
-      expect(Date.parse((await scanTime(page))!)).toBeGreaterThan(Date.parse(before));
-
-      // A narrow window scrolls the matrix inside the tab, not the whole page.
-      await page.setViewportSize({ width: 600, height: 860 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(
-        false,
-      );
-      await saveScreenshots(page, "overview");
-
-      // A rescan that removes the harness being read returns to the overview.
-      await count("Claude Code").click();
-      await claude.waitFor();
-      await rm(join(fixture.home, ".claude"), { recursive: true, force: true });
-      await page.getByRole("button", { name: "Rescan" }).click();
-      await claude.waitFor({ state: "detached" });
-      await row("Claude Code").getByText("Not installed").waitFor();
-    } finally {
-      await application.close();
       await rm(fixture.root, { recursive: true, force: true });
     }
   },

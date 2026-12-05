@@ -5,8 +5,8 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "ready": "vp run build && vp run check && vp run test",
-    "check": "vp fmt --check && vp exec node tools/lint.ts && vp exec node tools/test-rules.ts",
+    "ready": "vp run build && vp fmt --check && vp exec node tools/lint.ts && vp exec node tools/test-rules.ts && vp run test",
+    "check": "vp fmt --check && vp exec node tools/lint.ts && vp exec node tools/test-rules.ts && vp exec node tools/test.ts --project=standard --since-last-run",
     "test": "vp exec node tools/test.ts --project=standard",
     "test:remote-updates": "vp exec node tools/test.ts --project=remote-updates",
     "test:report": "vp exec node tools/test-report.ts",
