@@ -176,9 +176,13 @@ test(
       // The test window is hidden and the sandboxed frame runs in its own process, so pointer input
       // cannot reach it; clicks inside the prototype are dispatched to the elements instead.
       const prototype = editor.frameLocator("iframe.prototype-frame");
-      expect(await editor.locator("iframe.prototype-frame").getAttribute("sandbox")).toBe(
-        "allow-scripts allow-forms",
-      );
+      const frameElement = editor.locator("iframe.prototype-frame");
+      expect(await frameElement.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+      // The scope scheme serves any host to any frame, so the frame's policy is what keeps it to
+      // the bundle: every scope source it names is scope://ui-sdk.
+      const policy = (await frameElement.getAttribute("csp")) ?? "";
+      expect(policy).toMatch(/^default-src 'none'/);
+      expect(new Set(policy.match(/scope:[^\s;]*/g))).toEqual(new Set(["scope://ui-sdk"]));
       await prototype.getByRole("heading", { name: "Home" }).waitFor();
       await expect
         .poll(async () => JSON.parse((await prototype.locator("#checks").textContent()) || "{}"))
