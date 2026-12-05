@@ -3,6 +3,8 @@ import type { CanvasCamera, CanvasOp, CardContent } from "../contract.ts";
 import { BoxesEditor } from "./boxes/editor.tsx";
 import { BOXES_IMAGE_PARTS, BoxesImage } from "./boxes/image.tsx";
 import { BoxesPicture } from "./boxes/picture.tsx";
+import { PrototypeEditor } from "./prototype/editor.tsx";
+import { PrototypePicture } from "./prototype/picture.tsx";
 
 /** What a card type's editor gets from the canvas. Each `write` is one undo step in the card. */
 export type CardEditorProps = {
@@ -36,6 +38,11 @@ export type CardView = {
   Picture: ComponentType<{ content: CardContent }>;
   /** `parts` selects the drawn elements whose edges together make the content's extent. */
   Image?: { Layer: ComponentType<{ content: CardContent }>; parts: string };
+  /**
+   * Escape stays with the editor instead of returning to the board, for content whose own
+   * dialogs and menus close with Escape. Board still goes back.
+   */
+  keepsEscape?: boolean;
 };
 
 const views: Record<string, CardView> = {
@@ -44,5 +51,6 @@ const views: Record<string, CardView> = {
     Picture: BoxesPicture,
     Image: { Layer: BoxesImage, parts: BOXES_IMAGE_PARTS },
   },
+  prototype: { Editor: PrototypeEditor, Picture: PrototypePicture, keepsEscape: true },
 };
 export const findCardView = (type: string): CardView | undefined => views[type];

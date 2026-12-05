@@ -1,4 +1,4 @@
-// Helpers for prototype pages, imported as scope://ui-sdk/runtime.js, and
+// Helpers for prototype pages, imported as @scope/prototype through the page's import map, and
 // the bridge the host uses to inspect and drive a prototype in its sandboxed
 // frame. The host sends { type, id, input } with one of the command types
 // below; the frame answers { type: "prototype:result", id, ok, result | error }.
@@ -45,6 +45,26 @@ export function getData<T>(name: string): T | undefined {
   return element?.textContent ? (JSON.parse(element.textContent) as T) : undefined;
 }
 
+/**
+ * Calls `handler` for `eventName` events from elements inside `root` that match `selector`,
+ * including elements rendered later. It listens in the capture phase, so it also hears events
+ * that do not bubble, such as ui-sdk's `valuechange`, `checkedchange` and `openchange`.
+ * Returns a function that stops listening.
+ */
+export function on<E extends Event = CustomEvent>(
+  root: Document | Element,
+  eventName: string,
+  selector: string,
+  handler: (event: E, element: Element) => void,
+) {
+  const listener = (event: Event) => {
+    const element = event.target instanceof Element ? event.target.closest(selector) : null;
+    if (element && root.contains(element)) handler(event as E, element);
+  };
+  root.addEventListener(eventName, listener, true);
+  return () => root.removeEventListener(eventName, listener, true);
+}
+
 /** A small value holder that tells subscribers when it changes. */
 export function createStore<T>(initial: T) {
   let value = initial;
@@ -72,6 +92,7 @@ const commands = new Map<string, (input: unknown) => unknown>([
   ["prototype:act", (input) => agent.act(input as ActInput)],
   ["prototype:query", (input) => agent.query((input ?? {}) as QueryInput)],
   ["prototype:errors", () => [...errors]],
+  ["prototype:screen", (input) => navigate(String(input))],
 ]);
 
 window.addEventListener("message", async (event) => {

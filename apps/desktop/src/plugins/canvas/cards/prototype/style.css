@@ -1,0 +1,113 @@
+.prototype-editor {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+.prototype-tools {
+  display: flex;
+  gap: var(--scope-space-1);
+  align-items: center;
+}
+.prototype-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.prototype-stage-framed {
+  align-items: center;
+  justify-content: center;
+  background-color: var(--scope-strip);
+  background-image: radial-gradient(var(--scope-line) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.prototype-viewport {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.prototype-stage-framed .prototype-viewport {
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--scope-line);
+  border-radius: var(--scope-radius-control);
+  box-shadow: var(--scope-shadow);
+}
+.prototype-frame {
+  flex: 1;
+  border: 0;
+  background: var(--scope-canvas);
+}
+.prototype-stage-framed .prototype-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  flex: none;
+  transform-origin: 0 0;
+}
+.prototype-empty {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+}
+.prototype-errors {
+  position: relative;
+}
+.prototype-error-button {
+  color: var(--scope-danger);
+}
+.prototype-error-list {
+  position: absolute;
+  top: calc(100% + var(--scope-space-2));
+  left: 0;
+  display: flex;
+  gap: var(--scope-space-2);
+  align-items: flex-start;
+  width: min(480px, 70vw);
+  max-height: 240px;
+  overflow: auto;
+  padding: var(--scope-space-2) var(--scope-space-3);
+  border: 1px solid var(--scope-line);
+  border-radius: var(--scope-radius-control);
+  background: var(--scope-panel);
+  box-shadow: var(--scope-shadow);
+  color: var(--scope-text);
+  font-family: var(--scope-font-mono);
+  font-size: var(--scope-text-detail);
+  line-height: var(--scope-leading-detail);
+}
+.prototype-error-list ol {
+  flex: 1;
+  margin: 0;
+  padding-left: var(--scope-space-4);
+  overflow-wrap: anywhere;
+}
+.prototype-picture {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scope-space-1);
+  max-width: 100%;
+  padding: var(--scope-space-3);
+  overflow: hidden;
+  color: var(--scope-muted);
+  font-size: var(--scope-text-detail);
+  line-height: var(--scope-leading-detail);
+  pointer-events: none;
+}
+.prototype-picture strong {
+  color: var(--scope-text);
+  font-weight: var(--scope-weight-medium);
+}
+.prototype-picture ul {
+  margin: 0;
+  padding-left: var(--scope-space-4);
+}
+.prototype-picture li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -29,6 +29,12 @@ and stacking order; a card's editor changes only that card's content.
   `@ui-sdk/core`; the agent sees only elements registered through that
   instance. The build also copies the version-matched component docs to
   `dist/ui-sdk-docs/` for main.
+- A `prototype` card stores named screen, style, script and data records and
+  at most one meta record. `cards/prototype/assemble.ts` turns them into one
+  HTML document without React or Electron, so the editor, offscreen capture
+  and export share it. Its import map points `@ui-sdk/core`, `@ui-sdk/web`
+  and `@scope/prototype` at the bundle, so saved scripts never name a
+  `scope://` URL.
 - A prototype frame gets `sandbox="allow-scripts allow-forms"` and a `csp`
   attribute whose sources name `scope://ui-sdk` and never `scope://app`. The
   `scope` scheme cannot tell which frame asked for a file, so that policy is

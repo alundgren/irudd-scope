@@ -124,7 +124,12 @@ export function CardEditor({
           >
             <GripVertical className="canvas-card-grip" aria-hidden="true" />
             <div className="canvas-card-tools" role="toolbar" aria-label="Card">
-              <Button size="sm" variant="ghost" title="Back to board · Escape" onClick={onBack}>
+              <Button
+                size="sm"
+                variant="ghost"
+                title={view?.keepsEscape ? "Back to board" : "Back to board · Escape"}
+                onClick={onBack}
+              >
                 <ArrowLeft /> Board
               </Button>
               <h2 className="canvas-card-heading" title={card.title}>
