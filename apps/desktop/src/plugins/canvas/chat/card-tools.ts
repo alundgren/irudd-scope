@@ -1,9 +1,18 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { isAbsolute, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { CanvasStore } from "../../../library/canvas-store.ts";
 import { findCardTools } from "../cards/registry.ts";
 import type { CardTools } from "../cards/types.ts";
-import type { CanvasActor, CanvasTarget, CanvasWriteResult, KeptField } from "../contract.ts";
+import type {
+  CanvasActor,
+  CanvasTarget,
+  CanvasWriteResult,
+  CardContent,
+  KeptField,
+} from "../contract.ts";
 import type { CardImages } from "./card-image.ts";
 import type { ChatTarget } from "./contract.ts";
 import type { ToolAnswer } from "./harness.ts";
@@ -16,6 +25,8 @@ export const EDIT_INPUT = {
 } satisfies z.ZodRawShape;
 
 const AGENT_REQUEST = /^[A-Za-z0-9_-]{1,56}$/;
+/** Main's build folder, which holds the files card tools may read, such as dist/ui-sdk-docs. */
+const BUNDLED = fileURLToPath(new URL(".", import.meta.url));
 const POSITION = new Set(["x", "y", "w", "h"]);
 
 const answer = (ok: boolean, value: unknown): ToolAnswer => ({
@@ -40,6 +51,25 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
     return { row, tools, title: snapshot.board.cards[cardId]?.title ?? "" };
   }
 
+  /** The picture a read returns, with how it maps to the card, or why there is none. */
+  async function pictureOf(type: string, content: CardContent) {
+    if (!Object.keys(content).length) return { picture: "None, because the card is empty." };
+    // The picture helps but is never needed, so a failure only leaves a note.
+    const image = await images?.draw(type, content).catch(() => null);
+    if (!image) return { picture: "No picture was available this time." };
+    return {
+      picture: {
+        width: image.width,
+        height: image.height,
+        // Rounding would turn the tiny scale of a huge card into 0.
+        scale: image.scale,
+        left: round(image.left),
+        top: round(image.top),
+      },
+      png: image.png,
+    };
+  }
+
   return {
     /** The tools the card's type declares, or null when it has none. */
     async declared(target: ChatTarget): Promise<CardTools | null> {
@@ -55,30 +85,17 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
       const { row, tools, title } = found;
       const parsed = parse(tools.read.input ?? {}, input);
       if (typeof parsed === "string") return { answer: answer(false, parsed) };
-      const empty = !Object.keys(row.content).length;
-      // The picture helps but is never needed, so a failure only leaves a note.
-      const image = empty ? null : await images?.draw(row.type, row.content).catch(() => null);
-      const picture = image
-        ? {
-            width: image.width,
-            height: image.height,
-            // Rounding would turn the tiny scale of a huge card into 0.
-            scale: image.scale,
-            left: round(image.left),
-            top: round(image.top),
-          }
-        : empty
-          ? "None, because the card is empty."
-          : "No picture was available this time.";
+      const shown =
+        tools.read.picture === false ? undefined : await pictureOf(row.type, row.content);
       return {
         answer: {
           ...answer(true, {
             title,
             version: row.version,
-            picture,
+            ...(shown ? { picture: shown.picture } : {}),
             ...(tools.describe(row.content, parsed) as object),
           }),
-          ...(image ? { png: image.png } : {}),
+          ...(shown?.png ? { png: shown.png } : {}),
         },
         version: row.version,
       };
@@ -145,7 +162,10 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
       if (typeof parsed === "string") return answer(false, parsed);
       const { row, title } = found;
       try {
-        return await tool.run({ title, version: row.version, content: row.content }, parsed);
+        return await tool.run(
+          { title, version: row.version, content: row.content, readBundled },
+          parsed,
+        );
       } catch (error) {
         return answer(
           false,
@@ -170,6 +190,15 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
 }
 
 export type CardToolService = ReturnType<typeof cardToolService>;
+
+/** Reads a file inside main's build folder; a path that leaves it is refused. */
+function readBundled(path: string): Promise<string> {
+  const file = resolve(BUNDLED, path);
+  const inside = relative(BUNDLED, file);
+  if (!inside || inside.startsWith("..") || isAbsolute(inside))
+    return Promise.reject(new Error(`${path} is not a bundled file.`));
+  return readFile(file, "utf8");
+}
 
 /** The parsed parameters, or what is wrong with them. */
 function parse(params: z.ZodRawShape, input: Record<string, unknown>) {

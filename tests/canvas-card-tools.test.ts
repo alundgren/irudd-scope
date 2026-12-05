@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
 import { desktopFixture } from "./desktop-fixture.ts";
 import {
   cardContent,
@@ -37,11 +38,181 @@ const box = (x: number, y: number, text: string, z: string) => ({
 });
 
 type Claude = Awaited<ReturnType<typeof fakeClaude>>;
+type Fixture = Awaited<ReturnType<typeof desktopFixture>>;
 const toolResults = async (claude: Claude) =>
   (await claude.log()).flatMap((entry) => (entry.event === "tool-result" ? [entry] : []));
 
+/** Adds a UI prototype card to the board the way the board does, and returns its ID. */
+function addPrototypeCard(page: Page, tabId: string, title: string) {
+  return page.evaluate(
+    async ({ tabId, title }) => {
+      const read = await window.scope.canvasRead(tabId);
+      const frame = { x: 800, y: 0, w: 640, h: 400, z: "b" };
+      const result = await window.scope.canvasChange({
+        tabId,
+        requestId: crypto.randomUUID().replaceAll("-", ""),
+        target: { board: true },
+        base: read!.board.version,
+        label: "Add prototype",
+        ops: [{ op: "put", id: "$card", value: { type: "prototype", title, ...frame } }],
+      });
+      if (!result.ok) throw new Error(result.message);
+      return result.refs.$card;
+    },
+    { tabId, title },
+  );
+}
+
+const home = "<h1>Hello</h1>\n<p>Hello there</p>\n<p>Hello again</p>";
+
+/**
+ * Adds a UI prototype card, opens it, and has the chat's claude look up the ui-sdk docs, read
+ * the prototype, change it in one call, fail two ambiguous or missing patches, and read again.
+ * Undo turn then takes the whole turn back. The editor runs every version live.
+ */
+async function prototypeTurn(page: Page, chat: Page, claude: Claude, f: Fixture, tabId: string) {
+  const cardId = await addPrototypeCard(page, tabId, "Settings page");
+  const seeded = await seedContent(page, tabId, cardId, "Seed", [
+    { op: "put", id: "$home", value: { type: "screen", name: "home", order: "a", html: home } },
+  ]);
+  const content = () => cardContent(page, tabId, cardId);
+  await pane(page)
+    .getByRole("toolbar", { name: "Card" })
+    .getByRole("button", { name: "Board" })
+    .click();
+  await openCard(page, "Settings page");
+  const frame = pane(page).frameLocator("iframe.prototype-frame");
+  await frame.getByRole("heading", { name: "Hello" }).waitFor();
+  // The chat follows the open card, so this one starts empty.
+  await expect.poll(() => turns(chat, "Turn finished")).toBe(0);
+
+  const settings =
+    "<label><ui-checkbox><ui-checkbox-indicator></ui-checkbox-indicator></ui-checkbox> Email me</label>";
+  await claude.script({
+    settings: [
+      { call: "read_ui_sdk_docs" },
+      { call: "read_ui_sdk_docs", arguments: { topic: "tag:ui-checkbox" } },
+      { call: "read_ui_sdk_docs", arguments: { topic: "../main.mjs" } },
+      { call: "read_prototype" },
+      {
+        call: "edit_prototype",
+        arguments: {
+          version: "@version",
+          changes: [
+            { action: "add", kind: "screen", name: "settings", ref: "settings", html: settings },
+            { action: "add", kind: "style", name: "theme", css: "h1 { color: rgb(1, 2, 3); }" },
+            {
+              action: "patch",
+              id: "@id:home",
+              find: "<h1>Hello</h1>",
+              replace: "<h1>Welcome</h1>",
+            },
+          ],
+        },
+      },
+      // "Hello" is now in two places, and "Goodbye" in none; neither patch changes anything.
+      {
+        call: "edit_prototype",
+        arguments: { changes: [{ action: "patch", id: "@id:home", find: "Hello", replace: "Hi" }] },
+      },
+      {
+        call: "edit_prototype",
+        arguments: {
+          changes: [{ action: "patch", id: "@id:home", find: "Goodbye", replace: "Hi" }],
+        },
+      },
+      { call: "read_prototype" },
+      { say: "Added a settings screen." },
+    ],
+  });
+  const before = (await claude.log()).length;
+  await say(chat, "add a settings screen");
+  await agentSaid(chat, "Added a settings screen.");
+  await expect.poll(() => turns(chat, "Turn finished")).toBe(1);
+
+  // The prototype card offers its own tools, and none of them asks the person.
+  const log = (await claude.log()).slice(before);
+  expect(log.find((entry) => entry.event === "tools")).toEqual({
+    event: "tools",
+    names: ["read_prototype", "edit_prototype", "read_ui_sdk_docs"],
+  });
+  expect(log.flatMap((entry) => (entry.event === "approval" ? [entry.behavior] : []))).toEqual(
+    Array(8).fill("allow"),
+  );
+  expect(await chat.locator(".chat-tool-name").allTextContents()).toEqual([
+    "Read ui-sdk docs",
+    "Read ui-sdk docs",
+    "Read ui-sdk docs",
+    "Read prototype",
+    "Edit prototype",
+    "Edit prototype",
+    "Edit prototype",
+    "Read prototype",
+  ]);
+  const [index, tag, outside, read, edit, ambiguous, missing, reread] = log.flatMap((entry) =>
+    entry.event === "tool-result" ? [entry] : [],
+  );
+
+  // The docs are the bundled ones for the ui-sdk version the frames run, and stay inside them.
+  expect(index.isError).toBe(false);
+  for (const name of ["alert-dialog", "checkbox", "segmented-control", "tag:<ui-tag>"])
+    expect(index.text).toContain(name);
+  expect(tag.isError).toBe(false);
+  for (const text of ["<ui-checkbox>", 'data-slot: "checkbox"', "default-checked", "checkedchange"])
+    expect(tag.text).toContain(text);
+  expect(outside.isError).toBe(true);
+  expect(outside.text).toContain("../main.mjs is not a topic");
+
+  // A prototype read has no picture; the editor runs it instead.
+  expect(read.content).toEqual(["text"]);
+  const shown = JSON.parse(read.text) as Record<string, unknown>;
+  expect(shown).not.toHaveProperty("picture");
+  expect(shown).toMatchObject({
+    title: "Settings page",
+    meta: null,
+    screens: [{ id: seeded.$home, name: "home", order: "a", html: home }],
+    styles: [],
+    scripts: [],
+    data: [],
+  });
+
+  expect(edit.isError).toBe(false);
+  const added = (JSON.parse(edit.text) as { refs: Record<string, string> }).refs.settings;
+  expect(ambiguous.isError).toBe(true);
+  expect(ambiguous.text).toContain("matches 2 places in the html of screen home");
+  expect(missing.isError).toBe(true);
+  expect(missing.text).toContain("not in the html of screen home");
+  const welcome = "<h1>Welcome</h1>\n<p>Hello there</p>\n<p>Hello again</p>";
+  expect(JSON.parse(reread.text)).toMatchObject({
+    screens: [
+      { id: seeded.$home, name: "home", html: welcome },
+      { id: added, name: "settings", html: settings },
+    ],
+    styles: [{ name: "theme", css: "h1 { color: rgb(1, 2, 3); }" }],
+  });
+  expect(Object.keys(await content())).toHaveLength(3);
+  // One step for the seed and one for the agent's edit; the refused patches added nothing.
+  expect(cardHistory(f.settingsDirectory, tabId, cardId)).toBe(2);
+
+  // The editor runs the changed prototype at once.
+  const heading = frame.getByRole("heading", { name: "Welcome" });
+  await heading.waitFor();
+  expect(await heading.evaluate((h) => getComputedStyle(h).color)).toBe("rgb(1, 2, 3)");
+
+  // Undo turn takes back the whole edit, and the editor shows the seeded prototype again.
+  const turn = chat.getByRole("listitem", { name: "Turn finished" });
+  for (const change of ["Added screen settings", "Added style theme", "Patched screen home"])
+    await turn.getByText(change, { exact: true }).waitFor();
+  await turn.getByRole("button", { name: "Undo turn", exact: true }).click();
+  await turn.getByText("Undone", { exact: true }).waitFor();
+  await expect.poll(content).toEqual({
+    [seeded.$home]: { type: "screen", name: "home", order: "a", html: home },
+  });
+  await frame.getByRole("heading", { name: "Hello" }).waitFor();
+}
+
 test.skipIf(process.platform === "win32")(
-  "the chat's claude edits the open card with Scope's card tools, and a retried edit applies once",
+  "the chat's claude edits a boxes or prototype card with its type's card tools, and a retried edit applies once",
   { tags: ["no-lost-updates"], timeout: 240_000 },
   async () => {
     const claude = await fakeClaude("plan");
@@ -184,6 +355,8 @@ test.skipIf(process.platform === "win32")(
       await pane(page).getByRole("button", { name: "Redis", exact: true }).waitFor({
         state: "detached",
       });
+
+      await prototypeTurn(page, chat, claude, f, tabId);
     } finally {
       await application.close();
       await rm(f.directory, { recursive: true, force: true });

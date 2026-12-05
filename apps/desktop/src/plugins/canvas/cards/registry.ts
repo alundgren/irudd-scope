@@ -1,6 +1,7 @@
 import { boxesCard } from "./boxes/contract.ts";
 import { boxesTools } from "./boxes/tools.ts";
 import { prototypeCard } from "./prototype/contract.ts";
+import { prototypeTools } from "./prototype/tools.ts";
 import type { CardTools } from "./types.ts";
 
 export const cardTypes = [boxesCard, prototypeCard];
@@ -22,6 +23,9 @@ function checked(type: string, cardTools: CardTools): CardTools {
   return cardTools;
 }
 
-const tools: Record<string, CardTools> = { boxes: checked("boxes", boxesTools) };
+const tools: Record<string, CardTools> = {
+  boxes: checked("boxes", boxesTools),
+  prototype: checked("prototype", prototypeTools),
+};
 /** The agent tools for a card type, if it has them. */
 export const findCardTools = (type: string): CardTools | undefined => tools[type];

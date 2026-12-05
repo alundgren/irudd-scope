@@ -59,8 +59,7 @@ export type LogEntry =
 
 /** A turn the fake plays: card tool calls and replies, as fake-claude.mjs describes. */
 export type ScriptStep =
-  | { call: "read_diagram" }
-  | { call: "edit_diagram"; arguments: Record<string, unknown> }
+  | { call: string; arguments?: Record<string, unknown> }
   | { say: string }
   | { waitFor: string };
 
