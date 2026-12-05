@@ -333,7 +333,10 @@ async function main() {
     window.show();
     window.focus();
   });
-  serveRendererContent(fileURLToPath(new URL("./renderer", import.meta.url)));
+  serveRendererContent({
+    app: fileURLToPath(new URL("./renderer", import.meta.url)),
+    uiSdk: fileURLToPath(new URL("./ui-sdk", import.meta.url)),
+  });
   window.on("close", requestClose);
   window.once("ready-to-show", () => {
     if (hideTestWindow) return;

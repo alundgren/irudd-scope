@@ -22,13 +22,17 @@ and stacking order; a card's editor changes only that card's content.
   one change when the gesture ends; new records use IDs from main's reserved
   pool so they show at once.
 - `cards/prototype/ui-sdk/` is the ui-sdk browser bundle that sandboxed
-  prototype frames load from `scope://app/ui-sdk/`: `web.js` registers every
+  prototype frames load from `scope://ui-sdk/`: `web.js` registers every
   `<ui-*>` element, `core.js` re-exports the behaviors and `runtime.js` holds
   the prototype helpers and the `postMessage` bridge the host drives. The
   desktop build makes all three in one build so they share a single
   `@ui-sdk/core`; the agent sees only elements registered through that
   instance. The build also copies the version-matched component docs to
   `dist/ui-sdk-docs/` for main.
+- A prototype frame gets `sandbox="allow-scripts allow-forms"` and a `csp`
+  attribute whose sources name `scope://ui-sdk` and never `scope://app`. The
+  `scope` scheme cannot tell which frame asked for a file, so that policy is
+  what keeps a prototype from reading the application's renderer files.
 - The tab type is `canvas`. Never use `diagram`: startup deletes old diagram
   tabs. Canvases start permanent.
 - Card chat lives in `chat/`. Its panel is a separate web view with its own

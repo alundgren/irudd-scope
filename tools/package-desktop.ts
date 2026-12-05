@@ -73,6 +73,7 @@ try {
     "folder-writer.mjs",
     "sessions-reader.mjs",
     "renderer",
+    "ui-sdk",
     "ui-sdk-docs",
   ])
     await cp(join(desktop, "dist", entry), join(source, "dist", entry), { recursive: true });

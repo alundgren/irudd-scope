@@ -9,11 +9,11 @@ const uiSdk = resolve(directory, "src/plugins/canvas/cards/prototype/ui-sdk");
 const uiSdkCore = resolve(directory, "node_modules/@ui-sdk/core");
 const uiSdkWeb = resolve(directory, "node_modules/@ui-sdk/web");
 
-// Prototype frames load these from scope://app/ui-sdk/ without network access.
+// Prototype frames load these from scope://ui-sdk/ without network access.
 // One build shares a single @ui-sdk/core instance between the entries, so an
 // agent created in runtime.js sees the elements web.js registers.
 async function buildUiSdk() {
-  const outDir = resolve(directory, "dist/renderer/ui-sdk");
+  const outDir = resolve(directory, "dist/ui-sdk");
   await build({
     configFile: false,
     logLevel: "warn",
