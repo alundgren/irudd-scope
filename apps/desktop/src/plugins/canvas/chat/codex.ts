@@ -204,34 +204,60 @@ const PLAN_NAMES: Record<string, string> = { prolite: "Pro Lite", promax: "Pro M
 const planLabel = (plan: string) =>
   PLAN_NAMES[plan] ?? plan.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
 
+/** Keywords whose value is one schema or a list of schemas. */
+const SUBSCHEMA = new Set([
+  "items",
+  "additionalProperties",
+  "not",
+  "anyOf",
+  "oneOf",
+  "allOf",
+  "prefixItems",
+]);
+/** Keywords whose value maps names, such as parameter names, to schemas. */
+const SCHEMA_MAP = new Set(["properties", "$defs", "definitions"]);
+
+/** Whether a keyword says nothing beyond its schema's type, so Codex can do without it. */
+const noise = (key: string, value: unknown) =>
+  key === "$schema" ||
+  key === "propertyNames" ||
+  (key === "additionalProperties" && isEmpty(value)) ||
+  (key === "maximum" && value === Number.MAX_SAFE_INTEGER) ||
+  (key === "minimum" && value === Number.MIN_SAFE_INTEGER);
+
+const isEmpty = (value: unknown) =>
+  typeof value === "object" && value !== null && !Object.keys(value).length;
+
+/** One schema with the keywords Codex does not need left out, here and in its subschemas. */
+function plainSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(plainSchema);
+  if (!schema || typeof schema !== "object") return schema;
+  const kept = Object.entries(schema).filter(([key, value]) => !noise(key, value));
+  return Object.fromEntries(
+    kept.map(([key, value]) => [
+      key,
+      SUBSCHEMA.has(key)
+        ? plainSchema(value)
+        : SCHEMA_MAP.has(key) && value && typeof value === "object"
+          ? Object.fromEntries(
+              Object.entries(value).map(([name, entry]) => [name, plainSchema(entry)]),
+            )
+          : value,
+    ]),
+  );
+}
+
 /**
  * A tool's parameters as JSON Schema for Codex. Codex reads a small part of JSON Schema, so the
  * keywords Zod adds that say nothing beyond the type are left out: an `$schema` URL,
  * `propertyNames` of a string record, an empty `additionalProperties`, and the safe integer
- * bounds of every `int`.
+ * bounds of every `int`. A Zod type JSON Schema can't express, such as a date, accepts anything
+ * here and is still checked when the tool is called.
  */
 export function codexSchema(input: z.ZodRawShape): Record<string, unknown> {
-  const plain = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(plain);
-    if (!value || typeof value !== "object") return value;
-    const entries = Object.entries(value).filter(
-      ([key, item]) =>
-        key !== "$schema" &&
-        key !== "propertyNames" &&
-        !(key === "additionalProperties" && isEmpty(item)) &&
-        !(key === "maximum" && item === Number.MAX_SAFE_INTEGER) &&
-        !(key === "minimum" && item === Number.MIN_SAFE_INTEGER),
-    );
-    return Object.fromEntries(entries.map(([key, item]) => [key, plain(item)]));
-  };
-  return {
-    ...(plain(z.toJSONSchema(z.object(input))) as Record<string, unknown>),
-    additionalProperties: false,
-  };
+  const schema = z.toJSONSchema(z.object(input), { unrepresentable: "any" });
+  return { ...(plainSchema(schema) as Record<string, unknown>), additionalProperties: false };
 }
-
-const isEmpty = (value: unknown) =>
-  typeof value === "object" && value !== null && !Object.keys(value).length;
 
 /** Codex's tool list entries for Scope's card tools. */
 const dynamicTools = (tools: readonly HarnessTool[]) =>

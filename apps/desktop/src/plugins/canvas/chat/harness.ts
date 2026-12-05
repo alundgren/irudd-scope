@@ -28,7 +28,10 @@ export type HarnessTool = {
   name: string;
   label: string;
   description: string;
-  /** The parameters, which a harness also turns into JSON Schema. `call` checks them again. */
+  /**
+   * The parameters, which a harness also turns into JSON Schema. Read and extra tools check
+   * them again in `call`; the edit tool leaves its `changes` to the card type's `plan`.
+   */
   input: z.ZodRawShape;
   call: (input: Record<string, unknown>) => Promise<ToolAnswer>;
 };

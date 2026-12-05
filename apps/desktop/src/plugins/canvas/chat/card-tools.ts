@@ -147,7 +147,10 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
       try {
         return await tool.run({ title, version: row.version, content: row.content }, parsed);
       } catch (error) {
-        return answer(false, `${name} failed: ${error instanceof Error ? error.message : ""}`);
+        return answer(
+          false,
+          `${name} failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     },
 
@@ -169,8 +172,8 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
 export type CardToolService = ReturnType<typeof cardToolService>;
 
 /** The parsed parameters, or what is wrong with them. */
-function parse(shape: z.ZodRawShape, input: Record<string, unknown>) {
-  const parsed = z.object(shape).safeParse(input);
+function parse(params: z.ZodRawShape, input: Record<string, unknown>) {
+  const parsed = z.object(params).safeParse(input);
   return parsed.success
     ? parsed.data
     : `The input is not valid: ${z.prettifyError(parsed.error).slice(0, 600)}`;
