@@ -1014,7 +1014,8 @@ edit tool and optional extra read-only tools, each with its own name, panel
 label, description and Zod parameters. Boxes cards name them `read_diagram`
 ("Read card") and `edit_diagram` ("Change card"). Prototype cards name them
 `read_prototype` ("Read prototype") and `edit_prototype` ("Edit prototype"),
-with `read_ui_sdk_docs` ("Read ui-sdk docs") as an extra tool. `chat/service.ts` binds them
+with `read_ui_sdk_docs` ("Read ui-sdk docs") and `run_prototype` ("Run
+prototype") as extra tools. `chat/service.ts` binds them
 to the chat, and both harnesses offer exactly that list: Claude through the
 `scope` card server, and Codex as dynamic tools whose JSON Schema comes from
 the Zod parameters with only the keywords Codex reads. These tools act only on
@@ -1067,6 +1068,23 @@ more `custom-elements.json` entries, or a summary or the source of `web.css`.
 Page and tag names are checked against the bundled index and manifest, extra
 tools read only files inside main's build folder, and each answer is cut to
 16,000 characters with a note on how to read the rest.
+
+`run_prototype` lets the agent try the saved prototype. Extra tools get
+`runFrame`, which runs a document in the hidden window of `chat/card-image.ts`: the image page
+puts it in an iframe at its top-left corner with the given size, `sandbox` and
+`csp` attributes, waits up to 10 seconds for the frame's load event and its
+ready message, then posts each command as `{ type, id, input }` and waits up to
+20 seconds for the reply with that `id`. The window lets a subframe navigate
+only to `about:srcdoc`, so links inside the frame go nowhere. Main captures the
+frame as PNG and removes it, so its scripts stop. Each run starts over from the
+saved card with the editor's sandbox and content policy, on the asked screen
+at the desktop (1280×800) or mobile (390×844) size. It sends the agent's
+`steps` to `prototype:act` and its `query` to `prototype:query`, then reads
+`prototype:snapshot` and `prototype:errors`; `runtime.js` answers them through
+ui-sdk's `createAgent`. The answer gives each result, the screen the frame
+ended on and the picture. A run takes turns with card pictures and fails after
+60 seconds, which also replaces the window. Nothing it does reaches the card or
+the person's editor.
 
 OpenRouter provides voice generation. The settings form submits a new key to main and clears the input after saving.
 Main stores the key through its credential store in a profile-specific macOS

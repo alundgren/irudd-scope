@@ -65,6 +65,35 @@ function addPrototypeCard(page: Page, tabId: string, title: string) {
 
 const home = "<h1>Hello</h1>\n<p>Hello there</p>\n<p>Hello again</p>";
 
+type ToolResult = Extract<Awaited<ReturnType<Claude["log"]>>[number], { event: "tool-result" }>;
+
+/**
+ * A run starts the saved prototype offscreen on the settings screen, ticks its checkbox and
+ * shows the frame; a run on a missing screen is refused.
+ */
+function expectRuns(run: ToolResult, nowhere: ToolResult) {
+  expect(run.isError).toBe(false);
+  expect(run.content).toEqual(["text", "image"]);
+  expect(run.image).toMatchObject({ png: true, width: 390, height: 844 });
+  // The settings screen draws its checkbox and label at the frame's top left.
+  expect(run.image?.ink[0]).toContain("1");
+  const ran = JSON.parse(run.text) as Record<string, unknown>;
+  expect(ran).toMatchObject({
+    screen: "settings",
+    viewport: "mobile",
+    errors: [],
+    picture: { width: 390, height: 844 },
+  });
+  expect(ran.act).not.toHaveProperty("error");
+  expect(ran.snapshot).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ component: "checkbox", label: "Email me", checked: true }),
+    ]),
+  );
+  expect(nowhere.isError).toBe(true);
+  expect(nowhere.text).toBe("There is no screen named nowhere. Its screens are home, settings.");
+}
+
 /**
  * Adds a UI prototype card, opens it, and has the chat's claude look up the ui-sdk docs, read
  * the prototype, change it in one call, run it offscreen and tick its checkbox, fail two
@@ -190,25 +219,7 @@ async function prototypeTurn(page: Page, chat: Page, claude: Claude, f: Fixture,
 
   expect(edit.isError).toBe(false);
   const added = (JSON.parse(edit.text) as { refs: Record<string, string> }).refs.settings;
-  // A run starts the saved prototype offscreen, takes the steps and shows the frame.
-  expect(run.isError).toBe(false);
-  expect(run.content).toEqual(["text", "image"]);
-  expect(run.image).toMatchObject({ png: true, width: 390, height: 844 });
-  const ran = JSON.parse(run.text) as Record<string, unknown>;
-  expect(ran).toMatchObject({
-    screen: "settings",
-    viewport: "mobile",
-    errors: [],
-    picture: { width: 390, height: 844 },
-  });
-  expect(ran.act).not.toHaveProperty("error");
-  expect(ran.snapshot).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ component: "checkbox", label: "Email me", checked: true }),
-    ]),
-  );
-  expect(nowhere.isError).toBe(true);
-  expect(nowhere.text).toBe("There is no screen named nowhere. Its screens are home, settings.");
+  expectRuns(run, nowhere);
   expect(ambiguous.isError).toBe(true);
   expect(ambiguous.text).toContain("matches 2 places in the html of screen home");
   expect(missing.isError).toBe(true);
