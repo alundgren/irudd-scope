@@ -67,8 +67,9 @@ const home = "<h1>Hello</h1>\n<p>Hello there</p>\n<p>Hello again</p>";
 
 /**
  * Adds a UI prototype card, opens it, and has the chat's claude look up the ui-sdk docs, read
- * the prototype, change it in one call, fail two ambiguous or missing patches, and read again.
- * Undo turn then takes the whole turn back. The editor runs every version live.
+ * the prototype, change it in one call, run it offscreen and tick its checkbox, fail two
+ * ambiguous or missing patches, and read again. Undo turn then takes the whole turn back. The
+ * editor runs every version live.
  */
 async function prototypeTurn(page: Page, chat: Page, claude: Claude, f: Fixture, tabId: string) {
   const cardId = await addPrototypeCard(page, tabId, "Settings page");
@@ -110,6 +111,15 @@ async function prototypeTurn(page: Page, chat: Page, claude: Claude, f: Fixture,
           ],
         },
       },
+      {
+        call: "run_prototype",
+        arguments: {
+          screen: "settings",
+          viewport: "mobile",
+          steps: [{ ref: "Email me", action: "setChecked", args: [true] }],
+        },
+      },
+      { call: "run_prototype", arguments: { screen: "nowhere" } },
       // "Hello" is now in two places, and "Goodbye" in none; neither patch changes anything.
       {
         call: "edit_prototype",
@@ -134,10 +144,10 @@ async function prototypeTurn(page: Page, chat: Page, claude: Claude, f: Fixture,
   const log = (await claude.log()).slice(before);
   expect(log.find((entry) => entry.event === "tools")).toEqual({
     event: "tools",
-    names: ["read_prototype", "edit_prototype", "read_ui_sdk_docs"],
+    names: ["read_prototype", "edit_prototype", "read_ui_sdk_docs", "run_prototype"],
   });
   expect(log.flatMap((entry) => (entry.event === "approval" ? [entry.behavior] : []))).toEqual(
-    Array(8).fill("allow"),
+    Array(10).fill("allow"),
   );
   expect(await chat.locator(".chat-tool-name").allTextContents()).toEqual([
     "Read ui-sdk docs",
@@ -145,12 +155,14 @@ async function prototypeTurn(page: Page, chat: Page, claude: Claude, f: Fixture,
     "Read ui-sdk docs",
     "Read prototype",
     "Edit prototype",
+    "Run prototype",
+    "Run prototype",
     "Edit prototype",
     "Edit prototype",
     "Read prototype",
   ]);
-  const [index, tag, outside, read, edit, ambiguous, missing, reread] = log.flatMap((entry) =>
-    entry.event === "tool-result" ? [entry] : [],
+  const [index, tag, outside, read, edit, run, nowhere, ambiguous, missing, reread] = log.flatMap(
+    (entry) => (entry.event === "tool-result" ? [entry] : []),
   );
 
   // The docs are the bundled ones for the ui-sdk version the frames run, and stay inside them.
@@ -178,6 +190,25 @@ async function prototypeTurn(page: Page, chat: Page, claude: Claude, f: Fixture,
 
   expect(edit.isError).toBe(false);
   const added = (JSON.parse(edit.text) as { refs: Record<string, string> }).refs.settings;
+  // A run starts the saved prototype offscreen, takes the steps and shows the frame.
+  expect(run.isError).toBe(false);
+  expect(run.content).toEqual(["text", "image"]);
+  expect(run.image).toMatchObject({ png: true, width: 390, height: 844 });
+  const ran = JSON.parse(run.text) as Record<string, unknown>;
+  expect(ran).toMatchObject({
+    screen: "settings",
+    viewport: "mobile",
+    errors: [],
+    picture: { width: 390, height: 844 },
+  });
+  expect(ran.act).not.toHaveProperty("error");
+  expect(ran.snapshot).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ component: "checkbox", label: "Email me", checked: true }),
+    ]),
+  );
+  expect(nowhere.isError).toBe(true);
+  expect(nowhere.text).toBe("There is no screen named nowhere. Its screens are home, settings.");
   expect(ambiguous.isError).toBe(true);
   expect(ambiguous.text).toContain("matches 2 places in the html of screen home");
   expect(missing.isError).toBe(true);

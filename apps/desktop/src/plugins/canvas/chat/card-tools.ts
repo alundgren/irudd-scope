@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { CanvasStore } from "../../../library/canvas-store.ts";
 import { findCardTools } from "../cards/registry.ts";
-import type { CardTools } from "../cards/types.ts";
+import type { CardTools, FrameRun } from "../cards/types.ts";
 import type {
   CanvasActor,
   CanvasTarget,
@@ -50,6 +50,9 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
     if (!row || !tools) return null;
     return { row, tools, title: snapshot.board.cards[cardId]?.title ?? "" };
   }
+
+  const runFrame = (run: FrameRun) =>
+    images ? images.run(run) : Promise.reject(new Error("Frames cannot run here."));
 
   /** The picture a read returns, with how it maps to the card, or why there is none. */
   async function pictureOf(type: string, content: CardContent) {
@@ -163,7 +166,7 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
       const { row, title } = found;
       try {
         return await tool.run(
-          { title, version: row.version, content: row.content, readBundled },
+          { title, version: row.version, content: row.content, readBundled, runFrame },
           parsed,
         );
       } catch (error) {

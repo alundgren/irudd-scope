@@ -5,6 +5,7 @@ import { byOrder, keyBetween } from "../../order.ts";
 import type { CardTools, ExtraCardTool } from "../types.ts";
 import { CatalogError, uiSdkCatalog, type BundledReader, type Catalog } from "./catalog.ts";
 import { PROTOTYPE_VIEWPORTS, prototypeCard, type PrototypeRecord } from "./contract.ts";
+import { runTool } from "./run.ts";
 
 const KINDS = ["meta", "screen", "style", "script", "data"] as const;
 type Kind = (typeof KINDS)[number];
@@ -438,6 +439,7 @@ const GUIDE = [
   'Events are lowercase and do not bubble: valuechange, checkedchange, openchange. Listen on the element itself, on an ancestor with { capture: true }, or with on(document, "checkedchange", "ui-switch", handler). event.detail.value is the new value.',
   'web.css (on unless meta useDefaultStyles is false) keeps its rules in @layer ui-sdk, so your plain rules win. Theme with --ui-* tokens on :root; read_ui_sdk_docs "styles" lists them.',
   'Agent-ready: give every control an accessible name with a label or aria-label, and mark destructive or paying actions with data-agent-confirm="what it does".',
+  "After a change, run_prototype shows whether it starts without errors, looks right and behaves as asked.",
 ].join("\n");
 
 export const prototypeTools: CardTools = {
@@ -456,7 +458,7 @@ export const prototypeTools: CardTools = {
     picture: false,
     description: [
       "Read the open card: a UI prototype that Scope runs live in a sandboxed frame. Returns its title, version, meta (defaultScreen, viewport fit, desktop or mobile, colorScheme system, light or dark, useDefaultStyles) and its records in order: screens (id, name, title, order, html), styles (id, name, order, css), scripts (id, name, order, js) and data (id, name, json).",
-      "edit_prototype explains how a prototype runs and how to change it.",
+      "edit_prototype explains how a prototype runs and how to change it. run_prototype runs it, takes steps in it and shows a picture.",
     ].join("\n"),
   },
   edit: {
@@ -476,5 +478,5 @@ export const prototypeTools: CardTools = {
       GUIDE,
     ].join("\n"),
   },
-  extra: [docsTool],
+  extra: [docsTool, runTool],
 };
