@@ -1,4 +1,4 @@
-// Registers every <ui-*> element. Imported by prototype pages as scope://app/ui-sdk/web.js.
+// Registers every <ui-*> element. Imported by prototype pages as scope://ui-sdk/web.js.
 import "@ui-sdk/web/accordion";
 import "@ui-sdk/web/alert-dialog";
 import "@ui-sdk/web/autocomplete";

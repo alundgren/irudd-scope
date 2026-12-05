@@ -1,4 +1,4 @@
-// The ui-sdk behaviors prototype scripts import from scope://app/ui-sdk/core.js.
+// The ui-sdk behaviors prototype scripts import from scope://ui-sdk/core.js.
 // It shares one @ui-sdk/core instance with web.js and runtime.js, so agents
 // created here see the elements web.js registers.
 export * from "@ui-sdk/core";

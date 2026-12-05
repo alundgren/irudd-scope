@@ -652,13 +652,15 @@ after pending saves finish. `ipc.ts` validates callers and handles the named
 operations declared in `bridge.ts` and exposed by `preload.ts`. The card chat
 panel is the one exception: it runs in a separate web view with its own
 preload, and main accepts its operations only from that view.
-`renderer-content.ts` serves the application's renderer files. The ui-sdk
-browser bundle for sandboxed prototype frames lives under `scope://app/ui-sdk/`,
-and only those files carry `Access-Control-Allow-Origin: *`. The scheme is
-CORS-enabled so frames with an opaque origin can import them. Electron does not
-check that header on custom-scheme responses, so such a frame can also read the
-other static renderer files; it has no preload and cannot reach `window.scope`
-or IPC.
+`renderer-content.ts` serves the application's renderer files at
+`scope://app/` and the ui-sdk browser bundle for sandboxed prototype frames at
+`scope://ui-sdk/`. Only the bundle carries `Access-Control-Allow-Origin: *`,
+and the scheme is CORS-enabled so frames with an opaque origin can import it.
+Electron does not check that header on custom-scheme responses, and the handler
+cannot tell which frame asked for a file. The separate host lets a prototype
+frame's `csp` attribute allow the bundle and keep the frame out of
+`scope://app/`. A prototype frame has no preload and cannot reach
+`window.scope` or IPC.
 
 `updates.ts` owns the installed app's startup Git check, local build process,
 prepared update, and certificate changes that take effect on restart.

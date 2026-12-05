@@ -6,16 +6,16 @@ import { desktopFixture } from "./desktop-fixture.ts";
 const prototype = `<!doctype html>
 <html>
   <head>
-    <link rel="stylesheet" href="scope://app/ui-sdk/web.css" />
-    <script type="module" src="scope://app/ui-sdk/runtime.js"></script>
-    <script type="module" src="scope://app/ui-sdk/web.js"></script>
+    <link rel="stylesheet" href="scope://ui-sdk/web.css" />
+    <script type="module" src="scope://ui-sdk/runtime.js"></script>
+    <script type="module" src="scope://ui-sdk/web.js"></script>
     <script type="application/json" data-prototype-data="plan">{"name":"Starter"}</script>
   </head>
   <body>
     <ui-button><button>Save changes</button></ui-button>
     <label>Airplane mode <ui-switch><ui-switch-thumb></ui-switch-thumb></ui-switch></label>
     <script type="module">
-      import { getData } from "scope://app/ui-sdk/runtime.js";
+      import { getData } from "scope://ui-sdk/runtime.js";
       await customElements.whenDefined("ui-switch");
       let parentScope;
       try {
@@ -29,7 +29,8 @@ const prototype = `<!doctype html>
           type: "test:ready",
           parentScope,
           plan: getData("plan"),
-          sdkStyles: await read("scope://app/ui-sdk/web.css"),
+          sdkStyles: await read("scope://ui-sdk/web.css"),
+          appFiles: await read("scope://app/index.html"),
         },
         "*",
       );
@@ -39,6 +40,16 @@ const prototype = `<!doctype html>
     </script>
   </body>
 </html>`;
+
+// The policy a prototype frame carries: the scope scheme cannot tell frames apart,
+// so this is what keeps the frame to scope://ui-sdk and out of scope://app.
+const policy = [
+  "default-src 'none'",
+  "script-src scope://ui-sdk 'unsafe-inline'",
+  "style-src scope://ui-sdk 'unsafe-inline'",
+  "connect-src scope://ui-sdk",
+  "img-src data: blob:",
+].join("; ");
 
 type Reply = { ok: boolean; result?: unknown; error?: string };
 
@@ -81,31 +92,35 @@ test(
       await page.getByRole("heading", { name: "Things your agents leave for you" }).waitFor();
 
       const sharing = await page.evaluate(async () => {
-        const allowed = async (path: string) =>
-          (await fetch(`scope://app/${path}`)).headers.get("Access-Control-Allow-Origin");
+        const allowed = async (url: string) =>
+          (await fetch(url)).headers.get("Access-Control-Allow-Origin");
         return {
           scope: typeof (window as unknown as { scope?: unknown }).scope,
-          sdk: await allowed("ui-sdk/web.js"),
-          runtime: await allowed("ui-sdk/runtime.js"),
-          app: await allowed("index.html"),
+          sdk: await allowed("scope://ui-sdk/web.js"),
+          runtime: await allowed("scope://ui-sdk/runtime.js"),
+          app: await allowed("scope://app/index.html"),
         };
       });
       expect(sharing).toEqual({ scope: "object", sdk: "*", runtime: "*", app: null });
 
-      await page.evaluate((srcdoc) => {
-        const received: unknown[] = [];
-        (window as unknown as { prototypeMessages: unknown[] }).prototypeMessages = received;
-        const frame = document.createElement("iframe");
-        frame.dataset.testPrototype = "";
-        frame.setAttribute("sandbox", "allow-scripts allow-forms");
-        frame.srcdoc = srcdoc;
-        // Chromium pauses frames of offscreen cross-origin iframes, which delays upgrades.
-        frame.style.cssText = "position: fixed; inset: 0 auto auto 0; z-index: 9999";
-        window.addEventListener("message", (event) => {
-          if (event.source === frame.contentWindow) received.push(event.data);
-        });
-        document.body.append(frame);
-      }, prototype);
+      await page.evaluate(
+        ({ srcdoc, policy }) => {
+          const received: unknown[] = [];
+          (window as unknown as { prototypeMessages: unknown[] }).prototypeMessages = received;
+          const frame = document.createElement("iframe");
+          frame.dataset.testPrototype = "";
+          frame.setAttribute("sandbox", "allow-scripts allow-forms");
+          frame.setAttribute("csp", policy);
+          frame.srcdoc = srcdoc;
+          // Chromium pauses frames of offscreen cross-origin iframes, which delays upgrades.
+          frame.style.cssText = "position: fixed; inset: 0 auto auto 0; z-index: 9999";
+          window.addEventListener("message", (event) => {
+            if (event.source === frame.contentWindow) received.push(event.data);
+          });
+          document.body.append(frame);
+        },
+        { srcdoc: prototype, policy },
+      );
 
       await expect.poll(() => messages(page, "test:ready"), { timeout: 30_000 }).toHaveLength(1);
       const [ready] = await messages(page, "test:ready");
@@ -114,6 +129,7 @@ test(
         parentScope: "SecurityError",
         plan: { name: "Starter" },
         sdkStyles: true,
+        appFiles: false,
       });
 
       // The agent in runtime.js lists elements that web.js upgraded, so both share one core.

@@ -1,4 +1,4 @@
-// Helpers for prototype pages, imported as scope://app/ui-sdk/runtime.js, and
+// Helpers for prototype pages, imported as scope://ui-sdk/runtime.js, and
 // the bridge the host uses to inspect and drive a prototype in its sandboxed
 // frame. The host sends { type, id, input } with one of the command types
 // below; the frame answers { type: "prototype:result", id, ok, result | error }.
