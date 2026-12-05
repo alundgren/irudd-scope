@@ -28,7 +28,8 @@ and stacking order; a card's editor changes only that card's content.
   desktop build makes all three in one build so they share a single
   `@ui-sdk/core`; the agent sees only elements registered through that
   instance. The build also copies the version-matched component docs to
-  `dist/ui-sdk-docs/` for main.
+  `dist/ui-sdk-docs/`, which `cards/prototype/catalog.ts` reads for the
+  `read_ui_sdk_docs` card tool.
 - A `prototype` card stores named screen, style, script and data records and
   at most one meta record. `cards/prototype/assemble.ts` turns them into one
   HTML document without React or Electron, so the editor, offscreen capture
