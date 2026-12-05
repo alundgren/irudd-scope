@@ -18,7 +18,13 @@ export type CardTypeContract = {
 };
 
 /** The card as an extra tool sees it when the agent calls it. */
-export type CardToolContext = { title: string; version: number; content: CardContent };
+export type CardToolContext = {
+  title: string;
+  version: number;
+  content: CardContent;
+  /** Reads a file Scope ships in its build folder, such as bundled docs. It refuses other paths. */
+  readBundled: (path: string) => Promise<string>;
+};
 
 /** A read-only tool a card type adds beside its read and edit tools, such as a catalog lookup. */
 export type ExtraCardTool = {
@@ -43,6 +49,8 @@ export type CardTools = {
     description: string;
     /** Optional parameters, checked and then passed to `describe`. */
     input?: z.ZodRawShape;
+    /** False for a type whose card chat image draws nothing, so reads skip the picture. */
+    picture?: boolean;
   };
   edit: { name: string; label: string; description: string };
   extra?: readonly ExtraCardTool[];

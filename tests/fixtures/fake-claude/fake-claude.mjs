@@ -5,10 +5,11 @@
 // FAKE_CLAUDE_ACCOUNT_FILE file holding "plan" (the default) or "api-key", read at start
 // FAKE_CLAUDE_SCRIPT  JSON file of turns that call Scope's card tools, read at each message:
 //                     { "words in the message": [step, ...] }. A step is
-//                     { "call": "read_diagram" }, { "call": "edit_diagram", "arguments": {...} }
+//                     { "call": "<card tool>", "arguments": {...} },
 //                     { "say": "text" } or { "waitFor": "file" }, which waits until that
-//                     file exists. In arguments, "@id:Web app" is the id of the box
-//                     with that text in the last read_diagram result, and "@version" its version.
+//                     file exists. In arguments, "@id:Web app" is the id of the box with
+//                     that text, or of the record with that name, in the last card read, and
+//                     "@version" its version. A card read is any tool answering with a version.
 //
 // The initialize answer offers two made-up models. set_model and apply_flag_settings requests are
 // logged with what they ask for; the model, effort and settings flags are in the start args.
@@ -150,13 +151,29 @@ const filled = (value) => {
   if (typeof value === "string" && value === "@version") return lastRead?.version;
   if (typeof value === "string" && value.startsWith("@id:")) {
     const text = value.slice(4);
-    return lastRead?.boxes.find((box) => box.text === text)?.id ?? `missing-${text}`;
+    const records = Object.values(lastRead ?? {})
+      .filter(Array.isArray)
+      .flat();
+    return (
+      records.find((record) => record?.text === text || record?.name === text)?.id ??
+      `missing-${text}`
+    );
   }
   if (Array.isArray(value)) return value.map(filled);
   if (value && typeof value === "object")
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, filled(item)]));
   return value;
 };
+
+/** A card read's answer, which carries the card's version, or undefined for other answers. */
+function cardRead(text) {
+  try {
+    const read = JSON.parse(text);
+    return typeof read?.version === "number" ? read : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 async function cardTool(name, input) {
   await connectScope();
@@ -188,7 +205,7 @@ async function cardTool(name, input) {
     content: content.map((item) => item.type),
     ...(image ? { image: { mimeType: image.mimeType, ...pngSize(image.data) } } : {}),
   });
-  if (name === "read_diagram" && !isError) lastRead = JSON.parse(text);
+  if (!isError && name.startsWith("read_")) lastRead = cardRead(text) ?? lastRead;
   send(
     fill(recording.toolResult, { ...base, TOOL_ID: tool, TOOL_OUTPUT: text, IS_ERROR: isError }),
   );

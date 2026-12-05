@@ -1012,7 +1012,9 @@ own defaults.
 Each card type declares its tools in `cards/<type>/tools.ts`: a read tool, an
 edit tool and optional extra read-only tools, each with its own name, panel
 label, description and Zod parameters. Boxes cards name them `read_diagram`
-("Read card") and `edit_diagram` ("Change card"). `chat/service.ts` binds them
+("Read card") and `edit_diagram` ("Change card"). Prototype cards name them
+`read_prototype` ("Read prototype") and `edit_prototype` ("Edit prototype"),
+with `read_ui_sdk_docs` ("Read ui-sdk docs") as an extra tool. `chat/service.ts` binds them
 to the chat, and both harnesses offer exactly that list: Claude through the
 `scope` card server, and Codex as dynamic tools whose JSON Schema comes from
 the Zod parameters with only the keywords Codex reads. These tools act only on
@@ -1048,6 +1050,23 @@ opens again on the next read. When drawing fails or takes over 15 seconds, the
 read still answers with the records and a note that no picture was available.
 Claude gets the picture as MCP image content and Codex as an `inputImage` item.
 Pictures are never stored.
+A card type whose image page draws nothing, such as `prototype`, sets
+`picture: false` on its read tool, so its reads skip the window and carry no
+`picture` field.
+
+The prototype edit tool applies a list of changes in one call, all or none. It
+adds, upserts, updates and removes meta, screen, style, script and data
+records, and `patch` replaces text in a screen's html, a style's css or a
+script's js when the text occurs exactly once; a missing or repeated match
+refuses the whole call. New screens, styles and scripts get fractional order
+keys after their kind's last record, or before or after a named one.
+`read_ui_sdk_docs` reads through `cards/prototype/catalog.ts`, which answers a
+topic from the docs the desktop build copies to `dist/ui-sdk-docs/`: the
+`llms.txt` component index, one `components/<name>.md` page or section, one or
+more `custom-elements.json` entries, or a summary or the source of `web.css`.
+Page and tag names are checked against the bundled index and manifest, extra
+tools read only files inside main's build folder, and each answer is cut to
+16,000 characters with a note on how to read the rest.
 
 OpenRouter provides voice generation. The settings form submits a new key to main and clears the input after saving.
 Main stores the key through its credential store in a profile-specific macOS
