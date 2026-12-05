@@ -59,8 +59,11 @@ async function workspacePackages() {
 
 function productImport(file: string, specifier: string, packages: readonly string[]) {
   if (specifier.startsWith(".")) {
-    const target = path.relative(root, path.resolve(root, path.dirname(file), specifier));
-    return /^(apps|packages)\//.test(target) ? target.split(path.sep).join("/") : undefined;
+    const target = path
+      .relative(root, path.resolve(root, path.dirname(file), specifier))
+      .split(path.sep)
+      .join("/");
+    return /^(apps|packages)\//.test(target) ? target : undefined;
   }
   return packages.some((name) => specifier === name || specifier.startsWith(`${name}/`))
     ? specifier

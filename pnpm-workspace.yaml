@@ -40,6 +40,8 @@ catalog:
   "@anthropic-ai/sdk": 1.8.0
   "@modelcontextprotocol/sdk": 1.32.2
   zod: 4.6.7
+  "@ui-sdk/core": 0.1.0-beta.24
+  "@ui-sdk/web": 0.1.0-beta.24
 
 overrides:
   vite@*: "catalog:"

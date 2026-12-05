@@ -38,7 +38,10 @@ if (process.platform === "win32") app.setAppUserModelId(WINDOWS_APP_ID);
 if (process.env.SCOPE_DESKTOP_DATA_DIR)
   app.setPath("userData", resolve(process.env.SCOPE_DESKTOP_DATA_DIR));
 protocol.registerSchemesAsPrivileged([
-  { scheme: "scope", privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  {
+    scheme: "scope",
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
 ]);
 async function main() {
   await app.whenReady();
