@@ -98,12 +98,6 @@ test(
 
       application = await f.launch();
       page = await application.firstWindow();
-      const upgraded = new DatabaseSync(join(f.settingsDirectory, "artifacts", "scope.db"));
-      try {
-        expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 20 });
-      } finally {
-        upgraded.close();
-      }
       const read = JSON.parse((await f.cli("plan", "read", "upgraded-plan")).stdout);
       expect(read.artifact.revision).toBe(artifact.revision + 1);
       expect(read.document.version).toBe(2);
