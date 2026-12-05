@@ -5,6 +5,7 @@ import { chmod, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { desktopFixture } from "./desktop-fixture.ts";
 
@@ -67,6 +68,19 @@ async function spawnedHub(directory: string, extra: NodeJS.ProcessEnv = {}) {
 
 type Hub = Awaited<ReturnType<typeof spawnedHub>>;
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** Windows refuses to rename a folder while a file inside it is open, so this waits for reads. */
+async function renameWhenFree(from: string, to: string) {
+  for (;;) {
+    try {
+      return await rename(from, to);
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM")
+        throw error;
+      await wait(1);
+    }
+  }
+}
 
 /** Pairs the test itself as a desktop, returning the desktop connection credential. */
 async function pairAsDesktop(hub: Hub) {
@@ -149,8 +163,6 @@ async function fileRouteChecks(hub: Hub, desktop: Record<string, string>, base: 
   await writeFile(join(root, ".git", "internal-marker"), "internal");
   await symlink(join(base, "routes-outside", ".gitignore"), join(root, ".gitignore"));
   await symlink(join(root, ".git", "internal-marker"), join(root, "git-marker"));
-  // Named pipes block a plain open until something writes to them.
-  await exec("mkfifo", [join(root, "pipes", "pipe.txt"), join(root, "pipes", ".gitignore")]);
   const real = await realpath(root);
   const route = (name: string, query: Record<string, string>) =>
     fetch(
@@ -179,31 +191,35 @@ async function fileRouteChecks(hub: Hub, desktop: Record<string, string>, base: 
   });
 
   // Reads of a named pipe fail at once and leave no file system threads waiting, and a pipe
-  // named .gitignore does not hold up a listing.
-  const pipes = await Promise.all(
-    Array.from({ length: 8 }, () =>
-      fetch(
-        `${hub.endpoint}/v1/relay/folders/read?${new URLSearchParams({ root: real, path: "pipes/pipe.txt", start: "0" })}`,
-        { headers: desktop, signal: AbortSignal.timeout(5000) },
-      ).then(async (response) => ({ status: response.status, ...(await response.json()) })),
-    ),
-  );
-  expect(pipes.map(({ status, code }) => `${status} ${code}`)).toEqual(
-    Array.from({ length: 8 }, () => "400 not-a-directory"),
-  );
-  const piped = await fetch(
-    `${hub.endpoint}/v1/relay/folders/list?${new URLSearchParams({ root: real, path: "pipes", showIgnored: "0" })}`,
-    { headers: desktop, signal: AbortSignal.timeout(5000) },
-  );
-  expect(await piped.json()).toMatchObject({
-    entries: [
-      { name: ".gitignore", kind: "other" },
-      { name: "pipe.txt", kind: "other" },
-    ],
-  });
+  // named .gitignore does not hold up a listing. Windows folders cannot hold named pipes.
+  if (process.platform !== "win32") {
+    // Named pipes block a plain open until something writes to them.
+    await exec("mkfifo", [join(root, "pipes", "pipe.txt"), join(root, "pipes", ".gitignore")]);
+    const pipes = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        fetch(
+          `${hub.endpoint}/v1/relay/folders/read?${new URLSearchParams({ root: real, path: "pipes/pipe.txt", start: "0" })}`,
+          { headers: desktop, signal: AbortSignal.timeout(5000) },
+        ).then(async (response) => ({ status: response.status, ...(await response.json()) })),
+      ),
+    );
+    expect(pipes.map(({ status, code }) => `${status} ${code}`)).toEqual(
+      Array.from({ length: 8 }, () => "400 not-a-directory"),
+    );
+    const piped = await fetch(
+      `${hub.endpoint}/v1/relay/folders/list?${new URLSearchParams({ root: real, path: "pipes", showIgnored: "0" })}`,
+      { headers: desktop, signal: AbortSignal.timeout(5000) },
+    );
+    expect(await piped.json()).toMatchObject({
+      entries: [
+        { name: ".gitignore", kind: "other" },
+        { name: "pipe.txt", kind: "other" },
+      ],
+    });
+  }
 
   // A file system error is `failed`, never `unsupported`, which asks for an update.
-  if (process.getuid?.() !== 0) {
+  if (process.getuid && process.getuid() !== 0) {
     await mkdir(join(root, "locked"));
     await chmod(join(root, "locked"), 0);
     const locked = await route("list", { path: "locked", showIgnored: "0" });
@@ -219,10 +235,10 @@ async function fileRouteChecks(hub: Hub, desktop: Record<string, string>, base: 
   const swaps = (async () => {
     while (swapping) {
       await wait(2);
-      await rename(join(root, "sub"), join(root, "parked"));
+      await renameWhenFree(join(root, "sub"), join(root, "parked"));
       await symlink(join(base, "routes-outside"), join(root, "sub"));
       await rm(join(root, "sub"));
-      await rename(join(root, "parked"), join(root, "sub"));
+      await renameWhenFree(join(root, "parked"), join(root, "sub"));
     }
   })();
   const bodies: string[] = [];
@@ -250,7 +266,8 @@ async function fileRouteChecks(hub: Hub, desktop: Record<string, string>, base: 
     await writeFile(join(root, "after-install.txt"), "x");
     await wait(1200);
   });
-  expect(ignored.some((event) => event.overflow)).toBe(false);
+  // Windows' recursive watch drops events when its buffer fills, before any are filtered.
+  if (process.platform !== "win32") expect(ignored.some((event) => event.overflow)).toBe(false);
   expect(changed(ignored)).toContain("created after-install.txt");
 
   // A replaced folder and a folder made during an overflow keep reporting their changes.
@@ -495,10 +512,10 @@ test(
     const devbox = await spawnedHub(join(f.directory, "devbox"));
     const older = await spawnedHub(join(f.directory, "older-desktop"));
     const exhausted = await spawnedHub(join(f.directory, "exhausted-hub"), {
-      NODE_OPTIONS: `--import=${resolve("tests/fixtures/folder/watches-run-out-on-burst.mjs")}`,
+      NODE_OPTIONS: `--import=${pathToFileURL(resolve("tests/fixtures/folder/watches-run-out-on-burst.mjs")).href}`,
     });
     const polled = await spawnedHub(join(f.directory, "polled-hub"), {
-      NODE_OPTIONS: `--import=${resolve("tests/fixtures/folder/no-file-watches.mjs")}`,
+      NODE_OPTIONS: `--import=${pathToFileURL(resolve("tests/fixtures/folder/no-file-watches.mjs")).href}`,
     });
     const application = await f.launch();
     const relay = new AbortController();
@@ -654,7 +671,7 @@ test(
       expect(range.headers.get("scope-folder-file-size")).toBe(String(bytes.length));
       await fileRouteChecks(older, desktop, f.directory);
       // A file system error on the remote shows as an error, not as a request to update.
-      if (process.getuid?.() !== 0) {
+      if (process.getuid && process.getuid() !== 0) {
         const locked = join(folder, "locked");
         await mkdir(locked);
         await chmod(locked, 0);
