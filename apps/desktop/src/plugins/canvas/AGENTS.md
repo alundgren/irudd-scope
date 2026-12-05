@@ -31,7 +31,9 @@ and stacking order; a card's editor changes only that card's content.
   comes from the chat view.
 - Agents change cards only through the card tools in `chat/card-tools.ts`,
   which commit through the store like any other change. A card type offers
-  tools from `cards/<type>/tools.ts`, registered in `cards/registry.ts`.
+  tools from `cards/<type>/tools.ts`, registered in `cards/registry.ts`. It
+  names its own read, edit and extra tools there; `chat/claude.ts`,
+  `chat/codex.ts` and `chat/harness.ts` never name a card type's tools.
 
 Test through real Electron with synthetic canvases, through the board UI and
 `window.scope` canvas operations.

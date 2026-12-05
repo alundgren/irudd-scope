@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { effortLabel, STANDARD_SPEED, type ChatModel } from "./contract.ts";
 import {
   BILLED_TO_KEY,
@@ -7,7 +8,7 @@ import {
   type HarnessEvent,
   type HarnessRun,
   type HarnessStart,
-  type HarnessTools,
+  type HarnessTool,
   type ToolAnswer,
 } from "./harness.ts";
 import { startProgram, stopGroup, untilAborted } from "./process.ts";
@@ -203,42 +204,77 @@ const PLAN_NAMES: Record<string, string> = { prolite: "Pro Lite", promax: "Pro M
 const planLabel = (plan: string) =>
   PLAN_NAMES[plan] ?? plan.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
 
-/** Codex's tool list entries for Scope's card tools. */
-function dynamicTools(tools: HarnessTools) {
-  return [
-    {
-      type: "function",
-      name: "read_diagram",
-      description: tools.readGuide,
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    },
-    {
-      type: "function",
-      name: "edit_diagram",
-      description: tools.editGuide,
-      inputSchema: {
-        type: "object",
-        properties: {
-          changes: { type: "array", items: { type: "object" }, minItems: 1, maxItems: 50 },
-          version: { type: "integer", minimum: 0 },
-          requestId: { type: "string", maxLength: 56 },
-        },
-        required: ["changes"],
-        additionalProperties: false,
-      },
-    },
-  ];
+/** Keywords whose value is one schema or a list of schemas. */
+const SUBSCHEMA = new Set([
+  "items",
+  "additionalProperties",
+  "not",
+  "anyOf",
+  "oneOf",
+  "allOf",
+  "prefixItems",
+]);
+/** Keywords whose value maps names, such as parameter names, to schemas. */
+const SCHEMA_MAP = new Set(["properties", "$defs", "definitions"]);
+
+/** Whether a keyword says nothing beyond its schema's type, so Codex can do without it. */
+const noise = (key: string, value: unknown) =>
+  key === "$schema" ||
+  key === "propertyNames" ||
+  (key === "additionalProperties" && isEmpty(value)) ||
+  (key === "maximum" && value === Number.MAX_SAFE_INTEGER) ||
+  (key === "minimum" && value === Number.MIN_SAFE_INTEGER);
+
+const isEmpty = (value: unknown) =>
+  typeof value === "object" && value !== null && !Object.keys(value).length;
+
+/** One schema with the keywords Codex does not need left out, here and in its subschemas. */
+function plainSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(plainSchema);
+  if (!schema || typeof schema !== "object") return schema;
+  const kept = Object.entries(schema).filter(([key, value]) => !noise(key, value));
+  return Object.fromEntries(
+    kept.map(([key, value]) => [
+      key,
+      SUBSCHEMA.has(key)
+        ? plainSchema(value)
+        : SCHEMA_MAP.has(key) && value && typeof value === "object"
+          ? Object.fromEntries(
+              Object.entries(value).map(([name, entry]) => [name, plainSchema(entry)]),
+            )
+          : value,
+    ]),
+  );
 }
 
-const TOOL_NAMES: Record<string, string> = {
-  read_diagram: "Read card",
-  edit_diagram: "Change card",
-};
+/**
+ * A tool's parameters as JSON Schema for Codex. Codex reads a small part of JSON Schema, so the
+ * keywords Zod adds that say nothing beyond the type are left out: an `$schema` URL,
+ * `propertyNames` of a string record, an empty `additionalProperties`, and the safe integer
+ * bounds of every `int`. A Zod type JSON Schema can't express, such as a date, accepts anything
+ * here and is still checked when the tool is called.
+ */
+export function codexSchema(input: z.ZodRawShape): Record<string, unknown> {
+  const schema = z.toJSONSchema(z.object(input), { unrepresentable: "any" });
+  return { ...(plainSchema(schema) as Record<string, unknown>), additionalProperties: false };
+}
+
+/** Codex's tool list entries for Scope's card tools. */
+const dynamicTools = (tools: readonly HarnessTool[]) =>
+  tools.map((tool) => ({
+    type: "function",
+    name: tool.name,
+    description: tool.description,
+    inputSchema: codexSchema(tool.input),
+  }));
 
 const textOf = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** What the panel shows for an item Codex starts, or nothing for items it does not list. */
-function itemLine(item: Item): { name: string; detail?: string } | undefined {
+function itemLine(
+  item: Item,
+  tools: readonly HarnessTool[],
+): { name: string; detail?: string } | undefined {
   switch (item.type) {
     case "commandExecution":
       return { name: "Command", detail: textOf(item.command).slice(0, 300) };
@@ -247,7 +283,9 @@ function itemLine(item: Item): { name: string; detail?: string } | undefined {
       return { name: "Edit files", ...(paths?.length ? { detail: paths.join(", ") } : {}) };
     }
     case "dynamicToolCall":
-      return { name: TOOL_NAMES[String(item.tool)] ?? String(item.tool) };
+      return {
+        name: tools.find((tool) => tool.name === item.tool)?.label ?? String(item.tool),
+      };
     case "mcpToolCall":
       return { name: `${String(item.server)} ${String(item.tool)}` };
     case "webSearch":
@@ -348,22 +386,15 @@ export function codexHarness({
         switch (message.method) {
           case "item/tool/call": {
             const name = String(params.tool);
-            const input = (params.arguments ?? {}) as Record<string, unknown>;
-            const answer: ToolAnswer = !tools
-              ? { ok: false, text: "This card has no tools." }
-              : name === "read_diagram"
-                ? await tools.read()
-                : name === "edit_diagram"
-                  ? await tools.edit({
-                      changes: input.changes,
-                      ...(Number.isInteger(input.version)
-                        ? { version: input.version as number }
-                        : {}),
-                      ...(typeof input.requestId === "string"
-                        ? { requestId: input.requestId }
-                        : {}),
-                    })
-                  : { ok: false, text: `Scope has no tool named ${name}.` };
+            const input = params.arguments;
+            const tool = tools.find((entry) => entry.name === name);
+            const answer: ToolAnswer = !tool
+              ? { ok: false, text: `Scope has no tool named ${name}.` }
+              : await tool.call(
+                  input && typeof input === "object" && !Array.isArray(input)
+                    ? (input as Record<string, unknown>)
+                    : {},
+                );
             write({
               id: message.id,
               result: {
@@ -429,7 +460,7 @@ export function codexHarness({
                   (change) => change.path,
                 ),
               );
-            const line = itemLine(item);
+            const line = itemLine(item, tools);
             if (line) emit({ type: "tool-start", id: item.id, ...line });
             return;
           }
@@ -437,7 +468,7 @@ export function codexHarness({
             if (!item) return;
             if (item.type === "agentMessage" && !streamed.has(item.id))
               return text(item.id, textOf(item.text));
-            if (itemLine(item))
+            if (itemLine(item, tools))
               emit({
                 type: "tool-end",
                 id: item.id,
@@ -515,7 +546,7 @@ export function codexHarness({
         const fresh = () =>
           request("thread/start", {
             cwd: folder,
-            ...(tools ? { dynamicTools: dynamicTools(tools) } : {}),
+            ...(tools.length ? { dynamicTools: dynamicTools(tools) } : {}),
           });
         let started: Record<string, unknown>;
         if (resume)

@@ -278,6 +278,9 @@ lines.on("line", (line) => {
         thread: threadId,
         cwd,
         tools: (params.dynamicTools ?? []).map((tool) => tool.name),
+        schemas: Object.fromEntries(
+          (params.dynamicTools ?? []).map((tool) => [tool.name, tool.inputSchema]),
+        ),
       });
       return send(fill(recording.threadStart, { ...ids(), REQUEST_ID: message.id, MODEL: "fake" }));
     case "turn/start": {

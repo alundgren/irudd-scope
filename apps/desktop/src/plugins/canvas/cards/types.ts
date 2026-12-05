@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import type { ToolAnswer } from "../chat/harness.ts";
 import type { CanvasOp, CardContent } from "../contract.ts";
 
 /** What main and the views know about a card type, without React or Electron. */
@@ -15,15 +17,40 @@ export type CardTypeContract = {
   limits: { records: number; textChars: number };
 };
 
-/** How agents read and change a card type through the card chat's tools. */
+/** The card as an extra tool sees it when the agent calls it. */
+export type CardToolContext = { title: string; version: number; content: CardContent };
+
+/** A read-only tool a card type adds beside its read and edit tools, such as a catalog lookup. */
+export type ExtraCardTool = {
+  /** The tool's name as agents call it. */
+  name: string;
+  /** What the chat panel shows while the tool runs. */
+  label: string;
+  description: string;
+  /** Checked before `run`, which gets the parsed values. */
+  input: z.ZodRawShape;
+  run: (context: CardToolContext, input: Record<string, unknown>) => Promise<ToolAnswer>;
+};
+
+/**
+ * How agents read and change a card type through the card chat's tools. Each type names its
+ * own tools; the chat binds them and handles versions, retries and turn undo the same way.
+ */
 export type CardTools = {
-  /** The content as an agent reads it. */
-  describe: (content: CardContent) => unknown;
+  read: {
+    name: string;
+    label: string;
+    description: string;
+    /** Optional parameters, checked and then passed to `describe`. */
+    input?: z.ZodRawShape;
+  };
+  edit: { name: string; label: string; description: string };
+  extra?: readonly ExtraCardTool[];
+  /** The content as an agent reads it. `input` holds the read tool's parsed parameters. */
+  describe: (content: CardContent, input: Record<string, unknown>) => unknown;
   /** Turns an agent's changes into ops, or says why it can't. */
   plan: (
     content: CardContent,
     changes: unknown,
   ) => { ops: CanvasOp[]; warnings: string[]; summary: string[] } | { error: string };
-  readGuide: string;
-  editGuide: string;
 };

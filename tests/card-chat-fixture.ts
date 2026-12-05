@@ -36,7 +36,14 @@ export type LogEntry =
   | { event: "approval"; tool: string; behavior: string }
   | { event: "decision"; kind: "command" | "file"; decision: string }
   | { event: "request"; method: string }
-  | { event: "thread"; method: string; thread: string; cwd: string; tools: string[] }
+  | {
+      event: "thread";
+      method: string;
+      thread: string;
+      cwd: string;
+      tools: string[];
+      schemas: Record<string, unknown>;
+    }
   | { event: "tools"; names: string[] }
   | {
       event: "tool-result";
