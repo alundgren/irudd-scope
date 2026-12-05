@@ -477,10 +477,22 @@ readers, says what the next gesture does.
   the selection and its connectors, and a bar offers Undo for six seconds.
 - Escape during any drag puts things back.
 
+A UI prototype card runs its screens, styles, scripts and data live in a
+sandboxed frame built from ui-sdk web components. Its tools are Screen, shown
+when it has more than one screen and following the prototype's own
+navigation; Viewport, with Fit, Desktop 1280×800 and Mobile 390×844, where the
+fixed sizes are centered on a dotted backdrop and scaled down to fit; Reload,
+which starts the prototype over on the same screen; and an error count, shown
+only after an uncaught script error, that lists the errors. A content change
+also starts the prototype over. Links to the web open in the default browser.
+Its board picture lists the screens.
+
 Escape goes back one step at a time: it ends typing or a drag, then returns
 fullscreen View or Present to Edit, then returns from the editor to the board,
-then leaves fullscreen. The board and the editor both offer the fullscreen
-Edit, View and Present modes; View and Present allow zooming and panning but
+then leaves fullscreen. A UI prototype card keeps Escape for the prototype's
+own dialogs and menus and never returns to the board on Escape; Board does.
+The board and the editor both offer the fullscreen Edit, View and Present
+modes; View and Present allow zooming and panning but
 no edits.
 
 ### Card chat

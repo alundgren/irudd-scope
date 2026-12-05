@@ -6,6 +6,7 @@ import type { Tab } from "../../workspace/contract.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { Board, defaultCamera } from "./board.tsx";
 import { CardEditor, useIdPool } from "./card-editor.tsx";
+import { findCardView } from "./cards/views.ts";
 import {
   CanvasTabState,
   canvasTabState,
@@ -72,7 +73,11 @@ export function CanvasView({
   const openCard = open && canvas.snapshot?.cards[open] && canvas.snapshot.board.cards[open];
 
   const close = useCallback(() => update(({ open: _open, ...rest }) => rest, true), [update]);
-  useEffect(() => context.onEscape(() => (openCard ? (close(), true) : false)), [openCard, close]);
+  const escapeCloses = !!openCard && !findCardView(openCard.type)?.keepsEscape;
+  useEffect(
+    () => context.onEscape(() => (escapeCloses ? (close(), true) : false)),
+    [escapeCloses, close],
+  );
   // Closing a card's editor stops its chat program; switching to another tab does not.
   const shown = useRef(open);
   useEffect(() => {

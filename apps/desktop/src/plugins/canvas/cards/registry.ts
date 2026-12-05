@@ -1,8 +1,9 @@
 import { boxesCard } from "./boxes/contract.ts";
 import { boxesTools } from "./boxes/tools.ts";
+import { prototypeCard } from "./prototype/contract.ts";
 import type { CardTools } from "./types.ts";
 
-export const cardTypes = [boxesCard];
+export const cardTypes = [boxesCard, prototypeCard];
 export const findCardType = (type: string) => cardTypes.find((entry) => entry.type === type);
 
 /** Names Claude's MCP tools and Codex's dynamic tools both accept. */

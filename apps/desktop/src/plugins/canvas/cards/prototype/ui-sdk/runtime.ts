@@ -1,9 +1,10 @@
-// Helpers for prototype pages, imported as scope://ui-sdk/runtime.js, and
+// Helpers for prototype pages, imported as @scope/prototype through the page's import map, and
 // the bridge the host uses to inspect and drive a prototype in its sandboxed
 // frame. The host sends { type, id, input } with one of the command types
 // below; the frame answers { type: "prototype:result", id, ok, result | error }.
-// The frame also posts { type: "prototype:error", message } for uncaught
-// errors and { type: "prototype:navigate", screen } when a screen changes.
+// The frame also posts { type: "prototype:ready" } once it listens for commands,
+// { type: "prototype:error", message } for uncaught errors and
+// { type: "prototype:navigate", screen } when a screen changes.
 import { createAgent } from "@ui-sdk/web/agent";
 
 const errorLimit = 50;
@@ -28,6 +29,18 @@ function messageOf(value: unknown) {
 
 window.addEventListener("error", (event) => report(event.message || messageOf(event.error)));
 window.addEventListener("unhandledrejection", (event) => report(messageOf(event.reason)));
+// A script whose module or one of its imports fails to load fires error at its element, not
+// the window, so only a capture listener hears it.
+window.addEventListener(
+  "error",
+  (event) => {
+    const script = event.target;
+    if (!(script instanceof HTMLScriptElement)) return;
+    const name = script.dataset.record;
+    report(name ? `The script ${name} could not load.` : `Could not load ${script.src}.`);
+  },
+  true,
+);
 
 /** Shows the `[data-prototype-screen]` element with this name and hides the others. */
 export function navigate(screen: string) {
@@ -43,6 +56,26 @@ export function getData<T>(name: string): T | undefined {
     `script[type="application/json"][data-prototype-data="${CSS.escape(name)}"]`,
   );
   return element?.textContent ? (JSON.parse(element.textContent) as T) : undefined;
+}
+
+/**
+ * Calls `handler` for `eventName` events from elements inside `root` that match `selector`,
+ * including elements rendered later. It listens in the capture phase, so it also hears events
+ * that do not bubble, such as ui-sdk's `valuechange`, `checkedchange` and `openchange`.
+ * Returns a function that stops listening.
+ */
+export function on<E extends Event = CustomEvent>(
+  root: Document | Element,
+  eventName: string,
+  selector: string,
+  handler: (event: E, element: Element) => void,
+) {
+  const listener = (event: Event) => {
+    const element = event.target instanceof Element ? event.target.closest(selector) : null;
+    if (element && root.contains(element)) handler(event as E, element);
+  };
+  root.addEventListener(eventName, listener, true);
+  return () => root.removeEventListener(eventName, listener, true);
 }
 
 /** A small value holder that tells subscribers when it changes. */
@@ -72,6 +105,7 @@ const commands = new Map<string, (input: unknown) => unknown>([
   ["prototype:act", (input) => agent.act(input as ActInput)],
   ["prototype:query", (input) => agent.query((input ?? {}) as QueryInput)],
   ["prototype:errors", () => [...errors]],
+  ["prototype:screen", (input) => navigate(String(input))],
 ]);
 
 window.addEventListener("message", async (event) => {
@@ -91,3 +125,4 @@ window.addEventListener("message", async (event) => {
     post({ type: "prototype:result", id, ok: false, error: messageOf(error) });
   }
 });
+post({ type: "prototype:ready" });
