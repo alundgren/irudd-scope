@@ -29,13 +29,21 @@ export type CardEditorProps = {
   tools: HTMLElement | null;
 };
 
+/** What a card type's board picture gets: the content, and which saved card version it shows. */
+export type CardPictureProps = {
+  tabId: string;
+  cardId: string;
+  version: number;
+  content: CardContent;
+};
+
 /**
  * The renderer side of a card type: its full-tab editor, its picture on the board, and the
  * image card chat's agent gets, which draws the whole content as the editor shows it.
  */
 export type CardView = {
   Editor: ComponentType<CardEditorProps>;
-  Picture: ComponentType<{ content: CardContent }>;
+  Picture: ComponentType<CardPictureProps>;
   /** `parts` selects the drawn elements whose edges together make the content's extent. */
   Image?: { Layer: ComponentType<{ content: CardContent }>; parts: string };
   /**

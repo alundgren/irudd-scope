@@ -22,6 +22,8 @@ import type {
   CanvasChanged,
   CanvasSnapshot,
   CanvasStep,
+  CanvasThumbnail,
+  CanvasThumbnailRequest,
   CanvasWriteResult,
 } from "./plugins/canvas/contract.ts";
 import type { AgentToolStatus, SigningCertificate, UpdateStatus } from "./installation-contract.ts";
@@ -288,6 +290,11 @@ export type ScopeBridge = {
   canvasStep: (step: CanvasStep) => Promise<CanvasWriteResult>;
   /** Reserves new record IDs, so an editor can show a new record before main confirms it. */
   canvasIds: (input: { tabId: string; count: number }) => Promise<string[]>;
+  /**
+   * A card's board thumbnail, captured offscreen from its saved content and kept by main, or
+   * null when its type has none or it shows nothing.
+   */
+  canvasThumbnail: (input: CanvasThumbnailRequest) => Promise<CanvasThumbnail | null>;
   /** Where the card editor's floating toolbar was left, or null for its default place. */
   canvasToolbarPosition: () => Promise<OverlayPosition | null>;
   saveCanvasToolbarPosition: (position: OverlayPosition | null) => Promise<void>;

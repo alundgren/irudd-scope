@@ -1,27 +1,57 @@
-import { memo } from "react";
-import type { CardContent } from "../../contract.ts";
-import { prototypeParts } from "./assemble.ts";
+import { memo, useEffect, useState } from "react";
+import type { CanvasThumbnail } from "../../contract.ts";
+import type { CardPictureProps } from "../views.ts";
+import { prototypeParts, startScreen } from "./assemble.ts";
 import "./style.css";
 
-const LISTED = 6;
-
-/** The board's picture of a prototype: how many screens it has and their names. */
+/**
+ * The board's picture of a prototype: its default screen as it first renders, captured
+ * offscreen by main. The last thumbnail stays while a newer version is captured; without one
+ * the picture says how many screens there are.
+ */
 export const PrototypePicture = memo(function PrototypePicture({
+  tabId,
+  cardId,
+  version,
   content,
-}: {
-  content: CardContent;
-}) {
-  const { screens } = prototypeParts(content);
-  if (!screens.length) return <span className="canvas-card-empty">Empty prototype</span>;
+}: CardPictureProps) {
+  const [thumbnail, setThumbnail] = useState<CanvasThumbnail | null>(null);
+  const [settled, setSettled] = useState(false);
+  const parts = prototypeParts(content);
+  const shown = parts.screens.find((screen) => screen.name === startScreen(parts));
+  const empty = !shown;
+
+  useEffect(() => {
+    if (empty) return;
+    let current = true;
+    setSettled(false);
+    window.scope.canvasThumbnail({ tabId, cardId }).then(
+      (next) => {
+        if (!current) return;
+        setThumbnail(next);
+        setSettled(true);
+      },
+      () => current && setSettled(true),
+    );
+    return () => {
+      current = false;
+    };
+  }, [tabId, cardId, version, empty]);
+
+  if (!shown) return <span className="canvas-card-empty">Empty prototype</span>;
+  const count = `${parts.screens.length} ${parts.screens.length === 1 ? "screen" : "screens"}`;
+  if (!thumbnail)
+    return (
+      <span className="canvas-card-empty" aria-busy={!settled}>
+        {count}
+      </span>
+    );
   return (
-    <div className="prototype-picture">
-      <strong>{`${screens.length} ${screens.length === 1 ? "screen" : "screens"}`}</strong>
-      <ul>
-        {screens.slice(0, LISTED).map((screen) => (
-          <li key={screen.name}>{screen.title ?? screen.name}</li>
-        ))}
-        {screens.length > LISTED && <li>{`${screens.length - LISTED} more`}</li>}
-      </ul>
-    </div>
+    <img
+      className="prototype-picture"
+      src={`data:image/png;base64,${thumbnail.png}`}
+      alt={`${shown.title ?? shown.name} screen, ${count}`}
+      draggable={false}
+    />
   );
 });

@@ -102,6 +102,10 @@ export const CanvasStep = Schema.Struct({
   direction: Schema.Literals(["undo", "redo"]),
 });
 export type CanvasStep = typeof CanvasStep.Type;
+export const CanvasThumbnailRequest = Schema.Struct({ tabId: Uuid, cardId: CanvasId });
+export type CanvasThumbnailRequest = typeof CanvasThumbnailRequest.Type;
+/** A card's board thumbnail as base64 PNG, captured from the card at `version`. */
+export type CanvasThumbnail = { version: number; png: string };
 export const CanvasIdRequest = Schema.Struct({
   tabId: Uuid,
   count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })),

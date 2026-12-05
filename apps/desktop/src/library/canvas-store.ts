@@ -384,6 +384,15 @@ export class CanvasStore {
     );
   }
 
+  /** One card's type, version and content, or null when it is gone. */
+  async card(
+    tabId: string,
+    cardId: string,
+  ): Promise<{ type: string; version: number; content: CardContent } | null> {
+    const row = await this.database.run(readTarget(this.database.sql, tabId, { card: cardId }));
+    return row?.type ? { type: row.type, version: row.version, content: row.content } : null;
+  }
+
   reserveIds(tabId: string, count: number): Promise<string[]> {
     const { sql, mutate } = this.database;
     return mutate(

@@ -87,27 +87,12 @@
   overflow-wrap: anywhere;
 }
 .prototype-picture {
-  display: flex;
-  flex-direction: column;
-  gap: var(--scope-space-1);
-  max-width: 100%;
-  padding: var(--scope-space-3);
-  overflow: hidden;
-  color: var(--scope-muted);
-  font-size: var(--scope-text-detail);
-  line-height: var(--scope-leading-detail);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: var(--scope-space-2);
+  object-fit: contain;
   pointer-events: none;
-}
-.prototype-picture strong {
-  color: var(--scope-text);
-  font-weight: var(--scope-weight-medium);
-}
-.prototype-picture ul {
-  margin: 0;
-  padding-left: var(--scope-space-4);
-}
-.prototype-picture li {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  user-select: none;
 }

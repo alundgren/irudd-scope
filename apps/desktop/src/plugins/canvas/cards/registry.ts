@@ -1,8 +1,10 @@
 import { boxesCard } from "./boxes/contract.ts";
 import { boxesTools } from "./boxes/tools.ts";
 import { prototypeCard } from "./prototype/contract.ts";
+import { prototypeThumbnail } from "./prototype/thumbnail.ts";
 import { prototypeTools } from "./prototype/tools.ts";
-import type { CardTools } from "./types.ts";
+import type { CardContent } from "../contract.ts";
+import type { CardTools, FrameRun } from "./types.ts";
 
 export const cardTypes = [boxesCard, prototypeCard];
 export const findCardType = (type: string) => cardTypes.find((entry) => entry.type === type);
@@ -29,3 +31,14 @@ const tools: Record<string, CardTools> = {
 };
 /** The agent tools for a card type, if it has them. */
 export const findCardTools = (type: string): CardTools | undefined => tools[type];
+
+const thumbnails: Record<string, (content: CardContent) => FrameRun | null> = {
+  prototype: prototypeThumbnail,
+};
+/**
+ * How a card type's board thumbnail is captured offscreen, if it has one. The run gives null
+ * when the content has nothing to show.
+ */
+export const findCardThumbnail = (
+  type: string,
+): ((content: CardContent) => FrameRun | null) | undefined => thumbnails[type];
