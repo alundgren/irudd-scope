@@ -8,6 +8,11 @@ The interface uses system fonts. The Excalidraw dependency supplies its editor
 fonts, which the desktop build copies from the installed package. Keep the
 package's font licenses with any redistributed desktop build.
 
+Prototype frames load `@ui-sdk/core` and `@ui-sdk/web`, Copyright 2026 Vercel,
+Inc., under the Apache License 2.0. The desktop build bundles them into
+`renderer/ui-sdk/` and copies their documentation into `ui-sdk-docs/`, with the
+packages' license file beside each.
+
 ## Excalidraw theme values
 
 ```text

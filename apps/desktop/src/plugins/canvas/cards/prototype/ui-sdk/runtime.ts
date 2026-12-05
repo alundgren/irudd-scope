@@ -1,0 +1,93 @@
+// Helpers for prototype pages, imported as scope://app/ui-sdk/runtime.js, and
+// the bridge the host uses to inspect and drive a prototype in its sandboxed
+// frame. The host sends { type, id, input } with one of the command types
+// below; the frame answers { type: "prototype:result", id, ok, result | error }.
+// The frame also posts { type: "prototype:error", message } for uncaught
+// errors and { type: "prototype:navigate", screen } when a screen changes.
+import { createAgent } from "@ui-sdk/web/agent";
+
+const errorLimit = 50;
+const errors: string[] = [];
+
+// Created on import so it also hears elements upgraded before the page renders.
+export const agent = createAgent();
+
+function post(message: Record<string, unknown>) {
+  if (window.parent !== window) window.parent.postMessage(message, "*");
+}
+
+function report(message: string) {
+  errors.push(message);
+  if (errors.length > errorLimit) errors.shift();
+  post({ type: "prototype:error", message });
+}
+
+function messageOf(value: unknown) {
+  return value instanceof Error ? value.message : String(value);
+}
+
+window.addEventListener("error", (event) => report(event.message || messageOf(event.error)));
+window.addEventListener("unhandledrejection", (event) => report(messageOf(event.reason)));
+
+/** Shows the `[data-prototype-screen]` element with this name and hides the others. */
+export function navigate(screen: string) {
+  for (const element of document.querySelectorAll<HTMLElement>("[data-prototype-screen]"))
+    element.hidden = element.dataset.prototypeScreen !== screen;
+  window.dispatchEvent(new CustomEvent("prototype:navigate", { detail: { screen } }));
+  post({ type: "prototype:navigate", screen });
+}
+
+/** Reads the JSON in `<script type="application/json" data-prototype-data="name">`. */
+export function getData<T>(name: string): T | undefined {
+  const element = document.querySelector(
+    `script[type="application/json"][data-prototype-data="${CSS.escape(name)}"]`,
+  );
+  return element?.textContent ? (JSON.parse(element.textContent) as T) : undefined;
+}
+
+/** A small value holder that tells subscribers when it changes. */
+export function createStore<T>(initial: T) {
+  let value = initial;
+  const listeners = new Set<(value: T) => void>();
+  return {
+    get: () => value,
+    set(next: T) {
+      if (Object.is(next, value)) return;
+      value = next;
+      for (const listener of listeners) listener(value);
+    },
+    subscribe(listener: (value: T) => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
+type ActInput = Parameters<typeof agent.act>[0];
+type QueryInput = Parameters<typeof agent.query>[0];
+
+// The bridge passes input through unchecked; the agent rejects malformed steps itself.
+const commands = new Map<string, (input: unknown) => unknown>([
+  ["prototype:snapshot", () => agent.snapshot()],
+  ["prototype:act", (input) => agent.act(input as ActInput)],
+  ["prototype:query", (input) => agent.query((input ?? {}) as QueryInput)],
+  ["prototype:errors", () => [...errors]],
+]);
+
+window.addEventListener("message", async (event) => {
+  if (event.source !== window.parent || window.parent === window) return;
+  const { type, id, input } = (event.data ?? {}) as {
+    type?: unknown;
+    id?: unknown;
+    input?: unknown;
+  };
+  const command = typeof type === "string" ? commands.get(type) : undefined;
+  if (!command) return;
+  try {
+    // The round trip drops values postMessage cannot clone, such as elements.
+    const result = JSON.parse(JSON.stringify((await command(input)) ?? null)) as unknown;
+    post({ type: "prototype:result", id, ok: true, result });
+  } catch (error) {
+    post({ type: "prototype:result", id, ok: false, error: messageOf(error) });
+  }
+});

@@ -21,6 +21,14 @@ and stacking order; a card's editor changes only that card's content.
   own components, so the agent sees what the person sees. An editor holds a gesture's records as a draft and sends
   one change when the gesture ends; new records use IDs from main's reserved
   pool so they show at once.
+- `cards/prototype/ui-sdk/` is the ui-sdk browser bundle that sandboxed
+  prototype frames load from `scope://app/ui-sdk/`: `web.js` registers every
+  `<ui-*>` element, `core.js` re-exports the behaviors and `runtime.js` holds
+  the prototype helpers and the `postMessage` bridge the host drives. The
+  desktop build makes all three in one build so they share a single
+  `@ui-sdk/core`; the agent sees only elements registered through that
+  instance. The build also copies the version-matched component docs to
+  `dist/ui-sdk-docs/` for main.
 - The tab type is `canvas`. Never use `diagram`: startup deletes old diagram
   tabs. Canvases start permanent.
 - Card chat lives in `chat/`. Its panel is a separate web view with its own

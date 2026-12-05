@@ -1,10 +1,65 @@
-import { defineConfig } from "vite-plus";
+import { build, defineConfig } from "vite-plus";
 import react from "@vitejs/plugin-react";
 import tailwind from "@tailwindcss/vite";
 import { resolve } from "node:path";
-import { cp } from "node:fs/promises";
+import { cp, mkdir, rm } from "node:fs/promises";
 
 const directory = import.meta.dirname;
+const uiSdk = resolve(directory, "src/plugins/canvas/cards/prototype/ui-sdk");
+const uiSdkCore = resolve(directory, "node_modules/@ui-sdk/core");
+const uiSdkWeb = resolve(directory, "node_modules/@ui-sdk/web");
+
+// Prototype frames load these from scope://app/ui-sdk/ without network access.
+// One build shares a single @ui-sdk/core instance between the entries, so an
+// agent created in runtime.js sees the elements web.js registers.
+async function buildUiSdk() {
+  const outDir = resolve(directory, "dist/renderer/ui-sdk");
+  await build({
+    configFile: false,
+    logLevel: "warn",
+    root: directory,
+    publicDir: false,
+    build: {
+      outDir,
+      emptyOutDir: true,
+      target: "chrome152",
+      lib: {
+        entry: {
+          web: resolve(uiSdk, "web.ts"),
+          core: resolve(uiSdk, "core.ts"),
+          runtime: resolve(uiSdk, "runtime.ts"),
+        },
+        formats: ["es"],
+      },
+      rolldownOptions: {
+        output: {
+          entryFileNames: "[name].js",
+          chunkFileNames: "chunks/[name]-[hash].js",
+          codeSplitting: { groups: [{ name: "ui-sdk-core", test: /[\\/]@ui-sdk[\\/]core[\\/]/ }] },
+        },
+      },
+    },
+  });
+  await Promise.all([
+    cp(resolve(uiSdkCore, "dist/web.css"), resolve(outDir, "web.css")),
+    cp(resolve(uiSdkCore, "LICENSE"), resolve(outDir, "LICENSE")),
+  ]);
+}
+
+// Card tools in main read version-matched component docs from dist/ui-sdk-docs.
+async function copyUiSdkDocs() {
+  const docs = resolve(directory, "dist/ui-sdk-docs");
+  await rm(docs, { recursive: true, force: true });
+  await mkdir(docs, { recursive: true });
+  await Promise.all([
+    cp(resolve(uiSdkWeb, "docs/llms.txt"), resolve(docs, "llms.txt")),
+    cp(resolve(uiSdkWeb, "docs/components"), resolve(docs, "components"), { recursive: true }),
+    cp(resolve(uiSdkWeb, "custom-elements.json"), resolve(docs, "custom-elements.json")),
+    cp(resolve(uiSdkCore, "dist/web.css"), resolve(docs, "web.css")),
+    cp(resolve(uiSdkCore, "LICENSE"), resolve(docs, "LICENSE")),
+  ]);
+}
+
 export default defineConfig({
   logLevel: "warn",
   root: resolve(directory, "src/renderer"),
@@ -20,6 +75,13 @@ export default defineConfig({
           resolve(directory, "dist/renderer/fonts"),
           { recursive: true },
         );
+      },
+    },
+    {
+      name: "local-ui-sdk",
+      apply: "build",
+      closeBundle: async () => {
+        await Promise.all([buildUiSdk(), copyUiSdkDocs()]);
       },
     },
   ],
