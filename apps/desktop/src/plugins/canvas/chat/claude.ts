@@ -11,7 +11,6 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { z } from "zod";
 import { effortLabel, STANDARD_SPEED, type ChatModel } from "./contract.ts";
 import {
   BILLED_TO_KEY,
@@ -19,7 +18,7 @@ import {
   type HarnessEvent,
   type HarnessRun,
   type HarnessStart,
-  type HarnessTools,
+  type HarnessTool,
   type ToolAnswer,
 } from "./harness.ts";
 import { startProgram, stopGroup, untilAborted } from "./process.ts";
@@ -104,13 +103,8 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
   }
 }
 
-/** Scope's card tools, as Claude names them. They act only on the open card, so they never ask. */
-const CARD_TOOL = /^mcp__scope__(read_diagram|edit_diagram)$/;
-
-const CARD_TOOL_NAMES: Record<string, string> = {
-  mcp__scope__read_diagram: "Read card",
-  mcp__scope__edit_diagram: "Change card",
-};
+/** How Claude names a tool on Scope's card server. */
+const cardToolName = (tool: HarnessTool) => `mcp__scope__${tool.name}`;
 
 const reply = (answer: ToolAnswer) => ({
   content: [
@@ -123,26 +117,19 @@ const reply = (answer: ToolAnswer) => ({
 // Claude defers MCP tools until it searches for them; the card tools are the point of the chat.
 const LOADED = { alwaysLoad: true };
 
-function cardServer(tools: HarnessTools | undefined) {
+function cardServer(tools: readonly HarnessTool[]) {
   return createSdkMcpServer({
     name: "scope",
     version: "1.0.0",
-    tools: tools
-      ? [
-          tool("read_diagram", tools.readGuide, {}, async () => reply(await tools.read()), LOADED),
-          tool(
-            "edit_diagram",
-            tools.editGuide,
-            {
-              changes: z.array(z.record(z.string(), z.unknown())).min(1).max(50),
-              version: z.number().int().min(0).optional(),
-              requestId: z.string().max(56).optional(),
-            },
-            async (input) => reply(await tools.edit(input)),
-            LOADED,
-          ),
-        ]
-      : [],
+    tools: tools.map((entry) =>
+      tool(
+        entry.name,
+        entry.description,
+        entry.input,
+        async (input) => reply(await entry.call(input)),
+        LOADED,
+      ),
+    ),
   });
 }
 
@@ -217,6 +204,8 @@ export function claudeHarness({
       let stopping = false;
       let lastText = false;
       const emit = (event: HarnessEvent) => onEvent(event);
+      // The card tools act only on the open card, so they never ask the person.
+      const cardLabels = new Map(tools.map((entry) => [cardToolName(entry), entry.label]));
 
       let applied = first;
       const effort = effortOf(first);
@@ -234,7 +223,7 @@ export function claudeHarness({
           mcpServers: { scope: cardServer(tools) },
           canUseTool: (name, input, { signal }) =>
             new Promise((resolve) => {
-              if (CARD_TOOL.test(name)) {
+              if (cardLabels.has(name)) {
                 resolve({ behavior: "allow", updatedInput: input });
                 return;
               }
@@ -298,7 +287,7 @@ export function claudeHarness({
               emit({
                 type: "tool-start",
                 id: block.id,
-                name: CARD_TOOL_NAMES[block.name] ?? block.name,
+                name: cardLabels.get(block.name) ?? block.name,
                 ...(detail ? { detail } : {}),
               });
               lastText = false;

@@ -962,7 +962,7 @@ speaking its JSON lines over stdin and stdout. Scope needs Codex 0.169.0 or
 newer, read from the `initialize` answer, because older app servers lack the
 dynamic tools it uses. It asks `account/read` first and runs only on a ChatGPT
 login; an API key turns chat off. Each card gets one thread in its own folder,
-started with `read_diagram` and `edit_diagram` as dynamic tools and resumed with
+started with the open card's tools as dynamic tools and resumed with
 `thread/resume` after a restart. If resuming fails, the next message starts a
 new thread and the panel says so. Command, file and permission approvals come
 to the panel; other server requests are refused. Tests set
@@ -1001,10 +1001,18 @@ Choosing the other program makes the next message start a new conversation
 with it. With no choice saved, chat uses the first installed program and its
 own defaults.
 
-The card server offers `read_diagram` and `edit_diagram` for the open card and
-nothing else, so Scope answers their permission checks itself. The card type's
-`cards/<type>/tools.ts` describes the content and turns the agent's changes,
-such as adding a box next to another one, into ops. Each `edit_diagram` call is
+Each card type declares its tools in `cards/<type>/tools.ts`: a read tool, an
+edit tool and optional extra read-only tools, each with its own name, panel
+label, description and Zod parameters. Boxes cards name them `read_diagram`
+("Read card") and `edit_diagram` ("Change card"). `chat/service.ts` binds them
+to the chat, and both harnesses offer exactly that list: Claude through the
+`scope` card server, and Codex as dynamic tools whose JSON Schema comes from
+the Zod parameters with only the keywords Codex reads. These tools act only on
+the open card, so Scope answers their permission checks itself and asks the
+person about every other tool. Scope checks each call's parameters before it
+runs. The read tool describes the content and records the version the agent
+read. The edit tool's `plan` turns the agent's changes, such as adding a box
+next to another one, into ops. Each edit call is
 one committed change by the agent, checked against the version the agent last
 read the way a person's change is, and tagged with the chat turn's ID. A call
 with an optional `requestId` is matched against the agent's own request, so a
@@ -1014,7 +1022,7 @@ keeping fields anyone changed after it, so a person's edit made during the turn
 stays. When history is trimmed, a turn's changes go together, so Undo turn
 never undoes only part of a turn.
 
-`read_diagram` also returns a PNG picture of the whole card, so the agent can
+The read tool also returns a PNG picture of the whole card, so the agent can
 see overlapping text, labels on borders and lines drawn over each other.
 `chat/card-image.ts` keeps one hidden offscreen window that loads
 `scope://app/card-image.html` with no preload. The page draws the content with

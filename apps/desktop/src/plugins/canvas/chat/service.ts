@@ -14,14 +14,14 @@ import {
   type ChatState,
   type ChatTarget,
 } from "./contract.ts";
-import type { CardToolService } from "./card-tools.ts";
+import { EDIT_INPUT, type CardToolService } from "./card-tools.ts";
 import { listProgram } from "./programs.ts";
 import type {
   ChatHarness,
   HarnessEvent,
   HarnessRun,
   HarnessSession,
-  HarnessTools,
+  HarnessTool,
 } from "./harness.ts";
 
 /** Where card chats are kept between restarts. */
@@ -358,7 +358,7 @@ export class CardChats {
     return harness.start({
       target: chat.target,
       run,
-      ...(tools ? { tools } : {}),
+      tools,
       folder,
       ...(chat.sessionId ? { resume: chat.sessionId } : {}),
       onEvent: (event) => {
@@ -367,31 +367,49 @@ export class CardChats {
     });
   }
 
-  /** The open card's tools for this chat's agent. */
-  private async cardTools(chat: Chat): Promise<HarnessTools | undefined> {
+  /** The open card's tools for this chat's agent, bound to its turns and last read. */
+  private async cardTools(chat: Chat): Promise<HarnessTool[]> {
     const service = this.tools;
-    const guides = await service?.guides(chat.target);
-    if (!service || !guides) return undefined;
-    return {
-      readGuide: guides.read,
-      editGuide: guides.edit,
-      read: async () => {
-        const { answer, version } = await service.read(chat.target);
-        if (version !== undefined) chat.lastRead = version;
-        return answer;
+    const declared = await service?.declared(chat.target);
+    if (!service || !declared) return [];
+    const { read, edit, extra = [] } = declared;
+    return [
+      {
+        name: read.name,
+        label: read.label,
+        description: read.description,
+        input: read.input ?? {},
+        call: async (input) => {
+          const { answer, version } = await service.read(chat.target, input);
+          if (version !== undefined) chat.lastRead = version;
+          return answer;
+        },
       },
-      edit: async (input) => {
-        const turn = chat.turn;
-        if (!chat.running || !turn || this.closed)
-          return { ok: false, text: "Card changes are only accepted during a turn." };
-        const { answer, changes } = await service.edit(chat.target, turn, input, chat.lastRead);
-        if (changes.length && chat.turn === turn) {
-          chat.changes.push(...changes);
-          this.changed(chat.target);
-        }
-        return answer;
+      {
+        name: edit.name,
+        label: edit.label,
+        description: edit.description,
+        input: EDIT_INPUT,
+        call: async (input) => {
+          const turn = chat.turn;
+          if (!chat.running || !turn || this.closed)
+            return { ok: false, text: "Card changes are only accepted during a turn." };
+          const { answer, changes } = await service.edit(chat.target, turn, input, chat.lastRead);
+          if (changes.length && chat.turn === turn) {
+            chat.changes.push(...changes);
+            this.changed(chat.target);
+          }
+          return answer;
+        },
       },
-    };
+      ...extra.map((tool) => ({
+        name: tool.name,
+        label: tool.label,
+        description: tool.description,
+        input: tool.input,
+        call: (input: Record<string, unknown>) => service.extra(chat.target, tool.name, input),
+      })),
+    ];
   }
 
   private receive(chat: Chat, event: HarnessEvent, generation: number) {

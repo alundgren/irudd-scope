@@ -145,6 +145,20 @@ test.skipIf(process.platform === "win32")(
         method: "thread/start",
         cwd: await codex.folder(cardId),
         tools: ["read_diagram", "edit_diagram"],
+        // Codex reads a small part of JSON Schema, so the tools' parameters stay this plain.
+        schemas: {
+          read_diagram: { type: "object", properties: {}, additionalProperties: false },
+          edit_diagram: {
+            type: "object",
+            properties: {
+              changes: { type: "array", items: { type: "object" }, minItems: 1, maxItems: 50 },
+              version: { type: "integer", minimum: 0 },
+              requestId: { type: "string", maxLength: 56 },
+            },
+            required: ["changes"],
+            additionalProperties: false,
+          },
+        },
       });
 
       // A new choice applies from the next message: Fake Luna has no fast speed, and keeps no

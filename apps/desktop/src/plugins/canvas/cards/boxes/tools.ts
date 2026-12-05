@@ -330,20 +330,28 @@ export const boxesTools: CardTools = {
       throw error;
     }
   },
-  readGuide: [
-    "Read the open card: a boxes-and-arrows diagram. Returns its version, its boxes (id, kind, text, x, y, w, h), sections (dashed areas with a title) and connectors (arrows from one box to another). Coordinates are in diagram units on a 20-unit grid; y grows downward.",
-    "It also returns a PNG picture of the whole diagram, drawn the way the person's editor draws it. Look at it for text that overflows or is cut off, labels that sit on borders or other text, and lines drawn over each other. `picture` says how the picture maps to the diagram: pixel (px, py) shows the point (left + px / scale, top + py / scale).",
-    "After edit_diagram, read again and look at the new picture to check the result.",
-  ].join("\n"),
-  editGuide: [
-    "Change the open card. Each call is saved at once and shows in the person's editor; the person can undo your whole turn.",
-    "`changes` is a list applied in order:",
-    '- {"action":"add","text":"Redis","kind":"database","near":"<id>","side":"below","ref":"cache"} adds a box. kind is box, database, queue, circle or diamond. Place it next to an existing box with near and side (right, left, above or below; right by default), or give x and y. Scope keeps it on the grid and moves it clear of other boxes, and says so in warnings. w and h are optional.',
-    '- {"action":"connect","from":"<id>","to":"$cache","label":"reads"} adds an arrow between two boxes.',
-    '- {"action":"update","id":"<id>","text":"New name"} changes text, kind, x, y, w or h of a box, or the label of a connector. null removes text or a label.',
-    '- {"action":"remove","id":"<id>"} removes a record; removing a box removes its connectors.',
-    "Use ids from read_diagram. A ref names a record you add, so later changes in the same call can use it as $ref; the result maps each ref to its new id.",
-    "Pass `version` from your last read_diagram. If the person changed the same things since, the call is refused with the current value and nothing changes; read again and decide.",
-    "Pass a new `requestId` with each call. Sending the same requestId with the same changes again returns the first result without changing anything twice.",
-  ].join("\n"),
+  read: {
+    name: "read_diagram",
+    label: "Read card",
+    description: [
+      "Read the open card: a boxes-and-arrows diagram. Returns its version, its boxes (id, kind, text, x, y, w, h), sections (dashed areas with a title) and connectors (arrows from one box to another). Coordinates are in diagram units on a 20-unit grid; y grows downward.",
+      "It also returns a PNG picture of the whole diagram, drawn the way the person's editor draws it. Look at it for text that overflows or is cut off, labels that sit on borders or other text, and lines drawn over each other. `picture` says how the picture maps to the diagram: pixel (px, py) shows the point (left + px / scale, top + py / scale).",
+      "After edit_diagram, read again and look at the new picture to check the result.",
+    ].join("\n"),
+  },
+  edit: {
+    name: "edit_diagram",
+    label: "Change card",
+    description: [
+      "Change the open card. Each call is saved at once and shows in the person's editor; the person can undo your whole turn.",
+      "`changes` is a list applied in order:",
+      '- {"action":"add","text":"Redis","kind":"database","near":"<id>","side":"below","ref":"cache"} adds a box. kind is box, database, queue, circle or diamond. Place it next to an existing box with near and side (right, left, above or below; right by default), or give x and y. Scope keeps it on the grid and moves it clear of other boxes, and says so in warnings. w and h are optional.',
+      '- {"action":"connect","from":"<id>","to":"$cache","label":"reads"} adds an arrow between two boxes.',
+      '- {"action":"update","id":"<id>","text":"New name"} changes text, kind, x, y, w or h of a box, or the label of a connector. null removes text or a label.',
+      '- {"action":"remove","id":"<id>"} removes a record; removing a box removes its connectors.',
+      "Use ids from read_diagram. A ref names a record you add, so later changes in the same call can use it as $ref; the result maps each ref to its new id.",
+      "Pass `version` from your last read_diagram. If the person changed the same things since, the call is refused with the current value and nothing changes; read again and decide.",
+      "Pass a new `requestId` with each call. Sending the same requestId with the same changes again returns the first result without changing anything twice.",
+    ].join("\n"),
+  },
 };

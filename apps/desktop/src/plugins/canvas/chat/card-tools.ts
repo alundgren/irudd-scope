@@ -1,13 +1,19 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import type { CanvasStore } from "../../../library/canvas-store.ts";
 import { findCardTools } from "../cards/registry.ts";
+import type { CardTools } from "../cards/types.ts";
 import type { CanvasActor, CanvasTarget, CanvasWriteResult, KeptField } from "../contract.ts";
 import type { CardImages } from "./card-image.ts";
 import type { ChatTarget } from "./contract.ts";
 import type { ToolAnswer } from "./harness.ts";
 
-/** What an agent sends to edit_diagram. */
-export type EditInput = { changes: unknown; version?: number; requestId?: string };
+/** The parameters of every card type's edit tool. */
+export const EDIT_INPUT = {
+  changes: z.array(z.record(z.string(), z.unknown())).min(1).max(50),
+  version: z.number().int().min(0).optional(),
+  requestId: z.string().max(56).optional(),
+} satisfies z.ZodRawShape;
 
 const AGENT_REQUEST = /^[A-Za-z0-9_-]{1,56}$/;
 const POSITION = new Set(["x", "y", "w", "h"]);
@@ -35,16 +41,20 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
   }
 
   return {
-    /** The guides for the tools of the card's type, or null when it has none. */
-    async guides(target: ChatTarget) {
-      const found = await card(target);
-      return found && { read: found.tools.readGuide, edit: found.tools.editGuide };
+    /** The tools the card's type declares, or null when it has none. */
+    async declared(target: ChatTarget): Promise<CardTools | null> {
+      return (await card(target))?.tools ?? null;
     },
 
-    async read(target: ChatTarget): Promise<{ answer: ToolAnswer; version?: number }> {
+    async read(
+      target: ChatTarget,
+      input: Record<string, unknown>,
+    ): Promise<{ answer: ToolAnswer; version?: number }> {
       const found = await card(target);
       if (!found) return { answer: answer(false, "This card is gone.") };
       const { row, tools, title } = found;
+      const parsed = parse(tools.read.input ?? {}, input);
+      if (typeof parsed === "string") return { answer: answer(false, parsed) };
       const empty = !Object.keys(row.content).length;
       // The picture helps but is never needed, so a failure only leaves a note.
       const image = empty ? null : await images?.draw(row.type, row.content).catch(() => null);
@@ -66,7 +76,7 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
             title,
             version: row.version,
             picture,
-            ...(tools.describe(row.content) as object),
+            ...(tools.describe(row.content, parsed) as object),
           }),
           ...(image ? { png: image.png } : {}),
         },
@@ -81,9 +91,10 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
     async edit(
       target: ChatTarget,
       turnId: string,
-      input: EditInput,
+      call: Record<string, unknown>,
       lastRead: number | undefined,
     ): Promise<{ answer: ToolAnswer; changes: string[] }> {
+      const input = editInput(call);
       const canvasTarget = { card: target.cardId };
       if (input.requestId !== undefined && !AGENT_REQUEST.test(input.requestId))
         return {
@@ -124,6 +135,22 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
       };
     },
 
+    /** Runs one of the card type's extra tools, which never change the card. */
+    async extra(target: ChatTarget, name: string, input: Record<string, unknown>) {
+      const found = await card(target);
+      if (!found) return answer(false, "This card is gone.");
+      const tool = found.tools.extra?.find((entry) => entry.name === name);
+      if (!tool) return answer(false, `This card has no tool named ${name}.`);
+      const parsed = parse(tool.input, input);
+      if (typeof parsed === "string") return answer(false, parsed);
+      const { row, title } = found;
+      try {
+        return await tool.run({ title, version: row.version, content: row.content }, parsed);
+      } catch (error) {
+        return answer(false, `${name} failed: ${error instanceof Error ? error.message : ""}`);
+      }
+    },
+
     /** Undoes an agent turn on its card and says what it kept because someone changed it since. */
     async undoTurn(target: ChatTarget, turnId: string): Promise<string[]> {
       const written = announce(
@@ -140,6 +167,26 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
 }
 
 export type CardToolService = ReturnType<typeof cardToolService>;
+
+/** The parsed parameters, or what is wrong with them. */
+function parse(shape: z.ZodRawShape, input: Record<string, unknown>) {
+  const parsed = z.object(shape).safeParse(input);
+  return parsed.success
+    ? parsed.data
+    : `The input is not valid: ${z.prettifyError(parsed.error).slice(0, 600)}`;
+}
+
+/**
+ * The parts of an edit call Scope reads. The changes go to the card type's `plan`, which checks
+ * them; a version or requestId of the wrong type is left out.
+ */
+function editInput(input: Record<string, unknown>) {
+  return {
+    changes: input.changes,
+    ...(Number.isInteger(input.version) ? { version: input.version as number } : {}),
+    ...(typeof input.requestId === "string" ? { requestId: input.requestId } : {}),
+  };
+}
 
 const round = (value: number) => Math.round(value * 1000) / 1000;
 

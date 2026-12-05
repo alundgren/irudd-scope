@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import type { ChatHarnessId, ChatModel, ChatTarget } from "./contract.ts";
 
 /** What a running harness tells the panel. Text arrives in pieces and is joined per turn. */
@@ -19,12 +20,17 @@ export const BILLED_TO_KEY = "This would be billed to your API key, so chat is o
 /** A tool's reply to the agent, with an optional PNG picture as base64. */
 export type ToolAnswer = { text: string; ok: boolean; png?: string };
 
-/** The open card's tools, bound to one chat. Each edit is saved at once as part of the turn. */
-export type HarnessTools = {
-  readGuide: string;
-  editGuide: string;
-  read: () => Promise<ToolAnswer>;
-  edit: (input: { changes: unknown; version?: number; requestId?: string }) => Promise<ToolAnswer>;
+/**
+ * One of the open card's tools, bound to one chat. A harness offers it to the agent under
+ * `name`, shows `label` in the panel while it runs, and never asks the person before a call.
+ */
+export type HarnessTool = {
+  name: string;
+  label: string;
+  description: string;
+  /** The parameters, which a harness also turns into JSON Schema. `call` checks them again. */
+  input: z.ZodRawShape;
+  call: (input: Record<string, unknown>) => Promise<ToolAnswer>;
 };
 
 /** The model, reasoning level and speed for a turn. Missing ones stay the program's default. */
@@ -34,8 +40,8 @@ export type HarnessStart = {
   target: ChatTarget;
   /** What the first turn uses; each `send` names what its own turn uses. */
   run: HarnessRun;
-  /** Missing when the card's type has no agent tools. */
-  tools?: HarnessTools;
+  /** Empty when the card's type has no agent tools. */
+  tools: readonly HarnessTool[];
   /** The card's own working folder in the OS temp folder. */
   folder: string;
   /** The harness session to continue, saved from an earlier `session` event. */
