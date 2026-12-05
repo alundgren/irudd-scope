@@ -17,7 +17,9 @@ and stacking order; a card's editor changes only that card's content.
 - A card type lives in `cards/<type>/`. Its `contract.ts` holds the record
   rules and limits without React or Electron, so main and views share it.
   Never rename a stored card type. Its editor, board picture and chat image
-  are registered in `cards/views.ts`. The chat image draws with the editor's
+  are registered in `cards/views.ts`. A type whose board picture is captured
+  offscreen registers how in `cards/registry.ts`; `thumbnails.ts` in main
+  runs it from the saved card and keeps the result in memory. The chat image draws with the editor's
   own components, so the agent sees what the person sees. An editor holds a gesture's records as a draft and sends
   one change when the gesture ends; new records use IDs from main's reserved
   pool so they show at once.

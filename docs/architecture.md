@@ -1086,6 +1086,18 @@ ended on and the picture. A run takes turns with card pictures and fails after
 60 seconds, which also replaces the window. Nothing it does reaches the card or
 the person's editor.
 
+A card type can capture its board thumbnail the same way: `cards/registry.ts`
+maps the type to a function that turns its content into a frame run, and
+`thumbnails.ts` in main runs it in the same window when the board asks through
+`scope:canvas-thumbnail` with the tab and card IDs. Main reads the saved card
+itself, so only stored content runs. A prototype's run is its default screen,
+before any input, at its mobile size when its meta viewport is mobile and at
+the desktop size otherwise, captured at half scale. Main keeps each thumbnail
+in memory for the card version and the light or dark appearance it was captured
+in, the 200 most recently asked for, so redrawing the board reuses it and a new
+version or appearance captures again. Thumbnails are never stored. A run that
+fails or never starts leaves no thumbnail.
+
 OpenRouter provides voice generation. The settings form submits a new key to main and clears the input after saving.
 Main stores the key through its credential store in a profile-specific macOS
 Keychain entry or a Windows DPAPI-encrypted record in `desktop.db`, and returns

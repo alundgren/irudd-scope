@@ -281,6 +281,7 @@ const bridge: ScopeBridge = {
   canvasChange: (change) => ipcRenderer.invoke("scope:canvas-change", change),
   canvasStep: (step) => ipcRenderer.invoke("scope:canvas-step", step),
   canvasIds: (input) => ipcRenderer.invoke("scope:canvas-ids", input),
+  canvasThumbnail: (input) => ipcRenderer.invoke("scope:canvas-thumbnail", input),
   canvasToolbarPosition: () => ipcRenderer.invoke("scope:canvas-toolbar-position"),
   saveCanvasToolbarPosition: (position) =>
     ipcRenderer.invoke("scope:save-canvas-toolbar-position", position),

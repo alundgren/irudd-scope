@@ -91,10 +91,10 @@ export function cardImages() {
     return { window, devtools };
   }
 
-  async function shoot(devtools: Electron.Debugger, width: number, height: number) {
+  async function shoot(devtools: Electron.Debugger, width: number, height: number, scale = 1) {
     const shot = (await devtools.sendCommand("Page.captureScreenshot", {
       format: "png",
-      clip: { x: 0, y: 0, width, height, scale: 1 },
+      clip: { x: 0, y: 0, width, height, scale },
       captureBeyondViewport: true,
     })) as { data?: string };
     return shot.data;
@@ -121,7 +121,9 @@ export function cardImages() {
     >;
     try {
       const png =
-        run.picture && ran.ready ? await shoot(devtools, run.width, run.height) : undefined;
+        run.picture && ran.ready
+          ? await shoot(devtools, run.width, run.height, run.scale)
+          : undefined;
       return png ? { ...ran, png } : ran;
     } finally {
       await contents.executeJavaScript("clearFrame()");

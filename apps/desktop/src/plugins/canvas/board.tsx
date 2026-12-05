@@ -61,6 +61,7 @@ function Guides({ guides, zoom }: { guides: readonly Guide[]; zoom: number }) {
 
 /** The board: cards you can add, move, resize, rename, restack, delete and arrange. */
 export function Board({
+  tabId,
   name,
   onRename,
   snapshot,
@@ -72,6 +73,7 @@ export function Board({
   write,
   step,
 }: {
+  tabId: string;
   name: string;
   onRename: (name: string) => void;
   snapshot: CanvasSnapshot;
@@ -190,7 +192,8 @@ export function Board({
               key={id}
               id={id}
               card={card}
-              content={snapshot.cards[id]?.content}
+              tabId={tabId}
+              row={snapshot.cards[id]}
               zoom={camera.zoom}
               visible={near(card)}
               onOpen={onOpen}

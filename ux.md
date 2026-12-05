@@ -485,7 +485,9 @@ fixed sizes are centered on a dotted backdrop and scaled down to fit; Reload,
 which starts the prototype over on the same screen; and an error count, shown
 only after an uncaught script error, that lists the errors. A content change
 also starts the prototype over. Links to the web open in the default browser.
-Its board picture lists the screens.
+Its board picture is a thumbnail of its default screen as it first renders,
+captured offscreen. While a newer version is captured the last thumbnail
+stays; without one the picture says how many screens there are.
 
 Escape goes back one step at a time: it ends typing or a drag, then returns
 fullscreen View or Present to Edit, then returns from the editor to the board,

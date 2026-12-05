@@ -177,6 +177,7 @@ export function CanvasView({
         />
       ) : (
         <Board
+          tabId={context.tabId}
           name={tab.title}
           onRename={context.rename}
           snapshot={canvas.snapshot}

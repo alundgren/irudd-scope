@@ -1,7 +1,7 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { findCardType } from "./cards/registry.ts";
 import { findCardView } from "./cards/views.ts";
-import { CARD_SIZE, type BoardCard, type CardContent } from "./contract.ts";
+import { CARD_SIZE, type BoardCard, type CanvasCardRow } from "./contract.ts";
 
 export type Frame = Pick<BoardCard, "x" | "y" | "w" | "h">;
 type Gesture = {
@@ -15,19 +15,30 @@ type Gesture = {
 /** Below this many screen pixels a card shows only its title. */
 const PICTURE_PIXELS = 80;
 
-function Picture({ card, content }: { card: BoardCard; content: CardContent | undefined }) {
+function Picture({
+  tabId,
+  cardId,
+  card,
+  row,
+}: {
+  tabId: string;
+  cardId: string;
+  card: BoardCard;
+  row: CanvasCardRow | undefined;
+}) {
   const view = findCardView(card.type);
   if (!view || !findCardType(card.type))
     return <span className="canvas-card-empty">Needs a newer Scope</span>;
-  if (!content) return null;
-  return <view.Picture content={content} />;
+  if (!row) return null;
+  return <view.Picture tabId={tabId} cardId={cardId} version={row.version} content={row.content} />;
 }
 
 /** One card on the board: its frame, title and read-only picture. */
 export function CardFrame({
+  tabId,
   id,
   card,
-  content,
+  row,
   zoom,
   visible,
   selected,
@@ -39,9 +50,10 @@ export function CardFrame({
   onRename,
   onOpen,
 }: {
+  tabId: string;
   id: string;
   card: BoardCard;
-  content: CardContent | undefined;
+  row: CanvasCardRow | undefined;
   zoom: number;
   /** False when the card is far outside the view, so its picture is not drawn. */
   visible: boolean;
@@ -169,7 +181,7 @@ export function CardFrame({
       </div>
       <div className="canvas-card-body" onDoubleClick={() => onOpen(id)}>
         {visible && Math.min(frame.w, frame.h) * zoom >= PICTURE_PIXELS && (
-          <Picture card={card} content={content} />
+          <Picture tabId={tabId} cardId={id} card={card} row={row} />
         )}
       </div>
       {selected && editable && (

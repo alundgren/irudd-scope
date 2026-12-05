@@ -34,6 +34,8 @@ export type FrameRun = {
   commands: readonly { type: string; input?: unknown }[];
   /** Whether to return a PNG of the frame after the last command. */
   picture: boolean;
+  /** The picture's size as a share of the frame's; 1 when left out. */
+  scale?: number;
 };
 
 export type FrameReply = { ok: true; result: unknown } | { ok: false; error: string };

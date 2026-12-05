@@ -10,10 +10,12 @@ import { codexHarness } from "./chat/codex.ts";
 import { cardImages } from "./chat/card-image.ts";
 import { cardToolService } from "./chat/card-tools.ts";
 import { registerCardChat } from "./chat/view.ts";
+import { cardThumbnails } from "./thumbnails.ts";
 import {
   CanvasChange,
   CanvasIdRequest,
   CanvasStep,
+  CanvasThumbnailRequest,
   type CanvasActor,
   type CanvasChanged,
   type CanvasTarget,
@@ -42,6 +44,7 @@ export function registerCanvasIpc(context: MainPluginContext) {
   };
   const path = harnessPath();
   const images = cardImages();
+  const thumbnail = cardThumbnails(canvases, images);
   const chat = registerCardChat(
     context,
     [
@@ -76,6 +79,10 @@ export function registerCanvasIpc(context: MainPluginContext) {
   handle("scope:canvas-ids", (input) => {
     const { tabId, count } = decode(CanvasIdRequest, input);
     return canvases.reserveIds(tabId, count);
+  });
+  handle("scope:canvas-thumbnail", (input) => {
+    const { tabId, cardId } = decode(CanvasThumbnailRequest, input);
+    return thumbnail(tabId, cardId);
   });
   handle("scope:canvas-toolbar-position", () => store.canvasToolbarPosition());
   handle("scope:save-canvas-toolbar-position", (input) =>

@@ -323,12 +323,29 @@ test(
         .getByText("The script broken could not load.")
         .waitFor();
 
+      // The board shows a thumbnail of the default screen, captured offscreen from the saved card.
       await tools.getByRole("button", { name: "Board" }).click();
-      await board
-        .getByRole("group", { name: "UI prototype", exact: true })
-        .getByText("2 screens")
-        .waitFor();
-      await board.getByText("Preferences").waitFor();
+      const card = board.getByRole("group", { name: "UI prototype", exact: true });
+      const thumbnail = card.getByRole("img", { name: "Home screen, 2 screens" });
+      await thumbnail.waitFor({ timeout: 60_000 });
+      const pixels = (image: typeof thumbnail) => () =>
+        image.evaluate((element: HTMLImageElement) => [
+          element.naturalWidth,
+          element.naturalHeight,
+        ]);
+      await expect.poll(pixels(thumbnail)).toEqual([640, 400]);
+      expect(await thumbnail.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+
+      // A new version captures again, from the new default screen at the card's viewport.
+      const meta = Object.entries(await cardContent(page, tabId, cardId)).find(
+        ([, record]) => record.type === "meta",
+      )![0];
+      await seedContent(page, tabId, cardId, "Mobile settings first", [
+        { op: "set", id: meta, fields: { defaultScreen: "settings", viewport: "mobile" } },
+      ]);
+      const mobileThumbnail = card.getByRole("img", { name: "Preferences screen, 2 screens" });
+      await mobileThumbnail.waitFor({ timeout: 60_000 });
+      await expect.poll(pixels(mobileThumbnail)).toEqual([195, 422]);
     } finally {
       await application.close();
       await rm(f.directory, { recursive: true, force: true });
