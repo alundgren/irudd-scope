@@ -37,7 +37,9 @@ and stacking order; a card's editor changes only that card's content.
   and `@scope/prototype` at the bundle, so saved scripts never name a
   `scope://` URL.
 - A prototype frame gets `sandbox="allow-scripts allow-forms"` and a `csp`
-  attribute whose sources name `scope://ui-sdk` and never `scope://app`. The
+  attribute whose sources name `scope://ui-sdk` and never `scope://app`;
+  both come from `cards/prototype/frame.ts`, which the editor and the
+  `run_prototype` tool's offscreen frame share. The
   `scope` scheme cannot tell which frame asked for a file, so that policy is
   what keeps a prototype from reading the application's renderer files.
 - The tab type is `canvas`. Never use `diagram`: startup deletes old diagram

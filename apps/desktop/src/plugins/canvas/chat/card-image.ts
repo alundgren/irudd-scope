@@ -1,4 +1,5 @@
 import { BrowserWindow } from "electron";
+import type { FrameRun, FrameRunResult } from "../cards/types.ts";
 import type { CardContent } from "../contract.ts";
 
 const PAGE = "scope://app/card-image.html";
@@ -6,6 +7,8 @@ const PAGE = "scope://app/card-image.html";
 export const IMAGE_SIDE = 1600;
 const MARGIN = 24;
 const WAIT = 15_000;
+/** A frame run waits for its document and for each command, so it gets longer. */
+const RUN_WAIT = 60_000;
 /** The hidden window stays this long after the last picture, so a chat's reads reuse it. */
 const IDLE = 5 * 60_000;
 
@@ -16,9 +19,9 @@ export type DrawnCard = { width: number; height: number; scale: number; left: nu
 export type CardImage = DrawnCard & { png: string };
 
 /**
- * Draws cards as the editor shows them, in one hidden offscreen window that loads Scope's
- * image page with no preload, and captures them as PNG through the window's DevTools
- * protocol. Calls take turns in that window.
+ * Draws cards as the editor shows them, and runs documents in sandboxed frames, in one hidden
+ * offscreen window that loads Scope's image page with no preload. It captures them as PNG
+ * through the window's DevTools protocol. Calls take turns in that window.
  */
 export function cardImages() {
   let window: BrowserWindow | undefined;
@@ -56,7 +59,9 @@ export function cardImages() {
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     contents.on("will-navigate", (event) => event.preventDefault());
     contents.on("will-frame-navigate", (event) => {
-      if (event.url !== PAGE) event.preventDefault();
+      // A frame run's document is its srcdoc; links inside it go nowhere.
+      if (event.url !== PAGE && (event.isMainFrame || event.url !== "about:srcdoc"))
+        event.preventDefault();
     });
     contents.on("will-attach-webview", (event) => event.preventDefault());
     contents.on("render-process-gone", () => {
@@ -67,7 +72,8 @@ export function cardImages() {
     return { window: created, loaded };
   }
 
-  async function capture(type: string, content: CardContent): Promise<CardImage | null> {
+  /** The loaded window and its DevTools connection, at a fixed page size and density. */
+  async function ready() {
     const { window, loaded } = open();
     await loaded;
     const devtools = window.webContents.debugger;
@@ -82,44 +88,83 @@ export function cardImages() {
         mobile: false,
       });
     }
+    return { window, devtools };
+  }
+
+  async function shoot(devtools: Electron.Debugger, width: number, height: number) {
+    const shot = (await devtools.sendCommand("Page.captureScreenshot", {
+      format: "png",
+      clip: { x: 0, y: 0, width, height, scale: 1 },
+      captureBeyondViewport: true,
+    })) as { data?: string };
+    return shot.data;
+  }
+
+  async function capture(type: string, content: CardContent): Promise<CardImage | null> {
+    const { window, devtools } = await ready();
     // JSON is a valid JavaScript expression, so the card's text cannot become code here.
     const drawn = (await window.webContents.executeJavaScript(
       `drawCard(${JSON.stringify(type)}, ${JSON.stringify(content)}, ${IMAGE_SIDE}, ${MARGIN})`,
     )) as DrawnCard | null;
     if (!drawn) return null;
-    const shot = (await devtools.sendCommand("Page.captureScreenshot", {
-      format: "png",
-      clip: { x: 0, y: 0, width: drawn.width, height: drawn.height, scale: 1 },
-      captureBeyondViewport: true,
-    })) as { data?: string };
-    return shot.data ? { ...drawn, png: shot.data } : null;
+    const png = await shoot(devtools, drawn.width, drawn.height);
+    return png ? { ...drawn, png } : null;
+  }
+
+  async function runFrame(run: FrameRun): Promise<FrameRunResult> {
+    const { window, devtools } = await ready();
+    const contents = window.webContents;
+    // The document and commands travel as JSON, which cannot become code in the page.
+    const ran = (await contents.executeJavaScript(`runFrame(${JSON.stringify(run)})`)) as Omit<
+      FrameRunResult,
+      "png"
+    >;
+    try {
+      const png =
+        run.picture && ran.ready ? await shoot(devtools, run.width, run.height) : undefined;
+      return png ? { ...ran, png } : ran;
+    } finally {
+      await contents.executeJavaScript("clearFrame()");
+    }
+  }
+
+  /** Runs `work` after the calls before it, in the window, and replaces a stuck window. */
+  function turn<T>(work: () => Promise<T>, limit: number, slow: string): Promise<T> {
+    const next = queue.then(async () => {
+      clearTimeout(idle);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          work(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(slow)), limit);
+          }),
+        ]);
+      } catch (error) {
+        // A stuck or broken page is replaced on the next call.
+        drop();
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        if (window) idle = setTimeout(drop, IDLE);
+      }
+    });
+    queue = next.catch(() => undefined);
+    return next;
   }
 
   return {
     /** A picture of the card's content, or null when it has nothing to draw or drawing failed. */
     draw(type: string, content: CardContent): Promise<CardImage | null> {
       if (closed) return Promise.resolve(null);
-      const turn = queue.then(async () => {
-        clearTimeout(idle);
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          return await Promise.race([
-            capture(type, content),
-            new Promise<never>((_, reject) => {
-              timer = setTimeout(() => reject(new Error("Drawing the card took too long.")), WAIT);
-            }),
-          ]);
-        } catch {
-          // A stuck or broken page is replaced on the next call.
-          drop();
-          return null;
-        } finally {
-          clearTimeout(timer);
-          if (window) idle = setTimeout(drop, IDLE);
-        }
-      });
-      queue = turn;
-      return turn;
+      return turn(() => capture(type, content), WAIT, "Drawing the card took too long.").catch(
+        () => null,
+      );
+    },
+    /** Runs a document in a sandboxed frame; fails when the window cannot run it in time. */
+    run(run: FrameRun): Promise<FrameRunResult> {
+      if (closed) return Promise.reject(new Error("Scope is closing."));
+      return turn(() => runFrame(run), RUN_WAIT, "The frame took too long to run.");
     },
     close() {
       closed = true;

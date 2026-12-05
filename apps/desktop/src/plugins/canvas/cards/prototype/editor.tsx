@@ -9,27 +9,20 @@ import {
 import type { CardEditorProps } from "../views.ts";
 import { assemblePrototypeHtml, prototypeParts, startScreen } from "./assemble.ts";
 import type { PrototypeViewport } from "./contract.ts";
+import {
+  PROTOTYPE_ASSETS,
+  PROTOTYPE_FRAME_POLICY,
+  PROTOTYPE_SANDBOX,
+  PROTOTYPE_VIEWPORT_SIZES,
+} from "./frame.ts";
 import "./style.css";
 
-/** Where sandboxed frames load the ui-sdk bundle; see renderer-content.ts. */
-const ASSETS = "scope://ui-sdk/";
-// The scope scheme cannot tell which frame asked for a file, so this policy is what keeps a
-// prototype to the ui-sdk bundle and out of the application's own files at scope://app.
-const FRAME_POLICY = [
-  "default-src 'none'",
-  "script-src scope://ui-sdk 'unsafe-inline'",
-  "style-src scope://ui-sdk 'unsafe-inline'",
-  "connect-src scope://ui-sdk",
-  "font-src scope://ui-sdk data:",
-  "img-src data: blob:",
-  "media-src data: blob:",
-].join("; ");
 const ERROR_LIMIT = 50;
 
-const VIEWPORTS: Record<PrototypeViewport, { label: string; size?: [number, number] }> = {
+const VIEWPORTS: Record<PrototypeViewport, { label: string; size?: readonly [number, number] }> = {
   fit: { label: "Fit" },
-  desktop: { label: "Desktop 1280×800", size: [1280, 800] },
-  mobile: { label: "Mobile 390×844", size: [390, 844] },
+  desktop: { label: "Desktop 1280×800", size: PROTOTYPE_VIEWPORT_SIZES.desktop },
+  mobile: { label: "Mobile 390×844", size: PROTOTYPE_VIEWPORT_SIZES.mobile },
 };
 
 type FrameMessage = { type?: unknown; screen?: unknown; message?: unknown };
@@ -72,7 +65,7 @@ function useFrameReports(
 }
 
 /** Scales a fixed viewport down until it fits the stage, centered on the backdrop. */
-function useStageScale(stage: RefObject<HTMLDivElement | null>, size?: [number, number]) {
+function useStageScale(stage: RefObject<HTMLDivElement | null>, size?: readonly [number, number]) {
   const [scale, setScale] = useState(1);
   useEffect(() => {
     const element = stage.current;
@@ -155,7 +148,10 @@ export function PrototypeEditor({ content, tools }: CardEditorProps) {
   // A rebuilt document opens on the screen that was showing, while it still exists.
   const srcDoc = useMemo(
     () =>
-      assemblePrototypeHtml(content, { assetBaseUrl: ASSETS, activeScreen: shownScreen.current }),
+      assemblePrototypeHtml(content, {
+        assetBaseUrl: PROTOTYPE_ASSETS,
+        activeScreen: shownScreen.current,
+      }),
     [content, reloads],
   );
   useEffect(reports.restart, [srcDoc, reloads]);
@@ -235,8 +231,8 @@ export function PrototypeEditor({ content, tools }: CardEditorProps) {
             ref={frame}
             className="prototype-frame"
             title="Prototype"
-            sandbox="allow-scripts allow-forms"
-            {...{ csp: FRAME_POLICY }}
+            sandbox={PROTOTYPE_SANDBOX}
+            {...{ csp: PROTOTYPE_FRAME_POLICY }}
             srcDoc={srcDoc}
             style={
               size ? { width: size[0], height: size[1], transform: `scale(${scale})` } : undefined

@@ -7,3 +7,9 @@ body {
   inset: 0 auto auto 0;
   transform-origin: 0 0;
 }
+.card-image-frame {
+  position: absolute;
+  inset: 0 auto auto 0;
+  border: 0;
+  background: var(--scope-canvas);
+}

@@ -17,6 +17,38 @@ export type CardTypeContract = {
   limits: { records: number; textChars: number };
 };
 
+/**
+ * A document to run offscreen in a sandboxed frame of a fixed size, and the commands to send
+ * it once it is ready. Each command goes to the frame as `{ type, id, input }` and waits for
+ * the frame to answer `{ id, ok, result }` or `{ id, ok: false, error }`.
+ */
+export type FrameRun = {
+  html: string;
+  /** The frame's `sandbox` and `csp` attributes. */
+  sandbox: string;
+  policy: string;
+  width: number;
+  height: number;
+  /** The `type` of the message the frame posts once it listens for commands. */
+  ready: string;
+  commands: readonly { type: string; input?: unknown }[];
+  /** Whether to return a PNG of the frame after the last command. */
+  picture: boolean;
+};
+
+export type FrameReply = { ok: true; result: unknown } | { ok: false; error: string };
+
+export type FrameRunResult = {
+  /** False when the frame never said it was ready, so no command ran. */
+  ready: boolean;
+  /** One reply per command, in order. */
+  replies: FrameReply[];
+  /** The other messages the frame posted, oldest first, such as the errors it reported. */
+  messages: Record<string, unknown>[];
+  /** The frame as base64 PNG, when asked for. */
+  png?: string;
+};
+
 /** The card as an extra tool sees it when the agent calls it. */
 export type CardToolContext = {
   title: string;
@@ -24,9 +56,14 @@ export type CardToolContext = {
   content: CardContent;
   /** Reads a file Scope ships in its build folder, such as bundled docs. It refuses other paths. */
   readBundled: (path: string) => Promise<string>;
+  /** Runs a document in a sandboxed frame offscreen, one call at a time; see FrameRun. */
+  runFrame: (run: FrameRun) => Promise<FrameRunResult>;
 };
 
-/** A read-only tool a card type adds beside its read and edit tools, such as a catalog lookup. */
+/**
+ * A tool a card type adds beside its read and edit tools, such as a catalog lookup. It never
+ * changes the card.
+ */
 export type ExtraCardTool = {
   /** The tool's name as agents call it. */
   name: string;
