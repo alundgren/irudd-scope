@@ -2,8 +2,9 @@
 // the bridge the host uses to inspect and drive a prototype in its sandboxed
 // frame. The host sends { type, id, input } with one of the command types
 // below; the frame answers { type: "prototype:result", id, ok, result | error }.
-// The frame also posts { type: "prototype:error", message } for uncaught
-// errors and { type: "prototype:navigate", screen } when a screen changes.
+// The frame also posts { type: "prototype:ready" } once it listens for commands,
+// { type: "prototype:error", message } for uncaught errors and
+// { type: "prototype:navigate", screen } when a screen changes.
 import { createAgent } from "@ui-sdk/web/agent";
 
 const errorLimit = 50;
@@ -28,6 +29,18 @@ function messageOf(value: unknown) {
 
 window.addEventListener("error", (event) => report(event.message || messageOf(event.error)));
 window.addEventListener("unhandledrejection", (event) => report(messageOf(event.reason)));
+// A script whose module or one of its imports fails to load fires error at its element, not
+// the window, so only a capture listener hears it.
+window.addEventListener(
+  "error",
+  (event) => {
+    const script = event.target;
+    if (!(script instanceof HTMLScriptElement)) return;
+    const name = script.dataset.record;
+    report(name ? `The script ${name} could not load.` : `Could not load ${script.src}.`);
+  },
+  true,
+);
 
 /** Shows the `[data-prototype-screen]` element with this name and hides the others. */
 export function navigate(screen: string) {
@@ -112,3 +125,4 @@ window.addEventListener("message", async (event) => {
     post({ type: "prototype:result", id, ok: false, error: messageOf(error) });
   }
 });
+post({ type: "prototype:ready" });

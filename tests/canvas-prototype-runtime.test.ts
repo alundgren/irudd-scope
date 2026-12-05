@@ -210,6 +210,17 @@ test(
       await expect.poll(() => prototype.locator("#status").textContent()).toBe("airplane on");
       await prototype.getByText("Wi-Fi </script>").waitFor();
 
+      // The agent bridge acts on and finds elements rendered by the prototype's scripts.
+      const acted = await command(page, "prototype:act", {
+        steps: [{ ref: "Wi-Fi </script>", action: "setChecked", args: [true] }],
+      });
+      expect(acted).toMatchObject({ ok: true, result: { ok: true } });
+      await expect.poll(() => prototype.locator("#status").textContent()).toBe("wifi on");
+      const found = await command(page, "prototype:query", { text: "Wi-Fi" });
+      expect(found.result).toContainEqual(
+        expect.objectContaining({ component: "switch", checked: true }),
+      );
+
       // Escape stays inside the prototype card, so dismissing the prototype's own menus never
       // leaves it. Keys inside the frame never reach the workspace; this one is from the toolbar.
       await tools.getByRole("button", { name: "Reload" }).focus();
@@ -260,6 +271,9 @@ test(
         .getByRole("log", { name: "Prototype errors" })
         .getByText("Prototype button failed")
         .waitFor();
+      expect((await command(page, "prototype:errors")).result).toEqual([
+        expect.stringContaining("Prototype button failed"),
+      ]);
       await tools.getByRole("button", { name: "Reload" }).click();
       await expect.poll(() => errors.count()).toBe(0);
 
@@ -280,11 +294,30 @@ test(
         {
           op: "set",
           id: (await idOf(page, tabId, cardId, "settings"))!,
-          fields: { title: "Preferences", html: "<h1>Preferences</h1>" },
+          fields: { title: "Preferences", html: settings.replace("Settings", "Preferences") },
         },
       ]);
       await prototype.getByRole("heading", { name: "Preferences" }).waitFor();
       await expect.poll(() => screen.inputValue()).toBe("settings");
+
+      // A script that cannot load shows as an error too, instead of leaving the frame silent.
+      await seedContent(page, tabId, cardId, "Add broken script", [
+        {
+          op: "put",
+          id: "$broken",
+          value: {
+            type: "script",
+            name: "broken",
+            order: "c",
+            js: 'import "scope://ui-sdk/missing.js";',
+          },
+        },
+      ]);
+      await tools.getByRole("button", { name: "1 error" }).click();
+      await tools
+        .getByRole("log", { name: "Prototype errors" })
+        .getByText("The script broken could not load.")
+        .waitFor();
 
       await tools.getByRole("button", { name: "Board" }).click();
       await board

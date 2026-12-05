@@ -490,8 +490,9 @@ Its board picture lists the screens.
 Escape goes back one step at a time: it ends typing or a drag, then returns
 fullscreen View or Present to Edit, then returns from the editor to the board,
 then leaves fullscreen. A UI prototype card keeps Escape for the prototype's
-own dialogs and menus and never returns to the board on Escape; Board does. The board and the editor both offer the fullscreen
-Edit, View and Present modes; View and Present allow zooming and panning but
+own dialogs and menus and never returns to the board on Escape; Board does.
+The board and the editor both offer the fullscreen Edit, View and Present
+modes; View and Present allow zooming and panning but
 no edits.
 
 ### Card chat

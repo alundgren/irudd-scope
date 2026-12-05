@@ -34,18 +34,23 @@ const VIEWPORTS: Record<PrototypeViewport, { label: string; size?: [number, numb
 
 type FrameMessage = { type?: unknown; screen?: unknown; message?: unknown };
 
-/** Follows what the prototype's runtime reports: the screen it shows and its uncaught errors. */
+/**
+ * Follows what the prototype's runtime reports: whether it listens for commands yet, the screen
+ * it shows and its uncaught errors.
+ */
 function useFrameReports(
   frame: RefObject<HTMLIFrameElement | null>,
   onScreen: (name: string) => void,
 ) {
   const [errors, setErrors] = useState<string[]>([]);
+  const ready = useRef(false);
   const screen = useRef(onScreen);
   screen.current = onScreen;
   useEffect(() => {
     const listener = (event: MessageEvent) => {
       if (!frame.current || event.source !== frame.current.contentWindow) return;
       const data = (event.data ?? {}) as FrameMessage;
+      if (data.type === "prototype:ready") ready.current = true;
       if (data.type === "prototype:navigate" && typeof data.screen === "string")
         screen.current(data.screen);
       if (data.type === "prototype:error")
@@ -54,7 +59,16 @@ function useFrameReports(
     window.addEventListener("message", listener);
     return () => window.removeEventListener("message", listener);
   }, [frame]);
-  return { errors, clear: () => setErrors([]) };
+  return {
+    errors,
+    ready,
+    clear: () => setErrors([]),
+    /** For a rebuilt document, which reports again from the start. */
+    restart: () => {
+      ready.current = false;
+      setErrors([]);
+    },
+  };
 }
 
 /** Scales a fixed viewport down until it fits the stage, centered on the backdrop. */
@@ -83,7 +97,6 @@ function useStageScale(stage: RefObject<HTMLDivElement | null>, size?: [number, 
 
 function ErrorIndicator({ errors, onClear }: { errors: string[]; onClear: () => void }) {
   const [open, setOpen] = useState(false);
-  if (!errors.length) return null;
   const count = `${errors.length} ${errors.length === 1 ? "error" : "errors"}`;
   return (
     <div className="prototype-errors">
@@ -145,17 +158,21 @@ export function PrototypeEditor({ content, tools }: CardEditorProps) {
       assemblePrototypeHtml(content, { assetBaseUrl: ASSETS, activeScreen: shownScreen.current }),
     [content, reloads],
   );
-  useEffect(reports.clear, [srcDoc, reloads]);
+  useEffect(reports.restart, [srcDoc, reloads]);
   const current = startScreen(parts, screen);
   const { size } = VIEWPORTS[viewport];
   const scale = useStageScale(stage, size);
 
+  // The menu follows the frame's own report, so it never names a screen the frame isn't showing.
+  // Before the runtime listens, the frame starts over on the chosen screen instead.
   function navigate(name: string) {
+    if (reports.ready.current)
+      return frame.current?.contentWindow?.postMessage(
+        { type: "prototype:screen", id: crypto.randomUUID(), input: name },
+        "*",
+      );
     show(name);
-    frame.current?.contentWindow?.postMessage(
-      { type: "prototype:screen", id: crypto.randomUUID(), input: name },
-      "*",
-    );
+    setReloads((reloads) => reloads + 1);
   }
 
   return (
@@ -197,7 +214,10 @@ export function PrototypeEditor({ content, tools }: CardEditorProps) {
             >
               <RotateCw /> Reload
             </Button>
-            <ErrorIndicator errors={reports.errors} onClear={reports.clear} />
+            {/* Mounted only while there are errors, so each new batch starts closed. */}
+            {reports.errors.length > 0 && (
+              <ErrorIndicator errors={reports.errors} onClear={reports.clear} />
+            )}
           </div>,
           tools,
         )}
