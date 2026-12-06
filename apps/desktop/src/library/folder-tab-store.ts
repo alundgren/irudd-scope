@@ -3,6 +3,8 @@ import { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
 import { decode } from "@irudd-scope/protocol";
 import type { FolderIdentity } from "@irudd-scope/protocol/folder";
+import { runSqlStatements } from "../sqlite-schema-runner.ts";
+import { folderTabsStep } from "./folder-tab.db-schema.ts";
 import { Tab } from "../workspace/contract.ts";
 import {
   FOLDER_TAB_TYPE,
@@ -15,11 +17,7 @@ import {
 } from "../plugins/folder/contract.ts";
 
 export const createFolderTabs = (sql: SqliteClient.SqliteClient) =>
-  sql`CREATE TABLE IF NOT EXISTS folder_tabs (
-    machine_id TEXT NOT NULL, path TEXT NOT NULL,
-    tab_id TEXT NOT NULL UNIQUE REFERENCES live_tabs(id) ON DELETE CASCADE,
-    PRIMARY KEY(machine_id, path)
-  ) STRICT`;
+  runSqlStatements(sql, folderTabsStep.sqlBefore);
 
 function folderRevision(tab: Tab): number | undefined {
   if (tab.type !== FOLDER_TAB_TYPE) return undefined;

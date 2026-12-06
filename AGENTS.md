@@ -18,7 +18,7 @@ only what differs from its parents.
 | `apps/desktop/src/`           | Electron lifecycle, named IPC, desktop preferences, and credentials.  |
 | `apps/hub/`                   | Optional authenticated forwarding to the desktop.                     |
 | `packages/cli/`               | File detection, provenance, and publication commands.                 |
-| `packages/sqlite/`            | SQLite shrinking and maintenance scheduling.                          |
+| `packages/sqlite/`            | SQLite schema declarations/replay, shrinking, and maintenance.        |
 | `packages/memory-sync/`       | Personal memory repository clone, git sync, and irudd-okf upgrades.   |
 | `packages/folder/`            | Folder tab file access, containment, ignore rules, and watching.      |
 | `packages/harnesses/`         | Read-only coding agent harness detection and scanning.                |

@@ -3,6 +3,7 @@ import { stat, statfs } from "node:fs/promises";
 import { dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
+import { maintenanceStep } from "./maintenance.db-schema.ts";
 import { decode } from "@irudd-scope/protocol";
 import {
   DatabaseShrink,
@@ -73,9 +74,8 @@ export class DatabaseMaintenance {
   ) {
     const db = new DatabaseSync(filename);
     try {
-      db.exec(
-        "PRAGMA busy_timeout = 50; CREATE TABLE IF NOT EXISTS maintenance (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;",
-      );
+      db.exec("PRAGMA busy_timeout = 50;");
+      for (const statement of maintenanceStep.sqlBefore) db.exec(statement);
       this.lastSuccess =
         (db.prepare("SELECT value FROM maintenance WHERE name = 'last_success'").get()
           ?.value as string) ?? null;

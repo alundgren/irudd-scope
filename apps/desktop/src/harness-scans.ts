@@ -1,5 +1,7 @@
 import type { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
+import { runSqlStatements } from "./sqlite-schema-runner.ts";
+import { DROP_LEGACY_HARNESS_SCANS_SQL, harnessScansStep } from "./harness-scans.db-schema.ts";
 import { decode } from "@irudd-scope/protocol";
 import {
   HarnessScan,
@@ -28,13 +30,9 @@ export class HarnessScanStore {
         sql: string;
       }>`SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'harness_scans'`,
     );
-    if (table?.sql.includes("guest:")) await run(sql`DROP TABLE harness_scans`);
-    await run(sql`CREATE TABLE IF NOT EXISTS harness_scans (
-      machine TEXT PRIMARY KEY
-        CHECK (machine = 'local' OR machine LIKE 'remote:%'),
-      document TEXT NOT NULL
-        CHECK (json_valid(document) AND length(document) <= 262144)
-    ) STRICT`);
+    if (table?.sql.includes("guest:"))
+      await run(runSqlStatements(sql, [DROP_LEGACY_HARNESS_SCANS_SQL]));
+    await run(runSqlStatements(sql, harnessScansStep.sqlAfter));
   }
 
   /** A saved scan that no longer validates is treated as missing and replaced by the next scan. */

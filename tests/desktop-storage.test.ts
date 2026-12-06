@@ -101,12 +101,35 @@ test(
       await artifacts.deleteSketchpadDraft(tab.id);
       await artifacts.deleteSketchpadDraft(sketchpad.id);
       expect(await artifacts.sketchpadDraft(sketchpad.id)).toBeNull();
+      await artifacts.prompts.initialize();
       const db = new DatabaseSync(join(directory, "artifacts/scope.db"));
       try {
+        expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(21);
         expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
         expect(db.prepare("SELECT count(*) AS n FROM tab_drafts").get()?.n).toBe(0);
       } finally {
         db.close();
+      }
+      const desktopDb = new DatabaseSync(join(directory, "desktop.db"), { readOnly: true });
+      try {
+        expect(desktopDb.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
+        const tables = (
+          desktopDb
+            .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+            .all() as { name: string }[]
+        ).map((row) => row.name);
+        expect(tables).toEqual(
+          expect.arrayContaining([
+            "harness_scans",
+            "librarian_receipts",
+            "maintenance",
+            "preferences",
+            "retro_configuration_receipts",
+            "voice_requests",
+          ]),
+        );
+      } finally {
+        desktopDb.close();
       }
     } finally {
       await artifacts.close();

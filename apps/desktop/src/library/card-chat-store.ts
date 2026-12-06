@@ -1,5 +1,7 @@
 import { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
+import { runSqlStatements } from "../sqlite-schema-runner.ts";
+import { CHAT_SCHEMA_VERSION, cardChatV20Step } from "./card-chat.db-schema.ts";
 import type { ChatHarnessId, ChatItem } from "../plugins/canvas/chat/contract.ts";
 
 type Database = {
@@ -7,7 +9,7 @@ type Database = {
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
 };
 
-export const CHAT_SCHEMA_VERSION = 20;
+export { CHAT_SCHEMA_VERSION };
 
 /** What Scope keeps of one card's chat: what the panel shows and how to continue it. */
 export type SavedChat = {
@@ -29,10 +31,7 @@ export function createChatTable(sql: SqliteClient.SqliteClient) {
     Effect.gen(function* () {
       const [{ user_version }] = yield* sql<{ user_version: number }>`PRAGMA user_version`;
       if (user_version >= CHAT_SCHEMA_VERSION) return;
-      yield* sql`CREATE TABLE IF NOT EXISTS canvas_chat (tab_id TEXT NOT NULL, card_id TEXT NOT NULL, harness TEXT CHECK(harness IN ('claude', 'codex')), harness_session TEXT, running INTEGER NOT NULL CHECK(running IN (0, 1)), items TEXT NOT NULL CHECK(json_valid(items) AND json_type(items) = 'array'), turn TEXT CHECK(turn IS NULL OR json_valid(turn)), updated_at INTEGER NOT NULL, PRIMARY KEY(tab_id, card_id), FOREIGN KEY(tab_id, card_id) REFERENCES canvas_cards(tab_id, card_id) ON DELETE CASCADE) STRICT`;
-      // The working folders this Scope made, so cleanup never touches another Scope's folders.
-      yield* sql`CREATE TABLE IF NOT EXISTS canvas_chat_folders (card_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL) STRICT`;
-      yield* sql`PRAGMA user_version = ${sql.literal(String(CHAT_SCHEMA_VERSION))}`;
+      yield* runSqlStatements(sql, cardChatV20Step.sqlBefore);
     }),
   );
 }

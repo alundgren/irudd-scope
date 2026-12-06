@@ -1,4 +1,13 @@
 import { HarnessScanStore } from "./harness-scans.ts";
+import { runSqlStatements } from "./sqlite-schema-runner.ts";
+import {
+  desktopDbSchema,
+  desktopV7Step,
+  librarianReceiptsStep,
+  preferencesStep,
+  retroConfigurationReceiptsStep,
+} from "./desktop-db.db-schema.ts";
+import { voiceV7Step } from "./voice/voice.db-schema.ts";
 import { FolderOperations } from "@irudd-scope/folder";
 import {
   RetroConfiguration,
@@ -159,12 +168,9 @@ export class DesktopStore {
       const [{ user_version: version }] = await this.run(
         sql<{ user_version: number }>`PRAGMA user_version`,
       );
-      if (version > 7) throw new Error("The desktop database requires a newer Scope version.");
-      await this.run(
-        sql`CREATE TABLE IF NOT EXISTS preferences (
-          name TEXT PRIMARY KEY, document TEXT NOT NULL CHECK (json_valid(document))
-        ) STRICT`,
-      );
+      if (version > desktopDbSchema.targetVersion)
+        throw new Error("The desktop database requires a newer Scope version.");
+      await this.run(runSqlStatements(sql, preferencesStep.sqlBefore));
       const [row] = await this.run(
         sql<{ document: string }>`SELECT document FROM preferences WHERE name = 'settings'`,
       );
@@ -222,21 +228,14 @@ export class DesktopStore {
                 yield* sql`UPDATE preferences SET document = ${JSON.stringify({ ...imported, version: 2, closed })} WHERE name = 'workspace'`;
               }
             }
-            yield* sql`CREATE TABLE IF NOT EXISTS voice_requests (
-              request_id TEXT PRIMARY KEY,
-              payload_hash TEXT NOT NULL,
-              expires_at INTEGER NOT NULL,
-              receipt TEXT NOT NULL CHECK (json_valid(receipt)),
-              audio BLOB
-            ) STRICT`;
+            yield* runSqlStatements(sql, voiceV7Step.sqlBefore);
             // Tabs shared by another desktop, their unsent input and the pairing
             // records were removed with guest sharing.
-            yield* sql`DROP TABLE IF EXISTS guest_tabs`;
-            yield* sql`DROP TABLE IF EXISTS guest_catalogs`;
-            yield* sql`DROP TABLE IF EXISTS guest_recovery`;
-            yield* sql`DROP TABLE IF EXISTS guest_folder_routes`;
+            yield* runSqlStatements(sql, desktopV7Step.sqlBefore);
             yield* sql`DELETE FROM preferences WHERE name IN ('guest-device', 'guest-peers', 'guest-settings', 'guest-catalog-version')`;
-            yield* sql`PRAGMA user_version = 7`;
+            yield* runSqlStatements(sql, desktopV7Step.sqlAfter);
+            yield* runSqlStatements(sql, retroConfigurationReceiptsStep.sqlBefore);
+            yield* runSqlStatements(sql, librarianReceiptsStep.sqlBefore);
           }),
         ),
       );
@@ -287,7 +286,6 @@ export class DesktopStore {
       this.run(
         sql.withTransaction(
           Effect.gen(function* () {
-            yield* sql`CREATE TABLE IF NOT EXISTS retro_configuration_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
             const [receipt] = yield* sql<{
               payload: string;
               document: string;
@@ -493,9 +491,6 @@ export class DesktopStore {
 
   async librarianReceipt(requestId: string, payload: string): Promise<LibrarianReply | undefined> {
     await this.pending;
-    await this.run(
-      this.sql!`CREATE TABLE IF NOT EXISTS librarian_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`,
-    );
     const [row] = await this.run(
       this.sql!<{
         payload: string;
@@ -522,7 +517,6 @@ export class DesktopStore {
           Effect.gen(function* () {
             yield* sql`INSERT INTO preferences(name,document) VALUES ('librarian',${JSON.stringify(next)}) ON CONFLICT(name) DO UPDATE SET document = excluded.document`;
             if (request) {
-              yield* sql`CREATE TABLE IF NOT EXISTS librarian_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
               yield* sql`INSERT INTO librarian_receipts(request_id,payload,document) VALUES (${request.id},${request.payload},${JSON.stringify(request.reply)})`;
             }
           }),

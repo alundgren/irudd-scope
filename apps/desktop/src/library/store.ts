@@ -1,16 +1,29 @@
 import { readPlan, settlePlan } from "@irudd-scope/protocol/plan";
+import { runSqlStatements } from "../sqlite-schema-runner.ts";
+import { scopeDbSchema } from "./scope-db.db-schema.ts";
+import {
+  coreV2Step,
+  coreV3Step,
+  coreV4Step,
+  coreV5Step,
+  guestSharingRemovalV17Step,
+  legacyPlansV16Step,
+  planFeedbackRemovalV15Step,
+  publicationsV8Step,
+} from "./core.db-schema.ts";
+import {
+  pullRequestAppStateV10Step,
+  pullRequestsAppStateV9Step,
+  pullRequestsBuiltinV13Step,
+} from "./pull-request.db-schema.ts";
 import { upgradePlanDocuments } from "./plan-upgrade.ts";
 import { CanvasStore } from "./canvas-store.ts";
-import { CHAT_SCHEMA_VERSION, CardChatStore } from "./card-chat-store.ts";
+import { CardChatStore } from "./card-chat-store.ts";
 import { PromptDraft } from "../plugins/prompts/contract.ts";
 import { PromptStore } from "./prompt-store.ts";
 import { RetroStore, initializeRetroTab } from "./retro-store.ts";
 import { PullRequestStore, initializePullRequestsTab } from "./pull-request-store.ts";
-import {
-  GITHUB_WORKSPACE_SCHEMA_VERSION,
-  GitHubWorkspaceStore,
-  initializeGitHubWorkspaceTab,
-} from "./github-workspace-store.ts";
+import { GitHubWorkspaceStore, initializeGitHubWorkspaceTab } from "./github-workspace-store.ts";
 import { DatabaseMaintenance } from "@irudd-scope/sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, chmod, readFile, readdir, rm } from "node:fs/promises";
@@ -201,12 +214,7 @@ export class ArtifactStore {
     const [{ user_version }] = await this.run(sql<{ user_version: number }>`PRAGMA user_version`);
     if (user_version >= 9) return;
     await this.run(
-      sql.withTransaction(
-        Effect.gen(function* () {
-          yield* sql`ALTER TABLE pull_requests_state ADD COLUMN app_state TEXT NOT NULL DEFAULT '{"version":0,"value":{}}' CHECK(json_valid(app_state))`;
-          yield* sql`PRAGMA user_version = 9`;
-        }),
-      ),
+      sql.withTransaction(runSqlStatements(sql, pullRequestsAppStateV9Step.sqlBefore)),
     );
   }
 
@@ -215,12 +223,7 @@ export class ArtifactStore {
     const [{ user_version }] = await this.run(sql<{ user_version: number }>`PRAGMA user_version`);
     if (user_version >= 10) return;
     await this.run(
-      sql.withTransaction(
-        Effect.gen(function* () {
-          yield* sql`CREATE TABLE pull_requests_pr_state(tab_id TEXT NOT NULL, node_id TEXT NOT NULL, state TEXT NOT NULL CHECK(json_valid(state)), PRIMARY KEY(tab_id, node_id), FOREIGN KEY(tab_id, node_id) REFERENCES pull_requests_current(tab_id, node_id) ON DELETE CASCADE) STRICT`;
-          yield* sql`PRAGMA user_version = 10`;
-        }),
-      ),
+      sql.withTransaction(runSqlStatements(sql, pullRequestAppStateV10Step.sqlBefore)),
     );
   }
 
@@ -229,15 +232,7 @@ export class ArtifactStore {
     const [{ user_version }] = await this.run(sql<{ user_version: number }>`PRAGMA user_version`);
     if (user_version >= 8) return;
     // Keep schema 8 and its retained bytes readable without the publication service.
-    await this.run(
-      sql.withTransaction(
-        Effect.gen(function* () {
-          yield* sql`CREATE TABLE publications(tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, provider TEXT NOT NULL CHECK(provider IN ('claude', 'sites')), checkpoint TEXT CHECK(checkpoint IS NULL OR json_valid(checkpoint)), operation TEXT CHECK(operation IS NULL OR json_valid(operation)), checkpoint_blob TEXT, operation_blob TEXT, PRIMARY KEY(tab_id, provider), FOREIGN KEY(tab_id, checkpoint_blob) REFERENCES tab_blobs(tab_id, blob_id) ON DELETE CASCADE, FOREIGN KEY(tab_id, operation_blob) REFERENCES tab_blobs(tab_id, blob_id) ON DELETE CASCADE) STRICT`;
-          yield* sql`CREATE UNIQUE INDEX publication_operations ON publications(tab_id, json_extract(operation, '$.operationId')) WHERE operation IS NOT NULL`;
-          yield* sql`PRAGMA user_version = 8`;
-        }),
-      ),
-    );
+    await this.run(sql.withTransaction(runSqlStatements(sql, publicationsV8Step.sqlBefore)));
   }
 
   private async initialize(directory: string): Promise<void> {
@@ -245,7 +240,7 @@ export class ArtifactStore {
     const [{ user_version: version }] = await this.run(
       sql<{ user_version: number }>`PRAGMA user_version`,
     );
-    if (version > Math.max(CHAT_SCHEMA_VERSION, GITHUB_WORKSPACE_SCHEMA_VERSION))
+    if (version > scopeDbSchema.targetVersion)
       throw new Error("The artifact database requires a newer Scope version.");
     if (version >= 2) return;
 
@@ -276,15 +271,7 @@ export class ArtifactStore {
     await this.run(
       sql.withTransaction(
         Effect.gen(function* () {
-          yield* sql`CREATE TABLE IF NOT EXISTS artifacts (
-        id TEXT PRIMARY KEY,
-        revision INTEGER NOT NULL CHECK (revision > 0),
-        document TEXT NOT NULL CHECK (json_valid(document))
-      ) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS blobs (
-        id TEXT PRIMARY KEY,
-        content BLOB NOT NULL CHECK (length(content) <= 33554432)
-      ) STRICT`;
+          yield* runSqlStatements(sql, coreV2Step.sqlBefore);
           for (const entry of paths) {
             const bytes = yield* Effect.promise(() => readFile(entry.path));
             if (
@@ -307,7 +294,7 @@ export class ArtifactStore {
                 new Error("Legacy artifact content is missing or incomplete. Migration stopped."),
               );
           }
-          yield* sql`PRAGMA user_version = 2`;
+          yield* runSqlStatements(sql, coreV2Step.sqlAfter);
         }),
       ),
     );
@@ -326,29 +313,7 @@ export class ArtifactStore {
     await this.run(
       sql.withTransaction(
         Effect.gen(function* () {
-          yield* sql`CREATE TABLE live_tabs (
-        id TEXT PRIMARY KEY, artifact_id TEXT, opened INTEGER NOT NULL CHECK (opened IN (0, 1)),
-        document TEXT CHECK (document IS NULL OR json_valid(document)), position INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL
-      ) STRICT`;
-          yield* sql`CREATE INDEX live_tabs_artifact ON live_tabs(artifact_id)`;
-          yield* sql`CREATE TABLE lifecycle (name TEXT PRIMARY KEY, value INTEGER NOT NULL) STRICT`;
-          yield* sql`CREATE TABLE tab_blobs (
-        tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE,
-        blob_id TEXT NOT NULL REFERENCES blobs(id), staged_until INTEGER NOT NULL,
-        PRIMARY KEY(tab_id, blob_id)
-      ) STRICT`;
-          yield* sql`CREATE INDEX tab_blobs_blob ON tab_blobs(blob_id)`;
-          yield* sql`CREATE TABLE tab_drafts (
-        tab_id TEXT PRIMARY KEY REFERENCES live_tabs(id) ON DELETE CASCADE,
-        document TEXT NOT NULL CHECK (json_valid(document))
-      ) STRICT`;
-          yield* sql`CREATE TABLE artifacts_next (
-        id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK (revision > 0),
-        document TEXT NOT NULL CHECK (json_valid(document)),
-        tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, blob_id TEXT NOT NULL,
-        FOREIGN KEY(tab_id, blob_id) REFERENCES tab_blobs(tab_id, blob_id) ON DELETE CASCADE
-      ) STRICT`;
+          yield* runSqlStatements(sql, coreV3Step.sqlBefore);
           const rows = yield* sql<{
             id: string;
             revision: number;
@@ -362,16 +327,10 @@ export class ArtifactStore {
             yield* sql`INSERT INTO tab_blobs VALUES (${tabId}, ${artifact.blob}, 0)`;
             yield* sql`INSERT INTO artifacts_next VALUES (${row.id}, ${row.revision}, ${row.document}, ${tabId}, ${artifact.blob})`;
           }
-          yield* sql`DROP TABLE artifacts`;
-          yield* sql`ALTER TABLE artifacts_next RENAME TO artifacts`;
-          yield* sql`CREATE INDEX artifacts_content ON artifacts(tab_id, blob_id)`;
           yield* sql`DELETE FROM blobs WHERE id NOT IN (SELECT blob_id FROM tab_blobs)`;
-          yield* sql`CREATE TRIGGER remove_unused_blob AFTER DELETE ON tab_blobs BEGIN
-        DELETE FROM blobs WHERE id = OLD.blob_id AND NOT EXISTS (SELECT 1 FROM tab_blobs WHERE blob_id = OLD.blob_id);
-      END`;
           yield* sql`INSERT INTO lifecycle VALUES ('revision_floor', 1)`;
-          yield* sql`INSERT INTO lifecycle SELECT 'max_revision', coalesce(max(revision), 0) FROM artifacts`;
-          yield* sql`PRAGMA user_version = 3`;
+          yield* sql`INSERT INTO lifecycle SELECT 'max_revision', coalesce(max(revision), 0) FROM artifacts_next`;
+          yield* runSqlStatements(sql, coreV3Step.sqlAfter);
         }),
       ),
     );
@@ -381,14 +340,7 @@ export class ArtifactStore {
     const sql = this.sql;
     const [{ user_version }] = await this.run(sql<{ user_version: number }>`PRAGMA user_version`);
     if (user_version >= 4) return;
-    await this.run(
-      sql.withTransaction(
-        Effect.gen(function* () {
-          yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS artifacts_name ON artifacts(json_extract(document, '$.name')) WHERE json_extract(document, '$.name') IS NOT NULL`;
-          yield* sql`PRAGMA user_version = 4`;
-        }),
-      ),
-    );
+    await this.run(sql.withTransaction(runSqlStatements(sql, coreV4Step.sqlBefore)));
   }
 
   // Plans used to keep every revision plus feedback comments, screenshots and
@@ -399,17 +351,7 @@ export class ArtifactStore {
     const [{ user_version }] = await this.run(sql<{ user_version: number }>`PRAGMA user_version`);
     if (user_version >= 15) return;
     await this.run(
-      sql.withTransaction(
-        Effect.gen(function* () {
-          yield* sql`DROP TABLE IF EXISTS plan_drafts`;
-          yield* sql`DROP TABLE IF EXISTS plan_receipts`;
-          yield* sql`DROP TABLE IF EXISTS plan_records`;
-          yield* sql`DROP TABLE IF EXISTS plan_images`;
-          yield* sql`DROP TABLE IF EXISTS plan_revisions`;
-          yield* sql`DROP TABLE IF EXISTS plan_state`;
-          yield* sql`PRAGMA user_version = 15`;
-        }),
-      ),
+      sql.withTransaction(runSqlStatements(sql, planFeedbackRemovalV15Step.sqlBefore)),
     );
   }
 
@@ -421,12 +363,11 @@ export class ArtifactStore {
     await this.run(
       sql.withTransaction(
         Effect.gen(function* () {
-          yield* sql`DROP TRIGGER IF EXISTS guest_tab_version`;
-          yield* sql`DROP TRIGGER IF EXISTS guest_artifact_version`;
-          yield* sql`DROP TABLE IF EXISTS guest_operations`;
+          yield* runSqlStatements(sql, guestSharingRemovalV17Step.sqlBefore);
           yield* sql`DELETE FROM lifecycle WHERE name = 'guest_clock'`;
           const [{ user_version }] = yield* sql<{ user_version: number }>`PRAGMA user_version`;
-          if (user_version < 17) yield* sql`PRAGMA user_version = 17`;
+          if (user_version < guestSharingRemovalV17Step.version)
+            yield* runSqlStatements(sql, guestSharingRemovalV17Step.sqlAfter);
         }),
       ),
     );
@@ -440,7 +381,8 @@ export class ArtifactStore {
           yield* sql`UPDATE artifacts SET document = json_set(document, '$.kind', 'html') WHERE json_extract(document, '$.kind') = 'plan' AND json_extract(document, '$.mediaType') = 'text/html'`;
           yield* sql`UPDATE live_tabs SET document = json_set(document, '$.type', 'file') WHERE json_extract(document, '$.type') = 'plan' AND artifact_id IN (SELECT id FROM artifacts WHERE json_extract(document, '$.kind') = 'html')`;
           const [{ user_version }] = yield* sql<{ user_version: number }>`PRAGMA user_version`;
-          if (user_version < 16) yield* sql`PRAGMA user_version = 16`;
+          if (user_version < legacyPlansV16Step.version)
+            yield* runSqlStatements(sql, legacyPlansV16Step.sqlAfter);
         }),
       ),
     );
@@ -472,7 +414,7 @@ export class ArtifactStore {
             if (row.trashed_at !== null)
               yield* sql`UPDATE live_tabs SET position = (SELECT max(position) + 1 FROM live_tabs) WHERE id = ${row.id}`;
           }
-          yield* sql`PRAGMA user_version = 13`;
+          yield* runSqlStatements(sql, pullRequestsBuiltinV13Step.sqlAfter);
         }),
       ),
     );
@@ -485,11 +427,9 @@ export class ArtifactStore {
     await this.run(
       sql.withTransaction(
         Effect.gen(function* () {
-          yield* sql`ALTER TABLE live_tabs ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0 CHECK (permanent IN (0, 1))`;
-          yield* sql`ALTER TABLE live_tabs ADD COLUMN last_visible_at INTEGER NOT NULL DEFAULT 0`;
-          yield* sql`ALTER TABLE live_tabs ADD COLUMN trashed_at INTEGER`;
+          yield* runSqlStatements(sql, coreV5Step.sqlBefore);
           yield* sql`UPDATE live_tabs SET last_visible_at = ${Date.now()}`;
-          yield* sql`PRAGMA user_version = 5`;
+          yield* runSqlStatements(sql, coreV5Step.sqlAfter);
         }),
       ),
     );

@@ -913,9 +913,13 @@ If flushing fails, the user can keep Scope open or explicitly quit without
 those changes. Workspace layout remains in `desktop.db`; tab records and drafts
 remain in `scope.db`.
 
-`packages/sqlite` runs SQLite shrinking in a separate process and schedules it
-for each database independently. Desktop and hub use it with the shared
-maintenance contracts in `packages/protocol`. It owns no application records.
+`packages/sqlite` runs SQLite shrinking in a separate process, schedules it
+for each database independently, and provides the zero-dependency SQLite schema
+declaration contract, replay helper, and `maintenance` table DDL. Desktop and
+hub use it with the shared maintenance contracts in `packages/protocol`; each
+database's DDL lives in domain-owned `*.db-schema.ts` files assembled by its
+manifest (`scope-db.db-schema.ts`, `desktop-db.db-schema.ts`,
+`hub-db.db-schema.ts`). `packages/sqlite` owns no application records.
 Manual desktop shrinking covers both desktop databases; hub management shrinks
 only its local `hub.db`. [Storage](storage.md) defines the interval, threshold,
 staging expiry, and recovery limits.

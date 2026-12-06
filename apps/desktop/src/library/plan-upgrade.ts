@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
+import { runSqlStatements } from "../sqlite-schema-runner.ts";
+import { planUpgradeV18Step } from "./core.db-schema.ts";
 import { Artifact, decode } from "@irudd-scope/protocol";
 import { checkFingerprint, decodePlan, type PlanCheck } from "@irudd-scope/protocol/plan";
 
@@ -64,7 +66,7 @@ export function upgradePlanDocuments(sql: SqliteClient.SqliteClient) {
   return sql.withTransaction(
     Effect.gen(function* () {
       const [{ user_version }] = yield* sql<{ user_version: number }>`PRAGMA user_version`;
-      if (user_version >= 18) return;
+      if (user_version >= planUpgradeV18Step.version) return;
       const rows = yield* sql<{
         tab_id: string;
         document: string;
@@ -87,7 +89,7 @@ export function upgradePlanDocuments(sql: SqliteClient.SqliteClient) {
         yield* sql`UPDATE artifacts SET revision = ${artifact.revision}, document = ${JSON.stringify(artifact)}, blob_id = ${artifact.blob} WHERE tab_id = ${row.tab_id}`;
         yield* sql`UPDATE lifecycle SET value = max(value, ${artifact.revision}) WHERE name = 'max_revision'`;
       }
-      yield* sql`PRAGMA user_version = 18`;
+      yield* runSqlStatements(sql, planUpgradeV18Step.sqlAfter);
     }),
   );
 }

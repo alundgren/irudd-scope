@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { Effect, Schema } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
+import { runSqlStatements } from "../sqlite-schema-runner.ts";
+import { pullRequestsV7Step } from "./pull-request.db-schema.ts";
 import { Artifact, ScopeError, decode, type LiveEvent } from "@irudd-scope/protocol";
 import {
   PullRequestsCommand,
@@ -118,9 +120,7 @@ export class PullRequestStore {
     await run(
       sql.withTransaction(
         Effect.gen(function* () {
-          yield* sql`CREATE TABLE pull_requests_state(tab_id TEXT PRIMARY KEY REFERENCES live_tabs(id) ON DELETE CASCADE, generation INTEGER NOT NULL CHECK(generation >= 0), repository TEXT CHECK(repository IS NULL OR json_valid(repository)), viewer TEXT, sync TEXT NOT NULL CHECK(json_valid(sync))) STRICT`;
-          yield* sql`CREATE TABLE pull_requests_current(tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, node_id TEXT NOT NULL, facts TEXT NOT NULL CHECK(json_valid(facts)), local TEXT NOT NULL CHECK(json_valid(local)), agent TEXT NOT NULL CHECK(json_valid(agent)), PRIMARY KEY(tab_id, node_id)) STRICT`;
-          yield* sql`CREATE TABLE pull_requests_receipts(tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, request_id TEXT NOT NULL, node_id TEXT, payload TEXT NOT NULL, PRIMARY KEY(tab_id, request_id), FOREIGN KEY(tab_id, node_id) REFERENCES pull_requests_current(tab_id, node_id) ON DELETE CASCADE) STRICT`;
+          yield* runSqlStatements(sql, pullRequestsV7Step.sqlBefore);
           const existing = yield* sql<{
             tab_id: string;
             document: string;
@@ -131,7 +131,7 @@ export class PullRequestStore {
               row.tab_id,
               decode(Artifact, JSON.parse(row.document)),
             );
-          yield* sql`PRAGMA user_version = 7`;
+          yield* runSqlStatements(sql, pullRequestsV7Step.sqlAfter);
         }),
       ),
     );
