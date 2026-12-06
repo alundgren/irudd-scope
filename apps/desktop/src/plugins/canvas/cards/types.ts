@@ -63,6 +63,15 @@ export type CardToolContext = {
 };
 
 /**
+ * Runs the saved card offscreen for a read in place of the chat image. `found` joins the read's
+ * answer, and `png` is its picture.
+ */
+export type ReadRun = (
+  content: CardContent,
+  runFrame: CardToolContext["runFrame"],
+) => Promise<{ found: Record<string, unknown>; png?: string }>;
+
+/**
  * A tool a card type adds beside its read and edit tools, such as a catalog lookup. It never
  * changes the card.
  */
@@ -90,6 +99,8 @@ export type CardTools = {
     input?: z.ZodRawShape;
     /** False for a type whose card chat image draws nothing, so reads skip the picture. */
     picture?: boolean;
+    /** Takes the read's picture by running the card offscreen instead of drawing it. */
+    run?: ReadRun;
   };
   edit: { name: string; label: string; description: string };
   extra?: readonly ExtraCardTool[];

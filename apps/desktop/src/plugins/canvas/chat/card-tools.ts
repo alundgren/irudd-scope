@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { CanvasStore } from "../../../library/canvas-store.ts";
 import { findCardTools } from "../cards/registry.ts";
-import type { CardTools, FrameRun } from "../cards/types.ts";
+import type { CardTools, FrameRun, ReadRun } from "../cards/types.ts";
 import type {
   CanvasActor,
   CanvasTarget,
@@ -73,6 +73,15 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
     };
   }
 
+  /** What a type's offscreen read run found, or a note when it could not run. */
+  async function ranFor(run: ReadRun, content: CardContent) {
+    try {
+      return await run(content, runFrame);
+    } catch {
+      return { found: { picture: "No picture was available this time." }, png: undefined };
+    }
+  }
+
   return {
     /** The tools the card's type declares, or null when it has none. */
     async declared(target: ChatTarget): Promise<CardTools | null> {
@@ -88,14 +97,17 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
       const { row, tools, title } = found;
       const parsed = parse(tools.read.input ?? {}, input);
       if (typeof parsed === "string") return { answer: answer(false, parsed) };
-      const shown =
-        tools.read.picture === false ? undefined : await pictureOf(row.type, row.content);
+      const shown = tools.read.run
+        ? await ranFor(tools.read.run, row.content)
+        : tools.read.picture === false
+          ? undefined
+          : await pictureOf(row.type, row.content).then(({ png, ...found }) => ({ found, png }));
       return {
         answer: {
           ...answer(true, {
             title,
             version: row.version,
-            ...(shown ? { picture: shown.picture } : {}),
+            ...shown?.found,
             ...(tools.describe(row.content, parsed) as object),
           }),
           ...(shown?.png ? { png: shown.png } : {}),

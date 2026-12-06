@@ -1014,8 +1014,8 @@ edit tool and optional extra read-only tools, each with its own name, panel
 label, description and Zod parameters. Boxes cards name them `read_diagram`
 ("Read card") and `edit_diagram` ("Change card"). Prototype cards name them
 `read_prototype` ("Read prototype") and `edit_prototype` ("Edit prototype"),
-with `read_ui_sdk_docs` ("Read ui-sdk docs") and `run_prototype` ("Run
-prototype") as extra tools. `chat/service.ts` binds them
+with `read_ui_sdk_docs` ("Read ui-sdk docs") and `inspect_prototype`
+("Inspect prototype") as extra tools. `chat/service.ts` binds them
 to the chat, and both harnesses offer exactly that list: Claude through the
 `scope` card server, and Codex as dynamic tools whose JSON Schema comes from
 the Zod parameters with only the keywords Codex reads. These tools act only on
@@ -1051,9 +1051,14 @@ opens again on the next read. When drawing fails or takes over 15 seconds, the
 read still answers with the records and a note that no picture was available.
 Claude gets the picture as MCP image content and Codex as an `inputImage` item.
 Pictures are never stored.
-A card type whose image page draws nothing, such as `prototype`, sets
-`picture: false` on its read tool, so its reads skip the window and carry no
-`picture` field.
+A card type whose image page draws nothing sets `picture: false` on its read
+tool, so its reads skip the window and carry no `picture` field. A card type
+whose picture needs the card to run, such as `prototype`, gives its read tool a
+`run` instead, which takes the picture with a frame run as described below and
+adds what the run found to the answer. A prototype read runs the default screen
+at the card's viewport, desktop for Fit, and adds the screen and size as
+`picture` and the uncaught `errors` its scripts threw while starting. A
+prototype with no screens is not run.
 
 The prototype edit tool applies a list of changes in one call, all or none. It
 adds, upserts, updates and removes meta, screen, style, script and data
@@ -1069,7 +1074,7 @@ Page and tag names are checked against the bundled index and manifest, extra
 tools read only files inside main's build folder, and each answer is cut to
 16,000 characters with a note on how to read the rest.
 
-`run_prototype` lets the agent try the saved prototype. Extra tools get
+`inspect_prototype` lets the agent try the saved prototype. Extra tools get
 `runFrame`, which runs a document in the hidden window of `chat/card-image.ts`: the image page
 puts it in an iframe at its top-left corner with the given size, `sandbox` and
 `csp` attributes, waits up to 10 seconds for the frame's load event and its
@@ -1078,11 +1083,15 @@ ready message, then posts each command as `{ type, id, input }` and waits up to
 only to `about:srcdoc`, so links inside the frame go nowhere. Main captures the
 frame as PNG and removes it, so its scripts stop. Each run starts over from the
 saved card with the editor's sandbox and content policy, on the asked screen
-at the desktop (1280×800) or mobile (390×844) size. It sends the agent's
-`steps` to `prototype:act` and its `query` to `prototype:query`, then reads
-`prototype:snapshot` and `prototype:errors`; `runtime.js` answers them through
-ui-sdk's `createAgent`. The answer gives each result, the screen the frame
-ended on and the picture. A run takes turns with card pictures and fails after
+at the desktop (1280×800) or mobile (390×844) size, or a custom width and
+height from 240 to 1,600 pixels. Every prototype run first sends
+`prototype:settle`, which waits for the frame's fonts and two animation
+frames, at most two seconds. It sends the agent's `steps` to `prototype:act`,
+which settles again after the steps so opened dialogs and popups are drawn, and
+its `query` to `prototype:query`, then reads `prototype:snapshot` and
+`prototype:errors`; `runtime.js` answers them through ui-sdk's `createAgent`.
+The answer gives the screen the frame ended on, the viewport size, the errors,
+the snapshot, `actResult`, `queryResult` and the picture. A run takes turns with card pictures and fails after
 60 seconds, which also replaces the window. Nothing it does reaches the card or
 the person's editor.
 

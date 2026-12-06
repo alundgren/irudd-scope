@@ -524,9 +524,9 @@ agent's replies as plain text, one line per tool the agent runs, a card for
 each approval request with Allow and Deny, and a card at the end of each turn.
 A turn that changed the card lists the changes with Undo turn. The card tools
 show as "Read card" and "Change card", or "Read prototype", "Edit prototype",
-"Read ui-sdk docs" and "Run prototype" on a UI prototype card, and never ask
-for approval, since they only read docs or touch the open card. Running a
-prototype happens out of sight and leaves the person's editor alone. What the agent adds or changes lights up in the
+"Read ui-sdk docs" and "Inspect prototype" on a UI prototype card, and never ask
+for approval, since they only read docs or touch the open card. Reading or inspecting a
+prototype runs it out of sight and leaves the person's editor alone. What the agent adds or changes lights up in the
 editor for a few seconds. Undo turn takes back the whole turn at once; Ctrl+Z
 still undoes only the person's own steps. Notices, such as "Kept API where you
 moved it." when the person moved something after the agent did, appear as small
