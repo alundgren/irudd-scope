@@ -264,18 +264,4 @@ export const lintExceptions: readonly LintException[] = [
     reason:
       "The tab-owned storage tests share database inspection and child-process helpers across deletion races, staging expiry, import crashes, and cache recovery. File length alone does not justify splitting that fixture ownership.",
   },
-  {
-    file: "tests/remote-installation.test.ts",
-    at: 'async () => {\nconst directory = await mkdtemp(join(tmpdir(), "scope-remote-install-"));',
-    limits: { "max-lines-per-function": 160 },
-    reason:
-      "One standalone installation is set up, retried, paired, revoked, and removed while preserving an unrelated Serve route. The synthetic service processes and cleanup belong to that complete journey.",
-  },
-  {
-    file: "tests/tab-types.test.ts",
-    at: "async () => {\n// Native macOS fullscreen needs a visible window.\nconst { directory, launch, cli, connect } = await desktopFixture({",
-    limits: { complexity: 15 },
-    reason:
-      "The viewer matrix covers all artifact kinds in both appearances, focus mode, restart, and permanent close. Branches select kind-specific observable checks while reusing the real desktop session.",
-  },
 ];

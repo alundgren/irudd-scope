@@ -5,8 +5,8 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "ready": "vp run build && vp run check && vp run test",
-    "check": "vp fmt --check && vp exec node tools/lint.ts && vp exec node tools/test-rules.ts",
+    "ready": "vp run build && vp fmt --check && vp exec node tools/lint.ts && vp exec node tools/test-rules.ts && vp run test",
+    "check": "vp fmt --check && vp exec node tools/lint.ts && vp exec node tools/test-rules.ts && vp exec node tools/test.ts --project=standard --since-last-run",
     "test": "vp exec node tools/test.ts --project=standard",
     "test:remote-updates": "vp exec node tools/test.ts --project=remote-updates",
     "test:report": "vp exec node tools/test-report.ts",
@@ -22,7 +22,6 @@
     "@irudd-scope/memory-sync": "workspace:*",
     "@irudd-scope/protocol": "workspace:*",
     "@playwright/test": "catalog:",
-    "@types/cross-spawn": "catalog:",
     "@types/node": "catalog:",
     "cross-spawn": "catalog:",
     "fflate": "catalog:",
@@ -32,16 +31,16 @@
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
-      "version": "12.21.0",
+      "version": "12.26.0",
       "onFail": "download"
     },
     "runtime": {
       "name": "node",
-      "version": "26.13.1",
+      "version": "26.14.0",
       "onFail": "download"
     }
   },
   "engines": {
-    "node": ">=26.13.1"
+    "node": ">=26.14.0"
   }
 }

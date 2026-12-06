@@ -1,4 +1,4 @@
-import spawn from "cross-spawn";
+import { spawn } from "cross-spawn";
 import { delimiter } from "node:path";
 
 export type WorkspaceGitHubErrorKind =

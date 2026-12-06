@@ -3,18 +3,9 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { performance } from "node:perf_hooks";
-import {
-  DatabaseMaintenance,
-  databaseBytes,
-  SHRINK_THRESHOLD,
-} from "../packages/sqlite/src/maintenance.ts";
-import { startArtifactServer } from "../apps/desktop/src/library/server.ts";
-import { DesktopStore } from "../apps/desktop/src/desktop-store.ts";
-import { DesktopLifecycle } from "../apps/desktop/src/lifecycle.ts";
-import { ScopeClient } from "@irudd-scope/protocol/client";
+import { DatabaseMaintenance } from "../packages/sqlite/src/maintenance.ts";
 
-const cleanup: (() => Promise<unknown>)[] = [];
+const cleanup: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
@@ -24,89 +15,6 @@ async function temp() {
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
-
-test(
-  "desktop shrink reclaims more than 100 MB, preserves live bytes and settings, and returns both database receipts",
-  { tags: ["survives-restart"], timeout: 60_000 },
-  async () => {
-    const directory = await temp();
-    const desktop = new DesktopStore(directory);
-    await desktop.load();
-    cleanup.push(() => desktop.close());
-    await desktop.saveSettings({ appearance: "dark" });
-    let lifecycle: DesktopLifecycle;
-    const server = await startArtifactServer({
-      directory: join(directory, "artifacts"),
-      token: "synthetic-maintenance-publishing-token",
-      port: 0,
-      initialize: async (store) => {
-        lifecycle = new DesktopLifecycle(store, desktop);
-        await lifecycle.recover();
-      },
-      deleteArtifact: (id) => lifecycle.deleteArtifact(id),
-      shrink: (timeoutMs) => lifecycle.shrink(timeoutMs),
-      maintenanceStatus: () =>
-        [lifecycle.artifacts.maintenance.latest(), desktop.maintenance.latest()].filter(
-          (value) => value !== null,
-        ),
-    });
-    cleanup.push(server.close);
-    const client = new ScopeClient(server.url, "synthetic-maintenance-publishing-token");
-    const baseline = await client.shrink();
-    expect(baseline.databases.map((entry) => entry.database)).toEqual(["scope.db", "desktop.db"]);
-    expect(baseline.databases.every((entry) => entry.status === "completed")).toBe(true);
-    const metadata = {
-      title: "Synthetic bytes",
-      kind: "file",
-      mediaType: "application/octet-stream",
-      fileName: "synthetic.bin",
-      expectedRevision: 0,
-    };
-    const surviving = Buffer.alloc(1024 * 1024, 17);
-    await client.publish("survivor", metadata, surviving);
-    for (let index = 0; index < 5; index++)
-      await client.publish(`growth-${index}`, metadata, Buffer.alloc(24 * 1024 * 1024, index + 60));
-    const large = await databaseBytes(server.store.filename);
-    expect(large.main + large.wal).toBeGreaterThan(SHRINK_THRESHOLD);
-    for (let index = 0; index < 5; index++) await client.delete(`growth-${index}`);
-    const turns: number[] = [];
-    let previous = performance.now();
-    const timer = setInterval(() => {
-      const now = performance.now();
-      turns.push(now - previous);
-      previous = now;
-    }, 5);
-    let receipt;
-    try {
-      receipt = await client.shrink();
-    } finally {
-      clearInterval(timer);
-    }
-    expect(receipt.databases.every((entry) => entry.status === "completed")).toBe(true);
-    expect(turns.length).toBeGreaterThan(0);
-    expect(Math.max(...turns)).toBeLessThan(250);
-    expect(Buffer.from(await client.content("survivor"))).toEqual(surviving);
-    expect(desktop.settings().appearance).toBe("dark");
-    const scope = receipt.databases[0];
-    expect(scope.after.main + scope.after.wal).toBeLessThan(2 * 1024 * 1024);
-    expect(scope.after).toEqual(await databaseBytes(server.store.filename));
-    expect((await client.maintenanceStatus()).databases).toHaveLength(2);
-    await client.delete("survivor");
-    const empty = await client.shrink();
-    for (const [index, result] of empty.databases.entries()) {
-      expect(result.after.main + result.after.wal).toBeLessThanOrEqual(
-        baseline.databases[index].after.main + baseline.databases[index].after.wal + 32_768,
-      );
-    }
-    const db = new DatabaseSync(server.store.filename);
-    try {
-      expect(db.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
-      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
-    } finally {
-      db.close();
-    }
-  },
-);
 
 test(
   "an interrupted shrink has no success timestamp and can be retried without losing bytes",

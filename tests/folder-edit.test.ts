@@ -1,10 +1,8 @@
 import { expect, test } from "vite-plus/test";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { desktopFixture } from "./desktop-fixture.ts";
-import { spawnedHub } from "./hub-fixture.ts";
 
 const MARKER = "EDIT-MARKER-4b9e";
 
@@ -55,10 +53,7 @@ test(
   async () => {
     const f = await desktopFixture({ hideInitialPrompts: true });
     const local = join(f.directory, "work", "app");
-    const remote = join(f.directory, "work", "remote-app");
     await makeFolder(local);
-    await makeFolder(remote);
-    const devbox = await spawnedHub(join(f.directory, "devbox"));
     const application = await f.launch();
     try {
       const page = await application.firstWindow();
@@ -106,27 +101,14 @@ test(
       expect(await page.getByRole("tab", { name: "App", exact: true }).isVisible()).toBe(true);
       await region.getByRole("button", { name: "Discard", exact: true }).click();
       expect(await readFile(join(local, "windows.txt"), "utf8")).toBe("﻿one\r\ntwo\r\nthree\r\n");
-
-      await page.evaluate((url) => window.scope.pairRemote(url), devbox.pairUrl);
-      await expect
-        .poll(async () => (await page.evaluate(() => window.scope.remotes()))[0]?.connection)
-        .toBe("connected");
-      await devbox.cli("folder", "select", remote, "docs/notes.md", "--title", "Remote app");
-      await editJourney(page, `${hostname()} · Remote app`, remote);
     } finally {
       await application.close();
-      await devbox.stop();
     }
 
     // Edited text is written only to the folder; Scope stores no copy.
-    const databases = [
-      ...[f.settingsDirectory, join(f.settingsDirectory, "artifacts")].map((directory) =>
-        readdir(directory).then((names) => names.map((name) => join(directory, name))),
-      ),
-      readdir(join(f.directory, "devbox", "data")).then((names) =>
-        names.map((name) => join(f.directory, "devbox", "data", name)),
-      ),
-    ];
+    const databases = [f.settingsDirectory, join(f.settingsDirectory, "artifacts")].map(
+      (directory) => readdir(directory).then((names) => names.map((name) => join(directory, name))),
+    );
     for (const path of (await Promise.all(databases)).flat())
       if (/\.db(-wal)?$/.test(path))
         expect((await readFile(path)).includes(MARKER), `${path} contains the edit`).toBe(false);

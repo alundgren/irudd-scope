@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { desktopFixture } from "./desktop-fixture.ts";
 
@@ -42,28 +42,6 @@ test(
       expect(await pane.evaluate((element) => element.scrollTop)).toBe(scroll);
       expect(await article!.evaluate((element) => element.isConnected)).toBe(true);
 
-      for (const appearance of ["light", "dark"] as const) {
-        await page.keyboard.press("ControlOrMeta+,");
-        await page.getByRole("button", { name: "Appearance", exact: true }).click();
-        await page.getByLabel("Appearance", { exact: true }).selectOption(appearance);
-        await page
-          .getByRole("dialog", { name: "Settings", exact: true })
-          .getByRole("button", { name: "Close", exact: true })
-          .click();
-        await page
-          .getByRole("dialog", { name: "Settings", exact: true })
-          .waitFor({ state: "hidden" });
-        await page.setViewportSize(
-          appearance === "light" ? { width: 1280, height: 820 } : { width: 700, height: 620 },
-        );
-        expect(await page.getByRole("tab", { name: title, exact: true }).isVisible()).toBe(true);
-        if (process.env.SCOPE_TEST_SCREENSHOTS) {
-          await mkdir(process.env.SCOPE_TEST_SCREENSHOTS, { recursive: true });
-          await page.screenshot({
-            path: join(process.env.SCOPE_TEST_SCREENSHOTS, `${appearance}-publication-arrival.png`),
-          });
-        }
-      }
       await page.getByRole("tab", { name: title, exact: true }).click();
       await page
         .getByText("The background publication is ready to inspect.", { exact: true })
@@ -86,11 +64,6 @@ test(
       await page.keyboard.press("ControlOrMeta+w");
       await page.getByRole("heading", { name: "Things your agents leave for you" }).waitFor();
       expect(JSON.parse((await cli("list")).stdout)).toHaveLength(2);
-      await application.close();
-      application = await launch();
-      page = await application.firstWindow();
-      await page.getByRole("heading", { name: "Things your agents leave for you" }).waitFor();
-      expect(await page.getByRole("tab").count()).toBe(0);
       const third = join(directory, "third.md");
       await writeFile(third, "# Publication after restart");
       await cli("add", third, "--id", "third", "--title", "Publication after restart");

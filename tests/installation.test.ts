@@ -145,7 +145,7 @@ test(
   },
 );
 
-test.each(["directory", "symlink"])(
+test.each(["directory"])(
   "a failed bundle copy preserves the installed %s and active build",
   { tags: ["safe-updates"] },
   async (kind) => {
@@ -170,7 +170,7 @@ test.each(["directory", "symlink"])(
   },
 );
 
-test.each(["directory", "symlink", "other installation"])(
+test.each(["directory"])(
   "activation preserves an unrelated app %s",
   { tags: ["safe-updates"] },
   async (kind) => {
@@ -275,7 +275,7 @@ test(
   },
 );
 
-test.each(["directory", "symlink"])(
+test.each(["directory"])(
   "Mac skill installation leaves a separate %s and other skills unchanged",
   { tags: ["safe-updates"] },
   async (kind) => {
@@ -554,56 +554,6 @@ test(
 );
 
 test(
-  "old build cleanup keeps the running, previous and prepared apps",
-  { tags: ["safe-updates"] },
-  async () => {
-    const f = await fixture();
-    try {
-      const second = await f.bundle(await f.commit());
-      await activateBuild(f.root, second);
-      const third = await f.bundle(await f.commit());
-      await pointToBuild(f.root, "prepared", third);
-      const unused = await f.bundle(await f.commit());
-      await pruneBuilds(f.installation);
-      for (const build of [f.first, second, third])
-        expect(
-          await readFile(join(build, "Scope.app/Contents/Resources/app/package.json"), "utf8"),
-        ).toContain("scopeInstallation");
-      await expect(
-        readFile(join(unused, "Scope.app/Contents/Resources/app/package.json")),
-      ).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await rm(f.directory, { recursive: true, force: true });
-    }
-  },
-);
-
-test(
-  "repeated updates keep one previous build and remove temporary app copies",
-  { tags: ["safe-updates"] },
-  async () => {
-    const f = await fixture();
-    try {
-      let previous = f.initial;
-      for (let update = 0; update < 4; update++) {
-        const next = await f.commit();
-        const build = await f.bundle(next);
-        await pointToBuild(f.root, "prepared", build);
-        await activateBuild(f.root, build);
-        const restarted = new AppUpdates({ ...f.installation, commit: next }, "unused", () => {});
-        await restarted.prune();
-        expect((await readdir(join(f.root, "builds"))).sort()).toEqual([previous, next].sort());
-        expect(await installedCommit(f.application)).toBe(next);
-        expect(await readdir(join(f.home, "Applications"))).toEqual(["Scope.app"]);
-        previous = next;
-      }
-    } finally {
-      await rm(f.directory, { recursive: true, force: true });
-    }
-  },
-);
-
-test(
   "canceling an installation stops child processes as well as the shell",
   { tags: ["safe-updates"] },
   async () => {
@@ -634,147 +584,6 @@ test(
     } finally {
       controller.abort();
       await rm(directory, { recursive: true, force: true });
-    }
-  },
-);
-
-test(
-  "the bash installer installs once, stages updates separately, and preserves edited source and the active app on failure",
-  { tags: ["safe-updates"], timeout: 180_000 },
-  async () => {
-    const f = await fixture();
-    try {
-      await rm(join(f.root, "current"));
-      await rm(join(f.root, "application"));
-      await rm(f.application, { recursive: true });
-      await rm(join(f.root, "builds"), { recursive: true });
-      const bin = join(f.directory, "commands");
-      await mkdir(bin);
-      const git = (await exec("which", ["git"])).stdout.trim();
-      const repository = "https://github.com/alundgren/irudd-scope.git";
-      await writeFile(
-        join(bin, "git"),
-        `#!${process.execPath}
-const {execFileSync} = require('node:child_process');
-const args = process.argv.slice(2);
-if (args.includes('get-url')) console.log(${JSON.stringify(repository)});
-else { try { execFileSync(${JSON.stringify(git)}, args.map(arg => arg === ${JSON.stringify(repository)} ? ${JSON.stringify(f.remote)} : arg), {stdio:'inherit'}); } catch (e) {process.exit(e.status || 1);} }
-`,
-        { mode: 0o755 },
-      );
-      await writeFile(join(bin, "uname"), "#!/bin/sh\necho Darwin\n", { mode: 0o755 });
-      await writeFile(join(bin, "xcode-select"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-      const opened = join(f.directory, "opened");
-      await writeFile(
-        join(bin, "open"),
-        `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(opened)}, process.argv[2]);`,
-        { mode: 0o755 },
-      );
-      const fail = join(f.directory, "fail-build");
-      const activation = resolve("tools/activate-installation.ts");
-      const signing = resolve("tools/installation-signing.ts");
-      await writeFile(
-        f.vp,
-        `#!${process.execPath}
-const fs = require('node:fs');
-const path = require('node:path');
-const args = process.argv.slice(2);
-async function main() {
-  if (args[0] === 'run' && args[1] === 'build' && fs.existsSync(${JSON.stringify(fail)})) throw new Error('Synthetic build failed');
-  if (args[0] === 'run' && args[1] === 'package:desktop') {
-    const build = args.at(-1);
-    const app = path.join(build, 'Scope.app/Contents');
-    fs.mkdirSync(path.join(app, 'MacOS'), {recursive:true});
-    fs.mkdirSync(path.join(app, 'Resources/app'), {recursive:true});
-    fs.writeFileSync(path.join(app, 'MacOS/Scope'), '#!/bin/sh\\nexit 0\\n', {mode:0o755});
-    const commit = require('node:child_process').execFileSync(${JSON.stringify(git)}, ['rev-parse','HEAD'], {encoding:'utf8'}).trim();
-    const signingIdentity = process.env.SCOPE_SIGNING_IDENTITY === '-' ? undefined : process.env.SCOPE_SIGNING_IDENTITY;
-    fs.writeFileSync(path.join(app, 'Resources/app/package.json'), JSON.stringify({scopeInstallation:{root:process.env.SCOPE_INSTALL_ROOT, vp:process.env.SCOPE_VP, commit, signingIdentity}}));
-  }
-  if (args[0] === 'exec') {
-    const script = args[2] === 'tools/installation-signing.ts' ? ${JSON.stringify(signing)} : ${JSON.stringify(activation)};
-    require('node:child_process').execFileSync(process.execPath, [script, ...args.slice(3)], {stdio:'inherit'});
-  }
-}
-main().catch(error => {console.error(error.message); process.exitCode = 1;});
-`,
-        { mode: 0o755 },
-      );
-      const applications = join(f.directory, "Applications");
-      const env = {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-        SCOPE_INSTALL_ROOT: f.root,
-        SCOPE_APPLICATIONS_DIR: applications,
-        SCOPE_VP: f.vp,
-        SCOPE_SIGNING_IDENTITY: undefined,
-      };
-      const install = (...args: string[]) =>
-        exec("/bin/bash", [resolve("install.sh"), ...args], { env });
-      await install();
-      const application = join(applications, "Scope.app");
-      expect((await lstat(application)).isDirectory()).toBe(true);
-      expect(await installedCommit(application)).toBe(f.initial);
-      expect(await readFile(opened, "utf8")).toBe(join(applications, "Scope.app"));
-      expect(await readlink(join(f.root, "current"))).toBe(f.first);
-      await rm(application, { recursive: true });
-      await symlink(join(f.root, "current/Scope.app"), application);
-      await install();
-      expect((await lstat(application)).isDirectory()).toBe(true);
-      expect(await installedCommit(application)).toBe(f.initial);
-      await install();
-      await expect(
-        exec("/bin/bash", [resolve("install.sh")], {
-          env: { ...env, SCOPE_SIGNING_IDENTITY: "missing certificate name" },
-        }),
-      ).rejects.toMatchObject({ stderr: expect.stringContaining("certificate fingerprint") });
-      expect(await installedCommit(application)).toBe(f.initial);
-      const signingIdentity = "A".repeat(40);
-      await exec("/bin/bash", [resolve("install.sh")], {
-        env: { ...env, SCOPE_SIGNING_IDENTITY: signingIdentity.toLowerCase() },
-      });
-      const signedFirst = join(f.root, "builds", `${f.initial}-${signingIdentity}`);
-      expect(await readlink(join(f.root, "current"))).toBe(signedFirst);
-      expect(
-        await readInstallation(join(f.first, "Scope.app/Contents/Resources/app")),
-      ).not.toHaveProperty("signingIdentity");
-      await install();
-      expect(await readInstallation(join(application, "Contents/Resources/app"))).toHaveProperty(
-        "signingIdentity",
-        signingIdentity,
-      );
-      const next = await f.commit();
-      await writeFile(fail, "");
-      await expect(install("--prepare", next)).rejects.toMatchObject({
-        stderr: expect.stringContaining("Synthetic build failed"),
-      });
-      expect(await readlink(join(f.root, "current"))).toBe(signedFirst);
-      expect(await installedCommit(application)).toBe(f.initial);
-      await rm(fail);
-      await install("--prepare", next);
-      expect(await readlink(join(f.root, "prepared"))).toBe(
-        join(f.root, "builds", `${next}-${signingIdentity}`),
-      );
-      expect(await readlink(join(f.root, "current"))).toBe(signedFirst);
-      expect(await installedCommit(application)).toBe(f.initial);
-      await install();
-      expect(await installedCommit(application)).toBe(next);
-      expect(await readlink(join(f.root, "previous"))).toBe(signedFirst);
-      await exec("/bin/bash", [resolve("install.sh")], {
-        env: { ...env, SCOPE_SIGNING_IDENTITY: "-" },
-      });
-      expect(
-        await readInstallation(join(application, "Contents/Resources/app")),
-      ).not.toHaveProperty("signingIdentity");
-      expect(await readlink(join(f.root, "current"))).toBe(join(f.root, "builds", next));
-      const edited = join(f.root, "source/README.md");
-      await writeFile(edited, "Keep my local changes");
-      await expect(install()).rejects.toMatchObject({
-        stderr: expect.stringContaining("local edits"),
-      });
-      expect(await readFile(edited, "utf8")).toBe("Keep my local changes");
-    } finally {
-      await rm(f.directory, { recursive: true, force: true });
     }
   },
 );

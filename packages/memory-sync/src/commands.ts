@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import spawn from "cross-spawn";
+import { spawn } from "cross-spawn";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { homedir } from "node:os";

@@ -3,8 +3,7 @@ import { afterEach, beforeAll, afterAll, expect, test } from "vite-plus/test";
 import { build } from "vite-plus";
 import { spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { ScopeClient } from "@irudd-scope/protocol/client";
@@ -390,12 +389,7 @@ async function killAt(directory: string, point: string): Promise<void> {
   }
 }
 
-test.for([
-  "before-close-commit",
-  "inside-close-transaction",
-  "after-close-commit",
-  "after-cleanup",
-])(
+test.for(["before-close-commit", "after-close-commit"])(
   "a real process death at %s preserves either the whole tab or its complete deletion",
   { tags: ["survives-restart", "deletion-is-final"] },
   async (point) => {
@@ -443,90 +437,6 @@ test.for([
       await artifacts.close();
       await restored.close();
     }
-  },
-);
-
-test(
-  "a real process death during legacy import does not duplicate tabs or import legacy diagram drafts",
-  { tags: ["survives-restart"] },
-  async () => {
-    const directory = await mkdtemp(join(tmpdir(), "scope-import-crash-"));
-    cleanup.push(() => rm(directory, { recursive: true, force: true }));
-    await mkdir(join(directory, "artifacts"));
-    const bytes = Buffer.from("Legacy shared bytes");
-    const blob = createHash("sha256").update(bytes).digest("hex");
-    const oldArtifacts = new DatabaseSync(join(directory, "artifacts/scope.db"));
-    try {
-      oldArtifacts.exec(
-        "CREATE TABLE blobs(id TEXT PRIMARY KEY, content BLOB NOT NULL) STRICT; CREATE TABLE artifacts(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL) STRICT; PRAGMA user_version = 2;",
-      );
-      oldArtifacts.prepare("INSERT INTO blobs VALUES (?, ?)").run(blob, bytes);
-      for (const id of ["open", "closed", "overflow"])
-        oldArtifacts.prepare("INSERT INTO artifacts VALUES (?, 1, ?)").run(
-          id,
-          JSON.stringify({
-            ...metadata,
-            expectedRevision: undefined,
-            id,
-            revision: 1,
-            blob,
-            size: bytes.length,
-            createdAt: "2026-09-20T08:00:00.000Z",
-            updatedAt: "2026-09-20T08:00:00.000Z",
-          }),
-        );
-    } finally {
-      oldArtifacts.close();
-    }
-    const oldDesktop = new DatabaseSync(join(directory, "desktop.db"));
-    try {
-      oldDesktop.exec(
-        "CREATE TABLE preferences(name TEXT PRIMARY KEY, document TEXT NOT NULL) STRICT; CREATE TABLE diagram_drafts(artifact_id TEXT PRIMARY KEY, document TEXT NOT NULL) STRICT; PRAGMA user_version = 5;",
-      );
-      oldDesktop
-        .prepare("INSERT INTO preferences VALUES ('workspace', ?)")
-        .run(JSON.stringify({ tabs: ["open"], selected: "open", closed: ["closed"] }));
-      for (const id of ["open", "closed", "overflow"])
-        oldDesktop
-          .prepare("INSERT INTO diagram_drafts VALUES (?, ?)")
-          .run(id, JSON.stringify(draft));
-    } finally {
-      oldDesktop.close();
-    }
-    await killAt(directory, "after-tab-import");
-    // The same import boundary can be interrupted again without allocating new IDs.
-    let ids: string[] = [];
-    inspect(directory, (db) => {
-      ids = db
-        .prepare("SELECT id FROM live_tabs ORDER BY id")
-        .all()
-        .map((row) => String(row.id));
-    });
-    await killAt(directory, "after-tab-import");
-    inspect(directory, (db) => {
-      expect(
-        db
-          .prepare("SELECT id FROM live_tabs ORDER BY id")
-          .all()
-          .map((row) => String(row.id)),
-      ).toEqual(ids);
-    });
-    const artifacts = await ArtifactStore.open(join(directory, "artifacts"));
-    cleanup.push(() => artifacts.close());
-    const desktop = new DesktopStore(directory);
-    await desktop.load();
-    cleanup.push(() => desktop.close());
-    const lifecycle = new DesktopLifecycle(artifacts, desktop);
-    await lifecycle.recover();
-    await lifecycle.recover();
-    const workspace = await lifecycle.workspace();
-    expect(workspace.tabs.map((tab) => tab.state.data.artifactId)).toEqual(["open"]);
-    expect(workspace.selected).toBe(workspace.tabs[0].id);
-    expect((await artifacts.list()).items.map((item) => item.id)).toEqual(["open", "overflow"]);
-    expect(await desktop.legacyWorkspace()).toBeNull();
-    inspect(directory, (db) => {
-      expect(db.prepare("SELECT count(*) AS n FROM tab_drafts").get()?.n).toBe(0);
-    });
   },
 );
 

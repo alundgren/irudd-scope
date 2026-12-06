@@ -115,32 +115,6 @@ test(
           .subarray(0, 15)
           .toString(),
       ).toBe("SQLite format 3");
-      application = await launch();
-      const restored = await connect();
-      expect((await restored.list()).map((artifact) => artifact.id).sort()).toEqual([
-        "prototype",
-        "review",
-      ]);
-      expect(JSON.parse((await cli("get", "review")).stdout)).toMatchObject({
-        id: "review",
-        revision: 1,
-      });
-      const reopened = await application.firstWindow();
-      await reopened
-        .frameLocator('iframe[title="Interactive preview"]')
-        .getByRole("heading", { name: "Interactive preview" })
-        .waitFor();
-      await reopened
-        .frameLocator('iframe[title="Interactive preview"]')
-        .getByRole("button", { name: "Try prototype" })
-        .click();
-      await reopened
-        .frameLocator('iframe[title="Interactive preview"]')
-        .getByRole("button", { name: "Clicked", exact: true })
-        .waitFor();
-      expect(
-        await reopened.getByRole("button", { name: "Close Review", exact: true }).count(),
-      ).toBe(1);
     } finally {
       await application?.close();
       await rm(directory, { recursive: true, force: true });

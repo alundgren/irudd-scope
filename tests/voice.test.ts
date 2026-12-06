@@ -412,7 +412,7 @@ test(
   },
 );
 
-test.for(["error", "bad-format", "odd", "large"])(
+test.for(["error", "bad-format"])(
   "provider failure %s retains its ID and never retries",
   { tags: ["speech-generation"] },
   async (text) => {

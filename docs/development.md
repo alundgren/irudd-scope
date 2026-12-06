@@ -18,12 +18,14 @@ manifests, catalog, and lockfile together through Vite+.
 
 ## Validation and tests
 
-`vp run ready` builds the CLI, hub, and desktop, runs `vp run check`, then runs
-the standard test suite. The check script verifies formatting, lint, types, and the test rules below,
-with compact lint diagnostics. Run it locally; CI has no test or validation jobs.
+`vp run ready` builds the CLI, hub, and desktop, verifies formatting, lint, types,
+and the test rules below, then runs the standard test suite. `vp run check` runs those
+same static checks plus `vp exec node tools/test.ts --project=standard --since-last-run`,
+which runs only the tests whose recorded dependencies changed since their last run (plus
+any tests that failed last time). Run it locally; CI has no test or validation jobs.
 
-During development, run `vp run check` and the test files that cover the code
-you change, for example `vp run test tests/folder-local.test.ts`. Run
+During development, run `vp run check` and any additional test files that cover the code
+you change, for example `vp run test tests/folder-edit.test.ts`. Run
 `vp run ready` once when you consider the change complete. Run the full suite
 again only after it fails. Edits made after a passing full run need only
 `vp run check` and the tests that cover them. Documentation-only changes need
@@ -54,10 +56,9 @@ changes alone do not require it.
 vp run test:remote-updates
 ```
 
-Standard validation runs at most two test files concurrently to keep Electron
-interaction responsive. macOS runs one file at a time because native fullscreen
-windows share the same display and compete for focus.
-Use `vp run test --maxWorkers=N` to override the file-worker count.
+Standard validation runs up to four test files concurrently (bounded by available
+parallelism, minimum two) and records module dependencies so `--since-last-run` can skip
+unaffected tests. Use `vp run test --maxWorkers=N` to override the file-worker count.
 
 Keep successful tests quiet. The minimal reporter prints totals without listing
 passing tests and shows console logs only for failures. The display runner also

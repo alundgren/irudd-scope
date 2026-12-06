@@ -26,6 +26,7 @@
     "@ui-sdk/web": "catalog:",
     "class-variance-authority": "catalog:",
     "cn": "catalog:",
+    "cross-spawn": "catalog:",
     "effect": "catalog:",
     "fflate": "catalog:",
     "image-size": "catalog:",
