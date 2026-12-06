@@ -1,6 +1,7 @@
 import { app, ipcMain, WebContentsView, type IpcMainInvokeEvent } from "electron";
 import { fileURLToPath } from "node:url";
 import { decode } from "@irudd-scope/protocol";
+import { leaveFullscreenOnShortcut } from "../../../fullscreen-shortcut.ts";
 import type { MainPluginContext } from "../../main-api.ts";
 import {
   ChatApprove,
@@ -91,6 +92,7 @@ export function registerCardChat(
     });
     contents.on("will-attach-webview", (event) => event.preventDefault());
     contents.on("did-finish-load", publish);
+    leaveFullscreenOnShortcut(window, contents);
     created.setVisible(false);
     window.contentView.addChildView(created);
     void contents.loadURL(PAGE);
