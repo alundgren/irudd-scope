@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { RotateCw, TriangleAlert, X } from "lucide-react";
+import { RotateCw, TriangleAlert, X, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
 import {
   NativeSelect,
@@ -19,6 +19,21 @@ import {
 import "./style.css";
 
 const ERROR_LIMIT = 50;
+const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
+const MIN_ZOOM = ZOOM_STEPS[0];
+const MAX_ZOOM = ZOOM_STEPS[ZOOM_STEPS.length - 1];
+
+function stepZoom(current: number, direction: 1 | -1): number {
+  if (direction > 0) return ZOOM_STEPS.find((step) => step > current + 0.005) ?? MAX_ZOOM;
+  for (let i = ZOOM_STEPS.length - 1; i >= 0; i--)
+    if (ZOOM_STEPS[i] < current - 0.005) return ZOOM_STEPS[i];
+  return MIN_ZOOM;
+}
+
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLInputElement ||
+  target instanceof HTMLTextAreaElement ||
+  (target instanceof HTMLElement && target.isContentEditable);
 
 const contentIds = new WeakMap<CardContent, number>();
 let nextContentId = 0;
@@ -140,14 +155,127 @@ function ErrorIndicator({ errors, onClear }: { errors: string[]; onClear: () => 
   );
 }
 
+function useZoomGestures(
+  stage: RefObject<HTMLDivElement | null>,
+  active: boolean,
+  scale: number,
+  setManualZoom: (zoom: number | null) => void,
+) {
+  const scaleRef = useRef(scale);
+  scaleRef.current = scale;
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isTyping(event.target) || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.key === "0") {
+        event.preventDefault();
+        setManualZoom(null);
+        return;
+      }
+      const direction = ["+", "="].includes(event.key) ? 1 : event.key === "-" ? -1 : 0;
+      if (!direction) return;
+      event.preventDefault();
+      setManualZoom(stepZoom(scaleRef.current, direction));
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, setManualZoom]);
+  useEffect(() => {
+    const element = stage.current;
+    if (!element || !active) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      const next = Math.min(
+        MAX_ZOOM,
+        Math.max(MIN_ZOOM, scaleRef.current * Math.exp(-event.deltaY / 200)),
+      );
+      setManualZoom(next);
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [stage, active, setManualZoom]);
+}
+
+function ZoomControls({
+  scale,
+  manual,
+  framed,
+  onStep,
+  onReset,
+}: {
+  scale: number;
+  manual: boolean;
+  framed: boolean;
+  onStep: (direction: 1 | -1) => void;
+  onReset: () => void;
+}) {
+  return (
+    <div className="prototype-zoom" role="group" aria-label="Zoom">
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Zoom out"
+        title="Zoom out · Ctrl+−"
+        disabled={scale <= MIN_ZOOM + 0.005}
+        onClick={() => onStep(-1)}
+      >
+        <ZoomOut />
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="prototype-zoom-level"
+        aria-label="Reset zoom"
+        title={framed ? "Fit viewport · Ctrl+0" : "Reset zoom to 100% · Ctrl+0"}
+        disabled={!manual}
+        onClick={onReset}
+      >
+        {Math.round(scale * 100)}%
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Zoom in"
+        title="Zoom in · Ctrl+="
+        disabled={scale >= MAX_ZOOM - 0.005}
+        onClick={() => onStep(1)}
+      >
+        <ZoomIn />
+      </Button>
+    </div>
+  );
+}
+
+function frameStyleFor(
+  size: readonly [number, number] | undefined,
+  scale: number,
+): CSSProperties | undefined {
+  if (size) return { width: size[0], height: size[1], transform: `scale(${scale})` };
+  if (scale === 1) return undefined;
+  return {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    width: `${100 / scale}%`,
+    height: `${100 / scale}%`,
+    transform: `scale(${scale})`,
+    transformOrigin: "0 0",
+  };
+}
+
 /**
  * A UI prototype running live in a sandboxed frame with an opaque origin. Content changes and
  * Reload rebuild the document, so the prototype's own state starts over.
  */
-export function PrototypeEditor({ content, tools }: CardEditorProps) {
+export function PrototypeEditor({ content, tools, active }: CardEditorProps) {
   const parts = useMemo(() => prototypeParts(content), [content]);
   const [viewport, setViewport] = useState(parts.meta.viewport);
-  useEffect(() => setViewport(parts.meta.viewport), [parts.meta.viewport]);
+  const [manualZoom, setManualZoom] = useState<number | null>(null);
+  useEffect(() => {
+    setViewport(parts.meta.viewport);
+    setManualZoom(null);
+  }, [parts.meta.viewport]);
   const [reloads, setReloads] = useState(0);
   const [screen, setScreen] = useState<string>();
   const shownScreen = useRef<string>(undefined);
@@ -173,7 +301,9 @@ export function PrototypeEditor({ content, tools }: CardEditorProps) {
   useEffect(reports.restart, [frameKey]);
   const current = startScreen(parts, screen);
   const { size } = VIEWPORTS[viewport];
-  const scale = useStageScale(stage, size);
+  const fitScale = useStageScale(stage, size);
+  const scale = manualZoom ?? (size ? fitScale : 1);
+  useZoomGestures(stage, active, scale, setManualZoom);
 
   // The menu follows the frame's own report, so it never names a screen the frame isn't showing.
   // Before the runtime listens, the frame starts over on the chosen screen instead.
@@ -210,7 +340,10 @@ export function PrototypeEditor({ content, tools }: CardEditorProps) {
               size="sm"
               aria-label="Viewport"
               value={viewport}
-              onChange={(event) => setViewport(event.currentTarget.value as PrototypeViewport)}
+              onChange={(event) => {
+                setViewport(event.currentTarget.value as PrototypeViewport);
+                setManualZoom(null);
+              }}
             >
               {Object.entries(VIEWPORTS).map(([id, { label }]) => (
                 <NativeSelectOption key={id} value={id}>
@@ -218,6 +351,13 @@ export function PrototypeEditor({ content, tools }: CardEditorProps) {
                 </NativeSelectOption>
               ))}
             </NativeSelect>
+            <ZoomControls
+              scale={scale}
+              manual={manualZoom !== null}
+              framed={Boolean(size)}
+              onStep={(direction) => setManualZoom(stepZoom(scale, direction))}
+              onReset={() => setManualZoom(null)}
+            />
             <Button
               size="sm"
               variant="ghost"
@@ -250,9 +390,7 @@ export function PrototypeEditor({ content, tools }: CardEditorProps) {
             sandbox={PROTOTYPE_SANDBOX}
             {...{ csp: PROTOTYPE_FRAME_POLICY }}
             srcDoc={srcDoc}
-            style={
-              size ? { width: size[0], height: size[1], transform: `scale(${scale})` } : undefined
-            }
+            style={frameStyleFor(size, scale)}
           />
         </div>
         {!Object.keys(content).length && (

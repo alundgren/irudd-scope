@@ -481,7 +481,11 @@ A UI prototype card runs its screens, styles, scripts and data live in a
 sandboxed frame built from ui-sdk web components. Its tools are Screen, shown
 when it has more than one screen and following the prototype's own
 navigation; Viewport, with Fit, Desktop 1280×800 and Mobile 390×844, where the
-fixed sizes are centered on a dotted backdrop and scaled down to fit; Reload,
+fixed sizes are centered on a dotted backdrop and scaled down to fit; Zoom out,
+the current zoom level (which resets to default) and Zoom in, also driven by
+Ctrl or Command with minus, plus, zero or scroll, where Fit scales the frame's
+logical viewport to fill the stage and fixed sizes scale with scrolling when
+larger than the stage; Reload,
 which starts the prototype over on the same screen; and an error count, shown
 only after an uncaught script error, that lists the errors. A content change
 also starts the prototype over. Links to the web open in the default browser.
@@ -514,13 +518,17 @@ them and uses the model's defaults otherwise. A program that isn't installed or
 isn't signed in with a plan is named with the reason, and a failed request
 offers Retry. Each change saves at once and applies from the next message;
 choosing the other program starts a new conversation with it. Then each
-card's editor keeps a 360-pixel column on its right for a chat about that
-card. The chat shows only while the editor is in Edit and steps aside while a
+card's editor keeps a resizable column on its right (360 pixels by default,
+draggable between 260 and 720 pixels or adjusted with Left/Right arrow keys and
+Home to reset) for a chat about that card. The chat header and the card toolbar
+can hide the column without stopping a running turn, and the card toolbar brings
+it back; its width and visibility persist across cards and restarts. The chat shows only while the editor is in Edit and steps aside while a
 dialog is open, because it runs in a separate page that sits above the
 workspace page. It takes the workspace's colors.
 
 The column lists the conversation: the person's messages on the right, the
-agent's replies as plain text, one line per tool the agent runs, a card for
+agent's replies rendered as Markdown (without raw HTML, with links and images as
+plain text), one line per tool the agent runs, a card for
 each approval request with Allow and Deny, and a card at the end of each turn.
 A turn that changed the card lists the changes with Undo turn. The card tools
 show as "Read card" and "Change card", or "Read prototype", "Edit prototype",

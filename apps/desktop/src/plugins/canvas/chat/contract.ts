@@ -5,6 +5,21 @@ import { CanvasId } from "../contract.ts";
 export const MAX_MESSAGE = 20_000;
 /** The panel keeps the newest items; older ones stay in the harness's own history. */
 export const MAX_ITEMS = 500;
+export const CHAT_PANEL_DEFAULT_WIDTH = 360;
+export const CHAT_PANEL_MIN_WIDTH = 260;
+export const CHAT_PANEL_MAX_WIDTH = 720;
+
+export const ChatPanelState = Schema.Struct({
+  width: Schema.Int.check(
+    Schema.isBetween({ minimum: CHAT_PANEL_MIN_WIDTH, maximum: CHAT_PANEL_MAX_WIDTH }),
+  ),
+  hidden: Schema.Boolean,
+});
+export type ChatPanelState = typeof ChatPanelState.Type;
+export const defaultChatPanel = (): ChatPanelState => ({
+  width: CHAT_PANEL_DEFAULT_WIDTH,
+  hidden: false,
+});
 
 export const ChatHarnessId = Schema.Literals(["claude", "codex"]);
 export type ChatHarnessId = typeof ChatHarnessId.Type;
@@ -189,6 +204,7 @@ export type ScopeChatBridge = {
   approve: (input: typeof ChatApprove.Type) => Promise<void>;
   stop: () => Promise<void>;
   undoTurn: (input: typeof ChatUndoTurn.Type) => Promise<void>;
+  hide: () => Promise<void>;
   onState: (listener: (state: ChatState) => void) => () => void;
   onTheme: (listener: (theme: ChatTheme) => void) => () => void;
 };

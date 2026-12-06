@@ -15,6 +15,7 @@ const bridge: ScopeChatBridge = {
   approve: (input) => ipcRenderer.invoke("scope-chat:approve", input),
   stop: () => ipcRenderer.invoke("scope-chat:stop"),
   undoTurn: (input) => ipcRenderer.invoke("scope-chat:undo-turn", input),
+  hide: () => ipcRenderer.invoke("scope-chat:hide"),
   onState: (listener) => subscribe<ChatState>("scope-chat:state", listener),
   onTheme: (listener) => subscribe<ChatTheme>("scope-chat:theme", listener),
 };

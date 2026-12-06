@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { Effect, ManagedRuntime, Schema } from "effect";
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import { decode } from "@irudd-scope/protocol";
-import { ChatProgramChoice } from "./plugins/canvas/chat/contract.ts";
+import { ChatPanelState, ChatProgramChoice } from "./plugins/canvas/chat/contract.ts";
 import { memoryCredentials, type CredentialStore, type CredentialFactory } from "./credentials.ts";
 
 import {
@@ -456,6 +456,31 @@ export class DesktopStore {
         position
           ? this.sql!`INSERT INTO preferences(name, document) VALUES ('canvas-card-toolbar', ${JSON.stringify(position)}) ON CONFLICT(name) DO UPDATE SET document = excluded.document`
           : this.sql!`DELETE FROM preferences WHERE name = 'canvas-card-toolbar'`,
+      );
+    });
+  }
+
+  /** Width and visibility of the card editor's chat panel, shared by every canvas card. */
+  async canvasChatPanel(): Promise<ChatPanelState | null> {
+    await this.pending;
+    const [row] = await this.run(
+      this.sql!<{
+        document: string;
+      }>`SELECT document FROM preferences WHERE name = 'canvas-chat-panel'`,
+    );
+    try {
+      return row ? decode(ChatPanelState, JSON.parse(row.document)) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  saveCanvasChatPanel(panel: ChatPanelState | null): Promise<void> {
+    return this.enqueue(async () => {
+      await this.run(
+        panel
+          ? this.sql!`INSERT INTO preferences(name, document) VALUES ('canvas-chat-panel', ${JSON.stringify(panel)}) ON CONFLICT(name) DO UPDATE SET document = excluded.document`
+          : this.sql!`DELETE FROM preferences WHERE name = 'canvas-chat-panel'`,
       );
     });
   }

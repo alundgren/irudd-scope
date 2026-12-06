@@ -10,6 +10,16 @@
   gap: var(--scope-space-1);
   align-items: center;
 }
+.prototype-zoom {
+  display: flex;
+  align-items: center;
+}
+.prototype-zoom-level {
+  min-width: 3.4em;
+  padding-inline: var(--scope-space-1);
+  font-size: var(--scope-text-detail);
+  font-variant-numeric: tabular-nums;
+}
 .prototype-stage {
   position: relative;
   display: flex;
@@ -18,8 +28,8 @@
   overflow: hidden;
 }
 .prototype-stage-framed {
-  align-items: center;
-  justify-content: center;
+  overflow: auto;
+  padding: 24px;
   background-color: var(--scope-strip);
   background-image: radial-gradient(var(--scope-line) 1px, transparent 1px);
   background-size: 20px 20px;
@@ -29,9 +39,11 @@
   display: flex;
   flex: 1;
   min-width: 0;
+  overflow: hidden;
 }
 .prototype-stage-framed .prototype-viewport {
   flex: none;
+  margin: auto;
   overflow: hidden;
   border: 1px solid var(--scope-line);
   border-radius: var(--scope-radius-control);

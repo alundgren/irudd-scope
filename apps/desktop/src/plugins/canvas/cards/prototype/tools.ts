@@ -66,11 +66,48 @@ const Remove = Schema.Struct({
   name: Schema.optionalKey(Name),
 });
 const Change = Schema.Union([Add, Update, Patch, Remove]);
-const Changes = Schema.Array(Change).check(Schema.isMinLength(1), Schema.isMaxLength(50));
 type Change = typeof Change.Type;
 type FieldChange = typeof Add.Type | typeof Update.Type;
 
-const decodeChanges = Schema.decodeUnknownSync(Changes, { onExcessProperty: "error" });
+const DECODERS = {
+  add: Schema.decodeUnknownSync(Add, { onExcessProperty: "error" }),
+  upsert: Schema.decodeUnknownSync(Add, { onExcessProperty: "error" }),
+  update: Schema.decodeUnknownSync(Update, { onExcessProperty: "error" }),
+  patch: Schema.decodeUnknownSync(Patch, { onExcessProperty: "error" }),
+  remove: Schema.decodeUnknownSync(Remove, { onExcessProperty: "error" }),
+} as const;
+type Action = keyof typeof DECODERS;
+
+function normalizeChange(record: Record<string, unknown>, action: Action): Record<string, unknown> {
+  // Models targeting by kind and name sometimes pass an empty id string; treat it as omitted.
+  if (action === "add" || action === "upsert" || record.id !== "") return record;
+  const { id: _empty, ...rest } = record;
+  return rest;
+}
+
+function decodeChange(entry: unknown, index: number): Change {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry))
+    throw new ToolError(`Change ${index} must be an object.`);
+  const record = entry as Record<string, unknown>;
+  const action = record.action;
+  if (typeof action !== "string" || !(action in DECODERS))
+    throw new ToolError(`Change ${index}: action must be add, upsert, update, patch or remove.`);
+  try {
+    return DECODERS[action as Action](normalizeChange(record, action as Action));
+  } catch (error) {
+    throw new ToolError(
+      `Change ${index} (${action}) is not valid: ${
+        error instanceof Error ? error.message.slice(0, 600) : ""
+      }`,
+    );
+  }
+}
+
+function decodeChanges(input: unknown): Change[] {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 50)
+    throw new ToolError("changes must be a list of 1 to 50 changes.");
+  return input.map(decodeChange);
+}
 
 class ToolError extends Error {}
 
@@ -370,14 +407,7 @@ class PrototypeEdit {
  * whole list, so the card never shows half of an edit.
  */
 export function planPrototypeEdit(content: CardContent, input: unknown) {
-  let changes: readonly Change[];
-  try {
-    changes = decodeChanges(input);
-  } catch (error) {
-    throw new ToolError(
-      `The changes are not valid: ${error instanceof Error ? error.message.slice(0, 600) : ""}`,
-    );
-  }
+  const changes = decodeChanges(input);
   const edit = new PrototypeEdit(content);
   for (const change of changes) edit.apply(change);
   const problems = prototypeCard.check(edit.work as CardContent);
@@ -440,7 +470,7 @@ const docsTool: ExtraCardTool = {
 
 const GUIDE = [
   'How a prototype runs: one page. Each screen\'s html sits in <div data-prototype-screen="name">, and one screen shows at a time. Styles become <style> tags in order, data records <script type="application/json">, and scripts are ES modules that run in order after every <ui-*> element is registered.',
-  'Scripts import from "@scope/prototype": navigate(screen), getData(name), createStore(initial) giving get/set/subscribe, and on(root, event, selector, handler). From "@ui-sdk/core": definePrimitive, createReorder, createTransfer. From "@ui-sdk/web": createParts, toast. Never import scope:// URLs or anything from the network.',
+  'Scripts import from "@scope/prototype": navigate(screen), getData(name), createStore(initial) giving get/set/subscribe, and on(root, event, selector, handler). From "@ui-sdk/core": definePrimitive, createReorder, createTransfer. From "@ui-sdk/web": createParts, toast. Never import scope:// URLs. The sandboxed frame has no network access (CSP blocks remote scripts, stylesheets, Google Fonts and external images); use system fonts, CSS, and inline SVG or data URLs.',
   "Core components: button, input, textarea, field, checkbox, switch, radio, segmented-control, select, combobox, dialog, alert-dialog, drawer, popover, menu, tabs, accordion, toast, slider, progress. read_ui_sdk_docs gives exact markup for these and the rest of the catalog; read a component's page before using it.",
   'Wrap native elements: <ui-button><button>Save</button></ui-button>, <ui-input><input aria-label="Email" /></ui-input>. Composite components use their parts, such as <ui-dialog-trigger> and <ui-dialog-content>.',
   'Events are lowercase and do not bubble: valuechange, checkedchange, openchange. Listen on the element itself, on an ancestor with { capture: true }, or with on(document, "checkedchange", "ui-switch", handler). event.detail.value is the new value.',
@@ -479,8 +509,8 @@ export const prototypeTools: CardTools = {
       '- The meta record holds defaultScreen, viewport, colorScheme and useDefaultStyles. A card has at most one, and it has no name: {"action":"upsert","kind":"meta","defaultScreen":"home","colorScheme":"dark"}. defaultScreen must name a screen that exists once the whole call has run, so add that screen in the same call.',
       '- {"action":"upsert",...} takes the same fields: it adds the record, or changes the given fields of the one with that kind and name.',
       '- {"action":"update","id":"<id>","css":"..."} sets fields of a record named by id, or by "kind" and "name". With an id, "name" renames it. null removes a title or a meta field; before and after move it.',
-      '- {"action":"patch","id":"<id>","find":"exact old text","replace":"new text"} replaces text in a screen\'s html, a style\'s css or a script\'s js. find must occur exactly once, or the call changes nothing and says why. Prefer patch for small edits to long records.',
-      '- {"action":"remove","id":"<id>"} removes a record.',
+      '- {"action":"patch","id":"<id>","find":"exact old text","replace":"new text"} replaces text in a screen\'s html, a style\'s css or a script\'s js. Name the record by "id", or by "kind" and "name" (leaving "id" out). find must occur exactly once, or the call changes nothing and says why. Prefer patch for small edits to long records.',
+      '- {"action":"remove","id":"<id>"} removes a record named by "id", or by "kind" and "name".',
       "Use ids from read_prototype. A ref names a record you add, so later changes in the same call can use it as $ref; the result maps each ref to its new id.",
       "Pass `version` from your last read_prototype. If the person changed the same things since, the call is refused with the current value and nothing changes; read again and decide.",
       "Pass a new `requestId` with each call. Sending the same requestId with the same changes again returns the first result without changing anything twice.",

@@ -5,7 +5,6 @@
   color: var(--scope-text);
   font: var(--scope-text-ui) / var(--scope-leading-ui) var(--scope-font-ui);
   background: var(--scope-panel);
-  border-left: 1px solid var(--scope-line);
 }
 .chat-header {
   display: flex;
@@ -49,7 +48,6 @@
   text-align: center;
 }
 .chat-message {
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
 }
@@ -59,6 +57,71 @@
   padding: var(--scope-space-1) var(--scope-space-3);
   background: var(--scope-selected);
   border-radius: var(--scope-radius-control);
+  white-space: pre-wrap;
+}
+.chat-markdown.markdown-document {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.chat-markdown.markdown-document :is(h1, h2, h3, h4, p, pre, ul, ol, blockquote, hr) {
+  margin: 0 0 var(--scope-space-2);
+}
+.chat-markdown.markdown-document > :last-child {
+  margin-bottom: 0;
+}
+.chat-markdown.markdown-document :is(h1, h2, h3, h4) {
+  margin-top: var(--scope-space-3);
+  font-size: var(--scope-text-ui);
+  font-weight: var(--scope-weight-strong);
+}
+.chat-markdown.markdown-document strong {
+  font-weight: var(--scope-weight-strong);
+}
+.chat-markdown.markdown-document > :first-child {
+  margin-top: 0;
+}
+.chat-markdown.markdown-document :is(ul, ol) {
+  padding-left: var(--scope-space-4);
+}
+.chat-markdown.markdown-document li + li {
+  margin-top: var(--scope-space-1);
+}
+.chat-markdown.markdown-document li > :is(p, ul, ol) {
+  margin-bottom: var(--scope-space-1);
+}
+.chat-markdown.markdown-document li > :last-child {
+  margin-bottom: 0;
+}
+.chat-markdown.markdown-document code {
+  padding: 1px 4px;
+  font-family: var(--scope-font-mono);
+  font-size: var(--scope-text-detail);
+  background: var(--scope-strip);
+  border-radius: var(--scope-radius-control);
+}
+.chat-markdown.markdown-document pre {
+  padding: var(--scope-space-2) var(--scope-space-3);
+  background: var(--scope-strip);
+  border: 1px solid var(--scope-line);
+  border-radius: var(--scope-radius-control);
+  font-size: var(--scope-text-detail);
+  line-height: var(--scope-leading-detail);
+}
+.chat-markdown.markdown-document pre code {
+  padding: 0;
+  background: none;
+  border-radius: 0;
+}
+.chat-markdown.markdown-document blockquote {
+  padding-left: var(--scope-space-3);
+  color: var(--scope-muted);
+}
+.chat-markdown.markdown-document hr {
+  border: 0;
+  border-top: 1px solid var(--scope-line);
 }
 .chat-tool {
   display: flex;

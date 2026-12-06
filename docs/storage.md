@@ -361,6 +361,11 @@ left of the editor. No row means the default place. It is one row for every
 card and canvas. Older builds never read it, and an unreadable row falls back
 to the default.
 
+The `canvas-chat-panel` preference row in `desktop.db` holds the card chat
+sidebar's `{ "width": …, "hidden": … }` layout, shared across every card and
+canvas. No row means 360 pixels and visible. Older builds ignore it, and an
+unreadable row falls back to the defaults.
+
 The card chat switch is the `card-chat` preference row. The program, model,
 reasoning level and speed chosen for card chat are the `card-chat-program`
 row, with the model's and speed's display names so the chat header can show
