@@ -129,6 +129,7 @@ async function inspectInChat(application: ElectronApplication, page: Page) {
   await field.fill("inspect the prototype");
   await field.press("Enter");
   await chat.locator(".chat-message-agent").filter({ hasText: "Inspected." }).waitFor();
+  return chat;
 }
 
 const switchIn = (result: ToolResult, label: string) =>
@@ -148,7 +149,7 @@ function expectInspected(entries: { event: string; names?: string[] }[], error: 
     "read_ui_sdk_docs",
     "inspect_prototype",
   ]);
-  const [read, before, after, custom] = entries.filter(
+  const [read, before, after, custom, badMeta] = entries.filter(
     (entry): entry is ToolResult => entry.event === "tool-result",
   );
   const errors = expect.arrayContaining([error]);
@@ -171,6 +172,8 @@ function expectInspected(entries: { event: string; names?: string[] }[], error: 
   // A custom size stays within the offscreen page, and the picture can be left out.
   expect(custom.content).toEqual(["text"]);
   expect(JSON.parse(custom.text).viewport).toEqual({ width: 240, height: 1600 });
+  expect(badMeta.isError).toBe(true);
+  expect(badMeta.text).toContain('The meta record has no name. Leave "name" out');
 }
 
 /** Sends a bridge command to the open prototype's frame, the way the host drives it. */
@@ -211,6 +214,13 @@ test(
         },
       },
       { call: "inspect_prototype", arguments: { width: 100, height: 5000, picture: false } },
+      {
+        call: "edit_prototype",
+        arguments: {
+          summary: "Name meta",
+          changes: [{ action: "upsert", kind: "meta", name: "settings", defaultScreen: "home" }],
+        },
+      },
     ]);
     const f = await desktopFixture({ hideInitialPrompts: true, env: claude.env });
     const application = await f.launch();
@@ -457,8 +467,12 @@ test(
       if (process.platform !== "win32") {
         const saved = await cardContent(page, tabId, cardId);
         const steps = cardHistory(f.settingsDirectory, tabId, cardId);
-        await inspectInChat(application, page);
+        const chat = await inspectInChat(application, page);
         expectInspected(await claude.log(), "The script broken could not load.");
+        await chat
+          .locator(".chat-tool-error")
+          .filter({ hasText: 'The meta record has no name. Leave "name" out' })
+          .waitFor();
         expect(await cardContent(page, tabId, cardId)).toEqual(saved);
         expect(cardHistory(f.settingsDirectory, tabId, cardId)).toBe(steps);
       }

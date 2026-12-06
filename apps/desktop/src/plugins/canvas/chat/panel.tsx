@@ -153,6 +153,7 @@ function ChatEntry({ item, run }: { item: ChatItem; run: Run }) {
           )}
           <span className="chat-tool-name">{item.name}</span>
           {item.detail && <span className="chat-tool-detail">{item.detail}</span>}
+          {item.error && <p className="chat-tool-error">{item.error}</p>}
         </li>
       );
     case "approval":

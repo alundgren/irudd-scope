@@ -8,7 +8,8 @@ export type HarnessEvent =
   | { type: "session"; id: string }
   | { type: "text"; text: string }
   | { type: "tool-start"; id: string; name: string; detail?: string }
-  | { type: "tool-end"; id: string; ok: boolean }
+  /** `error` is what the tool told the agent when it failed. */
+  | { type: "tool-end"; id: string; ok: boolean; error?: string }
   | { type: "approval"; id: string; title: string; detail: string }
   | { type: "turn-end"; state: "done" | "stopped" | "failed"; error?: string }
   | { type: "notice"; text: string }

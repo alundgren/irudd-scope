@@ -74,6 +74,9 @@ const decodeChanges = Schema.decodeUnknownSync(Changes, { onExcessProperty: "err
 
 class ToolError extends Error {}
 
+const META_HAS_NO_NAME =
+  'The meta record has no name. Leave "name" out, as in {"action":"upsert","kind":"meta","defaultScreen":"home"}.';
+
 type Work = Record<string, PrototypeRecord>;
 type Fields = Record<string, unknown>;
 
@@ -279,8 +282,7 @@ class PrototypeEdit {
 
   add(change: typeof Add.Type) {
     const { kind } = change;
-    if (kind === "meta" && change.name !== undefined)
-      throw new ToolError("The meta record has no name.");
+    if (kind === "meta" && change.name !== undefined) throw new ToolError(META_HAS_NO_NAME);
     if (kind !== "meta" && change.name === undefined)
       throw new ToolError(`A new ${kind} needs a name.`);
     const existing = this.byName(kind, change.name ?? "");
@@ -320,7 +322,7 @@ class PrototypeEdit {
     const fields = this.fieldsOf(record.type, change, id);
     // With an id the name is a field to change; otherwise it said which record to change.
     if (change.id !== undefined && change.name !== undefined) {
-      if (record.type === "meta") throw new ToolError("The meta record has no name.");
+      if (record.type === "meta") throw new ToolError(META_HAS_NO_NAME);
       if (change.name !== record.name) fields.name = change.name;
     }
     if (!Object.keys(fields).length) throw new ToolError(`The change to ${id} changes nothing.`);
@@ -379,6 +381,11 @@ export function planPrototypeEdit(content: CardContent, input: unknown) {
   const edit = new PrototypeEdit(content);
   for (const change of changes) edit.apply(change);
   const problems = prototypeCard.check(edit.work as CardContent);
+  const meta = edit.meta()?.[1];
+  if (meta?.type === "meta" && meta.defaultScreen && !edit.byName("screen", meta.defaultScreen))
+    problems.push(
+      `Add a screen named ${meta.defaultScreen} in the same changes, or set defaultScreen to one that exists.`,
+    );
   if (problems.length) throw new ToolError(problems.join(" "));
   return { ops: [...edit.pending.values()], warnings: edit.warnings, summary: edit.summary };
 }
@@ -468,7 +475,8 @@ export const prototypeTools: CardTools = {
     description: [
       "Change the open card. Each call is saved at once and the person's editor runs the new prototype; the person can undo your whole turn. A call applies all its changes or none.",
       "`changes` is a list applied in order:",
-      '- {"action":"add","kind":"screen","name":"home","title":"Home","html":"<h1>Home</h1>","ref":"home"} adds a record. Kinds: screen (html, title), style (css), script (js), data (json) and meta (defaultScreen, viewport, colorScheme, useDefaultStyles; one per card). Names use letters, digits, - and _. A screen, style or script goes last unless you give "before" or "after" with the id, $ref or name of one of the same kind, or an "order" key.',
+      '- {"action":"add","kind":"screen","name":"home","title":"Home","html":"<h1>Home</h1>","ref":"home"} adds a record. Kinds: screen (html, title), style (css), script (js) and data (json), each with a name of letters, digits, - and _. A screen, style or script goes last unless you give "before" or "after" with the id, $ref or name of one of the same kind, or an "order" key.',
+      '- The meta record holds defaultScreen, viewport, colorScheme and useDefaultStyles. A card has at most one, and it has no name: {"action":"upsert","kind":"meta","defaultScreen":"home","colorScheme":"dark"}. defaultScreen must name a screen that exists once the whole call has run, so add that screen in the same call.',
       '- {"action":"upsert",...} takes the same fields: it adds the record, or changes the given fields of the one with that kind and name.',
       '- {"action":"update","id":"<id>","css":"..."} sets fields of a record named by id, or by "kind" and "name". With an id, "name" renames it. null removes a title or a meta field; before and after move it.',
       '- {"action":"patch","id":"<id>","find":"exact old text","replace":"new text"} replaces text in a screen\'s html, a style\'s css or a script\'s js. find must occur exactly once, or the call changes nothing and says why. Prefer patch for small edits to long records.',

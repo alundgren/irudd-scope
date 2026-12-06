@@ -146,6 +146,8 @@ export type ChatItem =
       name: string;
       detail?: string;
       state: "running" | "done" | "failed";
+      /** What the tool told the agent when it failed. */
+      error?: string;
     }
   | {
       kind: "approval";

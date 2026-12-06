@@ -457,6 +457,7 @@ export class CardChats {
         this.update(chat, `tool-${event.id}`, "tool", (item) => ({
           ...item,
           state: event.ok ? "done" : "failed",
+          ...(!event.ok && event.error ? { error: event.error.slice(0, 2000) } : {}),
         }));
         break;
       case "approval": {
