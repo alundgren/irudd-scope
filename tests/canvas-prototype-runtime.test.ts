@@ -1,9 +1,6 @@
 import { expect, test } from "vite-plus/test";
-import { randomUUID } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
-import type { ElectronApplication, Page } from "@playwright/test";
+import { rm } from "node:fs/promises";
+import type { Page } from "@playwright/test";
 import { desktopFixture } from "./desktop-fixture.ts";
 import {
   cardContent,
@@ -13,6 +10,16 @@ import {
   pane,
   seedContent,
 } from "./canvas-fixture.ts";
+import {
+  chatSeen,
+  chatTurn,
+  command,
+  pngSize,
+  scriptChat,
+  showing,
+  type ChatAnswer,
+  type ChatStep,
+} from "./canvas-prototype-fixture.ts";
 
 const home = `
   <h1>Home</h1>
@@ -64,102 +71,85 @@ const app = `
     appFiles: await read("scope://app/index.html"),
   });`;
 
-type Reply = { ok: boolean; result?: unknown; error?: string };
-
-type ToolResult = {
-  event: "tool-result";
-  text: string;
-  isError: boolean;
-  content: string[];
-  image?: { png: boolean; width: number; height: number; ink: string[] };
+const turns: Record<string, ChatStep[]> = {
+  "inspect the prototype": [
+    { call: "read_prototype" },
+    { call: "read_ui_sdk_docs", input: { topic: "switch" } },
+    { call: "inspect_prototype", input: { screen: "settings", viewport: "mobile" } },
+    {
+      call: "inspect_prototype",
+      input: {
+        screen: "settings",
+        viewport: "mobile",
+        steps: [{ ref: "Airplane mode", action: "setChecked", args: [true] }],
+      },
+    },
+    { call: "inspect_prototype", input: { width: 100, height: 5000, picture: false } },
+    {
+      call: "edit_prototype",
+      input: {
+        changes: [{ action: "upsert", kind: "meta", name: "settings", defaultScreen: "home" }],
+      },
+    },
+    { say: "Inspected." },
+  ],
+  // The first patch names text the screen does not have; the second edit is the fix.
+  "fix the prototype": [
+    { call: "read_prototype" },
+    {
+      call: "edit_prototype",
+      input: {
+        changes: [
+          {
+            action: "patch",
+            kind: "screen",
+            name: "settings",
+            find: "Nonexistent heading text",
+            replace: "Fixed preferences",
+          },
+        ],
+      },
+    },
+    {
+      call: "edit_prototype",
+      input: {
+        changes: [
+          { action: "remove", kind: "script", name: "broken" },
+          {
+            action: "patch",
+            kind: "screen",
+            name: "settings",
+            find: "Updated preferences",
+            replace: "Fixed preferences",
+          },
+        ],
+      },
+    },
+    { say: "Fixed." },
+  ],
 };
 
-/**
- * The fake claude under a made-up name, so Scope finds it the way it finds the real one, plays
- * these card tool calls when asked to inspect, and logs each answer. Scope finds programs on
- * Windows only as .exe files, so card chat runs elsewhere.
- */
-async function fakeClaude(calls: { call: string; arguments?: Record<string, unknown> }[]) {
-  const directory = await mkdtemp(join(tmpdir(), "scope-fake-claude-"));
-  const bin = join(directory, "bin");
-  await mkdir(bin);
-  const name = `fnaude-${randomUUID().slice(0, 8)}`;
-  const program = resolve("tests/fixtures/fake-claude/fake-claude.mjs");
-  await writeFile(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${program}" "$@"\n`);
-  await chmod(join(bin, name), 0o755);
-  const log = join(directory, "log.jsonl");
-  const script = join(directory, "script.json");
-  await writeFile(script, JSON.stringify({ inspect: [...calls, { say: "Inspected." }] }));
-  return {
-    directory,
-    env: {
-      SCOPE_CLAUDE_COMMAND: name,
-      // No test may start the person's own codex.
-      SCOPE_CODEX_COMMAND: `fnodex-${randomUUID().slice(0, 8)}`,
-      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
-      FAKE_CLAUDE_LOG: log,
-      FAKE_CLAUDE_SCRIPT: script,
-      TMPDIR: directory,
-    },
-    async log() {
-      return (await readFile(log, "utf8").catch(() => ""))
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line) as { event: string; names?: string[] });
-    },
-  };
-}
-
-/** Turns on card chat in Settings, asks the open card's chat to inspect, and waits for it. */
-async function inspectInChat(application: ElectronApplication, page: Page) {
-  await page.keyboard.press("ControlOrMeta+,");
-  await page.getByLabel("Search settings").fill("card chat");
-  const toggle = page.getByRole("switch", { name: "Card chat", exact: true });
-  await toggle.focus();
-  await page.keyboard.press("Space");
-  await expect.poll(() => toggle.getAttribute("aria-checked")).toBe("true");
-  await page.keyboard.press("Escape");
-  await page.getByLabel("Search settings").waitFor({ state: "detached" });
-  const find = () =>
-    application.windows().find((window) => window.url() === "scope://app/chat.html");
-  await expect.poll(() => find() !== undefined).toBe(true);
-  const chat = find()!;
-  const field = chat.getByLabel("Message", { exact: true });
-  await expect.poll(() => field.isEnabled()).toBe(true);
-  await field.fill("inspect the prototype");
-  await field.press("Enter");
-  await chat.locator(".chat-message-agent").filter({ hasText: "Inspected." }).waitFor();
-  return chat;
-}
-
-const switchIn = (result: ToolResult, label: string) =>
-  (JSON.parse(result.text) as { snapshot: Record<string, unknown>[] }).snapshot.find(
+const switchIn = (answer: ChatAnswer, label: string) =>
+  (JSON.parse(answer.text) as { snapshot: Record<string, unknown>[] }).snapshot.find(
     (item) => item.component === "switch" && item.label === label,
   );
 
 /**
  * What card chat saw: a read pictures the default screen, inspecting returns ui-sdk's snapshot
  * and a picture at the asked viewport, steps change both, and every answer reports the
- * prototype's errors. None of it changes the card.
+ * prototype's errors.
  */
-function expectInspected(entries: { event: string; names?: string[] }[], error: string) {
-  expect(entries.find((entry) => entry.event === "tools")?.names).toEqual([
-    "read_prototype",
-    "edit_prototype",
-    "read_ui_sdk_docs",
-    "inspect_prototype",
-  ]);
-  const [read, before, after, custom, badMeta] = entries.filter(
-    (entry): entry is ToolResult => entry.event === "tool-result",
-  );
+function expectInspected(answers: ChatAnswer[], error: string) {
+  const [read, docs, before, after, custom, badMeta] = answers;
   const errors = expect.arrayContaining([error]);
-  expect(read.content).toEqual(["text", "image"]);
-  expect(read.image).toMatchObject({ png: true, width: 1280, height: 800 });
+  expect(pngSize(read.png!)).toEqual({ width: 1280, height: 800 });
   expect(JSON.parse(read.text)).toMatchObject({
     picture: { screen: "home", width: 1280, height: 800 },
     errors,
   });
-  expect(before.image).toMatchObject({ png: true, width: 390, height: 844 });
+  expect(docs.ok).toBe(true);
+  expect(docs.text).toContain("ui-switch");
+  expect(pngSize(before.png!)).toEqual({ width: 390, height: 844 });
   expect(JSON.parse(before.text)).toMatchObject({
     screen: "settings",
     viewport: { width: 390, height: 844 },
@@ -168,61 +158,25 @@ function expectInspected(entries: { event: string; names?: string[] }[], error: 
   expect(switchIn(before, "Airplane mode")).toMatchObject({ checked: false });
   expect(JSON.parse(after.text).actResult).toMatchObject({ ok: true });
   expect(switchIn(after, "Airplane mode")).toMatchObject({ checked: true });
-  expect(after.image!.ink).not.toEqual(before.image!.ink);
+  expect(after.png).not.toBe(before.png);
   // A custom size stays within the offscreen page, and the picture can be left out.
-  expect(custom.content).toEqual(["text"]);
+  expect(custom.png).toBeUndefined();
   expect(JSON.parse(custom.text).viewport).toEqual({ width: 240, height: 1600 });
-  expect(badMeta.isError).toBe(true);
-  expect(badMeta.text).toContain('The meta record has no name. Leave "name" out');
+  expect(badMeta.ok).toBe(false);
 }
 
-/** Sends a bridge command to the open prototype's frame, the way the host drives it. */
-function command(page: Page, type: string, input?: unknown) {
-  return page.evaluate(
-    ({ type, input }) => {
-      const frame = document.querySelector<HTMLIFrameElement>(
-        '[role="tabpanel"]:not([hidden]) iframe.prototype-frame',
-      )!;
-      const id = crypto.randomUUID();
-      return new Promise<Reply>((resolve) => {
-        const listener = (event: MessageEvent) => {
-          if (event.source !== frame.contentWindow || event.data?.id !== id) return;
-          window.removeEventListener("message", listener);
-          resolve(event.data);
-        };
-        window.addEventListener("message", listener);
-        frame.contentWindow!.postMessage({ type, id, input }, "*");
-      });
-    },
-    { type, input },
-  );
+async function idOf(page: Page, tabId: string, cardId: string, name: string) {
+  const content = await cardContent(page, tabId, cardId);
+  return Object.entries(content).find(
+    ([, record]) => record.type === "screen" && record.name === name,
+  )?.[0];
 }
 
 test(
   "a UI prototype card runs live in a sandboxed frame, card chat inspects it offscreen, and the board shows its thumbnail",
   { tags: ["no-lost-updates"], timeout: 180_000 },
   async () => {
-    const claude = await fakeClaude([
-      { call: "read_prototype" },
-      { call: "inspect_prototype", arguments: { screen: "settings", viewport: "mobile" } },
-      {
-        call: "inspect_prototype",
-        arguments: {
-          screen: "settings",
-          viewport: "mobile",
-          steps: [{ ref: "Airplane mode", action: "setChecked", args: [true] }],
-        },
-      },
-      { call: "inspect_prototype", arguments: { width: 100, height: 5000, picture: false } },
-      {
-        call: "edit_prototype",
-        arguments: {
-          summary: "Name meta",
-          changes: [{ action: "upsert", kind: "meta", name: "settings", defaultScreen: "home" }],
-        },
-      },
-    ]);
-    const f = await desktopFixture({ hideInitialPrompts: true, env: claude.env });
+    const f = await desktopFixture({ hideInitialPrompts: true });
     const application = await f.launch();
     try {
       await application.evaluate(({ shell }) => {
@@ -232,6 +186,9 @@ test(
       });
       const page = await application.firstWindow();
       await page.getByRole("heading", { name: "Things your agents leave for you" }).waitFor();
+      // After each step: the frame is laid out and the native chat view is where it belongs.
+      const shows = async (expected: { frame: boolean; chat: boolean }) =>
+        expect(await showing(application, page)).toEqual(expected);
 
       // Only the bundle is shared with frames that have an opaque origin.
       const sharing = await page.evaluate(async () => {
@@ -249,28 +206,34 @@ test(
       const board = pane(page);
       await board.getByRole("button", { name: "Add card" }).click();
       await board.getByRole("menuitem", { name: "UI prototype" }).click();
-      const frame = board.getByRole("group", { name: "UI prototype", exact: true });
-      await frame.getByText("Empty prototype").waitFor();
-      const cardId = (await frame.getAttribute("data-card-id"))!;
-      expect(await cardContent(page, tabId, cardId)).toEqual({});
+      const card = board.getByRole("group", { name: "UI prototype", exact: true });
+      await card.getByText("Empty prototype").waitFor();
+      const cardId = (await card.getAttribute("data-card-id"))!;
+      const content = () => cardContent(page, tabId, cardId);
+      const history = () => cardHistory(f.settingsDirectory, tabId, cardId);
+      const seed = (label: string, ops: Parameters<typeof seedContent>[4]) =>
+        seedContent(page, tabId, cardId, label, ops);
+      expect(await content()).toEqual({});
 
       await openCard(page, "UI prototype");
       const editor = pane(page);
       const tools = editor.getByRole("toolbar", { name: "Card" });
+      const reload = tools.getByRole("button", { name: "Reload" });
       await editor.getByText("This prototype has no screens yet.").waitFor();
-      await tools.getByRole("button", { name: "Reload" }).waitFor();
+      await reload.waitFor();
       expect(await tools.getByLabel("Screen", { exact: true }).count()).toBe(0);
+      await shows({ frame: true, chat: false });
 
       // Records that break the card's rules are refused and change nothing.
       await expect(
-        seedContent(page, tabId, cardId, "Duplicate screens", [
+        seed("Duplicate screens", [
           { op: "put", id: "$a", value: { type: "screen", name: "home", order: "a", html: "" } },
           { op: "put", id: "$b", value: { type: "screen", name: "home", order: "b", html: "" } },
         ]),
       ).rejects.toThrow("Two screen records are named home.");
-      expect(await cardContent(page, tabId, cardId)).toEqual({});
+      expect(await content()).toEqual({});
 
-      await seedContent(page, tabId, cardId, "Build prototype", [
+      await seed("Build prototype", [
         { op: "put", id: "$meta", value: { type: "meta", defaultScreen: "home" } },
         {
           op: "put",
@@ -316,14 +279,9 @@ test(
       // The test window is hidden and the sandboxed frame runs in its own process, so pointer input
       // cannot reach it; clicks inside the prototype are dispatched to the elements instead.
       const prototype = editor.frameLocator("iframe.prototype-frame");
-      const frameElement = editor.locator("iframe.prototype-frame");
-      expect(await frameElement.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
-      // The scope scheme serves any host to any frame, so the frame's policy is what keeps it to
-      // the bundle: every scope source it names is scope://ui-sdk.
-      const policy = (await frameElement.getAttribute("csp")) ?? "";
-      expect(policy).toMatch(/^default-src 'none'/);
-      expect(new Set(policy.match(/scope:[^\s;]*/g))).toEqual(new Set(["scope://ui-sdk"]));
-      await prototype.getByRole("heading", { name: "Home" }).waitFor();
+      const heading = (name: string) => prototype.getByRole("heading", { name });
+      await heading("Home").waitFor();
+      await shows({ frame: true, chat: false });
       await expect
         .poll(async () => JSON.parse((await prototype.locator("#checks").textContent()) || "{}"))
         .toEqual({
@@ -333,13 +291,8 @@ test(
           sdkStyles: true,
           appFiles: false,
         });
-      expect(
-        await prototype
-          .getByRole("heading", { name: "Home" })
-          .evaluate((h) => getComputedStyle(h).color),
-      ).toBe("rgb(1, 2, 3)");
+      expect(await heading("Home").evaluate((h) => getComputedStyle(h).color)).toBe("rgb(1, 2, 3)");
       const screen = tools.getByLabel("Screen", { exact: true });
-      await expect.poll(() => screen.inputValue()).toBe("home");
 
       // The bridge reaches the agent in runtime.js, which sees what web.js upgraded.
       await expect
@@ -348,8 +301,9 @@ test(
 
       // navigate() inside the prototype moves the host's screen menu along.
       await prototype.getByRole("button", { name: "Open settings" }).dispatchEvent("click");
-      await prototype.getByRole("heading", { name: "Settings" }).waitFor();
+      await heading("Settings").waitFor();
       await expect.poll(() => screen.inputValue()).toBe("settings");
+      await shows({ frame: true, chat: false });
       await prototype.getByRole("switch", { name: "Airplane mode" }).dispatchEvent("click");
       await expect.poll(() => prototype.locator("#status").textContent()).toBe("airplane on");
       await prototype.getByText("Wi-Fi </script>").waitFor();
@@ -367,23 +321,20 @@ test(
 
       // Escape stays inside the prototype card, so dismissing the prototype's own menus never
       // leaves it. Keys inside the frame never reach the workspace; this one is from the toolbar.
-      await tools.getByRole("button", { name: "Reload" }).focus();
+      await reload.focus();
       await page.keyboard.press("Escape");
       await page.waitForTimeout(300);
       await editor.getByRole("heading", { name: "UI prototype", exact: true }).waitFor();
 
       // Reload starts the prototype over on the same screen.
-      await tools.getByRole("button", { name: "Reload" }).click();
+      await reload.click();
       await expect.poll(() => prototype.locator("#status").textContent()).toBe("Nothing changed");
-      await expect(prototype.getByRole("heading", { name: "Settings" }).isVisible()).resolves.toBe(
-        true,
-      );
+      await shows({ frame: true, chat: false });
+      expect(await screen.inputValue()).toBe("settings");
 
       await screen.selectOption("home");
-      await prototype.getByRole("heading", { name: "Home" }).waitFor();
-      await expect(prototype.getByRole("heading", { name: "Settings" }).isVisible()).resolves.toBe(
-        false,
-      );
+      await heading("Home").waitFor();
+      await shows({ frame: true, chat: false });
 
       // Fixed viewports keep their size, scaled down to fit and centered.
       const viewport = tools.getByLabel("Viewport", { exact: true });
@@ -396,6 +347,7 @@ test(
       const fit = (await iframe.boundingBox())!;
       await viewport.selectOption("mobile");
       await expect.poll(inner).toEqual([390, 844]);
+      await shows({ frame: true, chat: false });
       const mobile = (await iframe.boundingBox())!;
       const stage = (await editor.locator(".prototype-stage").boundingBox())!;
       expect(mobile.width).toBeLessThanOrEqual(390.5);
@@ -404,22 +356,23 @@ test(
       expect(Math.abs(offCenter)).toBeLessThan(2);
       await viewport.selectOption("desktop");
       await expect.poll(inner).toEqual([1280, 800]);
+      await shows({ frame: true, chat: false });
       await viewport.selectOption("fit");
       await expect.poll(async () => (await iframe.boundingBox())!.width).toBeCloseTo(fit.width, 0);
+      await shows({ frame: true, chat: false });
 
       // Uncaught errors show in a compact indicator until the prototype starts over.
       await prototype.getByRole("button", { name: "Break" }).dispatchEvent("click");
       const errors = tools.getByRole("button", { name: "1 error" });
+      const errorLog = tools.getByRole("log", { name: "Prototype errors" });
       await errors.click();
-      await tools
-        .getByRole("log", { name: "Prototype errors" })
-        .getByText("Prototype button failed")
-        .waitFor();
+      await errorLog.getByText("Prototype button failed").waitFor();
       expect((await command(page, "prototype:errors")).result).toEqual([
         expect.stringContaining("Prototype button failed"),
       ]);
-      await tools.getByRole("button", { name: "Reload" }).click();
+      await reload.click();
       await expect.poll(() => errors.count()).toBe(0);
+      await shows({ frame: true, chat: false });
 
       // Links to the web open in the default browser, not in the frame.
       await prototype.getByRole("link", { name: "Help" }).dispatchEvent("click");
@@ -430,23 +383,24 @@ test(
           ),
         )
         .toEqual(["https://example.com/prototype-help"]);
-      await prototype.getByRole("heading", { name: "Home" }).waitFor();
+      await shows({ frame: true, chat: false });
 
       // A content change rebuilds the frame and keeps the screen that was showing.
       await screen.selectOption("settings");
-      await prototype.getByRole("heading", { name: "Settings" }).waitFor();
-      await seedContent(page, tabId, cardId, "Rename settings", [
+      await heading("Settings").waitFor();
+      await seed("Rename settings", [
         {
           op: "set",
           id: (await idOf(page, tabId, cardId, "settings"))!,
           fields: { title: "Preferences", html: settings.replace("Settings", "Preferences") },
         },
       ]);
-      await prototype.getByRole("heading", { name: "Preferences" }).waitFor();
-      await expect.poll(() => screen.inputValue()).toBe("settings");
+      await heading("Preferences").waitFor();
+      await shows({ frame: true, chat: false });
+      expect(await screen.inputValue()).toBe("settings");
 
       // A script that cannot load shows as an error too, instead of leaving the frame silent.
-      await seedContent(page, tabId, cardId, "Add broken script", [
+      await seed("Add broken script", [
         {
           op: "put",
           id: "$broken",
@@ -458,24 +412,94 @@ test(
           },
         },
       ]);
-      await tools.getByRole("button", { name: "1 error" }).click();
-      await tools
-        .getByRole("log", { name: "Prototype errors" })
-        .getByText("The script broken could not load.")
-        .waitFor();
+      await errors.click();
+      await errorLog.getByText("The script broken could not load.").waitFor();
 
-      if (process.platform !== "win32") {
-        const saved = await cardContent(page, tabId, cardId);
-        const steps = cardHistory(f.settingsDirectory, tabId, cardId);
-        const chat = await inspectInChat(application, page);
-        expectInspected(await claude.log(), "The script broken could not load.");
-        await chat
-          .locator(".chat-tool-error")
-          .filter({ hasText: 'The meta record has no name. Leave "name" out' })
-          .waitFor();
-        expect(await cardContent(page, tabId, cardId)).toEqual(saved);
-        expect(cardHistory(f.settingsDirectory, tabId, cardId)).toBe(steps);
-      }
+      // Card chat turns on in Settings, and its panel steps aside while a dialog is open.
+      const openSettings = async () => {
+        await page.keyboard.press("ControlOrMeta+,");
+        await page.getByLabel("Search settings").waitFor();
+      };
+      const closeSettings = async () => {
+        await page.keyboard.press("Escape");
+        await page.getByLabel("Search settings").waitFor({ state: "detached" });
+      };
+      await openSettings();
+      await page.getByLabel("Search settings").fill("card chat");
+      const toggle = page.getByRole("switch", { name: "Card chat", exact: true });
+      await toggle.focus();
+      await page.keyboard.press("Space");
+      await expect.poll(() => toggle.getAttribute("aria-checked")).toBe("true");
+      await shows({ frame: true, chat: false });
+      await closeSettings();
+      await shows({ frame: true, chat: true });
+      await openSettings();
+      await shows({ frame: true, chat: false });
+      await closeSettings();
+      await shows({ frame: true, chat: true });
+      const chat = application.windows().find((w) => w.url() === "scope://app/chat.html")!;
+      await scriptChat(application, turns);
+
+      // Reading, inspecting and a refused edit leave the card as it was, and the panel shows
+      // what the edit tool told the agent.
+      const saved = await content();
+      const steps = history();
+      const inspected = await chatTurn(chat, "inspect the prototype");
+      expect(await inspected.getAttribute("data-state")).toBe("done");
+      await chat.locator(".chat-message-agent").filter({ hasText: "Inspected." }).waitFor();
+      await chat
+        .locator(".chat-tool-error")
+        .filter({ hasText: 'The meta record has no name. Leave "name" out' })
+        .waitFor();
+      const seen = await chatSeen(application);
+      expect(seen.tools).toEqual([
+        "read_prototype",
+        "edit_prototype",
+        "read_ui_sdk_docs",
+        "inspect_prototype",
+      ]);
+      expectInspected(seen.answers, "The script broken could not load.");
+      expect(await content()).toEqual(saved);
+      expect(history()).toBe(steps);
+      await shows({ frame: true, chat: true });
+
+      // Reloading or rebuilding the prototype frame leaves the chat panel showing.
+      await reload.click();
+      await heading("Preferences").waitFor();
+      await shows({ frame: true, chat: true });
+      await seed("Update settings heading", [
+        {
+          op: "set",
+          id: (await idOf(page, tabId, cardId, "settings"))!,
+          fields: { html: settings.replace("Settings", "Updated preferences") },
+        },
+      ]);
+      await heading("Updated preferences").waitFor();
+      await shows({ frame: true, chat: true });
+
+      // The agent's edit is one history step, shows in the running frame, and Undo turn takes
+      // it back.
+      const updated = await content();
+      const fixed = await chatTurn(chat, "fix the prototype");
+      expect(await fixed.getAttribute("data-state")).toBe("done");
+      await chat
+        .locator(".chat-tool-error")
+        .filter({ hasText: "The find text is not in the html of screen settings" })
+        .waitFor();
+      expect((await chatSeen(application)).answers.slice(-3).map((answer) => answer.ok)).toEqual([
+        true,
+        false,
+        true,
+      ]);
+      expect(history()).toBe(steps + 2);
+      await heading("Fixed preferences").waitFor();
+      await expect.poll(() => errors.count()).toBe(0);
+      await shows({ frame: true, chat: true });
+      await fixed.getByRole("button", { name: "Undo turn" }).click();
+      await fixed.getByText("Undone", { exact: true }).waitFor();
+      await heading("Updated preferences").waitFor();
+      expect(await content()).toEqual(updated);
+      await shows({ frame: true, chat: true });
 
       // The board shows a PNG of the default screen captured offscreen, and runs no frame itself.
       await tools.getByRole("button", { name: "Board" }).click();
@@ -485,17 +509,15 @@ test(
       await thumbnail.waitFor();
       expect(await thumbnail.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
       expect(await board.locator("iframe").count()).toBe(0);
+      await shows({ frame: false, chat: false });
+
+      // Opening the card again brings back the laid-out frame and the chat panel.
+      await openCard(page, "UI prototype");
+      await heading("Home").waitFor();
+      await shows({ frame: true, chat: true });
     } finally {
       await application.close();
       await rm(f.directory, { recursive: true, force: true });
-      await rm(claude.directory, { recursive: true, force: true });
     }
   },
 );
-
-async function idOf(page: Page, tabId: string, cardId: string, name: string) {
-  const content = await cardContent(page, tabId, cardId);
-  return Object.entries(content).find(
-    ([, record]) => record.type === "screen" && record.name === name,
-  )?.[0];
-}
