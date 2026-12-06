@@ -568,22 +568,59 @@ export class CardChats {
     this.save(chat);
   }
 
+  private sweeping?: Promise<void>;
+  private sweepAgain = false;
+
   /**
    * Removes the working folders of cards that are gone for good: not on any board and no
    * longer in any history that could bring them back. Only folders this Scope made are touched.
    */
-  async sweep(): Promise<void> {
+  sweep(): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    if (this.sweeping) {
+      this.sweepAgain = true;
+      return this.sweeping;
+    }
+    const run = (async () => {
+      do {
+        this.sweepAgain = false;
+        await this.sweepOnce();
+      } while (this.sweepAgain && !this.closed);
+    })().finally(() => {
+      if (this.sweeping === run) this.sweeping = undefined;
+    });
+    this.sweeping = run;
+    return run;
+  }
+
+  private isRunning(cardId: string): boolean {
+    for (const chat of this.chats.values())
+      if (chat.session && chat.target.cardId === cardId) return true;
+    return false;
+  }
+
+  private async sweepOnce(): Promise<void> {
+    let gone: string[];
     try {
-      const running = new Set(
-        [...this.chats.values()].filter((chat) => chat.session).map((chat) => chat.target.cardId),
-      );
-      for (const cardId of await this.saved.goneFolders()) {
-        if (!CARD_ID.test(cardId) || running.has(cardId)) continue;
-        await rm(chatFolder(cardId, this.profile), { recursive: true, force: true });
-        await this.saved.forgetFolder(cardId);
-      }
+      gone = await this.saved.goneFolders();
     } catch {
       console.error("Scope could not remove a card chat folder.");
+      return;
+    }
+    for (const cardId of gone) {
+      if (this.closed) return;
+      if (!CARD_ID.test(cardId) || this.isRunning(cardId)) continue;
+      try {
+        await rm(chatFolder(cardId, this.profile), {
+          recursive: true,
+          force: true,
+          maxRetries: 3,
+          retryDelay: 50,
+        });
+        await this.saved.forgetFolder(cardId);
+      } catch {
+        console.error("Scope could not remove a card chat folder.");
+      }
     }
   }
 
