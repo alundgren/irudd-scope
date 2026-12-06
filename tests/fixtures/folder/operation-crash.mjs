@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { basename } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 
 // Fault injection runs only in synthetic hub/writer subprocesses.
@@ -10,7 +11,7 @@ for (const name of ["renameSync", "linkSync"]) {
   fs[name] = (...args) => {
     const result = original(...args);
     if (
-      String(args[1]).endsWith("/crash-after-commit.txt") &&
+      basename(String(args[1])) === "crash-after-commit.txt" &&
       fs.existsSync(process.env.SCOPE_FOLDER_TEST_CRASH)
     ) {
       fs.unlinkSync(process.env.SCOPE_FOLDER_TEST_CRASH);

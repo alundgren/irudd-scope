@@ -4,6 +4,7 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createServer, request } from "node:http";
 import { mkdir, readFile, writeFile, realpath, symlink, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
   FOLDER_OPERATION_CAPABILITY,
@@ -48,7 +49,7 @@ async function operationHub(base: string) {
     SCOPE_TOKEN_FILE: undefined,
     SCOPE_FOLDER_TEST_CLOCK: clock,
     SCOPE_FOLDER_TEST_CRASH: crash,
-    NODE_OPTIONS: `--import=${resolve("tests/fixtures/folder/operation-crash.mjs")}`,
+    NODE_OPTIONS: `--import=${pathToFileURL(resolve("tests/fixtures/folder/operation-crash.mjs")).href}`,
   };
   const exec = (args: string[]) => promisify(execFile)(process.execPath, [main, ...args], { env });
   await exec(["configure", "--endpoint", endpoint, "--port", String(port)]);
