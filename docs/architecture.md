@@ -962,8 +962,7 @@ rather than billing the key. Each card's session runs in its own
 a short hash of Scope's data folder so two profiles never share one. It runs in
 its own process group, so closing the card's editor, quitting Scope or the
 program exiting stops everything it started. A later message
-resumes the saved session ID. Tests set `SCOPE_CLAUDE_COMMAND` to a fake program
-so they never start the person's claude.
+resumes the saved session ID.
 
 Card chat can also run the person's own `codex app-server`, found the same way,
 speaking its JSON lines over stdin and stdout. Scope needs Codex 0.169.0 or
@@ -973,8 +972,16 @@ login; an API key turns chat off. Each card gets one thread in its own folder,
 started with the open card's tools as dynamic tools and resumed with
 `thread/resume` after a restart. If resuming fails, the next message starts a
 new thread and the panel says so. Command, file and permission approvals come
-to the panel; other server requests are refused. Tests set
-`SCOPE_CODEX_COMMAND` to a fake program.
+to the panel; other server requests are refused.
+
+Unpackaged builds started with `SCOPE_TEST_SCRIPTED_CHAT=1` register neither
+program. Card chat then talks to the scripted agent in `chat/scripted.ts`, which
+runs in main, starts no process and plays the steps a test put on
+`globalThis.scopeScriptedChat` against the open card's real tools. The test
+fixture always sets it, so tests cover the card tools, the chat service and the
+panel without finding or starting the person's `claude` or `codex`. The
+programs' own harnesses, `chat/claude.ts` and `chat/codex.ts`, are not covered
+by it.
 
 Settings chooses the program, model, reasoning level and speed for every card
 chat, stored with desktop settings. The panel has no menus; its header only

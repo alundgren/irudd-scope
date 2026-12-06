@@ -1,10 +1,25 @@
 import { expect, test } from "vite-plus/test";
+import { rm } from "node:fs/promises";
+import type { Page } from "@playwright/test";
+import { desktopFixture } from "./desktop-fixture.ts";
 import {
-  createFakeClaudeAgent,
-  type AgentScript,
-  type AgentToolResult,
-} from "./canvas-chat-agent.ts";
-import { PrototypeHarness } from "./canvas-prototype-harness.ts";
+  cardContent,
+  cardHistory,
+  newCanvas,
+  openCard,
+  pane,
+  seedContent,
+} from "./canvas-fixture.ts";
+import {
+  chatSeen,
+  chatTurn,
+  command,
+  pngSize,
+  scriptChat,
+  showing,
+  type ChatAnswer,
+  type ChatStep,
+} from "./canvas-prototype-fixture.ts";
 
 const home = `
   <h1>Home</h1>
@@ -56,34 +71,34 @@ const app = `
     appFiles: await read("scope://app/index.html"),
   });`;
 
-const agentScript: AgentScript = {
-  inspect: [
+const turns: Record<string, ChatStep[]> = {
+  "inspect the prototype": [
     { call: "read_prototype" },
-    { call: "read_ui_sdk_docs", arguments: { topic: "switch" } },
-    { call: "inspect_prototype", arguments: { screen: "settings", viewport: "mobile" } },
+    { call: "read_ui_sdk_docs", input: { topic: "switch" } },
+    { call: "inspect_prototype", input: { screen: "settings", viewport: "mobile" } },
     {
       call: "inspect_prototype",
-      arguments: {
+      input: {
         screen: "settings",
         viewport: "mobile",
         steps: [{ ref: "Airplane mode", action: "setChecked", args: [true] }],
       },
     },
-    { call: "inspect_prototype", arguments: { width: 100, height: 5000, picture: false } },
+    { call: "inspect_prototype", input: { width: 100, height: 5000, picture: false } },
     {
       call: "edit_prototype",
-      arguments: {
+      input: {
         changes: [{ action: "upsert", kind: "meta", name: "settings", defaultScreen: "home" }],
       },
     },
     { say: "Inspected." },
   ],
-  fix: [
+  // The first patch names text the screen does not have; the second edit is the fix.
+  "fix the prototype": [
     { call: "read_prototype" },
     {
       call: "edit_prototype",
-      arguments: {
-        version: "@version",
+      input: {
         changes: [
           {
             action: "patch",
@@ -97,8 +112,7 @@ const agentScript: AgentScript = {
     },
     {
       call: "edit_prototype",
-      arguments: {
-        version: "@version",
+      input: {
         changes: [
           { action: "remove", kind: "script", name: "broken" },
           {
@@ -115,23 +129,27 @@ const agentScript: AgentScript = {
   ],
 };
 
-const switchIn = (result: AgentToolResult, label: string) =>
-  (JSON.parse(result.text) as { snapshot: Record<string, unknown>[] }).snapshot.find(
+const switchIn = (answer: ChatAnswer, label: string) =>
+  (JSON.parse(answer.text) as { snapshot: Record<string, unknown>[] }).snapshot.find(
     (item) => item.component === "switch" && item.label === label,
   );
 
-function expectInspectTurnResults(results: readonly AgentToolResult[], error: string) {
-  const [read, docs, before, after, custom, badMeta] = results;
+/**
+ * What card chat saw: a read pictures the default screen, inspecting returns ui-sdk's snapshot
+ * and a picture at the asked viewport, steps change both, and every answer reports the
+ * prototype's errors.
+ */
+function expectInspected(answers: ChatAnswer[], error: string) {
+  const [read, docs, before, after, custom, badMeta] = answers;
   const errors = expect.arrayContaining([error]);
-  expect(read.content).toEqual(["text", "image"]);
-  expect(read.image).toMatchObject({ png: true, width: 1280, height: 800 });
+  expect(pngSize(read.png!)).toEqual({ width: 1280, height: 800 });
   expect(JSON.parse(read.text)).toMatchObject({
     picture: { screen: "home", width: 1280, height: 800 },
     errors,
   });
-  expect(docs.isError).toBe(false);
+  expect(docs.ok).toBe(true);
   expect(docs.text).toContain("ui-switch");
-  expect(before.image).toMatchObject({ png: true, width: 390, height: 844 });
+  expect(pngSize(before.png!)).toEqual({ width: 390, height: 844 });
   expect(JSON.parse(before.text)).toMatchObject({
     screen: "settings",
     viewport: { width: 390, height: 844 },
@@ -140,288 +158,366 @@ function expectInspectTurnResults(results: readonly AgentToolResult[], error: st
   expect(switchIn(before, "Airplane mode")).toMatchObject({ checked: false });
   expect(JSON.parse(after.text).actResult).toMatchObject({ ok: true });
   expect(switchIn(after, "Airplane mode")).toMatchObject({ checked: true });
-  expect(after.image!.ink).not.toEqual(before.image!.ink);
+  expect(after.png).not.toBe(before.png);
   // A custom size stays within the offscreen page, and the picture can be left out.
-  expect(custom.content).toEqual(["text"]);
+  expect(custom.png).toBeUndefined();
   expect(JSON.parse(custom.text).viewport).toEqual({ width: 240, height: 1600 });
-  expect(badMeta.isError).toBe(true);
-  expect(badMeta.text).toContain('The meta record has no name. Leave "name" out');
+  expect(badMeta.ok).toBe(false);
 }
 
-async function verifyAssetSharing(harness: PrototypeHarness) {
-  // Only the bundle is shared with frames that have an opaque origin.
-  const sharing = await harness.page.evaluate(async () => {
-    const allowed = async (url: string) =>
-      (await fetch(url)).headers.get("Access-Control-Allow-Origin");
-    return {
-      sdk: await allowed("scope://ui-sdk/web.js"),
-      runtime: await allowed("scope://ui-sdk/runtime.js"),
-      app: await allowed("scope://app/index.html"),
-    };
-  });
-  expect(sharing).toEqual({ sdk: "*", runtime: "*", app: null });
-}
-
-async function verifyLivePrototypeRuntime(harness: PrototypeHarness) {
-  await harness.seed(
-    "Build prototype",
-    [
-      { op: "put", id: "$meta", value: { type: "meta", defaultScreen: "home" } },
-      {
-        op: "put",
-        id: "$home",
-        value: { type: "screen", name: "home", title: "Home", order: "a", html: home },
-      },
-      {
-        op: "put",
-        id: "$settings",
-        value: { type: "screen", name: "settings", title: "Settings", order: "b", html: settings },
-      },
-      {
-        op: "put",
-        id: "$style",
-        value: { type: "style", name: "theme", order: "a", css: "h1 { color: rgb(1, 2, 3); }" },
-      },
-      {
-        op: "put",
-        id: "$behaviors",
-        value: { type: "script", name: "behaviors", order: "a", js: behaviors },
-      },
-      { op: "put", id: "$app", value: { type: "script", name: "app", order: "b", js: app } },
-      {
-        op: "put",
-        id: "$data",
-        value: {
-          type: "data",
-          name: "settings",
-          json: [
-            { id: "airplane", label: "Airplane mode" },
-            { id: "wifi", label: "Wi-Fi </script>" },
-          ],
-        },
-      },
-    ],
-    { waitForText: "Home", expectedErrorCount: 0 },
-  );
-
-  // The test window is hidden and the sandboxed frame runs in its own process, so pointer input
-  // cannot reach it; clicks inside the prototype are dispatched to the elements instead.
-  const prototype = harness.prototypeFrame();
-  await expect
-    .poll(async () => JSON.parse((await prototype.locator("#checks").textContent()) || "{}"))
-    .toEqual({
-      parentScope: "SecurityError",
-      order: "registered",
-      imports: true,
-      sdkStyles: true,
-      appFiles: false,
-    });
-  expect(
-    await prototype
-      .getByRole("heading", { name: "Home" })
-      .evaluate((h) => getComputedStyle(h).color),
-  ).toBe("rgb(1, 2, 3)");
-
-  // The bridge reaches the agent in runtime.js, which sees what web.js upgraded.
-  await expect
-    .poll(async () => (await harness.command("prototype:snapshot")).result)
-    .toContainEqual(expect.objectContaining({ component: "button", label: "Open settings" }));
-
-  // navigate() inside the prototype moves the host's screen menu along.
-  await harness.navigateInPrototype(
-    () => prototype.getByRole("button", { name: "Open settings" }).dispatchEvent("click"),
-    "settings",
-    { expectedErrorCount: 0 },
-  );
-  await prototype.getByRole("switch", { name: "Airplane mode" }).dispatchEvent("click");
-  await expect.poll(() => prototype.locator("#status").textContent()).toBe("airplane on");
-  await prototype.getByText("Wi-Fi </script>").waitFor();
-
-  // The agent bridge acts on and finds elements rendered by the prototype's scripts.
-  const acted = await harness.command("prototype:act", {
-    steps: [{ ref: "Wi-Fi </script>", action: "setChecked", args: [true] }],
-  });
-  expect(acted).toMatchObject({ ok: true, result: { ok: true } });
-  await expect.poll(() => prototype.locator("#status").textContent()).toBe("wifi on");
-  const found = await harness.command("prototype:query", { text: "Wi-Fi" });
-  expect(found.result).toContainEqual(
-    expect.objectContaining({ component: "switch", checked: true }),
-  );
-
-  // Escape stays inside the prototype card, so dismissing the prototype's own menus never
-  // leaves it. Keys inside the frame never reach the workspace; this one is from the toolbar.
-  await harness.tools().getByRole("button", { name: "Reload" }).focus();
-  await harness.page.keyboard.press("Escape");
-  await harness.page.waitForTimeout(300);
-  await harness.editor().getByRole("heading", { name: "UI prototype", exact: true }).waitFor();
-
-  // Reload starts the prototype over on the same screen.
-  await harness.reload({ waitForText: "Nothing changed", expectedErrorCount: 0 });
-
-  await harness.selectScreen("home", { expectedErrorCount: 0 });
-  await harness.selectViewport("mobile", { expectedErrorCount: 0 });
-  await harness.selectViewport("desktop", { expectedErrorCount: 0 });
-  await harness.selectViewport("fit", { expectedErrorCount: 0 });
-}
-
-async function verifyErrorsAndLiveEdits(harness: PrototypeHarness) {
-  const prototype = harness.prototypeFrame();
-
-  // Uncaught errors show in a compact indicator until cleared or the prototype starts over.
-  await prototype.getByRole("button", { name: "Break" }).dispatchEvent("click");
-  await harness.assertInvariants({ expectedErrorCount: 1 });
-  const errorLog = await harness.openErrorLog();
-  await errorLog.getByText("Prototype button failed").waitFor();
-  expect((await harness.command("prototype:errors")).result).toEqual([
-    expect.stringContaining("Prototype button failed"),
-  ]);
-  await harness.clearErrors();
-  await harness.reload({ expectedErrorCount: 0 });
-
-  // Links to the web open in the default browser, not in the frame.
-  await prototype.getByRole("link", { name: "Help" }).dispatchEvent("click");
-  await expect.poll(() => harness.externalLinks()).toEqual(["https://example.com/prototype-help"]);
-  await harness.assertInvariants({ activeScreen: "home", expectedErrorCount: 0 });
-
-  // A content change rebuilds the frame with non-zero inner layout and keeps the active screen.
-  await harness.selectScreen("settings", { expectedErrorCount: 0 });
-  await harness.seed(
-    "Rename settings",
-    [
-      {
-        op: "set",
-        id: (await harness.recordId("screen", "settings"))!,
-        fields: { title: "Preferences", html: settings.replace("Settings", "Preferences") },
-      },
-    ],
-    { waitForText: "Preferences", activeScreen: "settings", expectedErrorCount: 0 },
-  );
-
-  // A script that cannot load shows as an error too, instead of leaving the frame silent.
-  await harness.seed(
-    "Add broken script",
-    [
-      {
-        op: "put",
-        id: "$broken",
-        value: {
-          type: "script",
-          name: "broken",
-          order: "c",
-          js: 'import "scope://ui-sdk/missing.js";',
-        },
-      },
-    ],
-    { expectedErrorCount: 1 },
-  );
-  const brokenLog = await harness.openErrorLog();
-  await brokenLog.getByText("The script broken could not load.").waitFor();
-}
-
-async function verifyCardChatAndAgent(harness: PrototypeHarness) {
-  await harness.enableCardChat({ expectedErrorCount: 1 });
-
-  // Opening a covering dialog hides the native chat WebContentsView; closing restores it.
-  await harness.openSettings();
-  await harness.closeSettings({ expectedErrorCount: 1 });
-
-  // Turn 1: read, docs, offscreen inspect, and a refused edit leave the card and history untouched.
-  const inspectTurn = await harness.sendChatTurn("inspect the prototype", {
-    expectReply: "Inspected.",
-    expectToolError: 'The meta record has no name. Leave "name" out',
-    expectCardChanged: false,
-    expectedErrorCount: 1,
-  });
-  expect(await harness.agent!.declaredTools()).toEqual([
-    "read_prototype",
-    "edit_prototype",
-    "read_ui_sdk_docs",
-    "inspect_prototype",
-  ]);
-  expectInspectTurnResults(inspectTurn.toolResults, "The script broken could not load.");
-
-  // Reloading or rebuilding the prototype iframe must keep the chat WebContentsView visible
-  // and aligned, and the rebuilt iframe laid out.
-  await harness.reload({ waitForText: "Preferences", expectedErrorCount: 1 });
-  await harness.seed(
-    "Update settings heading",
-    [
-      {
-        op: "set",
-        id: (await harness.recordId("screen", "settings"))!,
-        fields: { html: settings.replace("Settings", "Updated preferences") },
-      },
-    ],
-    { waitForText: "Updated preferences", expectedErrorCount: 1 },
-  );
-
-  // Turn 2: an agent hits a refused patch, then commits a valid fix, and Undo turn reverts it.
-  const fixTurn = await harness.sendChatTurn("fix the prototype", {
-    expectReply: "Fixed.",
-    expectToolError: "The find text is not in the html of screen settings",
-    expectCardChanged: true,
-    expectedHistoryDelta: 1,
-    waitForText: "Fixed preferences",
-    expectedErrorCount: 0,
-  });
-  expect(fixTurn.toolResults.map((entry) => [entry.tool, entry.isError])).toEqual([
-    ["read_prototype", false],
-    ["edit_prototype", true],
-    ["edit_prototype", false],
-  ]);
-
-  await harness.undoLastTurn({
-    expectedContent: fixTurn.before.content,
-    waitForText: "Updated preferences",
-    expectedErrorCount: 1,
-  });
-}
-
-async function verifyBoardAndReopen(harness: PrototypeHarness) {
-  // The board shows a PNG of the default screen captured offscreen, runs no frame itself,
-  // and hides the native card chat view.
-  await harness.returnToBoard();
-  const thumbnail = harness
-    .board()
-    .getByRole("group", { name: "UI prototype", exact: true })
-    .getByRole("img", { name: "Home screen, 2 screens" });
-  await thumbnail.waitFor();
-  expect(await thumbnail.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
-
-  // Reopening the card restores both the laid-out prototype frame and the native chat view.
-  await harness.openCard({ expectedErrorCount: 1 });
-  await harness.returnToBoard();
+async function idOf(page: Page, tabId: string, cardId: string, name: string) {
+  const content = await cardContent(page, tabId, cardId);
+  return Object.entries(content).find(
+    ([, record]) => record.type === "screen" && record.name === name,
+  )?.[0];
 }
 
 test(
   "a UI prototype card runs live in a sandboxed frame, card chat inspects it offscreen, and the board shows its thumbnail",
   { tags: ["no-lost-updates"], timeout: 180_000 },
   async () => {
-    const agent = await createFakeClaudeAgent(agentScript);
-    const harness = await PrototypeHarness.launch({ agent });
+    const f = await desktopFixture({ hideInitialPrompts: true });
+    const application = await f.launch();
     try {
-      await verifyAssetSharing(harness);
-      expect(await harness.content()).toEqual({});
+      await application.evaluate(({ shell }) => {
+        const urls: string[] = [];
+        Object.assign(globalThis, { prototypeLinks: urls });
+        shell.openExternal = async (url) => void urls.push(url);
+      });
+      const page = await application.firstWindow();
+      await page.getByRole("heading", { name: "Things your agents leave for you" }).waitFor();
+      // After each step: the frame is laid out and the native chat view is where it belongs.
+      const shows = async (expected: { frame: boolean; chat: boolean }) =>
+        expect(await showing(application, page)).toEqual(expected);
 
-      await harness.openCard();
+      // Only the bundle is shared with frames that have an opaque origin.
+      const sharing = await page.evaluate(async () => {
+        const allowed = async (url: string) =>
+          (await fetch(url)).headers.get("Access-Control-Allow-Origin");
+        return {
+          sdk: await allowed("scope://ui-sdk/web.js"),
+          runtime: await allowed("scope://ui-sdk/runtime.js"),
+          app: await allowed("scope://app/index.html"),
+        };
+      });
+      expect(sharing).toEqual({ sdk: "*", runtime: "*", app: null });
+
+      const tabId = await newCanvas(page, "Prototypes");
+      const board = pane(page);
+      await board.getByRole("button", { name: "Add card" }).click();
+      await board.getByRole("menuitem", { name: "UI prototype" }).click();
+      const card = board.getByRole("group", { name: "UI prototype", exact: true });
+      await card.getByText("Empty prototype").waitFor();
+      const cardId = (await card.getAttribute("data-card-id"))!;
+      const content = () => cardContent(page, tabId, cardId);
+      const history = () => cardHistory(f.settingsDirectory, tabId, cardId);
+      const seed = (label: string, ops: Parameters<typeof seedContent>[4]) =>
+        seedContent(page, tabId, cardId, label, ops);
+      expect(await content()).toEqual({});
+
+      await openCard(page, "UI prototype");
+      const editor = pane(page);
+      const tools = editor.getByRole("toolbar", { name: "Card" });
+      const reload = tools.getByRole("button", { name: "Reload" });
+      await editor.getByText("This prototype has no screens yet.").waitFor();
+      await reload.waitFor();
+      expect(await tools.getByLabel("Screen", { exact: true }).count()).toBe(0);
+      await shows({ frame: true, chat: false });
 
       // Records that break the card's rules are refused and change nothing.
-      await harness.expectRefusedSeed(
-        "Duplicate screens",
-        [
+      await expect(
+        seed("Duplicate screens", [
           { op: "put", id: "$a", value: { type: "screen", name: "home", order: "a", html: "" } },
           { op: "put", id: "$b", value: { type: "screen", name: "home", order: "b", html: "" } },
-        ],
-        "Two screen records are named home.",
+        ]),
+      ).rejects.toThrow("Two screen records are named home.");
+      expect(await content()).toEqual({});
+
+      await seed("Build prototype", [
+        { op: "put", id: "$meta", value: { type: "meta", defaultScreen: "home" } },
+        {
+          op: "put",
+          id: "$home",
+          value: { type: "screen", name: "home", title: "Home", order: "a", html: home },
+        },
+        {
+          op: "put",
+          id: "$settings",
+          value: {
+            type: "screen",
+            name: "settings",
+            title: "Settings",
+            order: "b",
+            html: settings,
+          },
+        },
+        {
+          op: "put",
+          id: "$style",
+          value: { type: "style", name: "theme", order: "a", css: "h1 { color: rgb(1, 2, 3); }" },
+        },
+        {
+          op: "put",
+          id: "$behaviors",
+          value: { type: "script", name: "behaviors", order: "a", js: behaviors },
+        },
+        { op: "put", id: "$app", value: { type: "script", name: "app", order: "b", js: app } },
+        {
+          op: "put",
+          id: "$data",
+          value: {
+            type: "data",
+            name: "settings",
+            json: [
+              { id: "airplane", label: "Airplane mode" },
+              { id: "wifi", label: "Wi-Fi </script>" },
+            ],
+          },
+        },
+      ]);
+
+      // The test window is hidden and the sandboxed frame runs in its own process, so pointer input
+      // cannot reach it; clicks inside the prototype are dispatched to the elements instead.
+      const prototype = editor.frameLocator("iframe.prototype-frame");
+      const heading = (name: string) => prototype.getByRole("heading", { name });
+      await heading("Home").waitFor();
+      await shows({ frame: true, chat: false });
+      await expect
+        .poll(async () => JSON.parse((await prototype.locator("#checks").textContent()) || "{}"))
+        .toEqual({
+          parentScope: "SecurityError",
+          order: "registered",
+          imports: true,
+          sdkStyles: true,
+          appFiles: false,
+        });
+      expect(await heading("Home").evaluate((h) => getComputedStyle(h).color)).toBe("rgb(1, 2, 3)");
+      const screen = tools.getByLabel("Screen", { exact: true });
+
+      // The bridge reaches the agent in runtime.js, which sees what web.js upgraded.
+      await expect
+        .poll(async () => (await command(page, "prototype:snapshot")).result)
+        .toContainEqual(expect.objectContaining({ component: "button", label: "Open settings" }));
+
+      // navigate() inside the prototype moves the host's screen menu along.
+      await prototype.getByRole("button", { name: "Open settings" }).dispatchEvent("click");
+      await heading("Settings").waitFor();
+      await expect.poll(() => screen.inputValue()).toBe("settings");
+      await shows({ frame: true, chat: false });
+      await prototype.getByRole("switch", { name: "Airplane mode" }).dispatchEvent("click");
+      await expect.poll(() => prototype.locator("#status").textContent()).toBe("airplane on");
+      await prototype.getByText("Wi-Fi </script>").waitFor();
+
+      // The agent bridge acts on and finds elements rendered by the prototype's scripts.
+      const acted = await command(page, "prototype:act", {
+        steps: [{ ref: "Wi-Fi </script>", action: "setChecked", args: [true] }],
+      });
+      expect(acted).toMatchObject({ ok: true, result: { ok: true } });
+      await expect.poll(() => prototype.locator("#status").textContent()).toBe("wifi on");
+      const found = await command(page, "prototype:query", { text: "Wi-Fi" });
+      expect(found.result).toContainEqual(
+        expect.objectContaining({ component: "switch", checked: true }),
       );
 
-      await verifyLivePrototypeRuntime(harness);
-      await verifyErrorsAndLiveEdits(harness);
-      await verifyCardChatAndAgent(harness);
-      await verifyBoardAndReopen(harness);
+      // Escape stays inside the prototype card, so dismissing the prototype's own menus never
+      // leaves it. Keys inside the frame never reach the workspace; this one is from the toolbar.
+      await reload.focus();
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(300);
+      await editor.getByRole("heading", { name: "UI prototype", exact: true }).waitFor();
+
+      // Reload starts the prototype over on the same screen.
+      await reload.click();
+      await expect.poll(() => prototype.locator("#status").textContent()).toBe("Nothing changed");
+      await shows({ frame: true, chat: false });
+      expect(await screen.inputValue()).toBe("settings");
+
+      await screen.selectOption("home");
+      await heading("Home").waitFor();
+      await shows({ frame: true, chat: false });
+
+      // Fixed viewports keep their size, scaled down to fit and centered.
+      const viewport = tools.getByLabel("Viewport", { exact: true });
+      const iframe = editor.locator("iframe.prototype-frame");
+      const inner = () =>
+        iframe.evaluate((element: HTMLIFrameElement) => [
+          element.offsetWidth,
+          element.offsetHeight,
+        ]);
+      const fit = (await iframe.boundingBox())!;
+      await viewport.selectOption("mobile");
+      await expect.poll(inner).toEqual([390, 844]);
+      await shows({ frame: true, chat: false });
+      const mobile = (await iframe.boundingBox())!;
+      const stage = (await editor.locator(".prototype-stage").boundingBox())!;
+      expect(mobile.width).toBeLessThanOrEqual(390.5);
+      expect(mobile.width / mobile.height).toBeCloseTo(390 / 844, 2);
+      const offCenter = mobile.x + mobile.width / 2 - (stage.x + stage.width / 2);
+      expect(Math.abs(offCenter)).toBeLessThan(2);
+      await viewport.selectOption("desktop");
+      await expect.poll(inner).toEqual([1280, 800]);
+      await shows({ frame: true, chat: false });
+      await viewport.selectOption("fit");
+      await expect.poll(async () => (await iframe.boundingBox())!.width).toBeCloseTo(fit.width, 0);
+      await shows({ frame: true, chat: false });
+
+      // Uncaught errors show in a compact indicator until the prototype starts over.
+      await prototype.getByRole("button", { name: "Break" }).dispatchEvent("click");
+      const errors = tools.getByRole("button", { name: "1 error" });
+      const errorLog = tools.getByRole("log", { name: "Prototype errors" });
+      await errors.click();
+      await errorLog.getByText("Prototype button failed").waitFor();
+      expect((await command(page, "prototype:errors")).result).toEqual([
+        expect.stringContaining("Prototype button failed"),
+      ]);
+      await reload.click();
+      await expect.poll(() => errors.count()).toBe(0);
+      await shows({ frame: true, chat: false });
+
+      // Links to the web open in the default browser, not in the frame.
+      await prototype.getByRole("link", { name: "Help" }).dispatchEvent("click");
+      await expect
+        .poll(() =>
+          application.evaluate(
+            () => (globalThis as unknown as { prototypeLinks: string[] }).prototypeLinks,
+          ),
+        )
+        .toEqual(["https://example.com/prototype-help"]);
+      await shows({ frame: true, chat: false });
+
+      // A content change rebuilds the frame and keeps the screen that was showing.
+      await screen.selectOption("settings");
+      await heading("Settings").waitFor();
+      await seed("Rename settings", [
+        {
+          op: "set",
+          id: (await idOf(page, tabId, cardId, "settings"))!,
+          fields: { title: "Preferences", html: settings.replace("Settings", "Preferences") },
+        },
+      ]);
+      await heading("Preferences").waitFor();
+      await shows({ frame: true, chat: false });
+      expect(await screen.inputValue()).toBe("settings");
+
+      // A script that cannot load shows as an error too, instead of leaving the frame silent.
+      await seed("Add broken script", [
+        {
+          op: "put",
+          id: "$broken",
+          value: {
+            type: "script",
+            name: "broken",
+            order: "c",
+            js: 'import "scope://ui-sdk/missing.js";',
+          },
+        },
+      ]);
+      await errors.click();
+      await errorLog.getByText("The script broken could not load.").waitFor();
+
+      // Card chat turns on in Settings, and its panel steps aside while a dialog is open.
+      const openSettings = async () => {
+        await page.keyboard.press("ControlOrMeta+,");
+        await page.getByLabel("Search settings").waitFor();
+      };
+      const closeSettings = async () => {
+        await page.keyboard.press("Escape");
+        await page.getByLabel("Search settings").waitFor({ state: "detached" });
+      };
+      await openSettings();
+      await page.getByLabel("Search settings").fill("card chat");
+      const toggle = page.getByRole("switch", { name: "Card chat", exact: true });
+      await toggle.focus();
+      await page.keyboard.press("Space");
+      await expect.poll(() => toggle.getAttribute("aria-checked")).toBe("true");
+      await shows({ frame: true, chat: false });
+      await closeSettings();
+      await shows({ frame: true, chat: true });
+      await openSettings();
+      await shows({ frame: true, chat: false });
+      await closeSettings();
+      await shows({ frame: true, chat: true });
+      const chat = application.windows().find((w) => w.url() === "scope://app/chat.html")!;
+      await scriptChat(application, turns);
+
+      // Reading, inspecting and a refused edit leave the card as it was, and the panel shows
+      // what the edit tool told the agent.
+      const saved = await content();
+      const steps = history();
+      const inspected = await chatTurn(chat, "inspect the prototype");
+      expect(await inspected.getAttribute("data-state")).toBe("done");
+      await chat.locator(".chat-message-agent").filter({ hasText: "Inspected." }).waitFor();
+      await chat
+        .locator(".chat-tool-error")
+        .filter({ hasText: 'The meta record has no name. Leave "name" out' })
+        .waitFor();
+      const seen = await chatSeen(application);
+      expect(seen.tools).toEqual([
+        "read_prototype",
+        "edit_prototype",
+        "read_ui_sdk_docs",
+        "inspect_prototype",
+      ]);
+      expectInspected(seen.answers, "The script broken could not load.");
+      expect(await content()).toEqual(saved);
+      expect(history()).toBe(steps);
+      await shows({ frame: true, chat: true });
+
+      // Reloading or rebuilding the prototype frame leaves the chat panel showing.
+      await reload.click();
+      await heading("Preferences").waitFor();
+      await shows({ frame: true, chat: true });
+      await seed("Update settings heading", [
+        {
+          op: "set",
+          id: (await idOf(page, tabId, cardId, "settings"))!,
+          fields: { html: settings.replace("Settings", "Updated preferences") },
+        },
+      ]);
+      await heading("Updated preferences").waitFor();
+      await shows({ frame: true, chat: true });
+
+      // The agent's edit is one history step, shows in the running frame, and Undo turn takes
+      // it back.
+      const updated = await content();
+      const fixed = await chatTurn(chat, "fix the prototype");
+      expect(await fixed.getAttribute("data-state")).toBe("done");
+      await chat
+        .locator(".chat-tool-error")
+        .filter({ hasText: "The find text is not in the html of screen settings" })
+        .waitFor();
+      expect((await chatSeen(application)).answers.slice(-3).map((answer) => answer.ok)).toEqual([
+        true,
+        false,
+        true,
+      ]);
+      expect(history()).toBe(steps + 2);
+      await heading("Fixed preferences").waitFor();
+      await expect.poll(() => errors.count()).toBe(0);
+      await shows({ frame: true, chat: true });
+      await fixed.getByRole("button", { name: "Undo turn" }).click();
+      await fixed.getByText("Undone", { exact: true }).waitFor();
+      await heading("Updated preferences").waitFor();
+      expect(await content()).toEqual(updated);
+      await shows({ frame: true, chat: true });
+
+      // The board shows a PNG of the default screen captured offscreen, and runs no frame itself.
+      await tools.getByRole("button", { name: "Board" }).click();
+      const thumbnail = board
+        .getByRole("group", { name: "UI prototype", exact: true })
+        .getByRole("img", { name: "Home screen, 2 screens" });
+      await thumbnail.waitFor();
+      expect(await thumbnail.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+      expect(await board.locator("iframe").count()).toBe(0);
+      await shows({ frame: false, chat: false });
+
+      // Opening the card again brings back the laid-out frame and the chat panel.
+      await openCard(page, "UI prototype");
+      await heading("Home").waitFor();
+      await shows({ frame: true, chat: true });
     } finally {
-      await harness.dispose();
-      await agent.dispose();
+      await application.close();
+      await rm(f.directory, { recursive: true, force: true });
     }
   },
 );

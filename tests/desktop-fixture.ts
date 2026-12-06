@@ -72,9 +72,8 @@ export async function desktopFixture(
     SCOPE_PORT: "0",
     SCOPE_SESSION_CREDENTIALS: "1",
     SCOPE_MEMORY_DIR: join(directory, "memory"),
-    // Names no computer has, so no test starts the person's own claude or codex by accident.
-    SCOPE_CLAUDE_COMMAND: "fnaude-not-installed",
-    SCOPE_CODEX_COMMAND: "fnodex-not-installed",
+    // Card chat talks to a scripted agent in main, so no test starts the person's claude or codex.
+    SCOPE_TEST_SCRIPTED_CHAT: "1",
     // Hidden Linux windows stall CSS animations and prevent dialogs from closing.
     SCOPE_TEST_HIDE_WINDOW: showWindow || process.platform === "linux" ? "0" : "1",
     ...options.env,

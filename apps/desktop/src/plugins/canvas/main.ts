@@ -1,3 +1,4 @@
+import { app } from "electron";
 import { Schema } from "effect";
 import { decode } from "@irudd-scope/protocol";
 import { OverlayPosition, Uuid } from "../../workspace/contract.ts";
@@ -7,6 +8,7 @@ import { findProgram } from "@irudd-scope/harnesses";
 import { harnessPath } from "../../harnesses.ts";
 import { claudeHarness } from "./chat/claude.ts";
 import { codexHarness } from "./chat/codex.ts";
+import { scriptedHarness } from "./chat/scripted.ts";
 import { cardImages } from "./chat/card-image.ts";
 import { cardToolService } from "./chat/card-tools.ts";
 import { registerCardChat } from "./chat/view.ts";
@@ -45,19 +47,16 @@ export function registerCanvasIpc(context: MainPluginContext) {
   const path = harnessPath();
   const images = cardImages();
   const thumbnail = cardThumbnails(canvases, images);
+  // Tests chat with a scripted agent, so the person's own programs are never looked for or started.
+  const scripted = !app.isPackaged && process.env.SCOPE_TEST_SCRIPTED_CHAT === "1";
   const chat = registerCardChat(
     context,
-    [
-      // Tests point these at fake programs, so they never start the person's own agents.
-      claudeHarness({
-        program: () => findProgram(process.env.SCOPE_CLAUDE_COMMAND || "claude", homedir(), path),
-        path,
-      }),
-      codexHarness({
-        program: () => findProgram(process.env.SCOPE_CODEX_COMMAND || "codex", homedir(), path),
-        path,
-      }),
-    ],
+    scripted
+      ? [scriptedHarness()]
+      : [
+          claudeHarness({ program: () => findProgram("claude", homedir(), path), path }),
+          codexHarness({ program: () => findProgram("codex", homedir(), path), path }),
+        ],
     cardToolService(canvases, announce, images),
   );
   // Trimming board history can remove a deleted card for good, and with it its chat folder.
