@@ -1,4 +1,4 @@
-import spawn from "cross-spawn";
+import { spawnSync } from "cross-spawn";
 import { parseSync } from "vite-plus";
 import { promises } from "../tests/promises.ts";
 import { collectTests } from "./test-rules.ts";
@@ -7,7 +7,7 @@ type Node = { type?: string; start: number; end: number; [key: string]: unknown 
 type PullRequest = { number: number; title: string; mergeCommit: { oid: string } | null };
 
 function run(command: string, args: string[]) {
-  const result = spawn.sync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const result = spawnSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (result.error) throw result.error;
   return result;
 }
