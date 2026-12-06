@@ -1,0 +1,11 @@
+# Check out text files with LF on every platform, overriding core.autocrlf,
+# so the formatter and byte-exact tests see the same files as on macOS.
+* text=auto eol=lf
+
+# cmd.exe misparses batch files with LF line endings.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.png binary
+*.ico binary
+*.icns binary
