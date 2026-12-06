@@ -1,8 +1,18 @@
 import { expect, test } from "vite-plus/test";
-import { rm } from "node:fs/promises";
-import type { Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import type { ElectronApplication, Page } from "@playwright/test";
 import { desktopFixture } from "./desktop-fixture.ts";
-import { cardContent, newCanvas, openCard, pane, seedContent } from "./canvas-fixture.ts";
+import {
+  cardContent,
+  cardHistory,
+  newCanvas,
+  openCard,
+  pane,
+  seedContent,
+} from "./canvas-fixture.ts";
 
 const home = `
   <h1>Home</h1>
@@ -56,6 +66,113 @@ const app = `
 
 type Reply = { ok: boolean; result?: unknown; error?: string };
 
+type ToolResult = {
+  event: "tool-result";
+  text: string;
+  isError: boolean;
+  content: string[];
+  image?: { png: boolean; width: number; height: number; ink: string[] };
+};
+
+/**
+ * The fake claude under a made-up name, so Scope finds it the way it finds the real one, plays
+ * these card tool calls when asked to inspect, and logs each answer. Scope finds programs on
+ * Windows only as .exe files, so card chat runs elsewhere.
+ */
+async function fakeClaude(calls: { call: string; arguments?: Record<string, unknown> }[]) {
+  const directory = await mkdtemp(join(tmpdir(), "scope-fake-claude-"));
+  const bin = join(directory, "bin");
+  await mkdir(bin);
+  const name = `fnaude-${randomUUID().slice(0, 8)}`;
+  const program = resolve("tests/fixtures/fake-claude/fake-claude.mjs");
+  await writeFile(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${program}" "$@"\n`);
+  await chmod(join(bin, name), 0o755);
+  const log = join(directory, "log.jsonl");
+  const script = join(directory, "script.json");
+  await writeFile(script, JSON.stringify({ inspect: [...calls, { say: "Inspected." }] }));
+  return {
+    directory,
+    env: {
+      SCOPE_CLAUDE_COMMAND: name,
+      // No test may start the person's own codex.
+      SCOPE_CODEX_COMMAND: `fnodex-${randomUUID().slice(0, 8)}`,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      FAKE_CLAUDE_LOG: log,
+      FAKE_CLAUDE_SCRIPT: script,
+      TMPDIR: directory,
+    },
+    async log() {
+      return (await readFile(log, "utf8").catch(() => ""))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { event: string; names?: string[] });
+    },
+  };
+}
+
+/** Turns on card chat in Settings, asks the open card's chat to inspect, and waits for it. */
+async function inspectInChat(application: ElectronApplication, page: Page) {
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByLabel("Search settings").fill("card chat");
+  const toggle = page.getByRole("switch", { name: "Card chat", exact: true });
+  await toggle.focus();
+  await page.keyboard.press("Space");
+  await expect.poll(() => toggle.getAttribute("aria-checked")).toBe("true");
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Search settings").waitFor({ state: "detached" });
+  const find = () =>
+    application.windows().find((window) => window.url() === "scope://app/chat.html");
+  await expect.poll(() => find() !== undefined).toBe(true);
+  const chat = find()!;
+  const field = chat.getByLabel("Message", { exact: true });
+  await expect.poll(() => field.isEnabled()).toBe(true);
+  await field.fill("inspect the prototype");
+  await field.press("Enter");
+  await chat.locator(".chat-message-agent").filter({ hasText: "Inspected." }).waitFor();
+}
+
+const switchIn = (result: ToolResult, label: string) =>
+  (JSON.parse(result.text) as { snapshot: Record<string, unknown>[] }).snapshot.find(
+    (item) => item.component === "switch" && item.label === label,
+  );
+
+/**
+ * What card chat saw: a read pictures the default screen, inspecting returns ui-sdk's snapshot
+ * and a picture at the asked viewport, steps change both, and every answer reports the
+ * prototype's errors. None of it changes the card.
+ */
+function expectInspected(entries: { event: string; names?: string[] }[], error: string) {
+  expect(entries.find((entry) => entry.event === "tools")?.names).toEqual([
+    "read_prototype",
+    "edit_prototype",
+    "read_ui_sdk_docs",
+    "inspect_prototype",
+  ]);
+  const [read, before, after, custom] = entries.filter(
+    (entry): entry is ToolResult => entry.event === "tool-result",
+  );
+  const errors = expect.arrayContaining([error]);
+  expect(read.content).toEqual(["text", "image"]);
+  expect(read.image).toMatchObject({ png: true, width: 1280, height: 800 });
+  expect(JSON.parse(read.text)).toMatchObject({
+    picture: { screen: "home", width: 1280, height: 800 },
+    errors,
+  });
+  expect(before.image).toMatchObject({ png: true, width: 390, height: 844 });
+  expect(JSON.parse(before.text)).toMatchObject({
+    screen: "settings",
+    viewport: { width: 390, height: 844 },
+    errors,
+  });
+  expect(switchIn(before, "Airplane mode")).toMatchObject({ checked: false });
+  expect(JSON.parse(after.text).actResult).toMatchObject({ ok: true });
+  expect(switchIn(after, "Airplane mode")).toMatchObject({ checked: true });
+  expect(after.image!.ink).not.toEqual(before.image!.ink);
+  // A custom size stays within the offscreen page, and the picture can be left out.
+  expect(custom.content).toEqual(["text"]);
+  expect(JSON.parse(custom.text).viewport).toEqual({ width: 240, height: 1600 });
+}
+
 /** Sends a bridge command to the open prototype's frame, the way the host drives it. */
 function command(page: Page, type: string, input?: unknown) {
   return page.evaluate(
@@ -79,10 +196,23 @@ function command(page: Page, type: string, input?: unknown) {
 }
 
 test(
-  "a UI prototype card runs live in a sandboxed frame with screens, viewports and reload",
+  "a UI prototype card runs live in a sandboxed frame, card chat inspects it offscreen, and the board shows its thumbnail",
   { tags: ["no-lost-updates"], timeout: 180_000 },
   async () => {
-    const f = await desktopFixture({ hideInitialPrompts: true });
+    const claude = await fakeClaude([
+      { call: "read_prototype" },
+      { call: "inspect_prototype", arguments: { screen: "settings", viewport: "mobile" } },
+      {
+        call: "inspect_prototype",
+        arguments: {
+          screen: "settings",
+          viewport: "mobile",
+          steps: [{ ref: "Airplane mode", action: "setChecked", args: [true] }],
+        },
+      },
+      { call: "inspect_prototype", arguments: { width: 100, height: 5000, picture: false } },
+    ]);
+    const f = await desktopFixture({ hideInitialPrompts: true, env: claude.env });
     const application = await f.launch();
     try {
       await application.evaluate(({ shell }) => {
@@ -323,9 +453,28 @@ test(
         .getByRole("log", { name: "Prototype errors" })
         .getByText("The script broken could not load.")
         .waitFor();
+
+      if (process.platform !== "win32") {
+        const saved = await cardContent(page, tabId, cardId);
+        const steps = cardHistory(f.settingsDirectory, tabId, cardId);
+        await inspectInChat(application, page);
+        expectInspected(await claude.log(), "The script broken could not load.");
+        expect(await cardContent(page, tabId, cardId)).toEqual(saved);
+        expect(cardHistory(f.settingsDirectory, tabId, cardId)).toBe(steps);
+      }
+
+      // The board shows a PNG of the default screen captured offscreen, and runs no frame itself.
+      await tools.getByRole("button", { name: "Board" }).click();
+      const thumbnail = board
+        .getByRole("group", { name: "UI prototype", exact: true })
+        .getByRole("img", { name: "Home screen, 2 screens" });
+      await thumbnail.waitFor();
+      expect(await thumbnail.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+      expect(await board.locator("iframe").count()).toBe(0);
     } finally {
       await application.close();
       await rm(f.directory, { recursive: true, force: true });
+      await rm(claude.directory, { recursive: true, force: true });
     }
   },
 );

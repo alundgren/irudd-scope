@@ -99,10 +99,36 @@ export function createStore<T>(initial: T) {
 type ActInput = Parameters<typeof agent.act>[0];
 type QueryInput = Parameters<typeof agent.query>[0];
 
+const settleLimit = 2_000;
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+/**
+ * Waits until the page has drawn what its fonts and last changes give it, such as an opened
+ * dialog or a new tab panel. A font that never loads only shortens the wait.
+ */
+async function settle() {
+  await Promise.race([
+    (async () => {
+      await document.fonts.ready;
+      await frame();
+      await frame();
+    })(),
+    new Promise((resolve) => setTimeout(resolve, settleLimit)),
+  ]);
+}
+
 // The bridge passes input through unchecked; the agent rejects malformed steps itself.
 const commands = new Map<string, (input: unknown) => unknown>([
+  ["prototype:settle", settle],
   ["prototype:snapshot", () => agent.snapshot()],
-  ["prototype:act", (input) => agent.act(input as ActInput)],
+  [
+    "prototype:act",
+    async (input) => {
+      const result = await agent.act(input as ActInput);
+      await settle();
+      return result;
+    },
+  ],
   ["prototype:query", (input) => agent.query((input ?? {}) as QueryInput)],
   ["prototype:errors", () => [...errors]],
   ["prototype:screen", (input) => navigate(String(input))],

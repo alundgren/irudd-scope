@@ -1,7 +1,7 @@
 import { boxesCard } from "./boxes/contract.ts";
 import { boxesTools } from "./boxes/tools.ts";
 import { prototypeCard } from "./prototype/contract.ts";
-import { prototypeThumbnail } from "./prototype/thumbnail.ts";
+import { prototypeThumbnail } from "./prototype/run.ts";
 import { prototypeTools } from "./prototype/tools.ts";
 import type { CardContent } from "../contract.ts";
 import type { CardTools, FrameRun } from "./types.ts";
