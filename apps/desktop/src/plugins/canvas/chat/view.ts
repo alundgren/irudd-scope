@@ -147,8 +147,14 @@ export function registerCardChat(
     return chats.programs(request?.refresh === true);
   });
   // A reload or crash of the workspace page drops its editors, so nothing holds room for the panel.
+  // Ignore subframe navigations (such as a prototype iframe rebuilding) and same-document updates.
   const hide = () => place(null);
-  window.webContents.on("did-start-navigation", hide);
+  const onNavigate = (
+    details: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
+  ) => {
+    if (details.isMainFrame && !details.isSameDocument) hide();
+  };
+  window.webContents.on("did-start-navigation", onNavigate);
   window.webContents.on("render-process-gone", hide);
 
   function trusted(event: IpcMainInvokeEvent) {
@@ -202,7 +208,7 @@ export function registerCardChat(
     removed: (tabIds: readonly string[]) => chats.removed(tabIds),
     dispose() {
       for (const name of CHANNELS) ipcMain.removeHandler(`scope-chat:${name}`);
-      window.webContents.removeListener("did-start-navigation", hide);
+      window.webContents.removeListener("did-start-navigation", onNavigate);
       window.webContents.removeListener("render-process-gone", hide);
       chats.close();
       if (view && !view.webContents.isDestroyed()) view.webContents.close();

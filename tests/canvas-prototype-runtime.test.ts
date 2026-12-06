@@ -110,8 +110,8 @@ async function fakeClaude(calls: { call: string; arguments?: Record<string, unkn
   };
 }
 
-/** Turns on card chat in Settings, asks the open card's chat to inspect, and waits for it. */
-async function inspectInChat(application: ElectronApplication, page: Page) {
+/** Turns on card chat in Settings and returns its web view once shown. */
+async function openCardChat(application: ElectronApplication, page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByLabel("Search settings").fill("card chat");
   const toggle = page.getByRole("switch", { name: "Card chat", exact: true });
@@ -123,13 +123,16 @@ async function inspectInChat(application: ElectronApplication, page: Page) {
   const find = () =>
     application.windows().find((window) => window.url() === "scope://app/chat.html");
   await expect.poll(() => find() !== undefined).toBe(true);
-  const chat = find()!;
+  return find()!;
+}
+
+/** Asks the open card's chat to inspect, and waits for it. */
+async function inspectInChat(chat: Page) {
   const field = chat.getByLabel("Message", { exact: true });
   await expect.poll(() => field.isEnabled()).toBe(true);
   await field.fill("inspect the prototype");
   await field.press("Enter");
   await chat.locator(".chat-message-agent").filter({ hasText: "Inspected." }).waitFor();
-  return chat;
 }
 
 const switchIn = (result: ToolResult, label: string) =>
@@ -464,10 +467,19 @@ test(
         .getByText("The script broken could not load.")
         .waitFor();
 
+      const chat = await openCardChat(application, page);
+      const chatVisible = () =>
+        application.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()
+            .find((window) => window.webContents.getURL() === "scope://app/index.html")
+            ?.contentView.children.some((child) => child.getVisible()),
+        );
+      await expect.poll(chatVisible).toBe(true);
+
       if (process.platform !== "win32") {
         const saved = await cardContent(page, tabId, cardId);
         const steps = cardHistory(f.settingsDirectory, tabId, cardId);
-        const chat = await inspectInChat(application, page);
+        await inspectInChat(chat);
         expectInspected(await claude.log(), "The script broken could not load.");
         await chat
           .locator(".chat-tool-error")
@@ -476,6 +488,20 @@ test(
         expect(await cardContent(page, tabId, cardId)).toEqual(saved);
         expect(cardHistory(f.settingsDirectory, tabId, cardId)).toBe(steps);
       }
+
+      // Reloading or rebuilding the prototype iframe must not hide the chat WebContentsView.
+      await tools.getByRole("button", { name: "Reload" }).click();
+      await prototype.getByRole("heading", { name: "Preferences" }).waitFor();
+      expect(await chatVisible()).toBe(true);
+      await seedContent(page, tabId, cardId, "Update settings heading", [
+        {
+          op: "set",
+          id: (await idOf(page, tabId, cardId, "settings"))!,
+          fields: { html: settings.replace("Settings", "Updated preferences") },
+        },
+      ]);
+      await prototype.getByRole("heading", { name: "Updated preferences" }).waitFor();
+      expect(await chatVisible()).toBe(true);
 
       // The board shows a PNG of the default screen captured offscreen, and runs no frame itself.
       await tools.getByRole("button", { name: "Board" }).click();
