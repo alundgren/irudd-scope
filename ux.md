@@ -479,17 +479,18 @@ readers, says what the next gesture does.
 - Escape during any drag puts things back.
 
 A UI prototype card runs its screens, styles, scripts and data live in a
-sandboxed frame built from ui-sdk web components. Its tools are Screen, shown
+sandboxed frame built from ui-sdk web components. Because the person does not
+edit a prototype card by hand, its floating toolbar omits the card title and
+hand-edit Undo and Redo controls. Its tools are Screen, shown
 when it has more than one screen and following the prototype's own
 navigation; Viewport, with Fit, Desktop 1280×800 and Mobile 390×844, where the
 fixed sizes are centered on a dotted backdrop and scaled down to fit; Zoom out,
 the current zoom level (which resets to default) and Zoom in, also driven by
 Ctrl or Command with minus, plus, zero or scroll, where Fit scales the frame's
 logical viewport to fill the stage and fixed sizes scale with scrolling when
-larger than the stage; Reload,
-which starts the prototype over on the same screen; and an error count, shown
+larger than the stage; and an error count, shown
 only after an uncaught script error, that lists the errors. A content change
-also starts the prototype over. Links to the web open in the default browser.
+starts the prototype over. Links to the web open in the default browser.
 Its board picture is a thumbnail of its default screen as it first renders,
 captured offscreen. While a newer version is captured the last thumbnail
 stays; without one the picture says how many screens there are.
@@ -532,7 +533,7 @@ The column lists the conversation: the person's messages on the right, the
 agent's replies rendered as Markdown (without raw HTML, with links and images as
 plain text), one line per tool the agent runs, a card for
 each approval request with Allow and Deny, and a card at the end of each turn.
-A turn that changed the card lists the changes with Undo turn. The card tools
+A turn that changed the card offers Undo turn. The card tools
 show as "Read card" and "Change card", or "Read prototype", "Edit prototype",
 "Read ui-sdk docs" and "Inspect prototype" on a UI prototype card, and never ask
 for approval, since they only read docs or touch the open card. Reading or inspecting a

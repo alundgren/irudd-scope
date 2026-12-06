@@ -221,10 +221,14 @@ test(
       await openCard(page, "UI prototype");
       const editor = pane(page);
       const tools = editor.getByRole("toolbar", { name: "Card" });
-      const reload = tools.getByRole("button", { name: "Reload" });
+      const viewport = tools.getByLabel("Viewport", { exact: true });
       await editor.getByText("This prototype has no screens yet.").waitFor();
-      await reload.waitFor();
+      await viewport.waitFor();
       expect(await tools.getByLabel("Screen", { exact: true }).count()).toBe(0);
+      expect(await tools.getByRole("heading").count()).toBe(0);
+      expect(await tools.getByRole("button", { name: "Undo" }).count()).toBe(0);
+      expect(await tools.getByRole("button", { name: "Redo" }).count()).toBe(0);
+      expect(await tools.getByRole("button", { name: "Reload" }).count()).toBe(0);
       await shows({ frame: true, chat: false });
 
       // Records that break the card's rules are refused and change nothing.
@@ -324,23 +328,17 @@ test(
 
       // Escape stays inside the prototype card, so dismissing the prototype's own menus never
       // leaves it. Keys inside the frame never reach the workspace; this one is from the toolbar.
-      await reload.focus();
+      await viewport.focus();
       await page.keyboard.press("Escape");
       await page.waitForTimeout(300);
-      await editor.getByRole("heading", { name: "UI prototype", exact: true }).waitFor();
-
-      // Reload starts the prototype over on the same screen.
-      await reload.click();
-      await expect.poll(() => prototype.locator("#status").textContent()).toBe("Nothing changed");
+      await tools.getByRole("button", { name: "Board" }).waitFor();
       await shows({ frame: true, chat: false });
-      expect(await screen.inputValue()).toBe("settings");
 
       await screen.selectOption("home");
       await heading("Home").waitFor();
       await shows({ frame: true, chat: false });
 
       // Fixed viewports keep their size, scaled down to fit and centered.
-      const viewport = tools.getByLabel("Viewport", { exact: true });
       const iframe = editor.locator("iframe.prototype-frame");
       const inner = () =>
         iframe.evaluate((element: HTMLIFrameElement) => [
@@ -388,7 +386,7 @@ test(
       expect((await command(page, "prototype:errors")).result).toEqual([
         expect.stringContaining("Prototype button failed"),
       ]);
-      await reload.click();
+      await errorLog.getByRole("button", { name: "Clear prototype errors" }).click();
       await expect.poll(() => errors.count()).toBe(0);
       await shows({ frame: true, chat: false });
 
@@ -481,10 +479,7 @@ test(
       expect(history()).toBe(steps);
       await shows({ frame: true, chat: true });
 
-      // Reloading or rebuilding the prototype frame leaves the chat panel showing.
-      await reload.click();
-      await heading("Preferences").waitFor();
-      await shows({ frame: true, chat: true });
+      // Rebuilding the prototype frame leaves the chat panel showing.
       await seed("Update settings heading", [
         {
           op: "set",
@@ -496,10 +491,12 @@ test(
       await shows({ frame: true, chat: true });
 
       // The agent's edit is one history step, shows in the running frame, and Undo turn takes
-      // it back. Replies render Markdown safely without live links.
+      // it back. Replies render Markdown safely without live links, and turn cards omit per-op
+      // bullet lists.
       const updated = await content();
       const fixed = await chatTurn(chat, "fix the prototype");
       expect(await fixed.getAttribute("data-state")).toBe("done");
+      expect(await fixed.locator("ul").count()).toBe(0);
       const reply = chat.locator(".chat-message-agent").last();
       await reply.locator("strong", { hasText: "fixed" }).waitFor();
       await reply.locator("code", { hasText: "heading" }).waitFor();

@@ -201,10 +201,6 @@
 .chat-turn[data-state="interrupted"] .chat-turn-title {
   color: var(--scope-warning);
 }
-.chat-changes {
-  padding-left: var(--scope-space-4);
-  list-style: disc;
-}
 .chat-notice {
   color: var(--scope-muted);
   font-size: var(--scope-text-detail);

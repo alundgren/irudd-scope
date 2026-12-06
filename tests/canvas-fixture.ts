@@ -152,7 +152,7 @@ export async function openCard(page: Page, title: string) {
     .getByRole("group", { name: title, exact: true })
     .locator(".canvas-card-body")
     .dblclick();
-  await pane(page).getByRole("heading", { name: title, exact: true }).waitFor();
+  await pane(page).getByRole("toolbar", { name: "Card" }).waitFor();
 }
 
 /** Screen point of a content point in the open editor, at the editor's camera. */
