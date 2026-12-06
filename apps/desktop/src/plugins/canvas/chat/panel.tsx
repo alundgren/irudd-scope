@@ -216,13 +216,6 @@ function TurnCard({ item, run }: { item: Extract<ChatItem, { kind: "turn" }>; ru
         {label}
       </span>
       {item.error && <span className="chat-muted">{item.error}</span>}
-      {item.changes.length > 0 && (
-        <ul className="chat-changes">
-          {item.changes.map((change, index) => (
-            <li key={index}>{change}</li>
-          ))}
-        </ul>
-      )}
       {item.changes.length > 0 &&
         (item.undone ? (
           <span className="chat-muted">Undone</span>

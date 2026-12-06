@@ -235,10 +235,14 @@ export function CardEditor({
               >
                 <ArrowLeft /> Board
               </Button>
-              <h2 className="canvas-card-heading" title={card.title}>
-                {card.title}
-              </h2>
-              {editable && <HistoryButtons history={history} onStep={step} />}
+              {view?.directEdits !== false && (
+                <>
+                  <h2 className="canvas-card-heading" title={card.title}>
+                    {card.title}
+                  </h2>
+                  {editable && <HistoryButtons history={history} onStep={step} />}
+                </>
+              )}
               <div ref={setTools} className="canvas-card-type-tools" />
               {chatEnabled && (
                 <Button

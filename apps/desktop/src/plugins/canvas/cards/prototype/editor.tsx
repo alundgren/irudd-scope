@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { RotateCw, TriangleAlert, X, ZoomIn, ZoomOut } from "lucide-react";
+import { TriangleAlert, X, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
 import {
   NativeSelect,
@@ -358,14 +358,6 @@ export function PrototypeEditor({ content, tools, active }: CardEditorProps) {
               onStep={(direction) => setManualZoom(stepZoom(scale, direction))}
               onReset={() => setManualZoom(null)}
             />
-            <Button
-              size="sm"
-              variant="ghost"
-              title="Start the prototype over"
-              onClick={() => setReloads(reloads + 1)}
-            >
-              <RotateCw /> Reload
-            </Button>
             {/* Mounted only while there are errors, so each new batch starts closed. */}
             {reports.errors.length > 0 && (
               <ErrorIndicator errors={reports.errors} onClear={reports.clear} />

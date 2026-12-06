@@ -51,6 +51,12 @@ export type CardView = {
    * dialogs and menus close with Escape. Board still goes back.
    */
   keepsEscape?: boolean;
+  /**
+   * False for card types that the person never edits by hand in the editor (such as UI
+   * prototypes), omitting the redundant card title and hand-edit Undo/Redo buttons from the
+   * floating toolbar.
+   */
+  directEdits?: boolean;
 };
 
 const views: Record<string, CardView> = {
@@ -59,6 +65,11 @@ const views: Record<string, CardView> = {
     Picture: BoxesPicture,
     Image: { Layer: BoxesImage, parts: BOXES_IMAGE_PARTS },
   },
-  prototype: { Editor: PrototypeEditor, Picture: PrototypePicture, keepsEscape: true },
+  prototype: {
+    Editor: PrototypeEditor,
+    Picture: PrototypePicture,
+    keepsEscape: true,
+    directEdits: false,
+  },
 };
 export const findCardView = (type: string): CardView | undefined => views[type];
