@@ -219,12 +219,42 @@
 .canvas-card-area > .content-notice {
   margin: auto;
 }
+.canvas-card-editor[data-resizing="true"] {
+  cursor: col-resize;
+  user-select: none;
+}
+.canvas-card-editor[data-resizing="true"] .canvas-card-area {
+  pointer-events: none;
+}
+.canvas-chat-resizer {
+  position: relative;
+  flex: none;
+  width: 5px;
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--scope-panel);
+  border-left: 1px solid var(--scope-line);
+  outline: none;
+}
+.canvas-chat-resizer::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -2px;
+  width: 3px;
+  background: transparent;
+  transition: background var(--scope-motion);
+}
+.canvas-chat-resizer:hover::before,
+.canvas-chat-resizer:focus-visible::before,
+.canvas-card-editor[data-resizing="true"] .canvas-chat-resizer::before {
+  background: var(--scope-accent);
+}
 /* Main shows the chat view over this space; it stays empty in the workspace page. */
 .canvas-chat-slot {
   flex: none;
-  width: 360px;
+  min-width: 220px;
+  max-width: calc(100% - 280px);
   background: var(--scope-panel);
-  border-left: 1px solid var(--scope-line);
 }
 .canvas-card-toolbar {
   position: absolute;

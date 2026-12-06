@@ -8,6 +8,7 @@ import {
   ChatProgramsRequest,
   ChatSend,
   ChatUndoTurn,
+  defaultChatPanel,
   type ChatBounds,
   type ChatTarget,
   type ChatTheme,
@@ -17,7 +18,7 @@ import type { ChatHarness } from "./harness.ts";
 import { CardChats, LIST_TIMING, type ListTiming } from "./service.ts";
 
 const PAGE = "scope://app/chat.html";
-const CHANNELS = ["state", "send", "approve", "stop", "undo-turn"] as const;
+const CHANNELS = ["state", "send", "approve", "stop", "undo-turn", "hide"] as const;
 
 /** Tests shorten how long Scope waits for a program's models and how often it asks again. */
 function testTiming(): ListTiming {
@@ -190,6 +191,12 @@ export function registerCardChat(
   ipcMain.handle("scope-chat:state", (event) => {
     trusted(event);
     return chats.state(target);
+  });
+  ipcMain.handle("scope-chat:hide", async (event) => {
+    trusted(event);
+    const next = { ...((await store.canvasChatPanel()) ?? defaultChatPanel()), hidden: true };
+    await store.saveCanvasChatPanel(next);
+    if (!window.isDestroyed()) window.webContents.send("scope:canvas-chat-panel", next);
   });
   chatHandle("send", (current, input) => {
     return chats.send(current, decode(ChatSend, input).text);

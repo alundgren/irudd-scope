@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { Check, CircleAlert, LoaderCircle, Square, Wrench, X } from "lucide-react";
+import { Check, CircleAlert, LoaderCircle, PanelRightClose, Square, Wrench, X } from "lucide-react";
 import { Button } from "../../../renderer/components/ui/button.tsx";
 import { Textarea } from "../../../renderer/components/ui/textarea.tsx";
+import { Markdown } from "../../../renderer/markdown.tsx";
 import { MAX_MESSAGE, type ChatItem, type ChatState, type ScopeChatBridge } from "./contract.ts";
 
 declare global {
@@ -41,7 +42,7 @@ export function ChatPanel() {
   const alert = state.blocked ?? error;
   return (
     <div className="chat-panel">
-      <ChatHeader state={state} />
+      <ChatHeader state={state} run={run} />
       {/* Sibling keys must differ, or a target change can leave an old list mounted. */}
       <ChatItems key={`items-${targetKey}`} state={state} run={run} />
       {alert && (
@@ -55,7 +56,7 @@ export function ChatPanel() {
 }
 
 /** Names what runs, chosen in Settings, and the plan once the program says. */
-function ChatHeader({ state }: { state: ChatState }) {
+function ChatHeader({ state, run }: { state: ChatState; run: Run }) {
   return (
     <header className="chat-header">
       <h2>Chat</h2>
@@ -65,6 +66,15 @@ function ChatHeader({ state }: { state: ChatState }) {
         </span>
       )}
       {state.account && <span className="chat-account">{state.account}</span>}
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label="Hide chat"
+        title="Hide chat"
+        onClick={() => run(window.scopeChat.hide())}
+      >
+        <PanelRightClose />
+      </Button>
     </header>
   );
 }
@@ -140,22 +150,15 @@ function ChatComposer({ state, run }: { state: ChatState; run: Run }) {
 function ChatEntry({ item, run }: { item: ChatItem; run: Run }) {
   switch (item.kind) {
     case "message":
-      return <li className={`chat-message chat-message-${item.role}`}>{item.text}</li>;
-    case "tool":
-      return (
-        <li className="chat-tool" data-state={item.state}>
-          {item.state === "running" ? (
-            <LoaderCircle className="chat-spin" aria-label="Running" />
-          ) : item.state === "done" ? (
-            <Wrench aria-label="Done" />
-          ) : (
-            <X aria-label="Failed" />
-          )}
-          <span className="chat-tool-name">{item.name}</span>
-          {item.detail && <span className="chat-tool-detail">{item.detail}</span>}
-          {item.error && <p className="chat-tool-error">{item.error}</p>}
+      return item.role === "agent" ? (
+        <li className="chat-message chat-message-agent">
+          <Markdown text={item.text} className="chat-markdown" />
         </li>
+      ) : (
+        <li className="chat-message chat-message-person">{item.text}</li>
       );
+    case "tool":
+      return <ToolEntry item={item} />;
     case "approval":
       return <ApprovalCard item={item} run={run} />;
     case "turn":
@@ -163,6 +166,23 @@ function ChatEntry({ item, run }: { item: ChatItem; run: Run }) {
     case "notice":
       return <li className="chat-notice">{item.text}</li>;
   }
+}
+
+function ToolEntry({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
+  return (
+    <li className="chat-tool" data-state={item.state}>
+      {item.state === "running" ? (
+        <LoaderCircle className="chat-spin" aria-label="Running" />
+      ) : item.state === "done" ? (
+        <Wrench aria-label="Done" />
+      ) : (
+        <X aria-label="Failed" />
+      )}
+      <span className="chat-tool-name">{item.name}</span>
+      {item.detail && <span className="chat-tool-detail">{item.detail}</span>}
+      {item.error && <p className="chat-tool-error">{item.error}</p>}
+    </li>
+  );
 }
 
 function ApprovalCard({ item, run }: { item: Extract<ChatItem, { kind: "approval" }>; run: Run }) {

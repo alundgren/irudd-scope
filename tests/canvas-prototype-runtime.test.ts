@@ -117,6 +117,7 @@ const turns: Record<string, ChatStep[]> = {
           { action: "remove", kind: "script", name: "broken" },
           {
             action: "patch",
+            id: "",
             kind: "screen",
             name: "settings",
             find: "Updated preferences",
@@ -125,7 +126,9 @@ const turns: Record<string, ChatStep[]> = {
         ],
       },
     },
-    { say: "Fixed." },
+    {
+      say: "I've **fixed** the screen:\n\n- Updated `heading`\n- Kept [link](https://example.com) plain",
+    },
   ],
 };
 
@@ -361,6 +364,21 @@ test(
       await expect.poll(async () => (await iframe.boundingBox())!.width).toBeCloseTo(fit.width, 0);
       await shows({ frame: true, chat: false });
 
+      // Zooming out in Fit widens the frame's logical viewport to fit more of the screen, and
+      // resetting returns to 100%.
+      const zoomOut = tools.getByRole("button", { name: "Zoom out" });
+      const resetZoom = tools.getByRole("button", { name: "Reset zoom" });
+      const fitInnerWidth = (await inner())[0];
+      expect(await resetZoom.textContent()).toBe("100%");
+      await zoomOut.click();
+      await expect.poll(() => resetZoom.textContent()).toBe("90%");
+      await expect.poll(async () => (await inner())[0]).toBeGreaterThan(fitInnerWidth);
+      await shows({ frame: true, chat: false });
+      await resetZoom.click();
+      await expect.poll(() => resetZoom.textContent()).toBe("100%");
+      await expect.poll(async () => (await iframe.boundingBox())!.width).toBeCloseTo(fit.width, 0);
+      await shows({ frame: true, chat: false });
+
       // Uncaught errors show in a compact indicator until the prototype starts over.
       await prototype.getByRole("button", { name: "Break" }).dispatchEvent("click");
       const errors = tools.getByRole("button", { name: "1 error" });
@@ -478,10 +496,15 @@ test(
       await shows({ frame: true, chat: true });
 
       // The agent's edit is one history step, shows in the running frame, and Undo turn takes
-      // it back.
+      // it back. Replies render Markdown safely without live links.
       const updated = await content();
       const fixed = await chatTurn(chat, "fix the prototype");
       expect(await fixed.getAttribute("data-state")).toBe("done");
+      const reply = chat.locator(".chat-message-agent").last();
+      await reply.locator("strong", { hasText: "fixed" }).waitFor();
+      await reply.locator("code", { hasText: "heading" }).waitFor();
+      await reply.locator("ul li").first().waitFor();
+      expect(await reply.locator("a").count()).toBe(0);
       await chat
         .locator(".chat-tool-error")
         .filter({ hasText: "The find text is not in the html of screen settings" })
@@ -495,6 +518,27 @@ test(
       await heading("Fixed preferences").waitFor();
       await expect.poll(() => errors.count()).toBe(0);
       await shows({ frame: true, chat: true });
+
+      // The chat sidebar can be resized with its separator and hidden/reopened without closing
+      // the card.
+      const resizer = editor.getByRole("separator", { name: "Resize chat panel" });
+      const beforeChatWidth = (await editor.locator(".canvas-chat-slot").boundingBox())!.width;
+      await resizer.focus();
+      await page.keyboard.press("Shift+ArrowLeft");
+      await expect
+        .poll(async () => (await editor.locator(".canvas-chat-slot").boundingBox())!.width)
+        .toBeGreaterThan(beforeChatWidth + 30);
+      await shows({ frame: true, chat: true });
+      const resizedChatWidth = (await editor.locator(".canvas-chat-slot").boundingBox())!.width;
+      await chat.getByRole("button", { name: "Hide chat" }).click();
+      await shows({ frame: true, chat: false });
+      await tools.getByRole("button", { name: "Show chat" }).click();
+      await shows({ frame: true, chat: true });
+      expect((await editor.locator(".canvas-chat-slot").boundingBox())!.width).toBeCloseTo(
+        resizedChatWidth,
+        0,
+      );
+
       await fixed.getByRole("button", { name: "Undo turn" }).click();
       await fixed.getByText("Undone", { exact: true }).waitFor();
       await heading("Updated preferences").waitFor();

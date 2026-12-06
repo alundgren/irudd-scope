@@ -11,6 +11,7 @@ import type { Artifact } from "@irudd-scope/protocol";
 import type { SettingsUpdate, SettingsView } from "./settings.ts";
 import type {
   ChatLayout,
+  ChatPanelState,
   ChatProgramModels,
   ChatProgramsRequest,
 } from "./plugins/canvas/chat/contract.ts";
@@ -298,6 +299,10 @@ export type ScopeBridge = {
   /** Where the card editor's floating toolbar was left, or null for its default place. */
   canvasToolbarPosition: () => Promise<OverlayPosition | null>;
   saveCanvasToolbarPosition: (position: OverlayPosition | null) => Promise<void>;
+  /** Saved width and visibility of the card editor's chat sidebar, or null for defaults. */
+  canvasChatPanel: () => Promise<ChatPanelState | null>;
+  saveCanvasChatPanel: (panel: ChatPanelState | null) => Promise<void>;
+  onCanvasChatPanel: (listener: (panel: ChatPanelState) => void) => () => void;
   /** Tells main where the open card editor keeps room for the chat panel, or that it has none. */
   chatLayout: (layout: ChatLayout) => Promise<void>;
   onCanvasChanged: (listener: (event: CanvasChanged) => void) => () => void;

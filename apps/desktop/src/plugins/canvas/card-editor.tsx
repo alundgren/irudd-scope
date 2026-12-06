@@ -1,9 +1,23 @@
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { ArrowLeft, GripVertical } from "lucide-react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
+import { ArrowLeft, GripVertical, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { FloatingOverlay } from "../../renderer/components/ui/floating-overlay.tsx";
 import { SettingsContext } from "../../renderer/settings-context.tsx";
 import { HistoryButtons } from "./board-toolbar.tsx";
+import {
+  CHAT_PANEL_DEFAULT_WIDTH,
+  CHAT_PANEL_MAX_WIDTH,
+  CHAT_PANEL_MIN_WIDTH,
+} from "./chat/contract.ts";
+import { useChatPanel } from "./chat/panel-state.ts";
 import { ChatSlot } from "./chat/slot.tsx";
 import { findCardType } from "./cards/registry.ts";
 import { findCardView } from "./cards/views.ts";
@@ -40,6 +54,84 @@ export function useIdPool(tabId: string) {
     // Without a reserved ID the record waits for main to name it, so it shows a moment later.
     return id ?? `$new${++fallback.current}`;
   }, [refill]);
+}
+
+const MIN_EDITOR_WIDTH = 280;
+
+function clampChatWidth(width: number, containerWidth: number): number {
+  const max = Math.min(
+    CHAT_PANEL_MAX_WIDTH,
+    Math.max(CHAT_PANEL_MIN_WIDTH, Math.floor(containerWidth - MIN_EDITOR_WIDTH)),
+  );
+  return Math.min(max, Math.max(CHAT_PANEL_MIN_WIDTH, Math.round(width)));
+}
+
+function ChatResizer({
+  editorRef,
+  width,
+  dragWidth,
+  onDrag,
+  onCommit,
+}: {
+  editorRef: RefObject<HTMLDivElement | null>;
+  width: number;
+  dragWidth: number | null;
+  onDrag: (width: number | null) => void;
+  onCommit: (width: number) => void;
+}) {
+  const clamp = (next: number) =>
+    clampChatWidth(next, editorRef.current?.getBoundingClientRect().width ?? 1200);
+  const onKeyDown = (event: KeyboardEvent) => {
+    const delta = event.shiftKey ? 48 : 16;
+    const next =
+      event.key === "ArrowLeft"
+        ? width + delta
+        : event.key === "ArrowRight"
+          ? width - delta
+          : event.key === "Home"
+            ? CHAT_PANEL_DEFAULT_WIDTH
+            : null;
+    if (next === null) return;
+    event.preventDefault();
+    onCommit(clamp(next));
+  };
+  return (
+    <div
+      className="canvas-chat-resizer"
+      role="separator"
+      aria-label="Resize chat panel"
+      aria-orientation="vertical"
+      aria-valuemin={CHAT_PANEL_MIN_WIDTH}
+      aria-valuemax={CHAT_PANEL_MAX_WIDTH}
+      aria-valuenow={dragWidth ?? width}
+      tabIndex={0}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        event.currentTarget.focus();
+        onDrag(width);
+      }}
+      onPointerMove={(event) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId) || !editorRef.current) return;
+        const rect = editorRef.current.getBoundingClientRect();
+        onDrag(clampChatWidth(rect.right - event.clientX, rect.width));
+      }}
+      onPointerUp={(event) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        event.currentTarget.releasePointerCapture(event.pointerId);
+        if (dragWidth !== null) {
+          onCommit(dragWidth);
+          onDrag(null);
+        }
+      }}
+      onPointerCancel={(event) => {
+        if (event.currentTarget.hasPointerCapture(event.pointerId))
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        onDrag(null);
+      }}
+      onKeyDown={onKeyDown}
+    />
+  );
 }
 
 /**
@@ -80,7 +172,14 @@ export function CardEditor({
   onFlush: (flush: () => void) => () => void;
 }) {
   // An older Scope keeps a newer card's content byte for byte and never edits it.
-  const chat = useContext(SettingsContext)?.settings?.cardChatEnabled && editable && active;
+  const chatEnabled = Boolean(
+    useContext(SettingsContext)?.settings?.cardChatEnabled && editable && active,
+  );
+  const { panel: chatPanel, save: saveChatPanel } = useChatPanel();
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const chatOpen = chatEnabled && !chatPanel.hidden;
+  const chatWidth = dragWidth ?? chatPanel.width;
   const known = row.typeVersion <= (findCardType(row.type)?.version ?? 0);
   const view = known ? findCardView(row.type) : undefined;
   const target = { card: cardId };
@@ -91,7 +190,11 @@ export function CardEditor({
   const toolbar = useToolbarPosition();
   const [tools, setTools] = useState<HTMLDivElement | null>(null);
   return (
-    <div className="canvas-card-editor">
+    <div
+      ref={editorRef}
+      className="canvas-card-editor"
+      data-resizing={dragWidth !== null ? "true" : undefined}
+    >
       <div className="canvas-card-area">
         {view ? (
           <view.Editor
@@ -137,11 +240,40 @@ export function CardEditor({
               </h2>
               {editable && <HistoryButtons history={history} onStep={step} />}
               <div ref={setTools} className="canvas-card-type-tools" />
+              {chatEnabled && (
+                <Button
+                  size={chatOpen ? "icon-sm" : "sm"}
+                  variant="ghost"
+                  aria-label={chatOpen ? "Hide chat" : "Show chat"}
+                  aria-pressed={chatOpen}
+                  title={chatOpen ? "Hide chat" : "Show chat"}
+                  onClick={() => saveChatPanel({ ...chatPanel, hidden: !chatPanel.hidden })}
+                >
+                  {chatOpen ? (
+                    <PanelRightClose />
+                  ) : (
+                    <>
+                      <PanelRightOpen /> Chat
+                    </>
+                  )}
+                </Button>
+              )}
             </div>
           </FloatingOverlay>
         )}
       </div>
-      {chat && <ChatSlot tabId={tabId} cardId={cardId} />}
+      {chatOpen && (
+        <>
+          <ChatResizer
+            editorRef={editorRef}
+            width={chatPanel.width}
+            dragWidth={dragWidth}
+            onDrag={setDragWidth}
+            onCommit={(width) => saveChatPanel({ ...chatPanel, width })}
+          />
+          <ChatSlot tabId={tabId} cardId={cardId} width={chatWidth} />
+        </>
+      )}
     </div>
   );
 }

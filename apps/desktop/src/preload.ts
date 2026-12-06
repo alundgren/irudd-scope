@@ -285,6 +285,9 @@ const bridge: ScopeBridge = {
   canvasToolbarPosition: () => ipcRenderer.invoke("scope:canvas-toolbar-position"),
   saveCanvasToolbarPosition: (position) =>
     ipcRenderer.invoke("scope:save-canvas-toolbar-position", position),
+  canvasChatPanel: () => ipcRenderer.invoke("scope:canvas-chat-panel"),
+  saveCanvasChatPanel: (panel) => ipcRenderer.invoke("scope:save-canvas-chat-panel", panel),
+  onCanvasChatPanel: (listener) => subscribe("scope:canvas-chat-panel", listener),
   chatLayout: (layout) => ipcRenderer.invoke("scope:chat-layout", layout),
   onCanvasChanged: (listener) => subscribe("scope:canvas-changed", listener),
   onBeforeClose: (listener) => {

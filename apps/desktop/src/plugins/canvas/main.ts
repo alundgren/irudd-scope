@@ -11,6 +11,7 @@ import { codexHarness } from "./chat/codex.ts";
 import { scriptedHarness } from "./chat/scripted.ts";
 import { cardImages } from "./chat/card-image.ts";
 import { cardToolService } from "./chat/card-tools.ts";
+import { ChatPanelState } from "./chat/contract.ts";
 import { registerCardChat } from "./chat/view.ts";
 import { cardThumbnails } from "./thumbnails.ts";
 import {
@@ -86,6 +87,10 @@ export function registerCanvasIpc(context: MainPluginContext) {
   handle("scope:canvas-toolbar-position", () => store.canvasToolbarPosition());
   handle("scope:save-canvas-toolbar-position", (input) =>
     store.saveCanvasToolbarPosition(decode(Schema.NullOr(OverlayPosition), input)),
+  );
+  handle("scope:canvas-chat-panel", () => store.canvasChatPanel());
+  handle("scope:save-canvas-chat-panel", (input) =>
+    store.saveCanvasChatPanel(decode(Schema.NullOr(ChatPanelState), input)),
   );
   return {
     dispose: () => {

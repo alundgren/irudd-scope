@@ -5,7 +5,15 @@ import type { ChatBounds } from "./contract.ts";
 const COVERING = '[role="dialog"], [role="alertdialog"]';
 
 /** Keeps room beside the card editor and tells main where to show the chat view. */
-export function ChatSlot({ tabId, cardId }: { tabId: string; cardId: string }) {
+export function ChatSlot({
+  tabId,
+  cardId,
+  width,
+}: {
+  tabId: string;
+  cardId: string;
+  width: number;
+}) {
   const slot = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = slot.current!;
@@ -46,5 +54,5 @@ export function ChatSlot({ tabId, cardId }: { tabId: string; cardId: string }) {
       void window.scope.chatLayout({ target, bounds: null, theme: "light" }).catch(() => {});
     };
   }, [tabId, cardId]);
-  return <div ref={slot} className="canvas-chat-slot" aria-hidden />;
+  return <div ref={slot} className="canvas-chat-slot" style={{ width }} aria-hidden />;
 }
