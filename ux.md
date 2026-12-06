@@ -150,7 +150,8 @@ closes an active dialog or editor interaction, then returns View or Present to
 Edit and Edit to the workspace. Canvases offer the same three modes; Escape in
 an open card editor returns to the board before it leaves fullscreen. Ctrl+Shift+F toggles fullscreen and Ctrl+K opens
 the panel on Windows; macOS uses Command-Shift-F and Command-K. Ctrl+, on Windows
-or Command-, on macOS opens Settings. These work in any mode. Leaving native fullscreen also restores the
+or Command-, on macOS opens Settings. These work in any mode. The fullscreen
+shortcut also leaves fullscreen while focus is in card chat or a UI prototype. Leaving native fullscreen also restores the
 workspace controls. Ordinary HTML, plans, and PR inboxes offer View, Present,
 and Back to tabs in fullscreen. Present uses the same audience pointer and
 trail inside accessible HTML frames while links, forms, scrolling, and scripts
@@ -524,7 +525,8 @@ Home to reset) for a chat about that card. The chat header and the card toolbar
 can hide the column without stopping a running turn, and the card toolbar brings
 it back; its width and visibility persist across cards and restarts. The chat shows only while the editor is in Edit and steps aside while a
 dialog is open, because it runs in a separate page that sits above the
-workspace page. It takes the workspace's colors.
+workspace page. For the same reason it starts below, or ends above, the
+fullscreen controls wherever they overlap it. It takes the workspace's colors.
 
 The column lists the conversation: the person's messages on the right, the
 agent's replies rendered as Markdown (without raw HTML, with links and images as

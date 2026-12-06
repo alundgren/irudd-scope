@@ -8,6 +8,7 @@ import type { ArtifactLibrary } from "./library/library.ts";
 import { decodeSettingsUpdate } from "./settings.ts";
 import { registerMainPlugins } from "./plugins/registry.main.ts";
 import type { DesktopLifecycle } from "./lifecycle.ts";
+import { leaveFullscreenOnShortcut } from "./fullscreen-shortcut.ts";
 import { Tab, Uuid } from "./workspace/contract.ts";
 import { TrashEntry } from "./workspace/retention.ts";
 import { TabEventEnvelope } from "./plugins/events.ts";
@@ -83,6 +84,7 @@ export function registerDesktopIpc({
   const leftFullscreen = () => window.webContents.send("scope:fullscreen-changed", false);
   window.on("enter-full-screen", enteredFullscreen);
   window.on("leave-full-screen", leftFullscreen);
+  const stopFullscreenShortcut = leaveFullscreenOnShortcut(window, window.webContents);
 
   const plugins = registerMainPlugins({
     window,
@@ -270,6 +272,7 @@ export function registerDesktopIpc({
       stopGitHubWorkspaceReconnects();
       window.removeListener("enter-full-screen", enteredFullscreen);
       window.removeListener("leave-full-screen", leftFullscreen);
+      stopFullscreenShortcut();
       plugins.dispose();
       eventListeners.clear();
     },
