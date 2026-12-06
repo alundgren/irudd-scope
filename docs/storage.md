@@ -198,8 +198,10 @@ token. The library and preferences remain intact.
 
 ## Supported data imports
 
-Scope reads artifact schema version 9, desktop schema version 7, and hub schema
-version 4. It rejects
+Scope reads artifact schema version 21, desktop schema version 7, and hub schema
+version 4. Each database's SQLite DDL lives in domain-owned `*.db-schema.ts`
+files assembled in runtime order by its manifest (`scope-db.db-schema.ts`,
+`desktop-db.db-schema.ts`, and `hub-db.db-schema.ts`). It rejects
 newer schema versions. Back up the complete data directories before an upgrade
 when you need the option to return to an older desktop.
 

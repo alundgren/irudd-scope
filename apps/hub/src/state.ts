@@ -1,5 +1,6 @@
 import { FolderOperations } from "@irudd-scope/folder";
 import { DatabaseMaintenance } from "@irudd-scope/sqlite";
+import { replaySchemaSqlite } from "@irudd-scope/sqlite/schema";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -11,6 +12,7 @@ import { RemoteId, RemoteName, pairingUrl, HubUpdateStatus } from "@irudd-scope/
 import { MemoryConfiguration, disabledMemory } from "@irudd-scope/protocol/memory";
 import { PublicationQueue } from "./publication-queue.ts";
 import { ArtifactMetadata } from "./artifact-metadata.ts";
+import { hubDbSchema } from "./hub-db.db-schema.ts";
 
 const Configuration = Schema.Struct({
   id: RemoteId,
@@ -50,22 +52,16 @@ export class HubState {
     await chmod(filename, 0o600);
     database.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 50;");
     const version = database.prepare("PRAGMA user_version").get()!.user_version;
-    if (![0, 1, 2, 3, 4].includes(version as number)) {
+    if (
+      typeof version !== "number" ||
+      !Number.isInteger(version) ||
+      version < 0 ||
+      version > hubDbSchema.targetVersion
+    ) {
       database.close();
       throw new Error("The hub database requires a newer Scope version.");
     }
-    database.exec(`CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
-      CREATE TABLE IF NOT EXISTS publication_queue (
-        id TEXT PRIMARY KEY, tab_id TEXT NOT NULL UNIQUE, expected_revision INTEGER NOT NULL,
-        expires_at INTEGER NOT NULL, blob TEXT, content BLOB, document TEXT,
-        writing INTEGER NOT NULL DEFAULT 0, error TEXT
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS artifact_metadata (
-        id TEXT PRIMARY KEY, name TEXT, revision INTEGER NOT NULL,
-        document TEXT NOT NULL, observed_at INTEGER NOT NULL
-      ) STRICT;
-      CREATE INDEX IF NOT EXISTS artifact_metadata_name ON artifact_metadata(name);
-      PRAGMA user_version = 4;`);
+    replaySchemaSqlite(hubDbSchema, database);
     const state = new HubState(database, new DatabaseMaintenance(filename, "hub.db"), now);
     state.queue.expire();
     state.artifacts.expire();

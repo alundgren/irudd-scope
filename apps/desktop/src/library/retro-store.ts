@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { Effect } from "effect";
+import { runSqlStatements } from "../sqlite-schema-runner.ts";
+import { retroV11Step, retroV12Step } from "./retro.db-schema.ts";
 import { Artifact, decode, ScopeError, type LiveEvent } from "@irudd-scope/protocol";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
 import {
@@ -81,18 +83,12 @@ export class RetroStore {
     await run(
       sql.withTransaction(
         Effect.gen(function* () {
-          yield* sql`CREATE TABLE IF NOT EXISTS retro_reports(tab_id TEXT PRIMARY KEY REFERENCES live_tabs(id) ON DELETE CASCADE, document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS retro_sessions(tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, identity TEXT NOT NULL, document TEXT NOT NULL CHECK(json_valid(document)), PRIMARY KEY(tab_id,identity)) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS retro_receipts(tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, request_id TEXT NOT NULL, payload TEXT NOT NULL, reply TEXT NOT NULL CHECK(json_valid(reply)), PRIMARY KEY(tab_id,request_id)) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS retro_audits(source_id TEXT NOT NULL, runtime TEXT NOT NULL, session_id TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('reviewed','agent')), at TEXT NOT NULL, PRIMARY KEY(source_id,runtime,session_id,role)) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS retro_initialization(source_id TEXT NOT NULL, runtime TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('all','from-now')), cutoff TEXT NOT NULL, PRIMARY KEY(source_id,runtime)) STRICT`;
+          yield* runSqlStatements(sql, retroV11Step.sqlBefore);
           const [{ user_version }] = yield* sql<{ user_version: number }>`PRAGMA user_version`;
-          if (user_version < 12) {
-            yield* sql`ALTER TABLE retro_initialization RENAME TO retro_initialization_old`;
-            yield* sql`CREATE TABLE retro_initialization(source_id TEXT NOT NULL, runtime TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('all','from-now','from-date')), cutoff TEXT NOT NULL, PRIMARY KEY(source_id,runtime)) STRICT`;
+          if (user_version < retroV12Step.version) {
+            yield* runSqlStatements(sql, retroV12Step.sqlBefore);
             yield* sql`INSERT INTO retro_initialization SELECT source_id,runtime,mode,cutoff FROM retro_initialization_old`;
-            yield* sql`DROP TABLE retro_initialization_old`;
-            yield* sql`PRAGMA user_version = 12`;
+            yield* runSqlStatements(sql, retroV12Step.sqlAfter);
           }
           const rows = yield* sql<{
             tab_id: string;

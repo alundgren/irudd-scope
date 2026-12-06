@@ -26,13 +26,18 @@ import {
   type WorkspaceNodeStateChange,
   type WorkspaceStateChange,
 } from "@irudd-scope/protocol/github-workspace";
+import { runSqlStatements } from "../sqlite-schema-runner.ts";
+import {
+  GITHUB_WORKSPACE_SCHEMA_VERSION,
+  githubWorkspaceV21Step,
+} from "./github-workspace.db-schema.ts";
 import {
   computeWorkspaceTransitions,
   retainWorkspaceEntities,
   trimTransitions,
 } from "./github-workspace-diff.ts";
 
-export const GITHUB_WORKSPACE_SCHEMA_VERSION = 21;
+export { GITHUB_WORKSPACE_SCHEMA_VERSION };
 
 type Database = {
   sql: SqliteClient.SqliteClient;
@@ -182,58 +187,7 @@ export class GitHubWorkspaceStore {
     await run(
       sql.withTransaction(
         Effect.gen(function* () {
-          yield* sql`CREATE TABLE IF NOT EXISTS github_workspace_state(
-            tab_id TEXT PRIMARY KEY REFERENCES live_tabs(id) ON DELETE CASCADE,
-            generation INTEGER NOT NULL CHECK(generation >= 0),
-            repository TEXT CHECK(repository IS NULL OR json_valid(repository)),
-            board_ref TEXT CHECK(board_ref IS NULL OR json_valid(board_ref)),
-            viewer TEXT,
-            sync TEXT NOT NULL CHECK(json_valid(sync)),
-            board TEXT CHECK(board IS NULL OR json_valid(board)),
-            last_issue_updated_at TEXT,
-            app_state TEXT NOT NULL DEFAULT '{"version":0,"value":{}}' CHECK(json_valid(app_state))
-          ) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS github_workspace_milestones(
-            tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE,
-            node_id TEXT NOT NULL,
-            facts TEXT NOT NULL CHECK(json_valid(facts)),
-            PRIMARY KEY(tab_id, node_id)
-          ) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS github_workspace_issues(
-            tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE,
-            node_id TEXT NOT NULL,
-            facts TEXT NOT NULL CHECK(json_valid(facts)),
-            local TEXT NOT NULL CHECK(json_valid(local)),
-            agent TEXT NOT NULL CHECK(json_valid(agent)),
-            PRIMARY KEY(tab_id, node_id)
-          ) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS github_workspace_prs(
-            tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE,
-            node_id TEXT NOT NULL,
-            facts TEXT NOT NULL CHECK(json_valid(facts)),
-            local TEXT NOT NULL CHECK(json_valid(local)),
-            agent TEXT NOT NULL CHECK(json_valid(agent)),
-            PRIMARY KEY(tab_id, node_id)
-          ) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS github_workspace_node_state(
-            tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE,
-            node_id TEXT NOT NULL,
-            state TEXT NOT NULL CHECK(json_valid(state)),
-            PRIMARY KEY(tab_id, node_id)
-          ) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS github_workspace_transitions(
-            tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE,
-            id TEXT NOT NULL,
-            at TEXT NOT NULL,
-            payload TEXT NOT NULL CHECK(json_valid(payload)),
-            PRIMARY KEY(tab_id, id)
-          ) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS github_workspace_receipts(
-            tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE,
-            request_id TEXT NOT NULL,
-            payload TEXT NOT NULL,
-            PRIMARY KEY(tab_id, request_id)
-          ) STRICT`;
+          yield* runSqlStatements(sql, githubWorkspaceV21Step.sqlBefore);
           const existing = yield* sql<{
             tab_id: string;
             document: string;
@@ -244,7 +198,7 @@ export class GitHubWorkspaceStore {
               row.tab_id,
               decode(Artifact, JSON.parse(row.document)),
             );
-          yield* sql`PRAGMA user_version = ${sql.literal(String(GITHUB_WORKSPACE_SCHEMA_VERSION))}`;
+          yield* runSqlStatements(sql, githubWorkspaceV21Step.sqlAfter);
         }),
       ),
     );

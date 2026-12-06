@@ -21,6 +21,8 @@ import {
   emptyPromptDocument,
   assemblePrompt,
 } from "@irudd-scope/protocol/prompts";
+import { runSqlStatements } from "../sqlite-schema-runner.ts";
+import { promptV14Step } from "./prompt.db-schema.ts";
 import { validatePromptImage, promptImageFile } from "./prompt-image.ts";
 
 type Database = {
@@ -96,15 +98,12 @@ export class PromptStore {
     await run(
       sql.withTransaction(
         Effect.gen(function* () {
-          yield* sql`CREATE TABLE IF NOT EXISTS prompt_state (id INTEGER PRIMARY KEY CHECK(id = 1), workspace TEXT NOT NULL CHECK(json_valid(workspace)), library_revision INTEGER NOT NULL CHECK(library_revision >= 0)) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS prompt_images (id TEXT PRIMARY KEY, metadata TEXT NOT NULL CHECK(json_valid(metadata)), content BLOB NOT NULL CHECK(length(content) <= 8388608)) STRICT`;
-          yield* sql`CREATE TABLE IF NOT EXISTS prompt_items (id TEXT PRIMARY KEY, document TEXT NOT NULL CHECK(json_valid(document)), image_id TEXT REFERENCES prompt_images(id)) STRICT`;
-          yield* sql`CREATE INDEX IF NOT EXISTS prompt_items_image ON prompt_items(image_id)`;
-          yield* sql`CREATE TABLE IF NOT EXISTS prompt_receipts (request_id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL, receipt TEXT NOT NULL CHECK(json_valid(receipt))) STRICT`;
-          yield* sql`CREATE INDEX IF NOT EXISTS prompt_created_items ON prompt_receipts(json_extract(receipt, '$.itemId')) WHERE json_extract(receipt, '$.action') = 'create-item'`;
+          yield* runSqlStatements(sql, promptV14Step.sqlBefore);
           const workspace = JSON.stringify({ revision: 0, document: emptyPromptDocument() });
           yield* sql`INSERT INTO prompt_state VALUES (1, ${workspace}, 0) ON CONFLICT(id) DO NOTHING`;
-          yield* sql`PRAGMA user_version = 14`;
+          const [{ user_version }] = yield* sql<{ user_version: number }>`PRAGMA user_version`;
+          if (user_version < promptV14Step.version)
+            yield* runSqlStatements(sql, promptV14Step.sqlAfter);
         }),
       ),
     );

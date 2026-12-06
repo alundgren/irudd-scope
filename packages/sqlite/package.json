@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/maintenance.ts"
+    ".": "./src/maintenance.ts",
+    "./schema": "./src/schema.ts"
   },
   "dependencies": {
     "@irudd-scope/protocol": "workspace:*"
