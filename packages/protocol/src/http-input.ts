@@ -15,8 +15,21 @@ export function httpInputDeadline(request: IncomingMessage, response: ServerResp
   };
   const finished = () => {
     clear();
-    // An early rejection must not leave an unread body occupying the connection.
-    if (!request.complete) request.destroy();
+    if (request.complete || request.destroyed) return;
+    // Drain briefly before destroying so clients still flushing an oversized upload receive
+    // the early rejection status instead of EPIPE, while still bounding unread bodies.
+    request.resume();
+    const drain = setTimeout(() => {
+      if (!request.complete && !request.destroyed) request.destroy();
+    }, 2_000);
+    drain.unref();
+    const done = () => {
+      clearTimeout(drain);
+      request.off("end", done);
+      request.off("close", done);
+    };
+    request.once("end", done);
+    request.once("close", done);
   };
   const limit = (milliseconds: number) => {
     if (closed) return;

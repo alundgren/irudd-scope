@@ -6,6 +6,7 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "../../../../renderer/components/ui/native-select.tsx";
+import type { CardContent } from "../../contract.ts";
 import type { CardEditorProps } from "../views.ts";
 import { assemblePrototypeHtml, prototypeParts, startScreen } from "./assemble.ts";
 import type { PrototypeViewport } from "./contract.ts";
@@ -18,6 +19,18 @@ import {
 import "./style.css";
 
 const ERROR_LIMIT = 50;
+
+const contentIds = new WeakMap<CardContent, number>();
+let nextContentId = 0;
+
+function contentKey(content: CardContent): number {
+  let id = contentIds.get(content);
+  if (id === undefined) {
+    id = ++nextContentId;
+    contentIds.set(content, id);
+  }
+  return id;
+}
 
 const VIEWPORTS: Record<PrototypeViewport, { label: string; size?: readonly [number, number] }> = {
   fit: { label: "Fit" },
@@ -145,6 +158,9 @@ export function PrototypeEditor({ content, tools }: CardEditorProps) {
     setScreen(name);
   };
   const reports = useFrameReports(frame, show);
+  // Remount the sandboxed frame whenever the document rebuilds; updating srcDoc in place on a
+  // sandboxed iframe in Electron 45.6+ leaves the new document unlaid out (0x0).
+  const frameKey = `${reloads}:${contentKey(content)}`;
   // A rebuilt document opens on the screen that was showing, while it still exists.
   const srcDoc = useMemo(
     () =>
@@ -154,7 +170,7 @@ export function PrototypeEditor({ content, tools }: CardEditorProps) {
       }),
     [content, reloads],
   );
-  useEffect(reports.restart, [srcDoc, reloads]);
+  useEffect(reports.restart, [frameKey]);
   const current = startScreen(parts, screen);
   const { size } = VIEWPORTS[viewport];
   const scale = useStageScale(stage, size);
@@ -227,7 +243,7 @@ export function PrototypeEditor({ content, tools }: CardEditorProps) {
           style={size ? { width: size[0] * scale, height: size[1] * scale } : undefined}
         >
           <iframe
-            key={reloads}
+            key={frameKey}
             ref={frame}
             className="prototype-frame"
             title="Prototype"
