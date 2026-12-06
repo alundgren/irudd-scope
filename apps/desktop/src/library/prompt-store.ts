@@ -104,7 +104,9 @@ export class PromptStore {
           yield* sql`CREATE INDEX IF NOT EXISTS prompt_created_items ON prompt_receipts(json_extract(receipt, '$.itemId')) WHERE json_extract(receipt, '$.action') = 'create-item'`;
           const workspace = JSON.stringify({ revision: 0, document: emptyPromptDocument() });
           yield* sql`INSERT INTO prompt_state VALUES (1, ${workspace}, 0) ON CONFLICT(id) DO NOTHING`;
-          yield* sql`PRAGMA user_version = 14`;
+          // This runs on every open, so it must not lower the version a later upgrade set.
+          const [{ user_version }] = yield* sql<{ user_version: number }>`PRAGMA user_version`;
+          if (user_version < 14) yield* sql`PRAGMA user_version = 14`;
         }),
       ),
     );

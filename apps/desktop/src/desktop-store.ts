@@ -229,6 +229,8 @@ export class DesktopStore {
               receipt TEXT NOT NULL CHECK (json_valid(receipt)),
               audio BLOB
             ) STRICT`;
+            yield* sql`CREATE TABLE IF NOT EXISTS retro_configuration_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
+            yield* sql`CREATE TABLE IF NOT EXISTS librarian_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
             // Tabs shared by another desktop, their unsent input and the pairing
             // records were removed with guest sharing.
             yield* sql`DROP TABLE IF EXISTS guest_tabs`;
@@ -287,7 +289,6 @@ export class DesktopStore {
       this.run(
         sql.withTransaction(
           Effect.gen(function* () {
-            yield* sql`CREATE TABLE IF NOT EXISTS retro_configuration_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
             const [receipt] = yield* sql<{
               payload: string;
               document: string;
@@ -493,9 +494,6 @@ export class DesktopStore {
 
   async librarianReceipt(requestId: string, payload: string): Promise<LibrarianReply | undefined> {
     await this.pending;
-    await this.run(
-      this.sql!`CREATE TABLE IF NOT EXISTS librarian_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`,
-    );
     const [row] = await this.run(
       this.sql!<{
         payload: string;
@@ -522,7 +520,6 @@ export class DesktopStore {
           Effect.gen(function* () {
             yield* sql`INSERT INTO preferences(name,document) VALUES ('librarian',${JSON.stringify(next)}) ON CONFLICT(name) DO UPDATE SET document = excluded.document`;
             if (request) {
-              yield* sql`CREATE TABLE IF NOT EXISTS librarian_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
               yield* sql`INSERT INTO librarian_receipts(request_id,payload,document) VALUES (${request.id},${request.payload},${JSON.stringify(request.reply)})`;
             }
           }),
