@@ -270,6 +270,16 @@ const dynamicTools = (tools: readonly HarnessTool[]) =>
 
 const textOf = (value: unknown) => (typeof value === "string" ? value : "");
 
+/** What a failed card tool told the agent. Other items keep their output in their own fields. */
+function failureText(item: Item): string {
+  if (item.type !== "dynamicToolCall" || !Array.isArray(item.contentItems)) return "";
+  return (item.contentItems as { type?: string; text?: unknown }[])
+    .flatMap((part) =>
+      part.type === "inputText" && typeof part.text === "string" ? [part.text] : [],
+    )
+    .join("\n");
+}
+
 /** What the panel shows for an item Codex starts, or nothing for items it does not list. */
 function itemLine(
   item: Item,
@@ -468,12 +478,11 @@ export function codexHarness({
             if (!item) return;
             if (item.type === "agentMessage" && !streamed.has(item.id))
               return text(item.id, textOf(item.text));
-            if (itemLine(item, tools))
-              emit({
-                type: "tool-end",
-                id: item.id,
-                ok: !FAILED_STATES.has(String(item.status)) && item.success !== false,
-              });
+            if (itemLine(item, tools)) {
+              const ok = !FAILED_STATES.has(String(item.status)) && item.success !== false;
+              const error = ok ? "" : failureText(item);
+              emit({ type: "tool-end", id: item.id, ok, ...(error ? { error } : {}) });
+            }
             return;
           }
           case "turn/completed": {

@@ -62,6 +62,7 @@
 }
 .chat-tool {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--scope-space-2);
   align-items: center;
   color: var(--scope-muted);
@@ -78,7 +79,17 @@
 .chat-tool-name {
   font-family: var(--scope-font-mono);
 }
+.chat-tool-error {
+  flex-basis: 100%;
+  margin: 0;
+  padding-left: calc(14px + var(--scope-space-2));
+  font-family: var(--scope-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .chat-tool-detail {
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

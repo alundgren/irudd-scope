@@ -133,6 +133,19 @@ function cardServer(tools: readonly HarnessTool[]) {
   });
 }
 
+/** The text of a tool result, which is a string or a list of content blocks. */
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .flatMap((part) =>
+      part && typeof part === "object" && part.type === "text" && typeof part.text === "string"
+        ? [part.text]
+        : [],
+    )
+    .join("\n");
+}
+
 /** A short line for the panel naming what a tool call does, such as the command it runs. */
 function toolDetail(input: Record<string, unknown>): string | undefined {
   for (const key of ["command", "file_path", "path", "pattern", "url", "description"])
@@ -295,8 +308,16 @@ export function claudeHarness({
           }
         } else if (message.type === "user" && Array.isArray(message.message.content)) {
           for (const block of message.message.content)
-            if (typeof block === "object" && block.type === "tool_result")
-              emit({ type: "tool-end", id: block.tool_use_id, ok: block.is_error !== true });
+            if (typeof block === "object" && block.type === "tool_result") {
+              const failed = block.is_error === true;
+              const error = failed ? resultText(block.content) : "";
+              emit({
+                type: "tool-end",
+                id: block.tool_use_id,
+                ok: !failed,
+                ...(error ? { error } : {}),
+              });
+            }
         } else if (message.type === "result") {
           lastText = false;
           const stopped = stopping;
