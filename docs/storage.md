@@ -198,7 +198,7 @@ token. The library and preferences remain intact.
 
 ## Supported data imports
 
-Scope reads artifact schema version 9, desktop schema version 7, and hub schema
+Scope reads artifact schema version 21, desktop schema version 7, and hub schema
 version 4. It rejects
 newer schema versions. Back up the complete data directories before an upgrade
 when you need the option to return to an older desktop.
