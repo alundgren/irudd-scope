@@ -3,12 +3,11 @@ import { Excalidraw } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { X } from "lucide-react";
 import type { TabContext } from "../api.ts";
-import type { Theme } from "../../renderer/appearance.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { useAutosave } from "../../workspace/persistence.ts";
 import { MAX_SKETCHPAD_BYTES, type SketchpadDraft } from "./contract.ts";
 import { useSceneContent } from "./content.ts";
-import { useSketchpadLoad } from "./load.ts";
+import { SKETCHPAD_THEME, useSketchpadLoad } from "./load.ts";
 import { SketchpadMenu } from "./menu.tsx";
 import { useSketchpadMenu } from "./native-menu.ts";
 import { useCanvasReset } from "./reset.ts";
@@ -20,19 +19,17 @@ type Saved = { kind: "empty" } | { kind: "draft"; draft: SketchpadDraft };
 
 export function SketchpadView({
   context,
-  theme,
   viewing,
   active,
 }: {
   context: TabContext;
-  theme: Theme;
   viewing: boolean;
   active: boolean;
 }) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI>();
   const [notice, setNotice] = useState("");
-  const display = useRef({ theme, viewing });
-  display.current = { theme, viewing };
+  const display = useRef({ viewing });
+  display.current = { viewing };
   const content = useSceneContent();
   const canvasReset = useCanvasReset(api, active, () => draftSave.schedule());
   const loading = useSketchpadLoad({
@@ -132,7 +129,8 @@ export function SketchpadView({
       <div className="sketchpad-canvas">
         <Excalidraw
           excalidrawAPI={setApi}
-          theme={theme}
+          // Excalidraw's controls stay in its dark theme whatever the Appearance setting says.
+          theme={SKETCHPAD_THEME}
           zenModeEnabled={viewing}
           viewModeEnabled={viewing}
           onLinkOpen={(_element, event) => event.preventDefault()}

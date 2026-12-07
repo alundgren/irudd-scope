@@ -7,7 +7,7 @@ const SketchpadView = lazy(() =>
 
 export const sketchpadPlugin: TabPlugin = {
   type: "sketchpad",
-  View: ({ context, theme, viewing, active }) => (
-    <SketchpadView context={context} theme={theme} viewing={viewing} active={active} />
+  View: ({ context, viewing, active }) => (
+    <SketchpadView context={context} viewing={viewing} active={active} />
   ),
 };

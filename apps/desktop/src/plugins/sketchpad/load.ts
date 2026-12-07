@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { loadFromBlob } from "@excalidraw/excalidraw";
 import type { AppState, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-import type { Theme } from "../../renderer/appearance.ts";
 import type { SketchpadDraft } from "./contract.ts";
+
+/** Sketchpad has one look: a saved canvas opens in it whatever theme it was saved with. */
+export const SKETCHPAD_THEME = "dark";
 
 // Reads the saved canvas once per tab and reports readiness only after it is on screen.
 export function useSketchpadLoad({
@@ -13,7 +15,7 @@ export function useSketchpadLoad({
 }: {
   api: ExcalidrawImperativeAPI | undefined;
   tabId: string;
-  display: { current: { theme: Theme; viewing: boolean } };
+  display: { current: { viewing: boolean } };
   beforeLoad: (draft: SketchpadDraft | null) => void;
 }) {
   const [restored, setRestored] = useState<SketchpadDraft | null>();
@@ -57,7 +59,7 @@ export function useSketchpadLoad({
           elements: data.elements,
           appState: {
             ...data.appState,
-            theme: display.current.theme,
+            theme: SKETCHPAD_THEME,
             zenModeEnabled: display.current.viewing,
             viewModeEnabled: display.current.viewing,
             isLoading: false,

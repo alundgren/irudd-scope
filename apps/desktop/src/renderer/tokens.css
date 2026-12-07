@@ -301,6 +301,10 @@
     var(--fm-brass-lo)
   );
 
+  /* Label colours for Excalidraw's own dark controls in Sketchpad. */
+  --fm-sketch-text: #f1f1f4;
+  --fm-sketch-muted: #c2c2cd;
+
   /*
    * Content that follows a light or dark scheme of its own: plain HTML
    * artifacts and the plan, pull request and prototype documents. The
@@ -308,16 +312,11 @@
    */
   --fm-content-scheme: light;
   --fm-content-page: #ffffff;
-  /* Label colours for Excalidraw's own controls in Sketchpad, in the same scheme. */
-  --fm-sketch-text: #1b1b1f;
-  --fm-sketch-muted: #535360;
 }
 
 :root[data-theme="dark"] {
   --fm-content-scheme: dark;
   --fm-content-page: #121212;
-  --fm-sketch-text: #f1f1f4;
-  --fm-sketch-muted: #c2c2cd;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -197,7 +197,7 @@
 .boxes-guide {
   position: absolute;
   z-index: 2;
-  border: 0 solid var(--fm-danger-text);
+  border: 0 solid var(--fm-bone);
   pointer-events: none;
 }
 .boxes-guide-x {

@@ -3,6 +3,15 @@ import { Button } from "../renderer/components/ui/button.tsx";
 import { isBuiltinTab } from "../plugins/registry.ts";
 import type { Tab } from "./contract.ts";
 
+/** A permanent tab's bolt: the filled head. The outline bolt offers it on a temporary tab. */
+function BoltHead() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z" />
+    </svg>
+  );
+}
+
 export function TabPermanence({
   tab,
   title,
@@ -37,7 +46,7 @@ export function TabPermanence({
       title={permanent ? "Permanent · Make temporary" : "Keep permanently"}
       onClick={() => void onPermanent(tab.id, !permanent)}
     >
-      <Bolt />
+      {permanent ? <BoltHead /> : <Bolt />}
     </Button>
   );
 }

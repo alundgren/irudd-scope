@@ -300,6 +300,10 @@
 .sessions-row:focus-visible > td {
   background: var(--fm-bench-selected);
 }
+/* Red lettering is under the contrast floor on the focused row; the word and its weight stay. */
+.sessions-row:focus-visible > .sessions-failed {
+  color: var(--s-ink);
+}
 .sessions-leftover > td {
   background: var(--s-warn-soft);
 }

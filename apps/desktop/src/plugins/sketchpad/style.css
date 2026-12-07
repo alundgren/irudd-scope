@@ -18,11 +18,7 @@
 .presentation-mode .sketchpad-view * {
   cursor: none !important;
 }
-/*
- * Sketchpad keeps Excalidraw's own light and dark controls. These raise the
- * contrast of their labels in whichever scheme the Appearance setting picks.
- */
-.sketchpad-canvas .excalidraw,
+/* Sketchpad keeps Excalidraw's own dark controls. These raise the contrast of their labels. */
 .sketchpad-canvas .excalidraw.theme--dark {
   --color-on-surface: var(--fm-sketch-text);
   --color-on-primary-container: var(--fm-sketch-text);

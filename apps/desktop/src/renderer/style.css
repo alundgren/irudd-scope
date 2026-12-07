@@ -157,7 +157,6 @@ h2 {
   font: 600 var(--fm-text-tape) / 14px var(--fm-font-mono);
   letter-spacing: 0.02em;
   text-overflow: ellipsis;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -276,7 +275,8 @@ h2 {
 }
 /* Everyday destructive entry point: red lettering on a blackened cap. */
 .fm-btn--danger {
-  --face-hi: var(--fm-steel-600);
+  /* Darker at the top than a steel-600 cap, so the red lettering clears 4.5:1 on all of it. */
+  --face-hi: color-mix(in srgb, var(--fm-steel-600), var(--fm-steel-700));
   --face: var(--fm-steel-700);
   --face-lo: var(--fm-steel-800);
   --ink: var(--fm-danger-text);
@@ -289,13 +289,13 @@ h2 {
   color: var(--fm-bone-dim);
   text-shadow: none;
 }
-.fm-btn--quiet:is(:hover, :focus-visible) {
+.fm-btn--quiet:not(:disabled):is(:hover, :focus-visible) {
   border-color: #08090a;
   background: var(--fm-steel-600);
   color: var(--fm-bone);
   box-shadow: var(--fm-edge-hi), var(--fm-edge-lo);
 }
-.fm-btn--quiet:active {
+.fm-btn--quiet:not(:disabled):active {
   transform: translateY(1px);
   border-color: #08090a;
   background: var(--fm-steel-800);
@@ -325,11 +325,12 @@ h2 {
   background: rgb(0 0 0 / 0.35);
   box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.6);
 }
+/* Disabled in its surface: the dashed outline alone, and the label at full strength. */
 .fm-btn--flush:disabled {
   transform: none;
-  border-color: transparent;
   background: none;
-  opacity: 0.55;
+  box-shadow: none;
+  color: var(--fm-bone-dim);
 }
 .fm-btn--link {
   height: auto;
@@ -773,7 +774,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 .fm-notice--warning,
 .fm-notice--failure,
-.memory-notice[role="alert"],
+:is(.content-notice, .memory-notice)[role="alert"],
 .error-bar {
   --tone: var(--fm-warning);
   --tone-glyph: var(--fm-glyph-warning);
@@ -781,11 +782,17 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   background-position: 19px 9px;
 }
 .fm-notice--failure,
+:is(.content-notice, .memory-notice)[role="alert"],
 .error-bar {
   --tone: var(--fm-failure);
   --tone-glyph: var(--fm-glyph-failure);
 }
-:is(.fm-notice--warning, .fm-notice--failure, .memory-notice[role="alert"], .error-bar)::before {
+:is(
+  .fm-notice--warning,
+  .fm-notice--failure,
+  :is(.content-notice, .memory-notice)[role="alert"],
+  .error-bar
+)::before {
   content: "";
   position: absolute;
   top: 0;
@@ -941,8 +948,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   flex: none;
   align-items: flex-end;
   gap: 2px;
-  height: calc(var(--fm-strip-height) + var(--fm-bezel));
-  padding: 0 var(--fm-space-1) calc(var(--fm-bezel) + 1px);
+  /* The strip, the bezel and the border under them. */
+  height: calc(var(--fm-strip-height) + var(--fm-bezel) + 1px);
+  padding: 0 var(--fm-space-1) var(--fm-bezel);
   border-bottom: 1px solid #000;
   background: var(--fm-mat-strip);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1);
@@ -1015,7 +1023,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   color: var(--fm-bone);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
 }
-.artifact-tab:has(.tab-title:focus-visible),
+.artifact-tab:not(.selected):has(.tab-title:focus-visible),
 .tab-overflow-trigger:focus-visible,
 .search-trigger:focus-visible {
   background: var(--fm-steel-700);
@@ -1037,6 +1045,14 @@ progress:not(.excalidraw *)::-webkit-progress-value {
     inset -1px 0 0 rgb(0 0 0 / 0.45);
   color: var(--fm-bone);
   font-weight: var(--fm-weight-strong);
+}
+/* Keyboard focus on the selected tab adds light and keeps the plate and its bar. */
+.artifact-tab.selected:has(.tab-title:focus-visible) {
+  box-shadow:
+    inset 0 var(--fm-bar) 0 var(--fm-bone),
+    inset 1px 0 0 rgb(255 255 255 / 0.12),
+    inset -1px 0 0 rgb(0 0 0 / 0.45),
+    inset 0 0 0 40px var(--fm-hover);
 }
 .artifact-tab[data-drop-edge]::after {
   content: "";
@@ -1156,8 +1172,8 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 
 /*
  * A steel drawer on runners, the full height of the work. Its brushed texture
- * is drawn once; sections and rows are flat tints over it. The brass strip on
- * its open edge is the handle.
+ * is drawn once; sections and rows are flat tints over it. Its width is fixed,
+ * so its open edge is a scribed line and carries no brass.
  */
 .tab-overflow-positioner {
   z-index: 50;
@@ -1169,8 +1185,8 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   width: min(var(--fm-drawer-width), calc(100vw - 32px));
   height: var(--available-height);
   overflow: hidden;
-  padding-right: 3px;
-  border-right: 1px solid #000;
+  padding-right: 1px;
+  border-right: 1px solid var(--fm-scribe-dark);
   background: var(--fm-mat-cabinet);
   box-shadow: 6px 0 16px rgb(0 0 0 / 0.55);
   color: var(--fm-bone);
@@ -1188,9 +1204,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   top: 0;
   right: 0;
   bottom: 0;
-  width: 3px;
-  background: var(--fm-mat-brass-across);
-  box-shadow: -1px 0 0 rgb(0 0 0 / 0.75);
+  width: 1px;
+  background: var(--fm-scribe-light);
+  pointer-events: none;
 }
 .tab-overflow-heading {
   display: flex;
@@ -1213,8 +1229,11 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   margin: 10px var(--fm-space-3);
 }
 .tab-retention-filters {
-  align-self: flex-start;
+  display: flex;
   margin: 0 var(--fm-space-3) 10px;
+}
+.tab-retention-filters > .fm-btn {
+  flex: 1;
 }
 .retention-note {
   margin: 0 var(--fm-space-3) 10px;
@@ -1244,12 +1263,12 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   text-align: left;
 }
 .tab-drawer-row:hover,
-.tab-drawer-row:has(.tab-drawer-select:focus-visible),
+.tab-drawer-row:not(.selected):has(.tab-drawer-select:focus-visible),
 .tab-overflow-result:is(:hover, :focus-visible) {
   background: var(--fm-steel-800);
   color: var(--fm-bone);
 }
-.tab-drawer-row:has(.tab-drawer-select:focus-visible),
+.tab-drawer-row:not(.selected):has(.tab-drawer-select:focus-visible),
 .tab-overflow-result:focus-visible {
   background: var(--fm-steel-700);
 }
@@ -1261,6 +1280,14 @@ progress:not(.excalidraw *)::-webkit-progress-value {
     inset 0 1px 0 rgb(255 255 255 / 0.22),
     inset 0 -1px 0 #000;
   color: var(--fm-bone);
+}
+/* Keyboard focus on the selected row adds light and keeps the plate and its bar. */
+.tab-drawer-row.selected:has(.tab-drawer-select:focus-visible) {
+  box-shadow:
+    inset 4px 0 0 var(--fm-bone),
+    inset 0 1px 0 rgb(255 255 255 / 0.22),
+    inset 0 -1px 0 #000,
+    inset 0 0 0 40px var(--fm-hover);
 }
 :is(.tab-drawer-row, .tab-overflow-result) > svg {
   width: 16px;
@@ -1274,6 +1301,13 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .tab-drawer-text,
 .tab-drawer-title {
   display: grid;
+  min-width: 0;
+}
+/* The unread dot leads the title and takes room only when there is one. */
+.tab-drawer-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   min-width: 0;
 }
 .tab-drawer-select {
@@ -1320,8 +1354,18 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   font-size: var(--fm-text-detail);
   line-height: var(--fm-leading-detail);
 }
+/* Lighter steel under the pointer or the keyboard needs lighter detail text. */
+.tab-drawer-row:not(.selected):is(:hover, :has(.tab-drawer-select:focus-visible))
+  .tab-drawer-detail,
+.tab-overflow-result:is(:hover, :focus-visible) small {
+  color: var(--fm-bone-dim);
+}
 .tab-drawer-row.selected .tab-drawer-detail {
   color: var(--fm-bone);
+}
+/* A long machine name gives way before it hides the name and kind beside it. */
+.tab-drawer-detail > .fm-dymo {
+  max-width: 55%;
 }
 .tab-drawer-row .tab-permanent {
   position: relative;
@@ -1806,7 +1850,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   align-items: center;
   gap: var(--fm-space-2);
   margin: 0;
-  padding: 10px 62px 8px 26px;
+  padding: 10px 66px 8px 30px;
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -1820,6 +1864,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 .settings-dialog > .fm-dialog-close {
   top: 10px;
+  right: 30px;
 }
 .settings-dialog > .fm-bolt[data-corner="se"] {
   display: none;
@@ -2236,15 +2281,18 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   color: var(--fm-ink);
   font-weight: var(--fm-weight-regular);
 }
-.fm-paper :is(h1, h2, h3, h4, h5, h6) {
-  font-family: var(--fm-font-display);
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  line-height: 1.1;
-  text-transform: none;
-}
+/* The document's one title is set like a surface title; the headings under it are prose. */
 .fm-paper h1 {
-  font-size: var(--fm-text-hero);
+  font: 700 var(--fm-text-hero) / 1.1 var(--fm-font-display);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.fm-paper :is(h2, h3, h4, h5, h6) {
+  font-family: var(--fm-font-ui);
+  font-weight: var(--fm-weight-strong);
+  letter-spacing: 0;
+  line-height: 1.2;
+  text-transform: none;
 }
 .fm-paper h2 {
   padding-bottom: 6px;
@@ -2480,10 +2528,11 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   border-color: currentColor;
   color: var(--fm-danger-text);
 }
+/* Amber is under the contrast floor for words here, so it stays on the outline. */
 .plan-evidence[data-result="blocked"],
 .plan-evidence[data-result="stale"] {
-  border-color: currentColor;
-  color: var(--fm-warning);
+  border-color: var(--fm-warning);
+  color: var(--fm-bone);
 }
 .retro-view {
   display: flex;

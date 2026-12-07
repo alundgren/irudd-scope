@@ -170,6 +170,11 @@
     transform: rotate(360deg);
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .chat-spin {
+    animation: none;
+  }
+}
 .chat-card {
   display: flex;
   flex-direction: column;
@@ -208,8 +213,8 @@
   width: 16px;
   height: 16px;
 }
-.chat-turn[data-state="failed"] .chat-turn-title,
-.chat-turn[data-state="interrupted"] .chat-turn-title {
+/* Amber marks the glyph only: as lettering it is under the contrast floor on this plate. */
+.chat-turn:is([data-state="failed"], [data-state="interrupted"]) .chat-turn-title svg {
   color: var(--fm-warning);
 }
 .chat-notice {

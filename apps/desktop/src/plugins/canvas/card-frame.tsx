@@ -16,12 +16,14 @@ type Gesture = {
   dragging: boolean;
 };
 
+const cardSize = (value: number) => Math.min(CARD_SIZE.max, Math.max(CARD_SIZE.min, value));
+
 /** The frame after dragging `corner` by dx and dy; the opposite corner stays in place. */
 function resized(start: Frame, corner: Corner, dx: number, dy: number): Frame {
   const west = corner.endsWith("w");
   const north = corner.startsWith("n");
-  const w = Math.max(CARD_SIZE.min, start.w + (west ? -dx : dx));
-  const h = Math.max(CARD_SIZE.min, start.h + (north ? -dy : dy));
+  const w = cardSize(start.w + (west ? -dx : dx));
+  const h = cardSize(start.h + (north ? -dy : dy));
   return {
     x: west ? start.x + start.w - w : start.x,
     y: north ? start.y + start.h - h : start.y,
@@ -30,21 +32,25 @@ function resized(start: Frame, corner: Corner, dx: number, dy: number): Frame {
   };
 }
 
-/** What a finished gesture changed, or undefined when the card is where it was. */
+/**
+ * What a finished gesture changed, or undefined when the card is where the gesture found it.
+ * The comparison is with the frame the gesture started from, so a card that someone else moved
+ * meanwhile keeps the coordinates this gesture did not drag.
+ */
 function changedFields(
-  kind: Gesture["kind"],
-  card: Frame,
+  { kind, corner, frame: start }: Gesture,
   moved: Frame,
 ): Partial<Frame> | undefined {
-  const position = {
-    ...(moved.x !== card.x ? { x: moved.x } : {}),
-    ...(moved.y !== card.y ? { y: moved.y } : {}),
-  };
   if (kind === "move")
-    return "x" in position || "y" in position ? { x: moved.x, y: moved.y } : undefined;
-  if (moved.w === card.w && moved.h === card.h && !("x" in position) && !("y" in position))
-    return undefined;
-  return { w: moved.w, h: moved.h, ...position };
+    return moved.x !== start.x || moved.y !== start.y ? { x: moved.x, y: moved.y } : undefined;
+  if (moved.w === start.w && moved.h === start.h) return undefined;
+  // Only a west or north corner moves the card's origin.
+  return {
+    w: moved.w,
+    h: moved.h,
+    ...(corner.endsWith("w") && moved.x !== start.x ? { x: moved.x } : {}),
+    ...(corner.startsWith("n") && moved.y !== start.y ? { y: moved.y } : {}),
+  };
 }
 
 /** Below this many screen pixels a card shows only its title. */
@@ -140,7 +146,8 @@ export function CardFrame({
   function start(kind: Gesture["kind"], event: ReactPointerEvent, corner: Corner = "se") {
     if (event.button !== 0) return;
     event.stopPropagation();
-    onSelect(id, event.shiftKey);
+    // Grips exist only on a selected card, so Shift on one must not toggle the card off.
+    onSelect(id, kind === "move" && event.shiftKey);
     if (!editable) return;
     gesture.current = {
       kind,
@@ -177,7 +184,7 @@ export function CardFrame({
     gesture.current = undefined;
     onGestureEnd();
     if (!current || !moving) return setMoving(undefined);
-    const fields = changedFields(current.kind, card, moving);
+    const fields = changedFields(current, moving);
     if (fields) onFrame(id, fields, `${current.kind === "move" ? "Move" : "Resize"} ${card.title}`);
     setMoving(undefined);
   }
@@ -234,10 +241,8 @@ export function CardFrame({
             className="canvas-card-resize"
             data-corner={corner}
             aria-hidden="true"
+            // A grip holds the pointer, and its move, up and cancel events bubble to the card.
             onPointerDown={(event) => start("resize", event, corner)}
-            onPointerMove={move}
-            onPointerUp={end}
-            onPointerCancel={cancel}
           />
         ))}
     </div>

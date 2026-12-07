@@ -28,7 +28,8 @@ import { TabPermanence } from "./tab-permanence.tsx";
 import { EmptyTrash } from "./empty-trash.tsx";
 import type { TabDrag } from "./use-tab-drag.ts";
 
-// The drawer hangs under the strip's bezel, flush with the window's left edge.
+// The drawer hangs under the strip: past the 6 px bezel and the 1 px border below it, flush
+// with the window's left edge.
 const STRIP_TO_DRAWER = 7;
 const STRIP_INSET = 4;
 
@@ -111,6 +112,7 @@ export function TabOverflow({
     .filter((entry) => entry.trashedAt !== null)
     .toSorted((a, b) => b.trashedAt! - a.trashedAt! || a.tab.id.localeCompare(b.tab.id));
   const ordered = section === "trash" ? trash.map((entry) => entry.tab) : tabs;
+  const isUnread = (tab: Tab) => unread.has(tabArtifactId(tab) ?? "") || unreadTabs.has(tab.id);
   const entries = ordered.flatMap((tab) => {
     const entry = retention.get(tab.id);
     const artifactId = tabArtifactId(tab);
@@ -140,14 +142,12 @@ export function TabOverflow({
           ARTIFACT_KIND_ICONS[artifact?.kind ?? ""] ??
           File,
         permanent,
+        unread: isUnread(tab),
         trashedAt: entry?.trashedAt ?? null,
       },
     ];
   });
-  const hasUnread = tabs.some(
-    (tab) =>
-      hiddenIds.has(tab.id) && (unread.has(tabArtifactId(tab) ?? "") || unreadTabs.has(tab.id)),
-  );
+  const hasUnread = tabs.some((tab) => hiddenIds.has(tab.id) && isUnread(tab));
   const drawerLabel = `Tabs and Trashcan, ${tabs.length} active ${tabs.length === 1 ? "tab" : "tabs"}`;
   const trashEntries = trash.map((entry) => ({ id: entry.tab.id, trashedAt: entry.trashedAt! }));
 
@@ -285,8 +285,9 @@ export function TabOverflow({
               </p>
             )}
             <div className="tab-overflow-results" ref={results}>
-              {entries.map(({ tab, title, kind, name, machine, Icon, permanent, trashedAt }) =>
-                trashedAt !== null ? (
+              {entries.map((entry) => {
+                const { tab, title, kind, name, machine, Icon, permanent, trashedAt } = entry;
+                return trashedAt !== null ? (
                   <button
                     key={tab.id}
                     className="tab-overflow-result"
@@ -319,33 +320,38 @@ export function TabOverflow({
                   >
                     <Icon aria-hidden="true" />
                     <div className="tab-drawer-text">
-                      <button
-                        className="tab-drawer-select"
-                        data-tab-result
-                        aria-label={`${title} ${name ? `${name} · ` : ""}${kind}`}
-                        aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Delete"
-                        aria-description={
-                          isBuiltinTab(tab)
-                            ? "Drag or Alt and arrow keys to reorder. Delete closes this built-in tab."
-                            : "Drag to reorder or drop onto Trashcan. Alt and arrow keys reorder; Delete moves to Trashcan."
-                        }
-                        title={title}
-                        onKeyDown={(event) =>
-                          drag.keyboard(
-                            event,
-                            tab.id,
-                            entries.map((entry) => entry.tab.id),
-                            "vertical",
-                          )
-                        }
-                        onClick={() => {
-                          chosen.current = tab.id;
-                          onSelect(tab.id);
-                          onOpenChange(false);
-                        }}
-                      >
-                        {title}
-                      </button>
+                      <span className="tab-drawer-name">
+                        {entry.unread && (
+                          <span className="unread-dot" role="img" aria-label="Updated artifact" />
+                        )}
+                        <button
+                          className="tab-drawer-select"
+                          data-tab-result
+                          aria-label={`${title} ${name ? `${name} · ` : ""}${kind}`}
+                          aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Delete"
+                          aria-description={
+                            isBuiltinTab(tab)
+                              ? "Drag or Alt and arrow keys to reorder. Delete closes this built-in tab."
+                              : "Drag to reorder or drop onto Trashcan. Alt and arrow keys reorder; Delete moves to Trashcan."
+                          }
+                          title={title}
+                          onKeyDown={(event) =>
+                            drag.keyboard(
+                              event,
+                              tab.id,
+                              entries.map((other) => other.tab.id),
+                              "vertical",
+                            )
+                          }
+                          onClick={() => {
+                            chosen.current = tab.id;
+                            onSelect(tab.id);
+                            onOpenChange(false);
+                          }}
+                        >
+                          {title}
+                        </button>
+                      </span>
                       <small className="tab-drawer-detail">
                         <span>
                           {name ? `${name} · ` : ""}
@@ -361,8 +367,8 @@ export function TabOverflow({
                       onPermanent={onPermanent}
                     />
                   </div>
-                ),
-              )}
+                );
+              })}
               {!entries.length && (
                 <p className="search-empty" role="status">
                   {needle
