@@ -32,12 +32,10 @@ Read documents for the task that needs them:
 - Names, ownership, dependencies, or persisted contracts: [architecture](docs/architecture.md).
 - Setup, running code, dependencies, tests, lint, or format: [development](docs/development.md).
 - Data locations, backup, or import compatibility: [storage](docs/storage.md).
-- UI changes or review: the repo [UX guidance skill](.agents/skills/ux-guidance/SKILL.md), [UI decisions](ux.md), and [visual design](docs/visual-design.md).
 - Artifact API changes: [protocol](packages/protocol/README.md).
 
 These files contain the repository's rules. When available, use `code-guidance`
-and `ux-design` as supporting house guidance. Scope's recorded UI choices take
-precedence over house defaults. Use `gh` for GitHub work and load `github-use`
+as supporting house guidance. Use `gh` for GitHub work and load `github-use`
 when available.
 
 ## Project rules

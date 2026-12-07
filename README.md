@@ -120,8 +120,7 @@ See [development and launch commands](docs/development.md),
 [architecture and ownership](docs/architecture.md),
 [storage and recovery](docs/storage.md), [protocol](packages/protocol/README.md),
 [technology](docs/technology.md), and [UI decisions](ux.md).
-[Visual design](docs/visual-design.md) describes the desktop's shared tokens
-and controls. Contributor instructions start in [AGENTS.md](AGENTS.md).
+Contributor instructions start in [AGENTS.md](AGENTS.md).
 
 MIT licensed.
 

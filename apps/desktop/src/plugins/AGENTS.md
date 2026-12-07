@@ -18,8 +18,7 @@ them; plugins pass bytes, a kind, a media type, and a title.
 - Main handlers use the validated IPC registration supplied by the host.
   Keep credentials and database connections in main. Durable state goes
   through desktop persistence, with validation and a migration when it changes.
-- Read the [UX skill](../../../../.agents/skills/ux-guidance/SKILL.md) for UI
-  changes. Reuse `../renderer/components/ui/` and `../renderer/tokens.css`.
+- Reuse `../renderer/components/ui/` and `../renderer/tokens.css`.
   Preserve mounted views during navigation, and flush edits before quitting.
   Closing permanent or built-in tabs saves their drafts and hides them while
   keeping their views mounted. Temporary close and explicit ordinary-tab trash

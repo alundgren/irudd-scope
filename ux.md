@@ -6,38 +6,6 @@ contains open tabs and a search button on the right. Search opens a roomy
 control panel so secondary actions take no permanent tab space. Prose has a
 reading width; images, HTML, and the Sketchpad use the available area.
 
-## Appearance and controls
-
-Scope uses Excalidraw-inspired cool neutrals, violet selection and focus,
-rounded controls, and system typography. This keeps the workspace consistent
-with its embedded editor and native appearance. It deliberately differs from
-the house warm palette and IBM Plex fonts. The white light canvas, dark
-neutral canvas, and higher text contrast follow that editor treatment.
-Control text is smaller than reading text so the tab strip leaves room for
-artifacts. Actual values belong to [tokens.css](apps/desktop/src/renderer/tokens.css).
-
-Scope and Excalidraw controls share primary and secondary text colors so menus,
-hints, and keyboard shortcuts stay readable in both appearances. Drawing colors
-remain as authored.
-
-System, Light, and Dark are supported because Scope sits alongside other desktop
-apps and follows native appearance. Excalidraw follows the selected appearance;
-artifact data and images keep their authored content. HTML tabs and Folder
-HTML previews without their own `color-scheme` meta get the selected appearance
-as their default color scheme, so a plain page reads dark in Dark mode and
-switches without reloading. Colors and `color-scheme` the page sets itself still
-win, so a page that sets dark text without a background is hard to read in
-Dark mode. The appearance picker uses a styled native select to retain desktop
-keyboard and platform behavior. Provider and model are plain text because each
-has one supported value.
-
-[Visual design](docs/visual-design.md) describes token roles and controls.
-The [repo UX skill](.agents/skills/ux-guidance/SKILL.md) guides implementation
-and review against the running desktop. The app icon is an open window with
-a blue breeze on a pale sky-blue tile. Its compact artwork omits the circle
-and uses thicker strokes. [Assets and export instructions](apps/desktop/resources/README.md)
-live with the desktop.
-
 ## Workspace behavior
 
 Tabs show the artifact title and indicate unread updates. Selection has both a
@@ -343,7 +311,7 @@ windows, using the published-file viewers. The preview bar's expand button hides
 the tree and the folder bar so the preview fills the tab; the same button or
 Escape outside a text field brings them back. With Fullscreen the preview fills
 the screen. Text has line numbers, and code is
-coloured by its file name in both appearances; files over 2 MiB and lines over
+coloured by its file name; files over 2 MiB and lines over
 2,000 characters stay plain. Markdown and HTML have a Source button, which a
 search match or an agent's marked lines turn on. HTML previews are
 trusted and run like published HTML, with scripts, forms, popups, and external
