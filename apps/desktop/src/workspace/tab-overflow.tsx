@@ -1,6 +1,21 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Popover } from "@base-ui/react/popover";
-import { ArrowLeft, ChevronDown, RotateCcw, Search, Trash2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  File,
+  FileCode,
+  FileText,
+  GitPullRequest,
+  History,
+  Image,
+  ListChecks,
+  PanelLeft,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import type { Artifact } from "@irudd-scope/protocol";
 import { Button } from "../renderer/components/ui/button.tsx";
 import { Input } from "../renderer/components/ui/input.tsx";
@@ -13,6 +28,10 @@ import { TabPermanence } from "./tab-permanence.tsx";
 import { EmptyTrash } from "./empty-trash.tsx";
 import type { TabDrag } from "./use-tab-drag.ts";
 
+// The drawer hangs under the strip's bezel, flush with the window's left edge.
+const STRIP_TO_DRAWER = 7;
+const STRIP_INSET = 4;
+
 // Search's Workspace controls open these tabs, so the drawer leaves them out.
 const WORKSPACE_CONTROL_TAB_TYPES = new Set([
   "memory",
@@ -22,10 +41,25 @@ const WORKSPACE_CONTROL_TAB_TYPES = new Set([
   "sessions",
 ]);
 
+// The lead icon of a drawer row when the tab's plugin names none.
+const TAB_TYPE_ICONS: Record<string, LucideIcon> = {
+  plan: ListChecks,
+  retro: History,
+  "pull-requests": GitPullRequest,
+  "github-workspace": GitPullRequest,
+};
+const ARTIFACT_KIND_ICONS: Record<string, LucideIcon> = {
+  html: FileCode,
+  markdown: FileText,
+  text: FileText,
+  image: Image,
+};
+
 export function TabOverflow({
   tabs: allTabs,
   retainedTabs,
   hiddenIds,
+  selectedId,
   artifacts,
   unread,
   unreadTabs,
@@ -42,6 +76,7 @@ export function TabOverflow({
   tabs: readonly Tab[];
   retainedTabs: readonly RetainedTab[];
   hiddenIds: ReadonlySet<string>;
+  selectedId: string | null;
   artifacts: ReadonlyMap<string, Artifact>;
   unread: ReadonlySet<string>;
   unreadTabs: ReadonlySet<string>;
@@ -98,6 +133,12 @@ export function TabOverflow({
         title,
         kind,
         name,
+        machine: label?.machine,
+        Icon:
+          label?.icon ??
+          TAB_TYPE_ICONS[tab.type] ??
+          ARTIFACT_KIND_ICONS[artifact?.kind ?? ""] ??
+          File,
         permanent,
         trashedAt: entry?.trashedAt ?? null,
       },
@@ -159,7 +200,7 @@ export function TabOverflow({
         title={drawerLabel}
         {...drag.drawerTrigger(() => changeOpen(true))}
       >
-        <ChevronDown aria-hidden="true" />
+        <PanelLeft aria-hidden="true" />
         <span>{tabs.length}</span>
         {hasUnread && <span className="unread-dot" role="img" aria-label="Updated artifact" />}
       </Popover.Trigger>
@@ -167,8 +208,11 @@ export function TabOverflow({
         <Popover.Positioner
           side="bottom"
           align="start"
-          sideOffset={8}
-          collisionPadding={8}
+          sideOffset={STRIP_TO_DRAWER}
+          alignOffset={-STRIP_INSET}
+          collisionPadding={0}
+          // Fixed, so a drawer one subpixel taller than the window never makes the page scroll.
+          positionMethod="fixed"
           collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }}
           className="tab-overflow-positioner"
         >
@@ -222,7 +266,7 @@ export function TabOverflow({
               )}
             </div>
             {section === "active" ? (
-              <div className="tab-retention-filters" aria-label="Filter active tabs">
+              <div className="tab-retention-filters fm-seg" aria-label="Filter active tabs">
                 {(["all", "permanent", "temporary"] as const).map((value) => (
                   <Button
                     key={value}
@@ -241,7 +285,7 @@ export function TabOverflow({
               </p>
             )}
             <div className="tab-overflow-results" ref={results}>
-              {entries.map(({ tab, title, kind, name, permanent, trashedAt }) =>
+              {entries.map(({ tab, title, kind, name, machine, Icon, permanent, trashedAt }) =>
                 trashedAt !== null ? (
                   <button
                     key={tab.id}
@@ -268,8 +312,13 @@ export function TabOverflow({
                     </small>
                   </button>
                 ) : (
-                  <div className="tab-drawer-row" key={tab.id} {...drag.row(tab.id, "vertical")}>
-                    <div className="tab-drawer-label">
+                  <div
+                    className={`tab-drawer-row${tab.id === selectedId ? " selected" : ""}`}
+                    key={tab.id}
+                    {...drag.row(tab.id, "vertical")}
+                  >
+                    <Icon aria-hidden="true" />
+                    <div className="tab-drawer-text">
                       <button
                         className="tab-drawer-select"
                         data-tab-result
@@ -297,17 +346,20 @@ export function TabOverflow({
                       >
                         {title}
                       </button>
-                      <TabPermanence
-                        tab={tab}
-                        title={title}
-                        permanent={permanent}
-                        onPermanent={onPermanent}
-                      />
+                      <small className="tab-drawer-detail">
+                        <span>
+                          {name ? `${name} · ` : ""}
+                          {kind}
+                        </span>
+                        {machine && <span className="fm-dymo">{machine}</span>}
+                      </small>
                     </div>
-                    <small>
-                      {name ? `${name} · ` : ""}
-                      {kind}
-                    </small>
+                    <TabPermanence
+                      tab={tab}
+                      title={title}
+                      permanent={permanent}
+                      onPermanent={onPermanent}
+                    />
                   </div>
                 ),
               )}

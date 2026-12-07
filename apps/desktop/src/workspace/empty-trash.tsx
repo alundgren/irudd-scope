@@ -35,7 +35,7 @@ export function EmptyTrash({ entries }: { entries: readonly TrashEntry[] }) {
       {!expanded ? (
         <Button
           ref={trigger}
-          variant="ghost"
+          variant="destructive"
           size="sm"
           disabled={!entries.length}
           onClick={() => setExpanded(true)}
@@ -75,7 +75,7 @@ export function EmptyTrash({ entries }: { entries: readonly TrashEntry[] }) {
               Cancel
             </Button>
             <Button
-              variant="destructive"
+              variant="stop"
               size="sm"
               disabled={unlocked !== 100 || pending}
               onClick={() => void empty()}

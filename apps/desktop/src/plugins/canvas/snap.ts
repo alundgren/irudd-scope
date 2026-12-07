@@ -44,28 +44,35 @@ function guide(axis: Axis, match: Match, frame: Bounds): Guide {
 
 /**
  * Lines a moved or resized card up with nearby cards' edges and centers. A move snaps the
- * whole card; a resize from the bottom-right corner snaps only its right and bottom edges.
+ * whole card; a resize snaps only the two edges that meet at the dragged `corner`.
  */
 export function snapFrame(
   frame: Bounds,
   kind: "move" | "resize",
   others: readonly Bounds[],
   zoom: number,
+  corner: "nw" | "ne" | "sw" | "se" = "se",
 ): { frame: Bounds; guides: Guide[] } {
   const reach = SNAP_PIXELS / zoom;
   const next = { ...frame };
   const guides: Guide[] = [];
   for (const axis of ["x", "y"] as const) {
     const size = axis === "x" ? "w" : "h";
-    const moving = kind === "move" ? lines(frame, axis) : [frame[axis] + frame[size]];
+    // The dragged edge is the card's start on this axis for a west or north corner.
+    const leading = axis === "x" ? corner.endsWith("w") : corner.startsWith("n");
+    const moving =
+      kind === "move" ? lines(frame, axis) : [leading ? frame[axis] : frame[axis] + frame[size]];
     const match = closest(moving, others, axis, reach);
     if (!match) continue;
     const delta = Math.round(match.delta);
     // A snap never makes a card smaller or larger than a card may be.
-    const sized = frame[size] + delta;
+    const sized = frame[size] + (leading ? -delta : delta);
     if (kind === "resize" && (sized < CARD_SIZE.min || sized > CARD_SIZE.max)) continue;
     if (kind === "move") next[axis] += delta;
-    else next[size] += delta;
+    else {
+      if (leading) next[axis] += delta;
+      next[size] = sized;
+    }
     guides.push(guide(axis, match, next));
   }
   return { frame: next, guides };

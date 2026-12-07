@@ -412,8 +412,10 @@ file in place but stops publication.
 
 Open Settings from the search panel or Command-comma. The search button and
 Command-K open workspace controls, current-tab actions, and artifact search.
-Search also finds settings such as appearance and voice generation. Appearance
-follows System unless Light or Dark is selected. Voice generation uses the
+Search also finds settings such as appearance and voice generation. Scope's
+own controls have one look. The Appearance setting chooses the color scheme of
+plans, pull request inboxes, retrospectives, and HTML artifacts that set no
+colors of their own; it follows System unless Light or Dark is selected. Voice generation uses the
 shared key saved in Settings → OpenRouter. On macOS keys live in Keychain. Windows stores them with DPAPI
 encryption for the current account in `desktop.db`; Linux development keeps them in memory.
 Scope reads the key for generation, billing lookup, key changes, or when the

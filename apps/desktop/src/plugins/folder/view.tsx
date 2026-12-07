@@ -214,7 +214,7 @@ export function FolderView({
         </p>
       )}
       <header className="folder-bar" hidden={fullPreview}>
-        {remote && <span className="folder-machine">{machine}</span>}
+        {remote && <span className="fm-dymo">{machine}</span>}
         <code className="folder-path" title={data.path}>
           {data.path}
         </code>
@@ -245,9 +245,9 @@ export function FolderView({
       {status.kind === "ok" ? (
         <div className="folder-body">
           <div className="folder-side" hidden={fullPreview}>
-            <nav className="folder-find-modes" aria-label="Find in folder">
+            <nav className="folder-find-modes fm-seg" aria-label="Find in folder">
               <Button
-                variant={mode === "files" ? "secondary" : "ghost"}
+                variant="ghost"
                 size="sm"
                 aria-pressed={mode === "files"}
                 onClick={() => setMode("files")}
@@ -255,7 +255,7 @@ export function FolderView({
                 Files
               </Button>
               <Button
-                variant={mode === "search" ? "secondary" : "ghost"}
+                variant="ghost"
                 size="sm"
                 aria-pressed={mode === "search"}
                 onClick={() => setMode("search")}

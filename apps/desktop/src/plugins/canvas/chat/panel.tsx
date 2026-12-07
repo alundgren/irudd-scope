@@ -139,7 +139,7 @@ function ChatComposer({ state, run }: { state: ChatState; run: Run }) {
           <Square /> Stop
         </Button>
       ) : (
-        <Button type="submit" disabled={!ready || !draft.trim()}>
+        <Button type="submit" variant="primary" disabled={!ready || !draft.trim()}>
           Send
         </Button>
       )}

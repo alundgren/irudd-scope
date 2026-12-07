@@ -208,7 +208,7 @@ function TextView({ content, lines }: ViewerProps) {
 }
 function MarkdownView({ content }: ViewerProps) {
   return (
-    <article className="markdown-document">
+    <article className="markdown-document fm-paper">
       {/* react-markdown keys blocks by tag and count (h2-0, p-12). Inserting a heading above
           another makes React move nearly every later block, which is quadratic in large
           documents, so each content version mounts a fresh tree. */}

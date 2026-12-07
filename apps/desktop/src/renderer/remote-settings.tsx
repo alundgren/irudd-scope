@@ -77,7 +77,7 @@ export function RemoteSettings({ query }: { query: string }) {
       {remotes?.length === 0 && <p className="secondary">No remotes paired.</p>}
       {remotes?.map((remote) => (
         <div key={remote.id} className="installation-tool">
-          <strong>{remote.name}</strong>
+          <span className="fm-dymo">{remote.name}</span>
           <p className="secondary installation-path">{remote.endpoint}</p>
           <p role="status">{remote.message}</p>
           {remote.enabled && remote.update && (

@@ -1,6 +1,6 @@
 body {
   overflow: hidden;
-  background: var(--scope-strip);
+  background: var(--fm-steel-900);
 }
 .card-image-layer {
   position: absolute;
@@ -11,5 +11,6 @@ body {
   position: absolute;
   inset: 0 auto auto 0;
   border: 0;
-  background: var(--scope-canvas);
+  background: var(--fm-content-page);
+  color-scheme: var(--fm-content-scheme);
 }

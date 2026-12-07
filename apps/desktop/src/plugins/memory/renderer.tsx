@@ -422,7 +422,7 @@ function MemoryView({ tab, active, context }: TabProps) {
                 }
               />
               <div className="memory-note-actions">
-                <Button disabled={busy} onClick={() => void decide("accept")}>
+                <Button variant="primary" disabled={busy} onClick={() => void decide("accept")}>
                   Accept proposal
                 </Button>
                 <Button variant="secondary" disabled={busy} onClick={() => void decide("reject")}>

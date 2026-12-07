@@ -189,7 +189,7 @@ function FileBody({
     );
   if (file.state === "failed") return <p role="alert">{file.message}</p>;
   if (!body.trim()) return described ? null : <p className="harnesses-muted">The file is empty.</p>;
-  return <Markdown text={body} className="harnesses-markdown" components={HEADINGS} />;
+  return <Markdown text={body} className="harnesses-markdown fm-paper" components={HEADINGS} />;
 }
 
 function CopyFileText({

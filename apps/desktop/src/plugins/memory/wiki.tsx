@@ -82,7 +82,7 @@ export function MemoryWiki({
     [concept.hash, concept.body, links],
   );
   return (
-    <article className="memory-wiki markdown-document">
+    <article className="memory-wiki markdown-document fm-paper">
       <h1>{concept.title}</h1>
       {concept.malformed && (
         <p role="status">This memory has invalid frontmatter. Ask your agent to inspect it.</p>

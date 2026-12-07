@@ -98,7 +98,7 @@ export function SettingsViewPanel({
         )}
         <SettingsSection id="appearance" query={query}>
           <label className="appearance-setting">
-            <span>Color scheme</span>
+            <span>Content color scheme</span>
             <NativeSelect
               aria-label="Appearance"
               value={settings?.appearance ?? "system"}
@@ -110,7 +110,10 @@ export function SettingsViewPanel({
               <NativeSelectOption value="dark">Dark</NativeSelectOption>
             </NativeSelect>
           </label>
-          <p className="secondary">System follows your device's appearance.</p>
+          <p className="secondary">
+            Applies to plans, pull request inboxes, retrospectives and HTML artifacts that set no
+            colors of their own. Scope itself has one look. System follows your device.
+          </p>
         </SettingsSection>
         <SettingsSection id="chat" query={query}>
           {(active) => (

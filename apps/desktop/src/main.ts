@@ -144,6 +144,8 @@ async function main() {
     minWidth: 640,
     minHeight: 480,
     title: "Scope",
+    // The bench colour of renderer/tokens.css, so the window is not white before the page paints.
+    backgroundColor: "#163229",
     titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
     autoHideMenuBar: true,
     icon,

@@ -14,7 +14,7 @@ import {
   Settings,
   X,
   Info,
-  Bookmark,
+  Bolt,
   Activity,
   Bot,
   Trash2,
@@ -144,6 +144,10 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   const artifacts = new Map(snapshot.artifacts.map((artifact) => [artifact.id, artifact]));
   const active = workspace.tabs.find((tab) => tab.id === workspace.selected);
   const activeArtifact = active ? artifacts.get(tabArtifactId(active) ?? "") : undefined;
+  const windowTitle = activeArtifact?.title ?? active?.title;
+  useEffect(() => {
+    document.title = windowTitle ? `${windowTitle} — Scope` : "Scope";
+  }, [windowTitle]);
   const html = ["html", "plan", "pull-requests", "github-workspace"].includes(
     activeArtifact?.kind ?? "",
   );
@@ -697,7 +701,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                           id: "permanent",
                           title: activePermanent ? "Make temporary" : "Keep permanently",
                           keywords: "retention bookmark permanent temporary",
-                          icon: Bookmark,
+                          icon: Bolt,
                           pressed: activePermanent,
                           onSelect: () => void retention.setPermanent(active.id, !activePermanent),
                         },

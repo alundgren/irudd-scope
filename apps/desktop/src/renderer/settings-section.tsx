@@ -20,7 +20,7 @@ const settingsSections = [
   {
     id: "appearance",
     title: "Appearance",
-    description: "Color scheme",
+    description: "Color scheme of documents and HTML artifacts",
     terms: "theme system light dark colors",
   },
   {

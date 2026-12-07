@@ -1,4 +1,4 @@
-import { Bookmark, LockKeyhole } from "lucide-react";
+import { Bolt, LockKeyhole } from "lucide-react";
 import { Button } from "../renderer/components/ui/button.tsx";
 import { isBuiltinTab } from "../plugins/registry.ts";
 import type { Tab } from "./contract.ts";
@@ -17,13 +17,13 @@ export function TabPermanence({
   if (isBuiltinTab(tab))
     return (
       <span
-        className="tab-permanent is-permanent inline-flex size-6 shrink-0 items-center justify-center"
+        className="tab-permanent is-permanent"
         role="img"
         aria-label={`Built-in tab: ${title}`}
         title="Built-in · Always permanent"
         data-tab-drag-ignore
       >
-        <LockKeyhole size={14} aria-hidden="true" />
+        <LockKeyhole aria-hidden="true" />
       </span>
     );
   return (
@@ -37,7 +37,7 @@ export function TabPermanence({
       title={permanent ? "Permanent · Make temporary" : "Keep permanently"}
       onClick={() => void onPermanent(tab.id, !permanent)}
     >
-      <Bookmark fill={permanent ? "currentColor" : "none"} />
+      <Bolt />
     </Button>
   );
 }
