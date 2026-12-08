@@ -119,7 +119,8 @@ publishing artifacts, updating existing IDs, generating narration audio, and han
 See [development and launch commands](docs/development.md),
 [architecture and ownership](docs/architecture.md),
 [storage and recovery](docs/storage.md), [protocol](packages/protocol/README.md),
-[technology](docs/technology.md), and [UI decisions](ux.md).
+[technology](docs/technology.md), [design guidance](docs/design/index.md), and
+[UI decisions](ux.md).
 Contributor instructions start in [AGENTS.md](AGENTS.md).
 
 MIT licensed.
