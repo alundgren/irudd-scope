@@ -11,6 +11,7 @@ import {
   usd,
   type ThreadNode,
 } from "./model.ts";
+import { PageTabs } from "./parts.tsx";
 import { ThreadTable, TokenBar, TokenLegend } from "./threads.tsx";
 
 /** One thread with everything below it: totals over the tree, its threads, messages and calls. */
@@ -95,18 +96,15 @@ export function ThreadPage({
         </div>
       </div>
 
-      <div className="sessions-seg sessions-sections" role="group" aria-label="Show">
-        {sections.map(([value, label, size]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={section === value}
-            onClick={() => setChosen(value)}
-          >
-            {label} ({count(size)})
-          </button>
-        ))}
-      </div>
+      <PageTabs
+        label="Show"
+        className="sessions-sections"
+        pages={sections.map(
+          ([value, label, size]) => [value, `${label} (${count(size)})`] as const,
+        )}
+        page={section}
+        onPage={setChosen}
+      />
 
       {section === "threads" && (
         <section>

@@ -560,6 +560,84 @@ h2 {
   font-size: var(--fm-text-detail);
 }
 
+/* ---------- Page tabs and choices in tool views ---------- */
+
+/*
+ * On bench green the two never look alike. Page tabs switch what the view
+ * shows: lettering on a rule, with the bone bar under the open page. A choice
+ * picks one option for the list beside it: keys in a well cut like a search
+ * field, the held key a bone plate lettered in ink.
+ */
+.fm-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--fm-space-6);
+}
+.fm-tabs > button {
+  margin-bottom: -1px;
+  padding: 10px 2px 7px;
+  border: 0;
+  border-bottom: var(--fm-bar) solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--fm-bone-dim);
+  font: inherit;
+  font-weight: var(--fm-weight-strong);
+  cursor: pointer;
+}
+.fm-tabs > button:is(:hover, :focus-visible) {
+  border-bottom-color: var(--fm-bench-line);
+  color: var(--fm-bone);
+}
+.fm-tabs > button:focus-visible {
+  background: var(--fm-bench-raised);
+}
+.fm-tabs > button:is([aria-pressed="true"], [aria-selected="true"]) {
+  border-bottom-color: var(--fm-bone);
+  color: var(--fm-bone);
+}
+.fm-tabs > button:disabled {
+  cursor: default;
+}
+.fm-choice {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  height: var(--fm-control-compact);
+  padding: 2px;
+  border: 1px solid #000;
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-bench-well);
+  box-shadow: var(--fm-inset-1);
+}
+.fm-choice > button {
+  padding: 0 10px;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--fm-bone-dim);
+  font: inherit;
+  font-size: var(--fm-text-detail);
+  font-weight: var(--fm-weight-medium);
+  cursor: pointer;
+}
+.fm-choice > button:is(:hover, :focus-visible) {
+  background: rgb(255 255 255 / 0.1);
+  color: var(--fm-bone);
+}
+.fm-choice > button[aria-pressed="true"] {
+  background: linear-gradient(180deg, var(--fm-bone), var(--fm-bone-plate));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.6),
+    0 1px 1px rgb(0 0 0 / 0.6);
+  color: var(--fm-ink);
+}
+.fm-choice > button[aria-pressed="true"]:focus-visible {
+  box-shadow:
+    inset 0 0 0 2px var(--fm-ink),
+    0 1px 1px rgb(0 0 0 / 0.6);
+}
+
 /* ---------- Fields ---------- */
 
 .fm-input,
@@ -2468,7 +2546,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 
 /* ---------- Documents ---------- */
 
-/* An authored page brings its own colours. A plain one reads as a light page. */
+/* An authored page brings its own colours. A plain one reads as a dark page. */
 .html-preview {
   display: block;
   width: 100%;

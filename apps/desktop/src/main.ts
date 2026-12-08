@@ -47,7 +47,13 @@ async function main() {
   await app.whenReady();
   const hideTestWindow = !app.isPackaged && process.env.SCOPE_TEST_HIDE_WINDOW === "1";
   if (hideTestWindow) app.dock?.hide();
-  const icon = fileURLToPath(new URL("../resources/icon.png", import.meta.url));
+  // Windows scales one large picture badly for the title bar; the .ico carries drawn small sizes.
+  const icon = fileURLToPath(
+    new URL(
+      process.platform === "win32" ? "../resources/icon.ico" : "../resources/icon.png",
+      import.meta.url,
+    ),
+  );
   app.dock?.setIcon(icon);
 
   const installation =
@@ -74,9 +80,9 @@ async function main() {
   await store.load();
   const voice = new VoiceService(store);
   await voice.start();
-  // Scope has one look with light document pages, so pages that follow the system scheme
-  // get light whatever the device prefers.
-  nativeTheme.themeSource = "light";
+  // Scope has one look, so the title bar and pages that follow the system scheme are dark
+  // whatever the device prefers.
+  nativeTheme.themeSource = "dark";
   let lifecycle: DesktopLifecycle;
   let memory: MemoryService | undefined;
   let librarian: LibrarianService | undefined;

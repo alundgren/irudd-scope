@@ -23,6 +23,22 @@
   background: var(--s-bg);
   color: var(--s-ink);
 }
+/* A Storybook specimen stands on the stage instead of filling a tab. */
+.sessions-view.sessions-specimen {
+  display: grid;
+  gap: var(--fm-space-4);
+  height: auto;
+  overflow: visible;
+  background: none;
+}
+.sessions-specimen .sessions-nav {
+  position: static;
+  padding: 0;
+  background: none;
+}
+.sessions-specimen .sessions-filters {
+  margin: 0;
+}
 /* Token kinds are categories, so each takes an oxide. */
 .sessions-view .tok-uncached {
   background: var(--fm-oxide-3);
@@ -39,7 +55,8 @@
 .sessions-view .tok-output {
   background: var(--fm-oxide-4);
 }
-.sessions-view button {
+/* Low specificity, so the shared tab and choice styles keep their own lettering. */
+.sessions-view :where(button) {
   font: inherit;
   color: inherit;
 }
@@ -54,25 +71,6 @@
   padding: var(--fm-space-2) var(--fm-space-8) 0;
   background: var(--s-bg);
   border-bottom: 1px solid var(--s-line);
-}
-.sessions-nav > button {
-  border: 0;
-  border-radius: var(--fm-radius-plate) var(--fm-radius-plate) 0 0;
-  background: none;
-  padding: 10px 14px;
-  color: var(--s-ink2);
-  cursor: pointer;
-}
-.sessions-nav > button:is(:hover, :focus-visible) {
-  background: var(--fm-bench-raised);
-  color: var(--s-ink);
-}
-/* The open page: a lifted enamel plate with the bone bar along its foot. */
-.sessions-nav > button[aria-pressed="true"] {
-  background: var(--fm-bench-selected);
-  box-shadow: inset 0 calc(var(--fm-bar) * -1) 0 var(--fm-bone);
-  color: var(--s-ink);
-  font-weight: var(--fm-weight-strong);
 }
 .sessions-nav > :is(.sessions-scope, button[data-slot="button"], .sessions-muted) {
   margin-bottom: 6px;
@@ -170,41 +168,6 @@
   display: inline-flex;
   gap: 6px;
   align-items: center;
-}
-/* Interlocked keys in a dark well; the held one is raised steel with the bone bar at its foot. */
-.sessions-seg {
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--fm-radius-control);
-  background: var(--fm-steel-950);
-  box-shadow: var(--fm-inset-1);
-}
-.sessions-seg button {
-  height: var(--fm-control-small);
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--fm-radius-plate);
-  background: none;
-  color: var(--fm-bone-dim);
-  font-size: var(--fm-text-detail);
-  cursor: pointer;
-}
-.sessions-seg button:is(:hover, :focus-visible) {
-  background: var(--fm-hover);
-  color: var(--fm-bone);
-}
-.sessions-seg button:focus-visible {
-  background: var(--fm-focus-light);
-}
-.sessions-seg button[aria-pressed="true"] {
-  border-color: #08090a;
-  background: linear-gradient(180deg, var(--fm-steel-550), var(--fm-steel-600));
-  box-shadow:
-    inset 0 -2px 0 var(--fm-bone),
-    var(--fm-edge-hi);
-  color: var(--fm-bone);
-  font-weight: var(--fm-weight-strong);
 }
 .sessions-chip-filter {
   display: inline-flex;
@@ -652,6 +615,7 @@
 }
 .sessions-sections {
   margin-top: 20px;
+  border-bottom: 1px solid var(--s-line);
 }
 .sessions-page h3 {
   margin: 0 0 10px;

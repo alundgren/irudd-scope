@@ -7,11 +7,16 @@ import { localMachineName } from "../../renderer/remote-names.ts";
 import { operationError } from "../../renderer/operation-error.ts";
 import { ToolCalls } from "./calls.tsx";
 import { buildModel, descendants, type ThreadNode } from "./model.ts";
+import { PageTabs } from "./parts.tsx";
 import { ThreadPage } from "./thread-page.tsx";
 import { ThreadsList } from "./threads.tsx";
 import "./style.css";
 
 const ALL = "";
+const PAGES = [
+  ["threads", "Threads"],
+  ["calls", "Tool calls"],
+] as const;
 
 function useSessions(days: SessionDays) {
   const [reply, setReply] = useState<SessionsReply | null>(null);
@@ -122,7 +127,7 @@ function ScopePicker({
 export function SessionsView() {
   const [days, setDays] = useState<SessionDays>(3);
   const [project, setProject] = useState(ALL);
-  const [view, setView] = useState<"threads" | "calls">("threads");
+  const [view, setView] = useState<(typeof PAGES)[number][0]>("threads");
   const [openId, setOpenId] = useState<string | null>(null);
   const { reply, reading, error, read } = useSessions(days);
   const model = useMemo(() => (reply ? buildModel(reply) : null), [reply]);
@@ -146,22 +151,7 @@ export function SessionsView() {
   return (
     <div className="sessions-view" ref={scroller}>
       <div className="sessions-nav">
-        {!opened &&
-          (
-            [
-              ["threads", "Threads"],
-              ["calls", "Tool calls"],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={view === value}
-              onClick={() => setView(value)}
-            >
-              {label}
-            </button>
-          ))}
+        {!opened && <PageTabs label="Show" pages={PAGES} page={view} onPage={setView} />}
         <span className="sessions-grow" />
         {reading && reply && <span className="sessions-muted">Reading…</span>}
         <ScopePicker

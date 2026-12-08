@@ -414,7 +414,7 @@ Open Settings from the search panel or Command-comma. The search button and
 Command-K open workspace controls, current-tab actions, and artifact search.
 Search also finds settings such as voice generation. Scope has one look and no
 color scheme setting; plans, pull request inboxes, retrospectives, and HTML
-artifacts that set no colors of their own get light pages. Settings → Debug
+artifacts that set no colors of their own get dark pages. Settings → Debug
 holds developer tools. Its Storybook shows Scope's own controls in every state
 with invented content, and Fill window stretches Settings over the window for
 it. Voice generation uses the

@@ -12,7 +12,7 @@ subset distributed by Fontsource and licensed under the SIL Open Font License
 | Files                     | Family                | Copyright                                                                                      |
 | :------------------------ | :-------------------- | :--------------------------------------------------------------------------------------------- |
 | `big-shoulders-display-*` | Big Shoulders Display | Copyright 2019 The Big Shoulders Project Authors (https://github.com/xotypeco/big_shoulders)   |
-| `barlow-*`                | Barlow                | Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)                      |
+| `ibm-plex-sans-*`         | IBM Plex Sans         | Copyright 2019 IBM Corp. All rights reserved.                                                  |
 | `jetbrains-mono-*`        | JetBrains Mono        | Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) |
 
 The Excalidraw dependency supplies its editor fonts, which the desktop build

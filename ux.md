@@ -713,7 +713,7 @@ instruction naming the plan commands, not the item data.
 Discussion stays in the coding session. There is no questionnaire, approval button
 or forced prose sidebar. Authored plans use dark neutral presentation with strong
 whole-scenario boundaries and visual checks where useful. Native controls use
-the light color scheme. Each full check procedure remains accessible. Tab switching and
+the dark color scheme. Each full check procedure remains accessible. Tab switching and
 hiding retain the document; current overview position and selected work view/item
 survive restart. Updates retain the current reading position where content permits.
 Legacy HTML plans become ordinary HTML tabs with their content and lifecycle intact.

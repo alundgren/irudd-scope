@@ -10,8 +10,10 @@ the tab strip and floating tool plates, putty for the drawer and dialog heads,
 cast iron for dialog bodies, notices and cards, a green cutting mat for the
 canvas and a calmer bench green for tool views. `style.css` names the surfaces
 that take ink or bone lettering; add `fm-light` or `fm-dark` to markup that puts
-controls on the other side. Primary yellow belongs on dark iron only. Artifact
-pages that set no colors of their own are light. Sketchpad drawing colors are
+controls on the other side. In tool views on bench green, `fm-tabs` marks
+buttons that switch what the view shows and `fm-choice` marks buttons that pick
+one option for a list; keep the two apart. Primary yellow belongs on dark iron only. Artifact
+pages that set no colors of their own are dark. Sketchpad drawing colors are
 separate from the controls.
 
 `storybook/` is Settings → Debug → Storybook: specimens of the real controls

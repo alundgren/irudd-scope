@@ -227,14 +227,14 @@ function MarkdownView({ content }: ViewerProps) {
 const authoredColorScheme = /<meta[^>]+name\s*=\s*["']?color-scheme/i;
 
 /**
- * Gives pages without their own color-scheme meta a light one, so plain HTML reads as dark
- * ink on a light page whatever the system prefers. Author CSS `color-scheme` and explicit
+ * Gives pages without their own color-scheme meta a dark one, so plain HTML reads as light
+ * text on a dark page whatever the system prefers. Author CSS `color-scheme` and explicit
  * colors still win. The meta goes after any doctype so the page keeps standards mode.
  */
 function withColorScheme(html: string) {
   if (authoredColorScheme.test(html)) return html;
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? "";
-  return doctype + '<meta name="color-scheme" content="light">' + html.slice(doctype.length);
+  return doctype + '<meta name="color-scheme" content="dark">' + html.slice(doctype.length);
 }
 function HtmlView({ content }: ViewerProps) {
   const srcDoc = useMemo(() => withColorScheme(decodeText(content.bytes)), [content.bytes]);

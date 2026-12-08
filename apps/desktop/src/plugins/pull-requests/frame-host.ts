@@ -187,8 +187,8 @@ export class PullRequestsFrameHost {
           name: this.options.name,
           repository: snapshot.repository,
           viewer: snapshot.viewer,
-          // Authored apps read a color scheme here. Scope has one look, with light pages.
-          theme: "light",
+          // Authored apps read a color scheme here. Scope has one look, with dark pages.
+          theme: "dark",
         },
         sync: snapshot.sync,
       },

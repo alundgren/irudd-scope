@@ -20,22 +20,22 @@
   src: url("./fonts/big-shoulders-display-900.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Barlow";
+  font-family: "IBM Plex Sans";
   font-weight: 400;
   font-display: block;
-  src: url("./fonts/barlow-400.woff2") format("woff2");
+  src: url("./fonts/ibm-plex-sans-400.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Barlow";
+  font-family: "IBM Plex Sans";
   font-weight: 500;
   font-display: block;
-  src: url("./fonts/barlow-500.woff2") format("woff2");
+  src: url("./fonts/ibm-plex-sans-500.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Barlow";
+  font-family: "IBM Plex Sans";
   font-weight: 600;
   font-display: block;
-  src: url("./fonts/barlow-600.woff2") format("woff2");
+  src: url("./fonts/ibm-plex-sans-600.woff2") format("woff2");
 }
 @font-face {
   font-family: "JetBrains Mono";
@@ -202,8 +202,8 @@
   --fm-code-token-link: var(--fm-oxide-2);
 
   /* Type */
-  --fm-font-display: "Big Shoulders Display", "Barlow", sans-serif;
-  --fm-font-ui: "Barlow", sans-serif;
+  --fm-font-display: "Big Shoulders Display", "IBM Plex Sans", sans-serif;
+  --fm-font-ui: "IBM Plex Sans", sans-serif;
   --fm-font-mono: "JetBrains Mono", monospace;
   --fm-text-ui: 15px;
   --fm-leading-ui: 20px;
@@ -349,10 +349,10 @@
 
   /*
    * Content that brings no colours of its own: plain HTML artifacts and the
-   * plan, pull request and prototype documents. It reads as a light page.
+   * plan, pull request and prototype documents. It reads as a dark page.
    */
-  --fm-content-scheme: light;
-  --fm-content-page: #ffffff;
+  --fm-content-scheme: dark;
+  --fm-content-page: #121416;
 }
 
 @media (prefers-reduced-motion: reduce) {

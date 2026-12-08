@@ -2,6 +2,68 @@ import { useState, type ReactNode } from "react";
 import type { SessionCall } from "@irudd-scope/sessions/contract";
 import { modelName } from "./model.ts";
 
+type Options<T extends string> = ReadonlyArray<readonly [value: T, label: string]>;
+
+/** Switches what the page shows: lettering on a rule, so it never reads as a `Choice`. */
+export function PageTabs<T extends string>({
+  label,
+  pages,
+  page,
+  onPage,
+  className,
+}: {
+  label: string;
+  pages: Options<T>;
+  page: T;
+  onPage: (page: T) => void;
+  className?: string;
+}) {
+  return (
+    <div className={`fm-tabs ${className ?? ""}`} role="group" aria-label={label}>
+      {pages.map(([value, name]) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={page === value}
+          onClick={() => onPage(value)}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Picks one option for the list beside it: keys in a well, cut like the search field. */
+export function Choice<T extends string>({
+  label,
+  labelledBy,
+  options,
+  value,
+  onChange,
+}: {
+  label?: string;
+  labelledBy?: string;
+  options: Options<T>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="fm-choice" role="group" aria-label={label} aria-labelledby={labelledBy}>
+      {options.map(([option, name]) => (
+        <button
+          key={option}
+          type="button"
+          aria-pressed={value === option}
+          onClick={() => onChange(option)}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Stats({ items }: { items: Array<[string, string, string?]> }) {
   return (
     <div className="sessions-stats">

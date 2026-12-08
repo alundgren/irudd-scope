@@ -325,7 +325,7 @@ function MemoryView({ tab, active, context }: TabProps) {
             <div
               role="tablist"
               aria-label="Librarian views"
-              className="librarian-tabs"
+              className="librarian-tabs fm-tabs"
               onKeyDown={(event) => {
                 if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
                 event.preventDefault();

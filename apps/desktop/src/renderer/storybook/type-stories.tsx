@@ -43,7 +43,7 @@ export function TypeStories() {
           <span className="story-display-small">Trashcan · Settings · Storybook</span>
         </div>
       </Story>
-      <Story title="Barlow on iron" note="Controls, rows and reading text">
+      <Story title="IBM Plex Sans on iron" note="Controls, rows and reading text">
         <div className="story-stack">
           <span className="story-type-reading">Reading text, 17 px. The quick brown fox.</span>
           <strong>Row title, 15 px semibold</strong>
@@ -51,7 +51,7 @@ export function TypeStories() {
           <span className="secondary">Second line, 13 px. Sync a personal memory repository</span>
         </div>
       </Story>
-      <Story title="Barlow on putty" surface="putty">
+      <Story title="IBM Plex Sans on putty" surface="putty">
         <div className="story-stack">
           <span className="story-type-reading">Reading text, 17 px. The quick brown fox.</span>
           <strong>Row title, 15 px semibold</strong>

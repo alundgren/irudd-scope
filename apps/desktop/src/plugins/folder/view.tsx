@@ -242,23 +242,21 @@ export function FolderView({
       {status.kind === "ok" ? (
         <div className="folder-body">
           <div className="folder-side" hidden={fullPreview}>
-            <nav className="folder-find-modes fm-seg" aria-label="Find in folder">
-              <Button
-                variant="ghost"
-                size="sm"
+            <nav className="folder-find-modes fm-choice" aria-label="Find in folder">
+              <button
+                type="button"
                 aria-pressed={mode === "files"}
                 onClick={() => setMode("files")}
               >
                 Files
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
+              </button>
+              <button
+                type="button"
                 aria-pressed={mode === "search"}
                 onClick={() => setMode("search")}
               >
                 Search
-              </Button>
+              </button>
             </nav>
             <div className="folder-find" hidden={mode !== "files"}>
               <input

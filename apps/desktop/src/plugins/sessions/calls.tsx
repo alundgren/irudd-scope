@@ -3,7 +3,7 @@ import type { SessionCall } from "@irudd-scope/sessions/contract";
 import { failed } from "@irudd-scope/sessions/groups";
 import { Causes } from "./causes.tsx";
 import { count, duration, modelName } from "./model.ts";
-import { ExpandRow, useOpen } from "./parts.tsx";
+import { Choice, ExpandRow, useOpen } from "./parts.tsx";
 import { Programs } from "./programs.tsx";
 
 type Grouping = "none" | "program" | "cause";
@@ -40,21 +40,15 @@ export function ToolCalls({
         <span className="sessions-label" id={labelId}>
           Group by
         </span>
-        <div className="sessions-seg" role="group" aria-labelledby={labelId}>
-          {GROUPINGS.map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={grouping === value}
-              onClick={() => {
-                setGrouping(value);
-                setFilter(null);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <Choice
+          labelledBy={labelId}
+          options={GROUPINGS}
+          value={grouping}
+          onChange={(value) => {
+            setGrouping(value);
+            setFilter(null);
+          }}
+        />
         {filter && (
           <span className="sessions-chip-filter">
             {filter.label}

@@ -181,8 +181,8 @@ export class WorkspaceFrameHost {
           repository: snapshot.repository,
           boardRef: snapshot.boardRef,
           viewer: snapshot.viewer,
-          // Authored apps read a color scheme here. Scope has one look, with light pages.
-          theme: "light",
+          // Authored apps read a color scheme here. Scope has one look, with dark pages.
+          theme: "dark",
         },
         sync: snapshot.sync,
       },

@@ -177,32 +177,9 @@
   margin-bottom: 0;
 }
 .librarian-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--fm-space-1);
   border-bottom: 1px solid var(--fm-bench-line);
   flex-basis: 100%;
   order: 3;
-}
-.librarian-tabs [role="tab"] {
-  background: none;
-  border: 0;
-  border-radius: var(--fm-radius-plate) var(--fm-radius-plate) 0 0;
-  color: var(--fm-bone-dim);
-  font: inherit;
-  padding: var(--fm-space-2) var(--fm-space-3);
-  cursor: pointer;
-}
-.librarian-tabs [role="tab"]:is(:hover, :focus-visible) {
-  background: var(--fm-bench-raised);
-  color: var(--fm-bone);
-}
-/* Selected: a lifted enamel plate with the bone bar along its foot. */
-.librarian-tabs [role="tab"][aria-selected="true"] {
-  background: var(--fm-bench-selected);
-  box-shadow: inset 0 calc(var(--fm-bar) * -1) 0 var(--fm-bone);
-  color: var(--fm-bone);
-  font-weight: var(--fm-weight-strong);
 }
 .librarian-note,
 .librarian-path {
