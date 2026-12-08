@@ -9,7 +9,7 @@ import type { ContentWindow } from "./window-content.ts";
 
 const failureMessage = (error: unknown) =>
   error instanceof Error ? error.message : "Could not load the PR inbox.";
-export function PullRequestsView({ artifact, active, theme, context }: TabProps) {
+export function PullRequestsView({ artifact, active, context }: TabProps) {
   const name = artifact?.name;
   const [content, setContent] = useState<{ html: string; revision: number }>();
   const [readError, setReadError] = useState("");
@@ -138,9 +138,6 @@ export function PullRequestsView({ artifact, active, theme, context }: TabProps)
       mounted = false;
     };
   }, [artifact?.id, artifact?.revision, retry]);
-  useEffect(() => {
-    host.setTheme(theme);
-  }, [theme, host]);
   useEffect(() => {
     if (!name) return;
     void host.setActive(active).catch((error: unknown) => setReadError(failureMessage(error)));

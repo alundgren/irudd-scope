@@ -4,7 +4,7 @@
   height: 100vh;
   flex-direction: column;
   color: var(--fm-bone);
-  background: var(--fm-mat-cabinet);
+  background: var(--fm-mat-iron);
 }
 .chat-header {
   display: flex;
@@ -162,18 +162,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-spin {
-  animation: chat-spin 1s linear infinite;
-}
-@keyframes chat-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .chat-spin {
-    animation: none;
-  }
+.chat-tool .fm-gears {
+  width: 23px;
 }
 .chat-card {
   display: flex;

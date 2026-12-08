@@ -5,10 +5,23 @@ and lays out the desktop. Its Tailwind source scan covers all of `src/`,
 including plugin and workspace views. Reuse `components/ui/` controls. Keep arbitrary
 palette values out of components. `fonts/` and `textures/` hold the bundled
 typefaces and metal textures the tokens name; the interface requests no fonts
-from the network. Scope's controls have one look. The appearance setting only
-chooses the color scheme of artifact content that sets no colors of its own.
-Artifact content and Sketchpad drawing colors are separate from the control
-theme.
+from the network. Scope has one look and no color scheme setting: aluminium for
+the tab strip and floating tool plates, putty for the drawer and dialog heads,
+cast iron for dialog bodies, notices and cards, a green cutting mat for the
+canvas and a calmer bench green for tool views. `style.css` names the surfaces
+that take ink or bone lettering; add `fm-light` or `fm-dark` to markup that puts
+controls on the other side. Primary yellow belongs on dark iron only. Artifact
+pages that set no colors of their own are light. Sketchpad drawing colors are
+separate from the controls.
+
+`storybook/` is Settings → Debug → Storybook: specimens of the real controls
+with invented content. A story renders the real component or its real classes,
+never saves, deletes or asks main for anything, and holds pointer and keyboard
+states with `Hold` instead of restyling them. Shared control chapters live
+here; the workspace contributes the strip and drawer chapters and composes the
+list in `../workspace/story-chapters.ts`; a plugin contributes its own through
+`stories` on its registry entry. When a control gains a state, add it to its
+chapter.
 
 Call named operations on `window.scope`. Use type-only imports for main-owned
 contracts; do not bundle main-process code into the renderer. Persist drafts

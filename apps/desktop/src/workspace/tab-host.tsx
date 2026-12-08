@@ -5,7 +5,6 @@ import type { TabEventRouter } from "./events.ts";
 import { beforeClose } from "./persistence.ts";
 import { findPlugin } from "../plugins/registry.renderer.ts";
 import { validateTabState } from "../plugins/registry.ts";
-import type { Theme } from "../renderer/appearance.ts";
 
 class TabErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -48,7 +47,6 @@ export function TabHost({
   active: boolean;
   onClose: (id: string) => void;
   artifact?: Artifact;
-  theme: Theme;
   focus: boolean;
   viewing: boolean;
 }) {

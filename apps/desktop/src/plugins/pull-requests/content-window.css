@@ -11,7 +11,7 @@
   padding: var(--fm-space-1);
   border: 1px solid #000;
   border-radius: var(--fm-radius-plate);
-  background: var(--fm-mat-cabinet);
+  background: var(--fm-mat-iron);
   box-shadow: var(--fm-raise-3);
   color: var(--fm-bone);
 }

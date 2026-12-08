@@ -1,7 +1,10 @@
 /*
- * Factory metal tokens for Scope. One look: Scope's own surfaces have no light
+ * Workshop bench tokens for Scope: a brushed aluminium strip, a putty enamel
+ * cabinet, a green cutting mat for the work, and black cast iron for whatever
+ * is selected or carries an action. One look: Scope's surfaces have no light
  * or dark variant and do not follow the system appearance. Values live only
- * here; style.css and the plugin stylesheets use the roles.
+ * here; style.css and the plugin stylesheets use the roles. The fm prefix is
+ * kept from the factory metal tokens these replaced, so class names stay put.
  */
 
 @font-face {
@@ -50,64 +53,107 @@
 :root {
   color-scheme: dark;
 
-  /* How strong the brushed streaks and the cap grain are. 1 is the full tile, 0 plain steel. */
-  --fm-intensity-plate: 0.78;
-  --fm-intensity-raised: 0.68;
+  /* How strong the brushed streaks and the cap grain are. 1 is the full tile, 0 a plain plate. */
+  --fm-intensity-plate: 1;
   --fm-intensity-cap: 0.8;
 
-  /* Gunmetal steel: structure. Plates, frames and wells. Never carries meaning. */
-  --fm-steel-950: #0d0f11;
-  --fm-steel-900: #16191c;
-  --fm-steel-850: #1c2024; /* recessed tab or row */
-  --fm-steel-800: #272c31;
-  --fm-steel-700: #333940;
-  --fm-steel-600: #414952;
-  --fm-steel-550: #4c555f;
-  --fm-steel-500: #59636e;
-  --fm-steel-400: #6e7780;
-  --fm-steel-300: #959ea7;
-  --fm-steel-200: #bcc3ca;
-  --fm-rim: #5c656f; /* the edge of a label tape */
-  --fm-tape: #0c0d0e; /* label tape, and the dark half of a hazard stripe */
+  /* Aluminium: the tab strip and the small tool plates that float over the mat. */
+  --fm-alu-hi: #dfe1de;
+  --fm-alu: #c4c7c4;
+  --fm-alu-lo: #a4a8a5;
+  --fm-alu-line: #7d817e;
+  --fm-alu-wall: #6f7370;
+  --fm-alu-cap-hi: #f1f2f0;
+  --fm-alu-cap: #dcdedb;
+  --fm-alu-cap-lo: #c6c9c6;
 
-  /* The three brushed plates: the strip, the cabinet behind drawer and dialogs, a raised selection. */
-  --fm-strip-hi: #3d444c;
-  --fm-strip: #31373e;
-  --fm-strip-lo: #252a30;
-  --fm-cabinet-hi: #363c43;
-  --fm-cabinet: #2b3036;
-  --fm-cabinet-lo: #22262b;
-  --fm-raised-hi: #4c555f;
-  --fm-raised-lo: #3b424a;
+  /* Putty enamel: the drawer cabinet, dialog heads and the rows of Settings. */
+  --fm-putty-hi: #e4dcc5;
+  --fm-putty: #d5cbb0;
+  --fm-putty-lo: #bdb294;
+  --fm-putty-line: #a89d7f;
+  --fm-putty-wall: #7d7458;
+  /* The well a person types into on putty: lighter than the cabinet, well short of white. */
+  --fm-parchment: #e8e0c9;
+  --fm-parchment-hi: #eee7d2;
 
   /*
-   * Bone: text on steel and enamel, and the bar on whatever is selected. Bone
-   * and bone-dim reach 4.5:1 on every Scope surface except the raised
-   * selection plate, which takes full bone. Quiet and sub go on recessed steel
-   * only, never on the green bench.
+   * Cast iron: structure on the dark side. Rails, dialog bodies, cards, wells,
+   * and the plate under whatever is selected. Never carries meaning.
    */
-  --fm-bone: #ece5d3;
+  --fm-steel-950: #0c0d0d;
+  --fm-steel-900: #131516;
+  --fm-steel-850: #17191a; /* the foot of a selected plate */
+  --fm-steel-800: #1f2224;
+  --fm-steel-700: #2c3033; /* the head of a selected plate */
+  --fm-steel-600: #3a3e42;
+  --fm-steel-550: #454a4e;
+  --fm-steel-500: #53585c;
+  --fm-steel-400: #6b7074;
+  --fm-steel-300: #969a9c;
+  --fm-steel-200: #c0c3c2;
+  --fm-tape: #0e0f10; /* label tape, and the dark half of a hazard stripe */
+  --fm-tape-edge: rgb(255 255 255 / 0.34); /* the light rim that holds a tape's outline on iron */
+
+  /*
+   * Bone: text on iron and on the mat. Bone and bone-dim reach 4.5:1 on every
+   * dark Scope surface. Quiet and sub go on iron only, never on the mat.
+   */
+  --fm-bone: #f0e9d6;
   --fm-bone-dim: #c9c2af;
   --fm-bone-quiet: #b0a997;
   --fm-bone-sub: #9a9483;
+  /* A selected canvas card's title plate and frame: bone held back toward putty. */
+  --fm-bone-plate: #e0d8c1;
 
-  /* Machine enamel: the green surfaces the work lies on. No texture. */
-  --fm-board: #1c4438;
-  --fm-bench: #163229;
-  --fm-bench-raised: #1d3f34;
-  --fm-bench-selected: #265445;
-  --fm-bench-line: #285244;
-  --fm-bench-well: #0d1c17;
-
-  /* Paper: prose Scope renders. With authored pages, the only bright surface. */
-  --fm-paper: #ebe4d1;
-  --fm-paper-shade: #ddd4bd;
-  --fm-paper-line: #c9bfa5;
+  /* Ink: text on putty, aluminium and paper. Both reach 4.5:1 on all three. */
   --fm-ink: #1b1a16;
-  --fm-ink-dim: #4d483b;
+  --fm-ink-dim: #4a4538;
   --fm-ink-link: #6b4300;
 
-  /* Yellow enamel: the cap of the one primary action, and nothing else. */
+  /*
+   * Cutting mat: the green the work lies on. The canvas board is the lightest
+   * and carries the grid; tool views lie on the deeper bench, which has none.
+   */
+  --fm-board: #2a6652;
+  --fm-board-deep: #1c4c3c;
+  --fm-bench: #1e4f40;
+  --fm-bench-raised: #235847;
+  --fm-bench-selected: #1d2022; /* a black-iron plate, like every other selection */
+  --fm-bench-line: #2f6b57;
+  --fm-bench-well: #123328;
+  --fm-sketch-mat: #17382e; /* under Sketchpad strokes, which need the darkest green */
+
+  /* Paper: prose Scope renders. Warmer and lighter than putty, so a document is not the drawer. */
+  --fm-paper: #f3eee0;
+  --fm-paper-shade: #e6dfcc;
+  --fm-paper-line: #cfc6ad;
+
+  /* Kind enamels: the tile that leads a drawer row, with its label on putty and on iron. */
+  --fm-kind-canvas: #1f7a5c;
+  --fm-kind-canvas-ink: #14573f;
+  --fm-kind-canvas-light: #7fd6b4;
+  --fm-kind-plan: #1f3f7a;
+  --fm-kind-plan-ink: #1f3f7a;
+  --fm-kind-plan-light: #a3bdf2;
+  --fm-kind-retro: #b8476f;
+  --fm-kind-retro-ink: #8a2850;
+  --fm-kind-retro-light: #f2a9c2;
+  --fm-kind-folder: #c08a2e;
+  --fm-kind-folder-ink: #6b4a0c;
+  --fm-kind-folder-light: #e8c377;
+  --fm-kind-folder-glyph: #231800;
+  --fm-kind-document: #1f7f8c;
+  --fm-kind-document-ink: #135c66;
+  --fm-kind-document-light: #86d6e0;
+  --fm-kind-pulls: #5b4b9a;
+  --fm-kind-pulls-ink: #43357a;
+  --fm-kind-pulls-light: #c0b5f0;
+  --fm-kind-tool: #3a3e42;
+  --fm-kind-tool-ink: #4a4538;
+  --fm-kind-tool-light: #c9c2af;
+
+  /* Yellow enamel: the cap of the one primary action. It sits on iron, never on putty or aluminium. */
   --fm-primary: #f6c915;
   --fm-primary-hi: #ffe166;
   --fm-primary-lo: #b38a00;
@@ -123,10 +169,12 @@
   /* Outcomes and unread. Each colour has one meaning. */
   --fm-success: #46c999;
   --fm-failure: #e8344e;
+  --fm-failure-ink: #a80f26; /* failure as lettering or a glyph on putty */
   --fm-warning: #f48204;
   --fm-working: #447ab6;
   --fm-working-lo: #2f5b8c;
-  --fm-unread: #5aa9ff;
+  --fm-unread: #1a7cf2;
+  --fm-unread-ring: #fff; /* keeps the dot round on aluminium, putty and iron alike */
   --fm-red-enamel: #c43628;
   --fm-red-enamel-hi: #d04534;
   --fm-red-enamel-lo: #8a2216;
@@ -168,7 +216,8 @@
   --fm-text-hero: 40px;
   --fm-text-mono: 13px;
   --fm-leading-mono: 21px;
-  --fm-text-strip: 12px; /* tab titles; the strip is too low for detail size */
+  --fm-text-strip: 13px;
+  --fm-text-small: 12px;
   --fm-text-tape: 9.5px;
   --fm-weight-regular: 400;
   --fm-weight-medium: 500;
@@ -188,13 +237,13 @@
   --fm-control-compact: 28px;
   --fm-control-small: 24px;
   --fm-row: 44px;
-  /* The strip is lower than a compact control: it is on screen all day. */
-  --fm-strip-height: 28px;
-  --fm-tab-height: 24px;
-  --fm-tab-width: 200px;
+  /* The strip: 4 px of aluminium over tabs that stand on the 2 px line above the work. */
+  --fm-strip-lead: 4px;
+  --fm-strip-line: 2px;
+  --fm-tab-height: 28px;
+  --fm-tab-width: 220px;
   --fm-tab-min-width: 136px;
-  --fm-bezel: 6px;
-  --fm-bar: 3px; /* the bone bar on the edge of whatever is selected */
+  --fm-bar: 3px; /* the bone bar on the edge of a selection that has no plate of its own */
   --fm-drawer-width: 380px;
   --fm-travel: 3px; /* how far a pushbutton depresses; also its visible wall */
   --fm-reading-width: 760px;
@@ -209,18 +258,18 @@
   --fm-inset-2:
     inset 0 3px 6px rgb(0 0 0 / 0.85), inset 0 0 0 1px rgb(0 0 0 / 0.6),
     0 1px 0 rgb(255 255 255 / 0.12);
-  /* A scribed line parts two plates: one dark pixel over one light pixel. */
+  /* A well cut into putty: a warm shadow under its upper lip, light on the lower. */
+  --fm-inset-putty: inset 0 2px 3px rgb(60 50 20 / 0.34), 0 1px 0 rgb(255 255 255 / 0.55);
+  /* The plate under whatever is selected: black iron, lit along its top edge. */
+  --fm-mat-selected: linear-gradient(180deg, var(--fm-steel-700), var(--fm-steel-850));
+  --fm-selected-edge: inset 0 1px 0 rgb(255 255 255 / 0.22), inset 0 0 0 1px #000;
+  --fm-overlay: rgb(6 7 8 / 0.62);
+  /* A scribed line parts two iron plates: one dark pixel over one light pixel. */
   --fm-scribe-dark: #000;
   --fm-scribe-light: rgb(255 255 255 / 0.12);
-  /* Sections stacked on one textured plate differ in lightness by a flat tint. */
+  /* Sections stacked on one iron plate differ in lightness by a flat tint. */
   --fm-tint-raised: rgb(255 255 255 / 0.04);
   --fm-tint-sunk: rgb(0 0 0 / 0.3);
-  --fm-hover: rgb(255 255 255 / 0.06);
-  /* Keyboard focus on a control that is not typed into: stronger light, no ring. */
-  --fm-focus-light: rgb(255 255 255 / 0.15);
-  /* The ring around a field while a person types in it. Nothing else has one. */
-  --fm-focus: 2px solid var(--fm-bone);
-  --fm-overlay: rgb(6 7 8 / 0.72);
 
   /* Motion. Mass picks the curve: light parts spring, heavy plates land with one short rebound. */
   --fm-dur-press: 70ms;
@@ -249,45 +298,42 @@
   /* Texture tiles, drawn once ahead of time. Nothing computes noise while Scope runs. */
   --fm-tex-brush: url("./textures/brush.png");
   --fm-tex-grain: url("./textures/grain.png");
-  /* The registration cross of the canvas board, one per 80 px of board. */
-  --fm-tex-cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Cpath d='M36 40h9M40 36v9' stroke='%23ece5d3' stroke-opacity='0.22' stroke-width='1'/%3E%3C/svg%3E");
+  /*
+   * The cutting mat's grid, one tile per 80 px of board: a line every 16 px and
+   * a stronger one every 80. Strokes keep one pixel at any zoom.
+   */
+  --fm-tex-grid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80' width='80' height='80' fill='none' stroke='%23e2f4ce' shape-rendering='crispEdges'%3E%3Cpath vector-effect='non-scaling-stroke' stroke-opacity='0.075' d='M16.5 0v80M32.5 0v80M48.5 0v80M64.5 0v80M0 16.5h80M0 32.5h80M0 48.5h80M0 64.5h80'/%3E%3Cpath vector-effect='non-scaling-stroke' stroke-opacity='0.2' d='M0.5 0v80M0 0.5h80'/%3E%3C/svg%3E");
 
   /* Outcome glyphs, each already in its colour: information, success, warning, failure. */
-  --fm-glyph-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ece5d3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 11v6M12 7.3v.2'/%3E%3C/svg%3E");
+  --fm-glyph-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f0e9d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 11v6M12 7.3v.2'/%3E%3C/svg%3E");
   --fm-glyph-success: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2346c999' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 12.5l5 5 10-11'/%3E%3C/svg%3E");
   --fm-glyph-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f48204' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5l9.5 16.5h-19z'/%3E%3Cpath d='M12 10v4.5M12 17.2v.2'/%3E%3C/svg%3E");
   --fm-glyph-failure: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fc9a86' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2.5h8L21.5 8v8L16 21.5H8L2.5 16V8z'/%3E%3Cpath d='M12 7.5v5.5M12 16.5v.2'/%3E%3C/svg%3E");
-  --fm-glyph-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ece5d3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --fm-glyph-chevron-bone: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f0e9d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --fm-glyph-chevron-ink: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231b1a16' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 
-  /* Materials: the tile under a veil of the plate's own colour, so intensity scales it exactly. */
+  /* Materials. Aluminium is the brush tile under a veil of its own colour, so intensity scales it exactly. */
   --fm-veil-plate: calc((1 - var(--fm-intensity-plate)) * 100%);
-  --fm-veil-raised: calc((1 - var(--fm-intensity-raised)) * 100%);
   --fm-veil-cap: calc((1 - var(--fm-intensity-cap)) * 100%);
-  --fm-mat-strip:
+  --fm-mat-alu:
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--fm-strip-hi) var(--fm-veil-plate), transparent),
-      color-mix(in srgb, var(--fm-strip) var(--fm-veil-plate), transparent) 58%,
-      color-mix(in srgb, var(--fm-strip-lo) var(--fm-veil-plate), transparent)
+      color-mix(in srgb, var(--fm-alu-hi) var(--fm-veil-plate), transparent),
+      color-mix(in srgb, var(--fm-alu) var(--fm-veil-plate), transparent) 45%,
+      color-mix(in srgb, var(--fm-alu-lo) var(--fm-veil-plate), transparent)
     ),
     var(--fm-tex-brush),
-    linear-gradient(180deg, var(--fm-strip-hi), var(--fm-strip) 58%, var(--fm-strip-lo));
-  --fm-mat-cabinet:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--fm-cabinet-hi) var(--fm-veil-plate), transparent),
-      color-mix(in srgb, var(--fm-cabinet) var(--fm-veil-plate), transparent) 60%,
-      color-mix(in srgb, var(--fm-cabinet-lo) var(--fm-veil-plate), transparent)
-    ),
-    var(--fm-tex-brush),
-    linear-gradient(180deg, var(--fm-cabinet-hi), var(--fm-cabinet) 60%, var(--fm-cabinet-lo));
-  --fm-mat-raised:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--fm-raised-hi) var(--fm-veil-raised), transparent),
-      color-mix(in srgb, var(--fm-raised-lo) var(--fm-veil-raised), transparent)
-    ),
-    var(--fm-tex-brush), linear-gradient(180deg, var(--fm-raised-hi), var(--fm-raised-lo));
+    linear-gradient(180deg, var(--fm-alu-hi), var(--fm-alu) 45%, var(--fm-alu-lo));
+  /* Putty is paint: no texture, lit from the left edge of the cabinet. */
+  --fm-mat-putty: linear-gradient(
+    90deg,
+    var(--fm-putty-hi),
+    var(--fm-putty) 14%,
+    var(--fm-putty) 90%,
+    var(--fm-putty-lo)
+  );
+  /* Cast iron: a rail, a dialog body, a floating panel. */
+  --fm-mat-iron: linear-gradient(180deg, #26292c, #1b1d1f 55%, var(--fm-steel-850));
   --fm-mat-brass: linear-gradient(
     180deg,
     var(--fm-brass-hi),
@@ -301,22 +347,12 @@
     var(--fm-brass-lo)
   );
 
-  /* Label colours for Excalidraw's own dark controls in Sketchpad. */
-  --fm-sketch-text: #f1f1f4;
-  --fm-sketch-muted: #c2c2cd;
-
   /*
-   * Content that follows a light or dark scheme of its own: plain HTML
-   * artifacts and the plan, pull request and prototype documents. The
-   * Appearance setting picks the scheme; Scope's surfaces ignore it.
+   * Content that brings no colours of its own: plain HTML artifacts and the
+   * plan, pull request and prototype documents. It reads as a light page.
    */
   --fm-content-scheme: light;
   --fm-content-page: #ffffff;
-}
-
-:root[data-theme="dark"] {
-  --fm-content-scheme: dark;
-  --fm-content-page: #121212;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -3,7 +3,6 @@ import { Copy } from "lucide-react";
 import { decode } from "@irudd-scope/protocol";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { useRemotes } from "../../renderer/remote-names.ts";
-import type { Theme } from "../../renderer/appearance.ts";
 import type { TabContext } from "../api.ts";
 import type { Tab } from "../../workspace/contract.ts";
 import { FolderTabState, folderAncestors, type FolderTabData } from "./contract.ts";
@@ -56,12 +55,10 @@ export function FolderView({
   tab,
   context,
   active,
-  theme,
 }: {
   tab: Tab;
   context: TabContext;
   active: boolean;
-  theme: Theme;
 }) {
   const data = decode(FolderTabState, tab.state).data;
   const updateReading = (next: FolderTabData) => context.updateState({ version: 1, data: next });
@@ -339,7 +336,6 @@ export function FolderView({
               edits={edits}
               expanded={fullPreview}
               onExpand={setFullPreview}
-              theme={theme}
             />
           ) : (
             <p className="folder-preview folder-state">Select a file to preview it.</p>

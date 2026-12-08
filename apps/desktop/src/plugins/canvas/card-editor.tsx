@@ -220,7 +220,7 @@ export function CardEditor({
         {/* Shown once the saved place is known, so it never jumps after opening. */}
         {toolbar.loaded && (
           <FloatingOverlay
-            className="canvas-card-toolbar"
+            className="canvas-card-toolbar fm-light"
             label="card toolbar"
             position={toolbar.position}
             onPosition={toolbar.save}

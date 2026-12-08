@@ -48,7 +48,6 @@ export class WorkspaceFrameHost {
   >();
   private snapshot?: WorkspaceSnapshot;
   private appState?: WorkspaceAppState;
-  private theme = "light";
   private active = false;
   private disposed = false;
   private closingFlushes = 0;
@@ -139,11 +138,6 @@ export class WorkspaceFrameHost {
       if (frame.ready) this.post(frame, { type: "scope-github-workspace-node-state-refresh" });
   }
 
-  setTheme(theme: string) {
-    this.theme = theme;
-    for (const frame of this.frames.values()) this.sendSnapshot(frame);
-  }
-
   setActive(active: boolean, refresh = false) {
     this.active = active;
     return this.reportInterest(refresh);
@@ -169,7 +163,7 @@ export class WorkspaceFrameHost {
   private sendSnapshot(frame: Frame) {
     const snapshot = this.snapshot;
     if (!snapshot || !frame.ready) return;
-    const signature = `${snapshot.generation}:${this.theme}`;
+    const signature = String(snapshot.generation);
     if (frame.signature === signature) return;
     frame.signature = signature;
     this.post(frame, {
@@ -187,7 +181,8 @@ export class WorkspaceFrameHost {
           repository: snapshot.repository,
           boardRef: snapshot.boardRef,
           viewer: snapshot.viewer,
-          theme: this.theme,
+          // Authored apps read a color scheme here. Scope has one look, with light pages.
+          theme: "light",
         },
         sync: snapshot.sync,
       },

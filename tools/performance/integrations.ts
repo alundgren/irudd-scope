@@ -69,30 +69,16 @@ export async function relay(s: Session, hub: Awaited<ReturnType<typeof pressureH
 }
 export async function settings(s: Session) {
   s.feature = "settings";
-  await s.run("search-change-appearance", "interaction", async () => {
+  await s.run("search-open-section", "interaction", async () => {
     await s.page.keyboard.press("ControlOrMeta+,");
-    await s.page.getByLabel("Search settings").fill("appearance");
-    const theme = s.page.getByLabel("Appearance", { exact: true });
-    await theme.selectOption("dark");
-    await until(
-      () => s.page.locator("html").getAttribute("data-theme"),
-      (value) => value === "dark",
-    );
-    await theme.selectOption("light");
-    await until(
-      () => s.page.locator("html").getAttribute("data-theme"),
-      (value) => value === "light",
-    );
+    await s.page.getByLabel("Search settings").fill("agent tools");
+    await s.page.getByRole("button", { name: "Agent tools", exact: false }).waitFor();
     await s.page
       .getByRole("dialog", { name: "Settings", exact: true })
       .getByRole("button", { name: "Close", exact: true })
       .click();
   });
-  s.status(
-    s.feature,
-    "measured",
-    "Visible settings search, persisted appearance and renderer theme update",
-  );
+  s.status(s.feature, "measured", "Visible settings search opening the matching section");
 }
 export async function voice(s: Session) {
   s.feature = "voice.receipts-audio";

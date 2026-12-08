@@ -74,7 +74,9 @@ async function main() {
   await store.load();
   const voice = new VoiceService(store);
   await voice.start();
-  nativeTheme.themeSource = store.settings().appearance;
+  // Scope has one look with light document pages, so pages that follow the system scheme
+  // get light whatever the device prefers.
+  nativeTheme.themeSource = "light";
   let lifecycle: DesktopLifecycle;
   let memory: MemoryService | undefined;
   let librarian: LibrarianService | undefined;
@@ -145,7 +147,7 @@ async function main() {
     minHeight: 480,
     title: "Scope",
     // The bench colour of renderer/tokens.css, so the window is not white before the page paints.
-    backgroundColor: "#163229",
+    backgroundColor: "#1e4f40",
     titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
     autoHideMenuBar: true,
     icon,

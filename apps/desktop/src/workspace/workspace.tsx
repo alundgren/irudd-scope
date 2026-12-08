@@ -34,7 +34,6 @@ import { SettingsDialog } from "../renderer/settings-dialog.tsx";
 import { UpdateNotice } from "../renderer/installation-settings.tsx";
 import { MemoryNotice } from "../renderer/memory-settings.tsx";
 import type { Artifact } from "@irudd-scope/protocol";
-import { useAppearance } from "../renderer/appearance.ts";
 import { SettingsContext } from "../renderer/settings-context.tsx";
 import type { SettingsView } from "../settings.ts";
 import { useArtifactLibrary } from "../library/use-library.ts";
@@ -53,12 +52,12 @@ import { flushWorkspace } from "./persistence.ts";
 import { PresentationPointer } from "./presentation-pointer.tsx";
 import { observeFrameKeyboard } from "./frame-documents.ts";
 import { isBuiltinTab } from "../plugins/registry.ts";
+import { storyChapters } from "./story-chapters.ts";
 import { pluginForArtifact, tabArtifactId } from "../plugins/registry.renderer.ts";
 
 type FullscreenMode = "edit" | "view" | "present";
 
 export function App({ initialSettings }: { initialSettings: SettingsView | undefined }) {
-  const { theme, setAppearance } = useAppearance(initialSettings?.appearance ?? "system");
   const [preferences, setPreferences] = useState(initialSettings);
   const [settings, setSettings] = useState(false);
   const [settingsQuery, setSettingsQuery] = useState("");
@@ -449,6 +448,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
           onReorder={moveTab}
           onClose={close}
           onTrash={trash}
+          onEmptyTrash={window.scope.emptyTrash}
           onSearch={openSearch}
         />
       )}
@@ -552,7 +552,6 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                   escapes={escapes.current}
                   updateOverlayPosition={updateOverlayPosition}
                   onClose={(id) => void close(id)}
-                  theme={theme}
                   focus={focus && id === workspace.selected}
                   viewing={viewing && id === workspace.selected}
                 />
@@ -728,10 +727,8 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
           <SettingsViewPanel
             key={settingsQuery}
             initialQuery={settingsQuery}
-            onSettingsChange={(value) => {
-              setPreferences(value);
-              setAppearance(value.appearance);
-            }}
+            onSettingsChange={setPreferences}
+            stories={storyChapters}
           />
         </SettingsDialog>
       </Dialog>

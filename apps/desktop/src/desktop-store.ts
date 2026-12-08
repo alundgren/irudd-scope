@@ -16,12 +16,7 @@ import { decode } from "@irudd-scope/protocol";
 import { ChatPanelState, ChatProgramChoice } from "./plugins/canvas/chat/contract.ts";
 import { memoryCredentials, type CredentialStore, type CredentialFactory } from "./credentials.ts";
 
-import {
-  Appearance,
-  decodeSettingsUpdate,
-  type SettingsUpdate,
-  type SettingsView,
-} from "./settings.ts";
+import { decodeSettingsUpdate, type SettingsUpdate, type SettingsView } from "./settings.ts";
 import {
   OverlayPosition,
   Uuid,
@@ -47,7 +42,6 @@ const SAVED_PROVIDER = "openrouter";
 const SAVED_MODEL = "google/gemini-3.8-flash";
 const SavedSettings = Schema.Struct({
   version: Schema.Literal(2),
-  appearance: Schema.optionalKey(Appearance),
   voiceGenerationEnabled: Schema.optionalKey(Schema.Boolean),
   provider: Schema.Literal(SAVED_PROVIDER),
   model: Schema.Literal(SAVED_MODEL),
@@ -68,6 +62,8 @@ const LegacySettings = Schema.Struct({
   apiKey: Schema.optionalKey(Schema.String),
   // Removed diagram generation switch; read so older documents still load, then dropped.
   diagramGenerationEnabled: Schema.optionalKey(Schema.Boolean),
+  // Removed content color scheme choice; read so older documents still load, then dropped.
+  appearance: Schema.optionalKey(Schema.Literals(["system", "light", "dark"])),
 });
 const databaseRuntime = (filename: string) => ManagedRuntime.make(SqliteClient.layer({ filename }));
 
@@ -195,7 +191,6 @@ export class DesktopStore {
           version: 2,
           provider: saved.provider,
           model: saved.model,
-          appearance: saved.appearance ?? "system",
           voiceGenerationEnabled: saved.voiceGenerationEnabled ?? false,
         };
       }
@@ -621,7 +616,6 @@ export class DesktopStore {
 
   settings(): SettingsView {
     return {
-      appearance: this.saved.appearance ?? "system",
       voiceGenerationEnabled: this.saved.voiceGenerationEnabled ?? false,
       cardChatEnabled: this.cardChatEnabled,
       cardChatProgram: this.cardChatProgram,
@@ -650,7 +644,6 @@ export class DesktopStore {
     return this.enqueue(async () => {
       const input = decodeSettingsUpdate(value);
       const next = { ...this.saved };
-      if (input.appearance !== undefined) next.appearance = input.appearance;
       if (input.voiceGenerationEnabled !== undefined)
         next.voiceGenerationEnabled = input.voiceGenerationEnabled;
       if (input.removeApiKey && input.apiKey)

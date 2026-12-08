@@ -152,7 +152,7 @@ keyboard. Search opens matching sections; clearing it returns to the compact
 overview. Fields keep unsaved input when collapsed or filtered out. The search
 field and top-right close button stay visible while the sections scroll. Empty results
 offer Clear search and return focus to the search field.
-Appearance saves when changed. Voice generation is a searchable section, off by
+Scope has one look; there is no color scheme setting. Voice generation is a searchable section, off by
 default. It uses a sliding switch
 beside a fixed setting name, with adjacent On or Off text showing the current
 state. Thumb position and color also distinguish the states. The switch saves
@@ -531,7 +531,8 @@ hands that file to an agent, and opens the result again.
 
 Its left menu keeps Excalidraw's Open, Save to, Export image, Save as image,
 command palette, Find on canvas, Help, and canvas background, plus Fit to canvas,
-Library, and Reset canvas. Theme follows Scope's appearance. Pasted images are
+Library, and Reset canvas. The drawing sits on a deep green mat under dark iron
+controls, with light strokes by default. Pasted images are
 allowed. Drawings save automatically; there is no Save button. A failed save
 shows Retry. A drawing over 32 MiB shows an error and asks the person to remove
 an image.
@@ -711,8 +712,8 @@ instruction naming the plan commands, not the item data.
 
 Discussion stays in the coding session. There is no questionnaire, approval button
 or forced prose sidebar. Authored plans use dark neutral presentation with strong
-whole-scenario boundaries and visual checks where useful. Native controls follow
-Scope appearance. Each full check procedure remains accessible. Tab switching and
+whole-scenario boundaries and visual checks where useful. Native controls use
+the light color scheme. Each full check procedure remains accessible. Tab switching and
 hiding retain the document; current overview position and selected work view/item
 survive restart. Updates retain the current reading position where content permits.
 Legacy HTML plans become ordinary HTML tabs with their content and lifecycle intact.
@@ -926,8 +927,8 @@ two rows of four columns, with Subject using two columns in the first row.
 Fields use multiline reading text, and the full-width assembled prompt scrolls
 below them. The horizontal divider supports dragging, arrow keys, Shift for
 larger steps, and Home to restore the default. Smaller windows scroll the
-editor instead of reducing fields to single lines. Appearance and typography
-follow Scope settings and shared tokens.
+editor instead of reducing fields to single lines. Colors and typography
+follow the shared tokens.
 
 Each field heading opens a full-window picker with field guidance and server
 search across item names, fragments, and descriptions. Explicit pagination

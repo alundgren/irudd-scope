@@ -627,7 +627,7 @@ formats are compatibility contracts.
 | Source           | Optional publication provenance, such as host, repository, or agent. Unknown values stay absent.   | Protocol contract; `packages/cli` collects available values.                                              |
 | Artifact library | Published artifact metadata and the desktop's connection status.                                   | `apps/desktop/src/library/library.ts`; `library/use-library.ts` tracks unread updates.                    |
 | Workspace        | Active, queued, and trashed tab records, retention timestamps, groups, and selection.              | `apps/desktop/src/workspace/contract.ts` defines the contract; `workspace/use-workspace.ts` manages tabs. |
-| Settings         | Appearance, provider configuration, credential presence, and the card chat program and model.      | `apps/desktop/src/settings.ts` defines the contract; `desktop-store.ts` stores preferences.               |
+| Settings         | Provider configuration, credential presence, and the card chat program and model.                  | `apps/desktop/src/settings.ts` defines the contract; `desktop-store.ts` stores preferences.               |
 | Sketchpad        | The built-in Excalidraw canvas the person uses; agents have no access to it.                       | `apps/desktop/src/plugins/sketchpad/view.tsx` owns editing.                                               |
 | Sketchpad draft  | Local Excalidraw serialization and view position, stored only while the canvas is not empty.       | `apps/desktop/src/plugins/sketchpad/contract.ts`; `library/store.ts` stores drafts.                       |
 | Canvas           | A tab holding a board of cards; the person adds, arranges and opens them.                          | `apps/desktop/src/plugins/canvas/` shows it; `library/canvas-store.ts` stores it in `scope.db`.           |
@@ -1109,10 +1109,10 @@ maps the type to a function that turns its content into a frame run, and
 itself, so only stored content runs. A prototype's run is its default screen,
 before any input, at its mobile size when its meta viewport is mobile and at
 the desktop size otherwise, captured at half scale. Main keeps each thumbnail
-in memory for the card version and the light or dark appearance it was captured
-in, the 200 most recently asked for, so redrawing the board reuses it and a new
-version or appearance captures again. Thumbnails are never stored. A run that
-fails or never starts leaves no thumbnail.
+in memory for the card version it was captured from, the 200 most recently
+asked for, so redrawing the board reuses it and a new version captures again.
+Thumbnails are never stored. A run that fails or never starts leaves no
+thumbnail.
 
 OpenRouter provides voice generation. The settings form submits a new key to main and clears the input after saving.
 Main stores the key through its credential store in a profile-specific macOS

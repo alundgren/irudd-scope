@@ -18,12 +18,6 @@ const settingsSections = [
       "okf irudd-okf memory personal knowledge github repository sync conflicts bundle remotes",
   },
   {
-    id: "appearance",
-    title: "Appearance",
-    description: "Color scheme of documents and HTML artifacts",
-    terms: "theme system light dark colors",
-  },
-  {
     id: "voice",
     title: "Voice generation",
     description: "Let coding agents generate narration audio",
@@ -65,6 +59,12 @@ const settingsSections = [
     title: "Signing certificate",
     description: "Reduce Keychain permission prompts",
     terms: "permission nag identity name fingerprint connect certificate cert local sign",
+  },
+  {
+    id: "debug",
+    title: "Debug",
+    description: "Inspect Scope's own controls in the Storybook",
+    terms: "developer storybook stories components design tokens palette specimens",
   },
 ] as const;
 

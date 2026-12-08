@@ -2,10 +2,7 @@ import { Schema } from "effect";
 import { decode } from "@irudd-scope/protocol";
 import { ChatProgramChoice } from "./plugins/canvas/chat/contract.ts";
 
-export const Appearance = Schema.Literals(["system", "light", "dark"]);
-export type Appearance = typeof Appearance.Type;
 export const SettingsUpdate = Schema.Struct({
-  appearance: Schema.optionalKey(Appearance),
   voiceGenerationEnabled: Schema.optionalKey(Schema.Boolean),
   cardChatEnabled: Schema.optionalKey(Schema.Boolean),
   cardChatProgram: Schema.optionalKey(ChatProgramChoice),
@@ -21,7 +18,6 @@ export function decodeSettingsUpdate(value: unknown): SettingsUpdate {
   }
 }
 export type SettingsView = {
-  appearance: Appearance;
   voiceGenerationEnabled: boolean;
   cardChatEnabled: boolean;
   /** The program, model, reasoning and speed for card chat; null until Settings saves one. */

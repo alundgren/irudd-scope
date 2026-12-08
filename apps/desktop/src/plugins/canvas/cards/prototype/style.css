@@ -17,7 +17,7 @@
 .prototype-zoom-level {
   min-width: 3.6em;
   padding-inline: var(--fm-space-1);
-  font: 600 var(--fm-text-strip) / var(--fm-control-small) var(--fm-font-mono);
+  font: 600 12px / var(--fm-control-small) var(--fm-font-mono);
 }
 .prototype-stage {
   position: relative;
@@ -71,7 +71,7 @@
   position: relative;
 }
 .prototype-error-button {
-  color: var(--fm-danger-text);
+  color: var(--fm-text-danger);
 }
 .prototype-error-list {
   position: absolute;
@@ -86,7 +86,7 @@
   padding: var(--fm-space-2) var(--fm-space-3);
   border: 1px solid #000;
   border-radius: var(--fm-radius-plate);
-  background: var(--fm-mat-cabinet);
+  background: var(--fm-mat-iron);
   box-shadow: var(--fm-raise-3);
   color: var(--fm-bone);
   font: 400 var(--fm-text-mono) / var(--fm-leading-mono) var(--fm-font-mono);

@@ -51,7 +51,6 @@ export class PullRequestsFrameHost {
   >();
   private snapshot?: PullRequestsSnapshot;
   private appState?: PullRequestsAppState;
-  private theme = "light";
   private active = false;
   private disposed = false;
   private closingFlushes = 0;
@@ -149,10 +148,6 @@ export class PullRequestsFrameHost {
     for (const frame of this.frames.values())
       if (frame.ready) this.post(frame, { type: "scope-pull-request-state-refresh" });
   }
-  setTheme(theme: string) {
-    this.theme = theme;
-    for (const frame of this.frames.values()) this.sendSnapshot(frame);
-  }
   setActive(active: boolean, refresh = false) {
     this.active = active;
     return this.reportInterest(refresh);
@@ -179,7 +174,7 @@ export class PullRequestsFrameHost {
   private sendSnapshot(frame: Frame) {
     const snapshot = this.snapshot;
     if (!snapshot || !frame.ready) return;
-    const signature = `${snapshot.generation}:${this.theme}`;
+    const signature = String(snapshot.generation);
     if (frame.signature === signature) return;
     frame.signature = signature;
     this.post(frame, {
@@ -192,7 +187,8 @@ export class PullRequestsFrameHost {
           name: this.options.name,
           repository: snapshot.repository,
           viewer: snapshot.viewer,
-          theme: this.theme,
+          // Authored apps read a color scheme here. Scope has one look, with light pages.
+          theme: "light",
         },
         sync: snapshot.sync,
       },

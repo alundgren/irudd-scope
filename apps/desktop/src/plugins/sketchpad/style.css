@@ -18,20 +18,65 @@
 .presentation-mode .sketchpad-view * {
   cursor: none !important;
 }
-/* Sketchpad keeps Excalidraw's own dark controls. These raise the contrast of their labels. */
+/* The drawing sits on a deep cutting mat. Excalidraw paints its own dark page under a filter it
+   owns, so the canvas is lightened onto the mat behind it instead of being recoloured: dark
+   page pixels give way to the mat and the light strokes stay as drawn. */
+.sketchpad-canvas {
+  background: var(--fm-sketch-mat);
+}
+.sketchpad-canvas .excalidraw {
+  background: var(--fm-sketch-mat);
+}
+.sketchpad-canvas .excalidraw canvas.static {
+  mix-blend-mode: lighten;
+}
+/* Excalidraw's controls become cast-iron plates with bone lettering and one yellow held state. */
 .sketchpad-canvas .excalidraw.theme--dark {
-  --color-on-surface: var(--fm-sketch-text);
-  --color-on-primary-container: var(--fm-sketch-text);
-  --popup-text-color: var(--fm-sketch-text);
-  --input-label-color: var(--fm-sketch-text);
-  --keybinding-color: var(--fm-sketch-muted);
+  --ui-font: var(--fm-font-ui);
+  --island-bg-color: var(--fm-steel-800);
+  --default-bg-color: var(--fm-steel-850);
+  --input-bg-color: var(--fm-steel-900);
+  --input-border-color: #000;
+  --input-hover-bg-color: var(--fm-steel-850);
+  --popup-secondary-bg-color: var(--fm-steel-850);
+  --color-surface-high: var(--fm-steel-600);
+  --color-surface-mid: var(--fm-steel-800);
+  --color-surface-low: var(--fm-steel-700);
+  --color-surface-lowest: var(--fm-steel-900);
+  --button-gray-1: var(--fm-steel-600);
+  --button-gray-2: var(--fm-steel-700);
+  --button-gray-3: var(--fm-steel-800);
+  --color-primary: var(--fm-primary);
+  --color-primary-darker: var(--fm-primary-hi);
+  --color-primary-darkest: var(--fm-primary-hi);
+  --color-primary-hover: var(--fm-primary-hi);
+  --color-brand-hover: var(--fm-primary-hi);
+  --color-brand-active: var(--fm-primary);
+  --color-primary-light: var(--fm-steel-600);
+  --color-primary-light-darker: var(--fm-steel-700);
+  --color-surface-primary-container: var(--fm-primary);
+  --color-on-primary-container: var(--fm-ink);
+  --color-on-surface: var(--fm-bone);
+  --popup-text-color: var(--fm-bone);
+  --input-label-color: var(--fm-bone);
+  --keybinding-color: var(--fm-bone-dim);
+  --color-border-outline: var(--fm-steel-400);
+  --color-border-outline-variant: var(--fm-steel-500);
+  --focus-highlight-color: var(--fm-primary);
+  --color-slider-track: var(--fm-steel-500);
+  --scrollbar-thumb: var(--fm-brass);
+  --scrollbar-thumb-hover: var(--fm-brass-hi);
+  --shadow-island:
+    inset 0 1px 0 rgb(255 255 255 / 0.1), 0 0 0 1px #000, 0 4px 10px rgb(0 0 0 / 0.4);
+  --border-radius-md: var(--fm-radius-plate);
+  --border-radius-lg: var(--fm-radius-plate);
 
   .HintViewer {
-    color: var(--fm-sketch-muted);
+    color: var(--fm-bone);
   }
 
   .dropdown-menu .dropdown-menu-item__shortcut {
-    color: var(--fm-sketch-muted);
+    color: var(--fm-bone-dim);
     opacity: 1;
   }
 }

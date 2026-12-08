@@ -14,7 +14,7 @@ import { tabArtifactId, tabLabel } from "../plugins/registry.renderer.ts";
 import type { TabLabelContext } from "../plugins/api.ts";
 import { isBuiltinTab } from "../plugins/registry.ts";
 import type { Tab } from "./contract.ts";
-import type { RetainedTab } from "./retention.ts";
+import type { RetainedTab, TrashEntry } from "./retention.ts";
 import { TabPermanence } from "./tab-permanence.tsx";
 import { TabOverflow } from "./tab-overflow.tsx";
 import { useTabDrag, type ReorderTab } from "./use-tab-drag.ts";
@@ -40,6 +40,7 @@ export function TabBar({
   onReorder,
   onClose,
   onTrash,
+  onEmptyTrash,
   onSearch,
 }: {
   tabs: readonly Tab[];
@@ -62,6 +63,7 @@ export function TabBar({
   onReorder: ReorderTab;
   onClose: (id: string) => Promise<void>;
   onTrash: (id: string) => Promise<void>;
+  onEmptyTrash: (entries: readonly TrashEntry[]) => Promise<unknown>;
   onSearch: () => void;
 }) {
   const navigation = useRef<HTMLElement>(null);
@@ -134,6 +136,7 @@ export function TabBar({
           onSelect={(id) => onSelect(id, true)}
           open={overflowOpen}
           onOpenChange={onOverflowChange}
+          onEmptyTrash={onEmptyTrash}
           restoreFocus={restoreOverflowFocus}
         />
         <div className="contents" role="tablist" aria-label="Artifacts" onKeyDown={navigateTabs}>
@@ -181,8 +184,8 @@ export function TabBar({
                   }
                   onClick={() => onSelect(id)}
                 >
-                  {label?.machine && <span className="tab-machine">{label.machine} · </span>}
-                  {title}
+                  <span className="tab-name">{title}</span>
+                  {label?.machine && <span className="fm-dymo">{label.machine}</span>}
                 </button>
                 {((artifactId && unread.has(artifactId)) || unreadTabs.has(id)) && (
                   <span

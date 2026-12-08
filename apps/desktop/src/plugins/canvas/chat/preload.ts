@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { ChatState, ChatTheme, ScopeChatBridge } from "./contract.ts";
+import type { ChatState, ScopeChatBridge } from "./contract.ts";
 
 function subscribe<T>(channel: string, listener: (value: T) => void) {
   const receive = (_event: unknown, value: T) => listener(value);
@@ -17,6 +17,5 @@ const bridge: ScopeChatBridge = {
   undoTurn: (input) => ipcRenderer.invoke("scope-chat:undo-turn", input),
   hide: () => ipcRenderer.invoke("scope-chat:hide"),
   onState: (listener) => subscribe<ChatState>("scope-chat:state", listener),
-  onTheme: (listener) => subscribe<ChatTheme>("scope-chat:theme", listener),
 };
 contextBridge.exposeInMainWorld("scopeChat", bridge);

@@ -16,6 +16,132 @@
   }
 }
 
+/* ---------- Surfaces ---------- */
+
+/*
+ * Iron and the mat are dark and take bone lettering; putty and aluminium are
+ * light and take ink. Controls read the roles below instead of a fixed colour,
+ * so one button, field or list suits whichever surface it lies on. Dark is the
+ * default. A surface inside another names its own side again: the selected
+ * black-iron row in the putty drawer, the iron bay of an open Settings section.
+ */
+:root,
+.fm-dark,
+.fm-dialog,
+.fm-notice,
+.connection-notice,
+.content-notice,
+.memory-notice,
+.error-bar,
+.artifact-tab.selected,
+.tab-drawer-row.selected,
+.empty-trash,
+.settings-section-content {
+  --fm-text: var(--fm-bone);
+  --fm-text-dim: var(--fm-bone-dim);
+  --fm-text-quiet: var(--fm-bone-quiet);
+  --fm-text-sub: var(--fm-bone-sub);
+  --fm-text-danger: var(--fm-danger-text);
+  --fm-text-inverse: var(--fm-ink);
+  --fm-line: var(--fm-scribe-dark);
+  --fm-line-light: var(--fm-scribe-light);
+  --fm-hover: rgb(255 255 255 / 0.06);
+  /* Keyboard focus on a control that is not typed into: stronger light, no ring. */
+  --fm-focus-light: rgb(255 255 255 / 0.15);
+  --fm-press: rgb(0 0 0 / 0.35);
+  /* The ring around a field while a person types in it. Nothing else has one. */
+  --fm-focus: 2px solid var(--fm-bone);
+  /* A raised cap: the everyday pushbutton. */
+  --fm-cap-hi: color-mix(in srgb, var(--fm-steel-400) 45%, var(--fm-steel-500));
+  --fm-cap: var(--fm-steel-500);
+  --fm-cap-lo: var(--fm-steel-600);
+  --fm-cap-wall: var(--fm-steel-950);
+  --fm-cap-edge: #08090a;
+  --fm-cap-ink: var(--fm-bone);
+  --fm-cap-emboss: 0 -1px 0 rgb(0 0 0 / 0.6);
+  --fm-cap-drop: rgb(0 0 0 / 0.55);
+  --fm-sheen-hover: rgb(255 255 255 / 0.06);
+  --fm-sheen-focus: rgb(255 255 255 / 0.15);
+  /* The blackened cap under red lettering. */
+  --fm-cap-dim-hi: color-mix(in srgb, var(--fm-steel-600), var(--fm-steel-700));
+  --fm-cap-dim: var(--fm-steel-700);
+  --fm-cap-dim-lo: var(--fm-steel-800);
+  --fm-quiet: rgb(255 255 255 / 0.03);
+  --fm-quiet-edge: rgb(0 0 0 / 0.7);
+  --fm-quiet-hover: var(--fm-steel-600);
+  --fm-quiet-press: var(--fm-steel-800);
+  /* A key that is held down, and the slot a row of keys sits in. */
+  --fm-held: linear-gradient(180deg, var(--fm-steel-550), var(--fm-steel-600));
+  --fm-held-edge: inset 0 -2px 0 var(--fm-bone), var(--fm-edge-hi);
+  --fm-slot: var(--fm-steel-950);
+  --fm-slot-shadow: var(--fm-inset-1);
+  /* A well a person types into. */
+  --fm-well: var(--fm-steel-950);
+  --fm-well-hover: #121315;
+  --fm-well-edge: #000;
+  --fm-well-shadow: var(--fm-inset-2);
+  --fm-off: var(--fm-steel-800);
+  --fm-off-line: var(--fm-steel-400);
+  --fm-glyph-chevron: var(--fm-glyph-chevron-bone);
+  --fm-scroll-track: var(--fm-steel-950);
+  color: var(--fm-text);
+}
+.fm-light,
+.workspace-bar,
+.tab-overflow-popup,
+.fm-dialog-head,
+.fm-dialog-close,
+.fm-dialog.search-dialog,
+.settings-search,
+.settings-notice,
+.settings-sections,
+.settings-dialog-footer,
+.focus-controls {
+  --fm-text: var(--fm-ink);
+  --fm-text-dim: var(--fm-ink-dim);
+  --fm-text-quiet: var(--fm-ink-dim);
+  --fm-text-sub: var(--fm-ink-dim);
+  --fm-text-danger: var(--fm-failure-ink);
+  --fm-text-inverse: var(--fm-bone);
+  --fm-line: var(--fm-putty-line);
+  --fm-line-light: rgb(255 255 255 / 0.45);
+  --fm-hover: rgb(0 0 0 / 0.07);
+  --fm-focus-light: rgb(0 0 0 / 0.15);
+  --fm-press: rgb(0 0 0 / 0.2);
+  --fm-focus: 2px solid var(--fm-ink);
+  --fm-cap-hi: var(--fm-alu-cap-hi);
+  --fm-cap: var(--fm-alu-cap);
+  --fm-cap-lo: var(--fm-alu-cap-lo);
+  --fm-cap-wall: var(--fm-alu-wall);
+  --fm-cap-edge: var(--fm-alu-line);
+  --fm-cap-ink: var(--fm-ink);
+  --fm-cap-emboss: 0 1px 0 rgb(255 255 255 / 0.6);
+  --fm-cap-drop: rgb(50 40 10 / 0.3);
+  --fm-sheen-hover: rgb(255 255 255 / 0.45);
+  --fm-sheen-focus: rgb(255 255 255 / 0.8);
+  --fm-cap-dim-hi: var(--fm-alu-cap-hi);
+  --fm-cap-dim: var(--fm-alu-cap);
+  --fm-cap-dim-lo: var(--fm-alu-cap-lo);
+  --fm-quiet: rgb(255 255 255 / 0.2);
+  --fm-quiet-edge: rgb(0 0 0 / 0.45);
+  --fm-quiet-hover: var(--fm-alu-cap);
+  --fm-quiet-press: var(--fm-putty-lo);
+  /* Held down on a light surface: a black-iron plate with bone lettering, like any selection. */
+  --fm-held: var(--fm-mat-selected);
+  --fm-held-edge: var(--fm-selected-edge), 0 1px 0 #000;
+  --fm-slot: var(--fm-putty-lo);
+  --fm-slot-shadow: inset 0 2px 3px rgb(60 50 20 / 0.45), 0 1px 0 rgb(255 255 255 / 0.55);
+  --fm-well: var(--fm-parchment);
+  --fm-well-hover: var(--fm-parchment-hi);
+  --fm-well-edge: var(--fm-putty-wall);
+  --fm-well-shadow: var(--fm-inset-putty);
+  --fm-off: rgb(0 0 0 / 0.05);
+  --fm-off-line: var(--fm-putty-wall);
+  --fm-glyph-chevron: var(--fm-glyph-chevron-ink);
+  --fm-scroll-track: var(--fm-putty-lo);
+  color: var(--fm-text);
+}
+
 html,
 body,
 #root {
@@ -24,13 +150,12 @@ body,
 }
 body {
   background: var(--fm-bench);
-  color: var(--fm-bone);
   font: var(--fm-weight-medium) var(--fm-text-ui) / var(--fm-leading-ui) var(--fm-font-ui);
   -webkit-font-smoothing: antialiased;
 }
 #root > [role="status"] {
   padding: var(--fm-space-8);
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
 }
 button,
 input,
@@ -58,8 +183,8 @@ pre {
   font-size: var(--fm-text-mono);
 }
 ::selection {
-  background: var(--fm-bone);
-  color: var(--fm-ink);
+  background: var(--fm-text);
+  color: var(--fm-text-inverse);
 }
 
 /*
@@ -95,11 +220,11 @@ pre {
   height: 12px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--fm-steel-950);
-  box-shadow: inset 0 0 3px #000;
+  background: var(--fm-scroll-track);
+  box-shadow: inset 0 0 3px rgb(0 0 0 / 0.5);
 }
 ::-webkit-scrollbar-thumb {
-  border: 3px solid var(--fm-steel-950);
+  border: 3px solid var(--fm-scroll-track);
   border-radius: 6px;
   background: repeating-linear-gradient(180deg, var(--fm-brass) 0 2px, var(--fm-brass-lo) 2px 4px);
 }
@@ -113,7 +238,7 @@ pre {
   background: repeating-linear-gradient(90deg, var(--fm-brass-hi) 0 2px, var(--fm-brass) 2px 4px);
 }
 ::-webkit-scrollbar-corner {
-  background: var(--fm-steel-950);
+  background: var(--fm-scroll-track);
 }
 
 /* ---------- Type ---------- */
@@ -132,7 +257,7 @@ h2 {
 .secondary,
 .fm-detail,
 .artifact-details dt {
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
   font-size: var(--fm-text-detail);
   line-height: var(--fm-leading-detail);
 }
@@ -140,7 +265,10 @@ h2 {
   font: 400 var(--fm-text-mono) / var(--fm-leading-mono) var(--fm-font-mono);
 }
 
-/* The machine a remote artifact comes from: embossed label tape with a steel rim. */
+/*
+ * The machine a remote artifact comes from: embossed label tape. The light rim
+ * keeps its outline on a black-iron plate, where the tape itself would vanish.
+ */
 .fm-dymo {
   display: inline-block;
   flex: none;
@@ -150,12 +278,11 @@ h2 {
   border-radius: var(--fm-radius-well);
   background: var(--fm-tape);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.16),
-    0 0 0 1px var(--fm-rim),
-    0 1px 0 rgb(0 0 0 / 0.7);
+    0 0 0 1px var(--fm-tape-edge),
+    0 1px 0 1px rgb(0 0 0 / 0.5);
   color: var(--fm-bone);
   font: 600 var(--fm-text-tape) / 14px var(--fm-font-mono);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -164,20 +291,21 @@ h2 {
 .unread-dot {
   display: inline-block;
   flex: none;
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--fm-unread);
+  box-shadow: 0 0 0 1.5px var(--fm-unread-ring);
 }
 
 /* ---------- Buttons ---------- */
 
 .fm-btn {
-  --face-hi: color-mix(in srgb, var(--fm-steel-400) 45%, var(--fm-steel-500));
-  --face: var(--fm-steel-500);
-  --face-lo: var(--fm-steel-600);
-  --wall: var(--fm-steel-950);
-  --ink: var(--fm-bone);
+  --face-hi: var(--fm-cap-hi);
+  --face: var(--fm-cap);
+  --face-lo: var(--fm-cap-lo);
+  --wall: var(--fm-cap-wall);
+  --ink: var(--fm-cap-ink);
   --sheen: 0 0 0 0 transparent;
   position: relative;
   display: inline-flex;
@@ -187,7 +315,7 @@ h2 {
   gap: var(--fm-space-2);
   height: var(--fm-control);
   padding: 0 14px;
-  border: 1px solid #08090a;
+  border: 1px solid var(--fm-cap-edge);
   border-radius: var(--fm-radius-control);
   background:
     linear-gradient(
@@ -200,14 +328,14 @@ h2 {
   color: var(--ink);
   font-weight: var(--fm-weight-strong);
   white-space: nowrap;
-  text-shadow: 0 -1px 0 rgb(0 0 0 / 0.6);
+  text-shadow: var(--fm-cap-emboss);
   user-select: none;
   box-shadow:
     inset var(--sheen),
     var(--fm-edge-hi),
     var(--fm-edge-lo),
     0 var(--fm-travel) 0 var(--wall),
-    0 calc(var(--fm-travel) + 2px) 4px rgb(0 0 0 / 0.55);
+    0 calc(var(--fm-travel) + 2px) 4px var(--fm-cap-drop);
   transition:
     transform var(--fm-dur-release) var(--fm-spring-light),
     box-shadow var(--fm-dur-release) var(--fm-spring-light);
@@ -220,10 +348,10 @@ h2 {
 }
 /* Hover lifts the light on the cap; no filter. */
 .fm-btn:hover {
-  --sheen: 0 0 0 40px var(--fm-hover);
+  --sheen: 0 0 0 40px var(--fm-sheen-hover);
 }
 .fm-btn:focus-visible {
-  --sheen: 0 0 0 40px var(--fm-focus-light);
+  --sheen: 0 0 0 40px var(--fm-sheen-focus);
 }
 .fm-btn:active {
   transform: translateY(var(--fm-travel));
@@ -241,14 +369,14 @@ h2 {
  */
 .fm-btn:disabled {
   transform: translateY(calc(var(--fm-travel) - 1px));
-  border: 1px dashed var(--fm-steel-400);
-  background: var(--fm-steel-800);
-  color: var(--fm-bone-dim);
+  border: 1px dashed var(--fm-off-line);
+  background: var(--fm-off);
+  color: var(--fm-text-dim);
   text-shadow: none;
   box-shadow: none;
   cursor: not-allowed;
 }
-/* Yellow enamel: the one primary action in view. */
+/* Yellow enamel: the one primary action in view. It belongs on iron. */
 .fm-btn--primary {
   --face-hi: var(--fm-primary-hi);
   --face: var(--fm-primary);
@@ -258,6 +386,12 @@ h2 {
   --ink: var(--fm-on-primary);
   border-color: #3b2900;
   text-shadow: 0 1px 0 rgb(255 255 255 / 0.4);
+}
+.fm-btn--primary:hover {
+  --sheen: 0 0 0 40px rgb(255 255 255 / 0.16);
+}
+.fm-btn--primary:focus-visible {
+  --sheen: 0 0 0 40px rgb(255 255 255 / 0.3);
 }
 /* Red enamel exists only behind an interlock or in a confirmation. */
 .fm-btn--stop {
@@ -273,64 +407,66 @@ h2 {
 .fm-btn--stop:hover {
   --sheen: 0 0 0 40px rgb(255 255 255 / 0.03);
 }
-/* Everyday destructive entry point: red lettering on a blackened cap. */
+.fm-btn--stop:focus-visible {
+  --sheen: 0 0 0 40px rgb(255 255 255 / 0.1);
+}
+/* Everyday destructive entry point: red lettering on a cap that is otherwise plain. */
 .fm-btn--danger {
-  /* Darker at the top than a steel-600 cap, so the red lettering clears 4.5:1 on all of it. */
-  --face-hi: color-mix(in srgb, var(--fm-steel-600), var(--fm-steel-700));
-  --face: var(--fm-steel-700);
-  --face-lo: var(--fm-steel-800);
-  --ink: var(--fm-danger-text);
+  --face-hi: var(--fm-cap-dim-hi);
+  --face: var(--fm-cap-dim);
+  --face-lo: var(--fm-cap-dim-lo);
+  --ink: var(--fm-text-danger);
 }
 /* A scribed outline: an action that is available but not the one to reach for. */
 .fm-btn--quiet {
-  border-color: rgb(0 0 0 / 0.7);
-  background: rgb(255 255 255 / 0.03);
-  box-shadow: 0 1px 0 rgb(255 255 255 / 0.09);
-  color: var(--fm-bone-dim);
+  border-color: var(--fm-quiet-edge);
+  background: var(--fm-quiet);
+  box-shadow: 0 1px 0 var(--fm-line-light);
+  color: var(--fm-text-dim);
   text-shadow: none;
 }
 .fm-btn--quiet:not(:disabled):is(:hover, :focus-visible) {
-  border-color: #08090a;
-  background: var(--fm-steel-600);
-  color: var(--fm-bone);
+  border-color: var(--fm-cap-edge);
+  background: var(--fm-quiet-hover);
+  color: var(--fm-text);
   box-shadow: var(--fm-edge-hi), var(--fm-edge-lo);
 }
 .fm-btn--quiet:not(:disabled):active {
   transform: translateY(1px);
-  border-color: #08090a;
-  background: var(--fm-steel-800);
-  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.6);
+  border-color: var(--fm-cap-edge);
+  background: var(--fm-quiet-press);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.4);
 }
 /* Flush: a tool that lies in its surface until the pointer or the keyboard reaches it. */
 .fm-btn--flush {
   border-color: transparent;
   background: none;
   box-shadow: none;
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
   font-weight: var(--fm-weight-medium);
   text-shadow: none;
 }
 .fm-btn--flush:hover {
   background: var(--fm-hover);
-  color: var(--fm-bone);
+  color: var(--fm-text);
   box-shadow: none;
 }
 .fm-btn--flush:focus-visible {
   background: var(--fm-focus-light);
-  color: var(--fm-bone);
+  color: var(--fm-text);
   box-shadow: none;
 }
 .fm-btn--flush:active {
   transform: translateY(1px);
-  background: rgb(0 0 0 / 0.35);
-  box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.6);
+  background: var(--fm-press);
+  box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.35);
 }
 /* Disabled in its surface: the dashed outline alone, and the label at full strength. */
 .fm-btn--flush:disabled {
   transform: none;
   background: none;
   box-shadow: none;
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
 }
 .fm-btn--link {
   height: auto;
@@ -338,7 +474,7 @@ h2 {
   border: 0;
   background: none;
   box-shadow: none;
-  color: var(--fm-bone);
+  color: var(--fm-text);
   font-weight: var(--fm-weight-medium);
   text-decoration: underline;
   text-decoration-thickness: 1px;
@@ -389,33 +525,33 @@ h2 {
   border-radius: 50%;
 }
 /*
- * A key that is held down: lighter, in full bone, with the bone bar along its
- * foot. It reads the same inside a well of interlocked keys and on its own.
+ * A key that is held down. On iron it is lighter steel with the bone bar along
+ * its foot; on putty and aluminium it is a black-iron plate. Bone lettering on both.
  */
 .fm-btn[aria-pressed="true"] {
   transform: none;
   border-color: #08090a;
-  background: linear-gradient(180deg, var(--fm-steel-550), var(--fm-steel-600));
+  background: var(--fm-held);
   color: var(--fm-bone);
   font-weight: var(--fm-weight-strong);
   text-shadow: 0 -1px 0 rgb(0 0 0 / 0.6);
-  box-shadow:
-    inset 0 -2px 0 var(--fm-bone),
-    var(--fm-edge-hi);
+  box-shadow: var(--fm-held-edge);
 }
-.fm-btn[aria-pressed="true"]:focus-visible {
-  background: linear-gradient(180deg, var(--fm-steel-500), var(--fm-steel-550));
+.fm-btn[aria-pressed="true"]:is(:hover, :focus-visible) {
+  box-shadow:
+    var(--fm-held-edge),
+    inset 0 0 0 40px rgb(255 255 255 / 0.08);
 }
 
-/* Interlocked keys: pressing one releases the others. The well clears every key by 3 px. */
+/* Interlocked keys: pressing one releases the others. The slot clears every key by 3 px. */
 .fm-seg {
   display: inline-flex;
   flex: none;
   gap: 2px;
   padding: 3px;
   border-radius: var(--fm-radius-control);
-  background: var(--fm-steel-950);
-  box-shadow: var(--fm-inset-1);
+  background: var(--fm-slot);
+  box-shadow: var(--fm-slot-shadow);
 }
 .fm-seg > .fm-btn {
   height: var(--fm-control-small);
@@ -432,12 +568,12 @@ h2 {
   min-width: 0;
   height: var(--fm-control);
   padding: 0 12px;
-  border: 1px solid #000;
+  border: 1px solid var(--fm-well-edge);
   border-radius: var(--fm-radius-well);
-  background: var(--fm-steel-950);
-  color: var(--fm-bone);
-  caret-color: var(--fm-bone);
-  box-shadow: var(--fm-inset-2);
+  background: var(--fm-well);
+  color: var(--fm-text);
+  caret-color: var(--fm-text);
+  box-shadow: var(--fm-well-shadow);
 }
 .fm-textarea {
   height: auto;
@@ -447,36 +583,36 @@ h2 {
   line-height: 22px;
 }
 :is(.fm-input, .fm-textarea)::placeholder {
-  color: var(--fm-bone-sub);
+  color: var(--fm-text-sub);
   opacity: 1;
 }
 :is(.fm-input, .fm-textarea):hover {
-  background: #121315;
+  background: var(--fm-well-hover);
 }
 :is(.fm-input, .fm-textarea):disabled {
-  border: 1px dashed var(--fm-steel-400);
-  background: var(--fm-steel-800);
-  color: var(--fm-bone-dim);
+  border: 1px dashed var(--fm-off-line);
+  background: var(--fm-off);
+  color: var(--fm-text-dim);
   box-shadow: none;
   cursor: not-allowed;
 }
 :is(.fm-input, .fm-textarea)[aria-invalid="true"] {
   border-color: var(--fm-red-enamel-lo);
   box-shadow:
-    var(--fm-inset-2),
+    var(--fm-well-shadow),
     inset 4px 0 0 var(--fm-failure);
 }
 
-/* Select: the value sits in a well; the steel cap on its right is the part to press. */
+/* Select: the value sits in a well; the cap on its right is the part to press. */
 .fm-select {
   position: relative;
   display: inline-flex;
   min-width: 0;
   height: var(--fm-control);
-  border: 1px solid #000;
+  border: 1px solid var(--fm-well-edge);
   border-radius: var(--fm-radius-control);
-  background: var(--fm-steel-950);
-  box-shadow: var(--fm-inset-2);
+  background: var(--fm-well);
+  box-shadow: var(--fm-well-shadow);
 }
 .fm-select > select {
   flex: 1;
@@ -485,7 +621,7 @@ h2 {
   padding: 0 46px 0 12px;
   border: 0;
   background: none;
-  color: var(--fm-bone);
+  color: var(--fm-text);
   text-overflow: ellipsis;
   appearance: none;
   cursor: pointer;
@@ -493,6 +629,7 @@ h2 {
 .fm-select > select:focus-visible {
   background: none;
 }
+/* The list a select opens is the system's own, drawn dark on every surface. */
 .fm-select option,
 .fm-select optgroup {
   background: var(--fm-steel-900);
@@ -504,37 +641,38 @@ h2 {
   right: 4px;
   bottom: 6px;
   width: 30px;
-  border: 1px solid #08090a;
+  border: 1px solid var(--fm-cap-edge);
   border-radius: var(--fm-radius-plate);
   background:
     var(--fm-glyph-chevron) center / 14px no-repeat,
-    linear-gradient(180deg, var(--fm-steel-500), var(--fm-steel-600));
+    linear-gradient(180deg, var(--fm-cap), var(--fm-cap-lo));
   box-shadow:
     var(--fm-edge-hi),
-    0 2px 0 #000;
+    0 2px 0 var(--fm-cap-wall);
   pointer-events: none;
 }
 .fm-select:hover .fm-select-cap {
   background:
     var(--fm-glyph-chevron) center / 14px no-repeat,
-    linear-gradient(180deg, var(--fm-steel-400), var(--fm-steel-500));
+    linear-gradient(180deg, var(--fm-cap-hi), var(--fm-cap));
 }
 .fm-select:has(select:focus-visible) .fm-select-cap {
   background:
     var(--fm-glyph-chevron) center / 14px no-repeat,
-    linear-gradient(180deg, var(--fm-steel-300), var(--fm-steel-400));
+    linear-gradient(var(--fm-sheen-focus), var(--fm-sheen-focus)),
+    linear-gradient(180deg, var(--fm-cap-hi), var(--fm-cap));
 }
 .fm-select:has(select:active) .fm-select-cap {
   transform: translateY(2px);
   box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.6);
 }
 .fm-select:has(select:disabled) {
-  border: 1px dashed var(--fm-steel-400);
-  background: var(--fm-steel-800);
+  border: 1px dashed var(--fm-off-line);
+  background: var(--fm-off);
   box-shadow: none;
 }
 .fm-select:has(select:disabled) > select {
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
   cursor: not-allowed;
 }
 .fm-select[data-size="sm"] {
@@ -559,10 +697,10 @@ input[type="checkbox"]:not(.excalidraw *) {
   width: 18px;
   height: 18px;
   margin: 0;
-  border: 1px solid var(--fm-steel-400);
+  border: 1px solid var(--fm-off-line);
   border-radius: var(--fm-radius-well);
-  background: var(--fm-steel-950);
-  box-shadow: var(--fm-inset-1);
+  background: var(--fm-well);
+  box-shadow: var(--fm-slot-shadow);
   appearance: none;
   cursor: pointer;
   vertical-align: middle;
@@ -571,7 +709,7 @@ input[type="checkbox"]:not(.excalidraw *)::before {
   content: "";
   position: absolute;
   inset: 3px;
-  background: var(--fm-bone);
+  background: var(--fm-text);
   clip-path: polygon(12% 52%, 25% 39%, 42% 56%, 76% 19%, 89% 31%, 42% 81%);
   transform: scale(0);
   transition: transform var(--fm-dur-release) var(--fm-spring-light);
@@ -580,18 +718,18 @@ input[type="checkbox"]:not(.excalidraw *):checked::before {
   transform: scale(1);
 }
 input[type="checkbox"]:not(.excalidraw *):is(:hover, :focus-visible) {
-  border-color: var(--fm-steel-200);
+  border-color: var(--fm-text);
 }
 input[type="checkbox"]:not(.excalidraw *):disabled {
-  border: 1px dashed var(--fm-steel-400);
-  background: var(--fm-steel-800);
+  border: 1px dashed var(--fm-off-line);
+  background: var(--fm-off);
   box-shadow: none;
   cursor: not-allowed;
 }
 
 /*
  * Lever switch. The side the brass knob rests on says on or off, and the word
- * On or Off sits beside it.
+ * On or Off sits beside it. Its housing is iron on every surface.
  */
 .fm-toggle {
   position: relative;
@@ -601,7 +739,7 @@ input[type="checkbox"]:not(.excalidraw *):disabled {
   padding: 0;
   border: 1px solid #000;
   border-radius: 15px;
-  background: linear-gradient(180deg, var(--fm-steel-900), var(--fm-steel-700));
+  background: linear-gradient(180deg, var(--fm-steel-950), var(--fm-steel-700));
   box-shadow: var(--fm-inset-1);
 }
 .fm-toggle:is(:hover, :focus-visible):not(:disabled) {
@@ -743,12 +881,39 @@ progress:not(.excalidraw *)::-webkit-progress-value {
     repeating-linear-gradient(-60deg, var(--fm-working) 0 5px, var(--fm-working-lo) 5px 10px);
 }
 
+/* Work of unknown length is two meshed gears. They take the lettering's colour. */
+.fm-gears {
+  flex: none;
+  width: 26px;
+  height: 16px;
+  fill: currentColor;
+}
+.fm-gears path {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fm-gear var(--fm-dur-gear) linear infinite;
+}
+.fm-gears g + g path {
+  animation-duration: calc(var(--fm-dur-gear) * 0.75);
+  animation-direction: reverse;
+}
+@keyframes fm-gear {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fm-gears path {
+    animation: none;
+  }
+}
+
 /* ---------- Messages ---------- */
 
 /*
- * A notice stays above what it concerns until someone acts on it. Information
- * is a plain plate led by a glyph. A warning or a failure also carries a
- * hazard edge in its colour.
+ * A notice is a cast-iron rail above what it concerns, there until someone
+ * acts on it. Information is led by a glyph alone. A warning or a failure
+ * also carries a hazard edge in its colour.
  */
 .fm-notice,
 .connection-notice,
@@ -765,9 +930,11 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   gap: var(--fm-space-2) var(--fm-space-3);
   min-height: var(--fm-control);
   padding: var(--fm-space-2) var(--fm-space-3) var(--fm-space-2) 40px;
-  border-bottom: 1px solid var(--fm-bench-line);
-  background: var(--tone-glyph) 12px 9px / 18px no-repeat var(--fm-bench-raised);
-  color: var(--fm-bone);
+  border-bottom: 1px solid #000;
+  background:
+    var(--tone-glyph) 12px 9px / 18px no-repeat,
+    var(--fm-mat-iron);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1);
 }
 .fm-notice--success {
   --tone-glyph: var(--fm-glyph-success);
@@ -778,8 +945,10 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .error-bar {
   --tone: var(--fm-warning);
   --tone-glyph: var(--fm-glyph-warning);
-  padding-left: 47px;
-  background-position: 19px 9px;
+  padding-left: 49px;
+  background-position:
+    21px 9px,
+    0 0;
 }
 .fm-notice--failure,
 :is(.content-notice, .memory-notice)[role="alert"],
@@ -798,7 +967,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   top: 0;
   bottom: 0;
   left: 0;
-  width: 7px;
+  width: 9px;
   background: repeating-linear-gradient(-45deg, var(--tone) 0 4px, var(--fm-tape) 4px 8px);
 }
 .content-notice > span {
@@ -821,7 +990,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .fm-backdrop:is([data-starting-style], [data-ending-style]) {
   opacity: 0;
 }
-/* The one plate bolted over the work until it is answered. */
+/* The one plate bolted over the work until it is answered: cast iron under a putty head. */
 .fm-dialog {
   position: fixed;
   top: 50%;
@@ -835,10 +1004,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   overflow: auto;
   padding: var(--fm-space-6) 30px;
   border: 1px solid #000;
-  border-radius: var(--fm-radius-plate);
-  background: var(--fm-mat-cabinet);
+  border-radius: var(--fm-radius-control);
+  background: var(--fm-mat-iron);
   box-shadow: var(--fm-raise-3);
-  color: var(--fm-bone);
   translate: -50% -50%;
   transition:
     transform var(--fm-dur-drop) var(--fm-thud),
@@ -852,23 +1020,22 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   opacity: 0;
   transition-duration: var(--fm-dur-press);
 }
-/* Head and body are one plate: scribed apart, the head lighter. */
 .fm-dialog-head {
   display: flex;
   flex-direction: column;
   gap: var(--fm-space-1);
   margin: calc(var(--fm-space-6) * -1) -30px 0;
   padding: 14px 62px 12px 30px;
-  border-bottom: 1px solid var(--fm-scribe-light);
-  background: var(--fm-tint-raised);
-  box-shadow: inset 0 -1px 0 var(--fm-scribe-dark);
+  border-bottom: 2px solid var(--fm-steel-950);
+  background: var(--fm-mat-putty);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6);
 }
 .fm-dialog .fm-title {
   font-size: 24px;
   line-height: 28px;
   overflow-wrap: anywhere;
-  text-shadow: 0 -1px 0 rgb(0 0 0 / 0.7);
 }
+/* The foot is the dialog's action strip: the darkest iron, where the yellow cap sits. */
 .fm-dialog-foot {
   display: flex;
   flex-wrap: wrap;
@@ -938,8 +1105,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   overflow: hidden;
 }
 /*
- * The strip and the machined bezel under it are one brushed plate, so the
- * streaks are drawn once. Tabs stand on the line that parts the two.
+ * The strip is one brushed aluminium plate. Tabs are cells of it, parted by
+ * scribed lines, and stand on the dark line that separates the strip from
+ * the work.
  */
 .workspace-bar {
   position: relative;
@@ -947,24 +1115,11 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   display: flex;
   flex: none;
   align-items: flex-end;
-  gap: 2px;
-  /* The strip, the bezel and the border under them. */
-  height: calc(var(--fm-strip-height) + var(--fm-bezel) + 1px);
-  padding: 0 var(--fm-space-1) var(--fm-bezel);
-  border-bottom: 1px solid #000;
-  background: var(--fm-mat-strip);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1);
-}
-.workspace-bar::after {
-  content: "";
-  position: absolute;
-  right: 0;
-  bottom: calc(var(--fm-bezel) - 1px);
-  left: 0;
-  height: 1px;
-  background: #000;
-  box-shadow: 0 1px 0 rgb(255 255 255 / 0.14);
-  pointer-events: none;
+  height: calc(var(--fm-strip-lead) + var(--fm-tab-height) + var(--fm-strip-line));
+  padding: 0 6px;
+  border-bottom: var(--fm-strip-line) solid var(--fm-steel-950);
+  background: var(--fm-mat-alu);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.7);
 }
 :root[data-platform="darwin"] .workspace-bar {
   app-region: drag;
@@ -979,92 +1134,88 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   display: flex;
   flex: 1;
   align-items: flex-end;
-  gap: 2px;
+  gap: 0;
   min-width: 0;
   height: var(--fm-tab-height);
   overflow: hidden;
 }
 /*
- * Tabs are plates of one width and height in every state. The gutter for the
+ * Tabs are cells of one width and height in every state. The gutter for the
  * unread dot and the places of the bolt and of Close are always there, so
  * hover, selection and new content move nothing.
  */
-.artifact-tab,
-.tab-overflow-trigger,
-.search-trigger {
+.artifact-tab {
   position: relative;
   display: flex;
-  align-items: center;
-  height: var(--fm-tab-height);
-  border: 1px solid #000;
-  border-bottom: 0;
-  border-radius: var(--fm-radius-plate) var(--fm-radius-plate) 0 0;
-  background: var(--fm-steel-850);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
-  color: var(--fm-bone-quiet);
-  font-size: var(--fm-text-strip);
-  font-weight: var(--fm-weight-medium);
-  line-height: 16px;
-  text-shadow: none;
-  transform: none;
-  transition: none;
-  user-select: none;
-}
-.artifact-tab {
   flex: 1 1 0;
+  align-items: center;
   min-width: 0;
   max-width: var(--fm-tab-width);
-  padding: 0 3px 0 14px;
-}
-.artifact-tab:hover,
-.tab-overflow-trigger:hover,
-.search-trigger:hover {
-  background: var(--fm-steel-800);
-  color: var(--fm-bone);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
-}
-.artifact-tab:not(.selected):has(.tab-title:focus-visible),
-.tab-overflow-trigger:focus-visible,
-.search-trigger:focus-visible {
-  background: var(--fm-steel-700);
-  color: var(--fm-bone);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
-}
-.tab-overflow-trigger:active,
-.search-trigger:active {
-  transform: none;
-  background: #121518;
-  box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.75);
-}
-/* Selected: a raised brushed plate, the bone bar inside its top edge, a full bone title. */
-.artifact-tab.selected {
-  background: var(--fm-mat-raised);
-  box-shadow:
-    inset 0 var(--fm-bar) 0 var(--fm-bone),
-    inset 1px 0 0 rgb(255 255 255 / 0.12),
-    inset -1px 0 0 rgb(0 0 0 / 0.45);
-  color: var(--fm-bone);
+  height: var(--fm-tab-height);
+  padding: 0 4px 0 18px;
+  font-size: var(--fm-text-strip);
   font-weight: var(--fm-weight-strong);
+  line-height: 16px;
+  user-select: none;
 }
-/* Keyboard focus on the selected tab adds light and keeps the plate and its bar. */
+/*
+ * The line between two tabs: one dark pixel beside one light pixel, the full
+ * height of the cell. The last tab closes its right side the same way.
+ */
+.artifact-tab::before,
+.artifact-tab:last-child::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: linear-gradient(90deg, rgb(0 0 0 / 0.62) 50%, rgb(255 255 255 / 0.8) 50%);
+  pointer-events: none;
+}
+.artifact-tab:last-child::after {
+  right: -1px;
+  left: auto;
+}
+.artifact-tab:hover {
+  background: rgb(255 255 255 / 0.32);
+}
+.artifact-tab:not(.selected):has(.tab-title:focus-visible) {
+  background: rgb(255 255 255 / 0.6);
+}
+/* Selected: a black-iron plate that reaches down to the work, lettered in bone. */
+.artifact-tab.selected {
+  border-radius: var(--fm-radius-control) var(--fm-radius-control) 0 0;
+  background: var(--fm-mat-selected);
+  box-shadow: var(--fm-selected-edge);
+}
+/* The plate's own edge parts it from its neighbours. */
+.artifact-tab.selected::before,
+.artifact-tab.selected::after,
+.artifact-tab.selected + .artifact-tab::before {
+  display: none;
+}
+/* Keyboard focus on the selected tab adds light and keeps the plate. */
 .artifact-tab.selected:has(.tab-title:focus-visible) {
   box-shadow:
-    inset 0 var(--fm-bar) 0 var(--fm-bone),
-    inset 1px 0 0 rgb(255 255 255 / 0.12),
-    inset -1px 0 0 rgb(0 0 0 / 0.45),
-    inset 0 0 0 40px var(--fm-hover);
+    var(--fm-selected-edge),
+    inset 0 0 0 40px rgb(255 255 255 / 0.08);
 }
 .artifact-tab[data-drop-edge]::after {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 2px;
-  background: var(--fm-bone);
+  left: auto;
+  display: block;
+  width: 3px;
+  background: var(--fm-ink);
+  box-shadow: 0 0 0 1px var(--fm-alu-hi);
   pointer-events: none;
 }
 .artifact-tab[data-drop-edge="before"]::after {
-  left: -2px;
+  right: auto;
+  left: -1px;
 }
 .artifact-tab[data-drop-edge="after"]::after {
   right: -2px;
@@ -1073,38 +1224,51 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   opacity: 0.5;
 }
 .tab-title {
+  display: flex;
   flex: 1;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
   height: 100%;
-  padding: 2px var(--fm-space-1) 0 0;
-  overflow: hidden;
+  padding: 0 var(--fm-space-1) 0 0;
   font-weight: inherit;
   text-align: left;
+}
+.tab-name {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tab-title:focus-visible {
   background: none;
 }
-/* The machine a remote tab comes from: part of the title, in the title's ink. */
-.tab-machine {
-  font-weight: var(--fm-weight-strong);
+/* The machine a remote tab comes from follows the title, and gives way before the title does. */
+.tab-title > .fm-dymo {
+  flex: 1 1 0;
+  min-width: 34px;
+  max-width: max-content;
 }
 .artifact-tab > .unread-dot {
   position: absolute;
   top: 50%;
-  left: 4px;
-  margin-top: -2px;
+  left: 6px;
+  margin-top: -4px;
 }
-/* The bolt and Close: small round actions on a tab. */
+/*
+ * The bolt, the built-in lock and Close: small round places on a tab. All
+ * three centre their glyph in the same 18 px box, so they share one midline.
+ */
 .artifact-tab :is(.tab-permanent, .tab-close) {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  justify-content: center;
   width: 18px;
   height: 18px;
-  margin-top: 2px;
   padding: 0;
   border-radius: 50%;
-  color: var(--fm-steel-400);
+  color: var(--fm-text-dim);
   opacity: 0;
 }
 .artifact-tab :is(.tab-permanent, .tab-close) svg {
@@ -1116,51 +1280,66 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .tab-permanent.is-permanent {
   opacity: 1;
 }
-/* A bolt is not a held-down key: it shows permanence as a filled steel head. */
+/* A bolt is not a held-down key: it shows permanence as a filled head. */
 .fm-btn.tab-permanent[aria-pressed="true"] {
   border-color: transparent;
   background: none;
   box-shadow: none;
-  color: var(--fm-steel-200);
-}
-.tab-permanent.is-permanent {
-  color: var(--fm-steel-200);
-}
-:is(.artifact-tab, .tab-drawer-row).selected :is(.tab-permanent, .tab-close) {
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
+  text-shadow: none;
 }
 .fm-btn:is(.tab-permanent, .tab-close):is(:hover, :focus-visible) {
-  background: var(--fm-steel-950);
-  color: var(--fm-bone);
+  background: var(--fm-focus-light);
+  color: var(--fm-text);
 }
 /*
- * The two end controls: the drawer on the left, search on the right. They are
- * plates of the tabs' height. The drawer plate is sunk while the drawer is out.
+ * The drawer's count plate: a raised aluminium cap at the left end of the
+ * strip, with the unread dot inside it. It is sunk while the drawer is out.
  */
-.tab-overflow-trigger {
-  flex: 0 0 var(--tab-picker-width);
-  justify-content: flex-start;
+.fm-btn.tab-overflow-trigger {
+  flex: 0 0 calc(var(--tab-picker-width) - 6px);
+  justify-content: center;
   gap: 5px;
-  padding: 2px var(--fm-space-2) 0;
-  font: 600 var(--fm-text-strip) / 16px var(--fm-font-mono);
+  align-self: flex-start;
+  height: calc(var(--fm-tab-height) - 4px);
+  margin-right: 6px;
+  padding: 0 var(--fm-space-2);
+  border: 1px solid var(--fm-alu-line);
+  border-radius: var(--fm-radius-control);
+  background: linear-gradient(180deg, var(--fm-alu-cap-hi), var(--fm-alu-cap-lo));
+  box-shadow:
+    inset 0 1px 0 #fff,
+    0 2px 0 var(--fm-alu-wall);
+  color: var(--fm-ink);
+  font: 600 12px/16px var(--fm-font-mono);
+  transform: none;
+  transition: none;
+}
+.fm-btn.tab-overflow-trigger:hover {
+  background: linear-gradient(180deg, #fff, var(--fm-alu-cap));
+}
+.fm-btn.tab-overflow-trigger:focus-visible {
+  background: #fff;
+}
+.fm-btn.tab-overflow-trigger:is(:active, [data-popup-open]) {
+  background: linear-gradient(180deg, var(--fm-alu-lo), var(--fm-alu));
+  box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.4);
+  transform: translateY(2px);
 }
 .tab-overflow-trigger svg {
   width: 14px;
   height: 14px;
 }
-.tab-overflow-trigger[data-popup-open] {
-  background: #121518;
-  box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.75);
-  color: var(--fm-bone);
-}
-.search-trigger {
+.fm-btn.search-trigger {
   flex: none;
-  width: 30px;
-  padding: 2px 0 0;
+  width: 32px;
+  height: var(--fm-tab-height);
+  margin-left: 2px;
+  border-radius: var(--fm-radius-control) var(--fm-radius-control) 0 0;
+  color: var(--fm-ink);
 }
-.search-trigger svg {
-  width: 14px;
-  height: 14px;
+.fm-btn.search-trigger:active {
+  transform: none;
 }
 .search-trigger .unread-dot {
   position: absolute;
@@ -1171,9 +1350,8 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 /* ---------- Drawer ---------- */
 
 /*
- * A steel drawer on runners, the full height of the work. Its brushed texture
- * is drawn once; sections and rows are flat tints over it. Its width is fixed,
- * so its open edge is a scribed line and carries no brass.
+ * A putty enamel cabinet, the full height of the work. Its width is fixed, so
+ * its open edge is a hard dark line and carries no brass.
  */
 .tab-overflow-positioner {
   z-index: 50;
@@ -1185,11 +1363,11 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   width: min(var(--fm-drawer-width), calc(100vw - 32px));
   height: var(--available-height);
   overflow: hidden;
-  padding-right: 1px;
-  border-right: 1px solid var(--fm-scribe-dark);
-  background: var(--fm-mat-cabinet);
-  box-shadow: 6px 0 16px rgb(0 0 0 / 0.55);
-  color: var(--fm-bone);
+  border-right: 2px solid var(--fm-steel-950);
+  background: var(--fm-mat-putty);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.6),
+    6px 0 14px rgb(5 28 20 / 0.5);
   transition:
     transform var(--fm-dur-slide) var(--fm-ease-out),
     opacity var(--fm-dur-mark) linear;
@@ -1198,22 +1376,12 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   opacity: 0;
   transform: translateX(-32px);
 }
-.tab-overflow-popup::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--fm-scribe-light);
-  pointer-events: none;
-}
 .tab-overflow-heading {
   display: flex;
   flex: none;
   align-items: center;
   gap: var(--fm-space-2);
-  padding: var(--fm-space-2) var(--fm-space-3) 0;
+  padding: var(--fm-space-2) 10px 0;
 }
 .tab-overflow-heading h2 {
   font: 700 20px/24px var(--fm-font-display);
@@ -1224,96 +1392,173 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   flex: 1;
   text-align: right;
 }
-.tab-overflow-popup > .workspace-search-field {
+.tab-overflow-popup .workspace-search-field {
   flex: none;
-  margin: 10px var(--fm-space-3);
+  margin: 9px 7px 0;
 }
+/* The three retention keys share the drawer's full width. */
 .tab-retention-filters {
   display: flex;
-  margin: 0 var(--fm-space-3) 10px;
+  margin: 9px 7px var(--fm-space-2);
 }
 .tab-retention-filters > .fm-btn {
   flex: 1;
 }
-.retention-note {
-  margin: 0 var(--fm-space-3) 10px;
+.tab-retention-filters > .fm-btn:not([aria-pressed="true"]) {
+  color: var(--fm-ink-dim);
+  font-weight: var(--fm-weight-strong);
 }
+.retention-note {
+  margin: 9px 7px var(--fm-space-2);
+}
+/* Rows have room to breathe at the sides, so the selected plate can stand a little proud. */
 .tab-overflow-results {
   flex: 1;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  border-top: 1px solid #000;
-  background: var(--fm-steel-850);
+  padding: 0 7px;
 }
-/* Rows are recessed until chosen. The kind icon keeps one lead column for every row. */
+/* A row is a line of the cabinet until chosen. The kind tile keeps one lead column for every row. */
 .tab-drawer-row,
 .tab-overflow-result {
   position: relative;
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--fm-space-2);
+  gap: 10px;
   width: 100%;
-  min-height: 45px;
-  padding: var(--fm-space-1) var(--fm-space-2) var(--fm-space-1) 14px;
-  border-bottom: 1px solid #0c0e10;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
-  color: var(--fm-bone-quiet);
+  min-height: 50px;
+  padding: 5px var(--fm-space-2);
+  border-top: 1px solid var(--fm-putty-line);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
   text-align: left;
 }
 .tab-drawer-row:hover,
-.tab-drawer-row:not(.selected):has(.tab-drawer-select:focus-visible),
-.tab-overflow-result:is(:hover, :focus-visible) {
-  background: var(--fm-steel-800);
-  color: var(--fm-bone);
+.tab-overflow-result:hover {
+  background: rgb(255 255 255 / 0.28);
 }
 .tab-drawer-row:not(.selected):has(.tab-drawer-select:focus-visible),
 .tab-overflow-result:focus-visible {
-  background: var(--fm-steel-700);
+  background: rgb(255 255 255 / 0.55);
 }
-/* Selected: a raised brushed plate with the bone bar on its leading edge, every line in bone. */
+/* Selected: a solid black-iron plate, a little wider than the rows, every line in bone. */
 .tab-drawer-row.selected {
-  background: var(--fm-mat-raised);
+  z-index: 1;
+  margin: 0 -3px;
+  padding-inline: 11px;
+  border-top-color: transparent;
+  border-radius: var(--fm-radius-control);
+  background: var(--fm-mat-selected);
   box-shadow:
-    inset 4px 0 0 var(--fm-bone),
-    inset 0 1px 0 rgb(255 255 255 / 0.22),
-    inset 0 -1px 0 #000;
-  color: var(--fm-bone);
+    var(--fm-selected-edge),
+    0 2px 0 var(--fm-putty-wall),
+    0 4px 6px rgb(50 40 10 / 0.35);
 }
-/* Keyboard focus on the selected row adds light and keeps the plate and its bar. */
+/* The plate's own edge replaces the line of the row under it. */
+.tab-drawer-row.selected + :is(.tab-drawer-row, .tab-overflow-result) {
+  border-top-color: transparent;
+  box-shadow: none;
+}
+/* Keyboard focus on the selected row adds light and keeps the plate. */
 .tab-drawer-row.selected:has(.tab-drawer-select:focus-visible) {
   box-shadow:
-    inset 4px 0 0 var(--fm-bone),
-    inset 0 1px 0 rgb(255 255 255 / 0.22),
-    inset 0 -1px 0 #000,
-    inset 0 0 0 40px var(--fm-hover);
+    var(--fm-selected-edge),
+    0 2px 0 var(--fm-putty-wall),
+    0 4px 6px rgb(50 40 10 / 0.35),
+    inset 0 0 0 40px rgb(255 255 255 / 0.08);
 }
-:is(.tab-drawer-row, .tab-overflow-result) > svg {
+/*
+ * The kind tile: an enamel square in the kind's colour with its glyph. The
+ * kind's name under the title is lettered in a darker cut of the same colour,
+ * and in a lighter one on the selected plate.
+ */
+.tab-kind {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--fm-radius-control);
+  background: var(--kind, var(--fm-kind-tool));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    inset 0 -1px 0 rgb(0 0 0 / 0.3),
+    0 1px 0 rgb(0 0 0 / 0.45);
+  color: var(--kind-glyph, #fff);
+  place-items: center;
+}
+.tab-kind svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.2;
+}
+[data-kind="tool"] {
+  --kind: var(--fm-kind-tool);
+  --kind-ink: var(--fm-kind-tool-ink);
+  --kind-light: var(--fm-kind-tool-light);
+}
+[data-kind="canvas"] {
+  --kind: var(--fm-kind-canvas);
+  --kind-ink: var(--fm-kind-canvas-ink);
+  --kind-light: var(--fm-kind-canvas-light);
+}
+[data-kind="plan"] {
+  --kind: var(--fm-kind-plan);
+  --kind-ink: var(--fm-kind-plan-ink);
+  --kind-light: var(--fm-kind-plan-light);
+}
+[data-kind="retro"] {
+  --kind: var(--fm-kind-retro);
+  --kind-ink: var(--fm-kind-retro-ink);
+  --kind-light: var(--fm-kind-retro-light);
+}
+[data-kind="folder"] {
+  --kind: var(--fm-kind-folder);
+  --kind-ink: var(--fm-kind-folder-ink);
+  --kind-light: var(--fm-kind-folder-light);
+  --kind-glyph: var(--fm-kind-folder-glyph);
+}
+[data-kind="document"] {
+  --kind: var(--fm-kind-document);
+  --kind-ink: var(--fm-kind-document-ink);
+  --kind-light: var(--fm-kind-document-light);
+}
+[data-kind="pulls"] {
+  --kind: var(--fm-kind-pulls);
+  --kind-ink: var(--fm-kind-pulls-ink);
+  --kind-light: var(--fm-kind-pulls-light);
+}
+/* A tab in the Trashcan leads with the restore glyph on a plain tile. */
+.tab-overflow-result > svg {
   width: 16px;
   height: 16px;
   justify-self: center;
-  color: var(--fm-steel-300);
-}
-.tab-drawer-row.selected > svg {
-  color: var(--fm-bone);
+  color: var(--fm-text-dim);
 }
 .tab-drawer-text,
 .tab-drawer-title {
   display: grid;
+  gap: 1px;
   min-width: 0;
 }
 /* The unread dot leads the title and takes room only when there is one. */
 .tab-drawer-name {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
-.tab-drawer-select {
+.tab-drawer-name > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--fm-text-danger);
+}
+.tab-drawer-select,
+.tab-drawer-title > span {
   min-width: 0;
   overflow: hidden;
-  font-weight: var(--fm-weight-medium);
+  font-weight: var(--fm-weight-strong);
+  line-height: 19px;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1327,21 +1572,21 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   position: absolute;
   inset: 0;
 }
-.tab-drawer-row.selected .tab-drawer-select {
-  font-weight: var(--fm-weight-strong);
-}
+/* The second line: the kind in its colour, then the machine on its tape. */
 .tab-drawer-detail {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--fm-space-2);
   min-width: 0;
-  color: var(--fm-bone-sub);
+  color: var(--kind-ink, var(--fm-text-dim));
   font-size: var(--fm-text-detail);
+  font-weight: var(--fm-weight-strong);
   line-height: var(--fm-leading-detail);
 }
+.tab-drawer-row.selected .tab-drawer-detail {
+  color: var(--kind-light, var(--fm-text-dim));
+}
 .tab-drawer-detail > span:first-child,
-.tab-drawer-title > span,
 .tab-drawer-title > small {
   min-width: 0;
   overflow: hidden;
@@ -1350,73 +1595,76 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 .tab-drawer-title > small,
 .tab-overflow-result > small {
-  color: var(--fm-bone-sub);
+  color: var(--fm-text-dim);
   font-size: var(--fm-text-detail);
+  font-weight: var(--fm-weight-medium);
   line-height: var(--fm-leading-detail);
 }
-/* Lighter steel under the pointer or the keyboard needs lighter detail text. */
-.tab-drawer-row:not(.selected):is(:hover, :has(.tab-drawer-select:focus-visible))
-  .tab-drawer-detail,
-.tab-overflow-result:is(:hover, :focus-visible) small {
-  color: var(--fm-bone-dim);
-}
-.tab-drawer-row.selected .tab-drawer-detail {
-  color: var(--fm-bone);
-}
-/* A long machine name gives way before it hides the name and kind beside it. */
+/* A long machine name gives way before it hides the kind beside it. */
 .tab-drawer-detail > .fm-dymo {
-  max-width: 55%;
+  max-width: 60%;
+  margin-right: 2px;
 }
 .tab-drawer-row .tab-permanent {
   position: relative;
-  width: 22px;
-  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border-radius: 50%;
-  color: var(--fm-steel-400);
+  color: var(--fm-text-dim);
   opacity: 0;
+}
+.tab-drawer-row .tab-permanent svg {
+  width: 15px;
+  height: 15px;
 }
 .tab-drawer-row[data-drop-edge]::after {
   content: "";
   position: absolute;
   right: 0;
   left: 0;
-  height: 2px;
-  background: var(--fm-bone);
+  height: 3px;
+  background: var(--fm-ink);
   pointer-events: none;
 }
 .tab-drawer-row[data-drop-edge="before"]::after {
-  top: -1px;
+  top: -2px;
 }
 .tab-drawer-row[data-drop-edge="after"]::after {
-  bottom: -1px;
+  bottom: -2px;
 }
 .tab-overflow-results > .search-empty {
   padding: var(--fm-space-6) var(--fm-space-3);
 }
-.tab-drawer-footer,
-.empty-trash {
-  flex: none;
-  border-top: 1px solid var(--fm-scribe-dark);
-  background: var(--fm-tint-sunk);
-  box-shadow: inset 0 1px 0 var(--fm-scribe-light);
-}
 .tab-drawer-footer {
   display: flex;
+  flex: none;
   align-items: center;
-  justify-content: flex-end;
   gap: var(--fm-space-3);
-  padding: var(--fm-space-2) var(--fm-space-3);
+  padding: 5px 9px;
+  border-top: 1px solid var(--fm-putty-line);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
+}
+.tab-drawer-footer > .fm-btn {
+  font-weight: var(--fm-weight-strong);
 }
 .tab-drawer-footer > button[data-drop-target="true"] {
-  background: var(--fm-steel-950);
+  background: var(--fm-steel-850);
   box-shadow: inset 0 0 0 2px var(--fm-failure);
   color: var(--fm-danger-text);
 }
+/* Emptying the Trashcan is the drawer's action strip: cast iron under the putty rows. */
 .empty-trash {
   display: grid;
+  flex: none;
   gap: var(--fm-space-2);
-  padding: var(--fm-space-2) var(--fm-space-3) var(--fm-space-3);
+  padding: 10px var(--fm-space-3) var(--fm-space-3);
+  border-top: 2px solid var(--fm-steel-950);
+  background: var(--fm-mat-iron);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
 }
 .empty-trash > button {
   justify-self: start;
@@ -1425,12 +1673,12 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .retention-note,
 .empty-trash p,
 .trash-unlock {
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
   font-size: var(--fm-text-detail);
   line-height: var(--fm-leading-detail);
 }
 .empty-trash [role="alert"] {
-  color: var(--fm-danger-text);
+  color: var(--fm-text-danger);
 }
 /* Interlock: slide the brass knob home before the red button can be pressed. */
 .trash-unlock {
@@ -1473,7 +1721,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   overflow: auto;
   background: var(--fm-bench);
 }
-/* Floating tools over an artifact in fullscreen: one small steel plate. */
+/* Floating tools over an artifact in fullscreen: one small aluminium plate. */
 .focus-controls {
   position: absolute;
   top: var(--fm-space-2);
@@ -1484,10 +1732,13 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   gap: var(--fm-space-1);
   width: max-content;
   padding: var(--fm-space-1) var(--fm-space-1) 6px;
-  border: 1px solid #000;
-  border-radius: var(--fm-radius-plate);
-  background: var(--fm-mat-cabinet);
-  box-shadow: var(--fm-raise-3);
+  border-radius: var(--fm-radius-control);
+  background: var(--fm-mat-alu);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.8),
+    0 0 0 1px #071a13,
+    0 3px 0 rgb(0 0 0 / 0.5),
+    0 8px 12px rgb(0 0 0 / 0.45);
   touch-action: none;
 }
 .floating-overlay {
@@ -1550,16 +1801,16 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   align-self: start;
 }
 .empty-state > p {
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
 }
 /* A fixed command example: a flush mono plate, never an input well. */
 .empty-state > code,
 .fm-cmd {
   align-self: start;
   padding: 6px var(--fm-space-3);
-  border: 1px solid var(--fm-bench-line);
+  border: 1px solid #000;
   border-radius: var(--fm-radius-plate);
-  background: var(--fm-bench-raised);
+  background: var(--fm-steel-850);
   color: var(--fm-bone);
   font: 400 var(--fm-text-mono) / 20px var(--fm-font-mono);
   overflow-wrap: anywhere;
@@ -1590,14 +1841,14 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   background: var(--fm-bench-selected);
 }
 .artifact-list small {
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
   font: var(--fm-text-detail) / var(--fm-leading-detail) var(--fm-font-ui);
   white-space: nowrap;
 }
 
 /* ---------- Search and controls ---------- */
 
-/* Sections of one plate, scribed apart: the head lighter, results darker. */
+/* One putty plate: the head holds the field, and the keys and results lie under it. */
 .fm-dialog.search-dialog {
   display: flex;
   flex-direction: column;
@@ -1605,18 +1856,18 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   width: 760px;
   padding: 0;
   overflow: hidden;
+  background: var(--fm-mat-putty);
 }
 .search-header {
   display: grid;
   flex: none;
   gap: var(--fm-space-3);
   padding: 0 30px var(--fm-space-4);
-  border-bottom: 1px solid var(--fm-scribe-light);
-  background: var(--fm-tint-raised);
-  box-shadow: inset 0 -1px 0 var(--fm-scribe-dark);
+  border-bottom: 1px solid var(--fm-putty-line);
 }
 .search-header > .fm-dialog-head {
   margin: 0 -30px;
+  padding-bottom: 0;
   border: 0;
   background: none;
   box-shadow: none;
@@ -1630,12 +1881,13 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   left: 10px;
   width: 16px;
   height: 16px;
-  color: var(--fm-bone-sub);
+  color: var(--fm-text);
   transform: translateY(-50%);
   pointer-events: none;
 }
 .workspace-search-field > input {
   padding-inline: 34px;
+  border-radius: var(--fm-radius-control);
 }
 .workspace-search-field > button {
   position: absolute;
@@ -1666,11 +1918,11 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   min-height: 0;
   overflow: auto;
   padding: var(--fm-space-4) 30px 30px;
-  background: var(--fm-tint-sunk);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
 }
 .search-body h2 {
   margin-bottom: var(--fm-space-2);
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
   font-size: var(--fm-text-detail);
   line-height: var(--fm-leading-detail);
   font-weight: var(--fm-weight-strong);
@@ -1702,18 +1954,15 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   flex-direction: row;
   min-height: 56px;
 }
-/* A control is a steel key: a symbol over its name. */
+/* A control is a raised key: a symbol over its name. */
 .fm-btn.control-action {
   --fm-travel: 2px;
-  --face-hi: var(--fm-steel-600);
-  --face: var(--fm-steel-700);
-  --face-lo: var(--fm-steel-800);
   flex-direction: column;
   gap: var(--fm-space-2);
   height: auto;
   min-height: 76px;
   padding: var(--fm-space-3) var(--fm-space-2);
-  border-color: #08090a;
+  border-color: var(--fm-cap-edge);
   background:
     linear-gradient(
       180deg,
@@ -1724,24 +1973,28 @@ progress:not(.excalidraw *)::-webkit-progress-value {
     var(--fm-tex-grain), linear-gradient(180deg, var(--face-hi), var(--face) 48%, var(--face-lo));
   box-shadow:
     inset var(--sheen),
-    var(--fm-edge-hi),
-    var(--fm-edge-lo),
+    inset 0 1px 0 rgb(255 255 255 / 0.7),
     0 var(--fm-travel) 0 var(--wall);
-  color: var(--fm-bone);
-  font-weight: var(--fm-weight-medium);
+  color: var(--fm-cap-ink);
+  font-weight: var(--fm-weight-strong);
   text-align: center;
   white-space: normal;
 }
+.fm-btn.control-action:hover {
+  --sheen: 0 0 0 80px var(--fm-sheen-hover);
+}
+.fm-btn.control-action:focus-visible {
+  --sheen: 0 0 0 80px var(--fm-sheen-focus);
+}
 .fm-btn.control-action:active {
-  background: var(--fm-steel-800);
-  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.55);
+  background: var(--fm-alu);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.4);
 }
 .fm-btn.control-action[aria-pressed="true"] {
   transform: translateY(var(--fm-travel));
-  background: linear-gradient(180deg, var(--fm-steel-550), var(--fm-steel-600));
-  box-shadow:
-    inset 0 -2px 0 var(--fm-bone),
-    var(--fm-edge-hi);
+  background: var(--fm-held);
+  box-shadow: var(--fm-held-edge);
+  color: var(--fm-bone);
 }
 .control-action svg {
   width: 22px;
@@ -1781,34 +2034,38 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .search-section .artifact-list {
   max-height: none;
   overflow: visible;
-  border-top: 1px solid var(--fm-scribe-dark);
+  border-top: 1px solid var(--fm-putty-line);
 }
 .search-section .artifact-list > button {
   justify-content: start;
   gap: var(--fm-space-3);
-  border-bottom: 1px solid var(--fm-scribe-dark);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  border-bottom: 1px solid var(--fm-putty-line);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
+  font-weight: var(--fm-weight-strong);
 }
 .search-section .artifact-list > button:hover {
-  background: var(--fm-hover);
+  background: rgb(255 255 255 / 0.28);
 }
 .search-section .artifact-list > button:focus-visible {
-  background: var(--fm-focus-light);
+  background: rgb(255 255 255 / 0.55);
 }
 .search-section .artifact-list > button > svg {
   flex: 0 0 16px;
   width: 16px;
   height: 16px;
-  color: var(--fm-steel-300);
+  color: var(--fm-text-dim);
 }
 .search-section .artifact-list > button > span {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.search-section .artifact-list small {
+  font-weight: var(--fm-weight-strong);
+}
 .search-empty {
   padding-block: var(--fm-space-6);
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
   text-align: center;
 }
 @media (max-width: 600px) {
@@ -1829,7 +2086,11 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 
 /* ---------- Settings ---------- */
 
-/* Settings can be moved and resized, so its fourth corner is a brass grip instead of a bolt. */
+/*
+ * Settings is a putty cabinet of sections. An open section is a black-iron
+ * plate over an iron bay, where its controls and its yellow cap lie. It can be
+ * moved and resized, so its fourth corner is a brass grip instead of a bolt.
+ */
 .fm-dialog.settings-dialog {
   display: flex;
   flex-direction: column;
@@ -1837,6 +2098,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   max-width: none;
   padding: 0;
   overflow: hidden;
+  background: var(--fm-mat-putty);
   translate: none;
   transition-property: none;
 }
@@ -1851,6 +2113,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   gap: var(--fm-space-2);
   margin: 0;
   padding: 10px 66px 8px 30px;
+  border-bottom: 0;
+  background: none;
+  box-shadow: none;
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -1871,9 +2136,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 .settings-dialog-footer {
   flex: 0 0 var(--fm-space-6);
-  border-top: 1px solid var(--fm-scribe-dark);
-  background: var(--fm-tint-sunk);
-  box-shadow: inset 0 1px 0 var(--fm-scribe-light);
+  border-top: 1px solid var(--fm-putty-line);
+  background: rgb(0 0 0 / 0.07);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
 }
 .settings-dialog-resize {
   position: absolute;
@@ -1938,7 +2203,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   background: var(--fm-mat-brass);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.5),
-    0 1px 0 #000;
+    0 1px 0 rgb(0 0 0 / 0.5);
   color: var(--fm-brass-wall);
   transform: none;
 }
@@ -1951,19 +2216,21 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 .settings-search {
   flex: none;
-  padding: var(--fm-space-3) 26px;
+  padding: var(--fm-space-1) 26px var(--fm-space-3);
+}
+.settings-search > input {
+  border-radius: var(--fm-radius-control);
 }
 .settings-sections {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  border-top: 1px solid var(--fm-scribe-dark);
-  box-shadow: inset 0 1px 0 var(--fm-scribe-light);
+  border-top: 1px solid var(--fm-putty-line);
 }
-/* Sections are scribed rows of the one plate; an open one shows its content in a darker bay. */
+/* Sections are rows of the cabinet, like the rows of the drawer. */
 .settings-section {
-  border-bottom: 1px solid var(--fm-scribe-dark);
-  box-shadow: inset 0 -1px 0 rgb(255 255 255 / 0.04);
+  border-bottom: 1px solid var(--fm-putty-line);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
 }
 .fm-btn.settings-section-toggle {
   justify-content: space-between;
@@ -1974,21 +2241,30 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   padding: var(--fm-space-2) 26px;
   border: 0;
   border-radius: 0;
-  color: var(--fm-bone);
+  color: var(--fm-ink);
   text-align: left;
   white-space: normal;
 }
+.fm-btn.settings-section-toggle:hover {
+  background: rgb(255 255 255 / 0.28);
+}
+.fm-btn.settings-section-toggle:focus-visible {
+  background: rgb(255 255 255 / 0.55);
+}
 .fm-btn.settings-section-toggle:active {
   transform: none;
+  box-shadow: none;
 }
+/* Open: the row is the black-iron plate over its bay. */
 .fm-btn.settings-section-toggle[aria-expanded="true"] {
-  background: var(--fm-tint-raised);
+  background: var(--fm-mat-selected);
+  box-shadow: var(--fm-selected-edge);
+  color: var(--fm-bone);
 }
-.fm-btn.settings-section-toggle[aria-expanded="true"]:hover {
-  background: var(--fm-hover);
-}
-.fm-btn.settings-section-toggle[aria-expanded="true"]:focus-visible {
-  background: var(--fm-focus-light);
+.fm-btn.settings-section-toggle[aria-expanded="true"]:is(:hover, :focus-visible) {
+  box-shadow:
+    var(--fm-selected-edge),
+    inset 0 0 0 80px rgb(255 255 255 / 0.08);
 }
 .settings-section-heading {
   display: grid;
@@ -1999,24 +2275,27 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .settings-section-heading .secondary {
   font-weight: var(--fm-weight-medium);
 }
-.settings-section-toggle > svg {
+.settings-section-toggle[aria-expanded="true"] .secondary {
   color: var(--fm-bone-dim);
+}
+.settings-section-toggle > svg {
+  color: var(--fm-ink-dim);
   transform: rotate(-90deg);
 }
 .settings-section-toggle[aria-expanded="true"] > svg {
+  color: var(--fm-bone);
   transform: none;
 }
 .settings-section-content.settings-form {
   gap: var(--fm-space-3);
   padding: var(--fm-space-4) 26px var(--fm-space-6);
-  border-top: 1px solid var(--fm-scribe-dark);
-  background: var(--fm-tint-sunk);
+  background: var(--fm-mat-iron);
+  box-shadow: inset 0 3px 5px rgb(0 0 0 / 0.5);
 }
 .settings-key-form {
   display: grid;
   gap: var(--fm-space-3);
 }
-.settings-section-content .appearance-setting,
 .settings-section-content .card-chat-choice {
   display: flex;
   flex-wrap: wrap;
@@ -2046,11 +2325,11 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 .setting-switch-state {
   width: 3ch;
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
   text-align: right;
 }
 .setting-switch-control:has([aria-checked="true"]) .setting-switch-state {
-  color: var(--fm-bone);
+  color: var(--fm-text);
   font-weight: var(--fm-weight-strong);
 }
 .settings-notice {
@@ -2063,7 +2342,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 .settings-empty {
   padding: var(--fm-space-4) 26px;
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
 }
 .settings-panel {
   max-width: 650px;
@@ -2085,7 +2364,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   gap: var(--fm-space-2);
 }
 .settings-form [role="alert"] {
-  color: var(--fm-danger-text);
+  color: var(--fm-text-danger);
 }
 .provider-details {
   display: grid;
@@ -2098,7 +2377,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 .provider-details dt {
   width: 5em;
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
 }
 .settings-form > button {
   justify-self: start;
@@ -2165,7 +2444,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   justify-items: start;
 }
 .memory-machines li[data-phase="error"] strong {
-  color: var(--fm-danger-text);
+  color: var(--fm-text-danger);
 }
 .memory-setup {
   display: grid;
@@ -2173,9 +2452,23 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   justify-items: start;
 }
 
+/* Debug tools share one bar: the tool tabs, and a key that stretches Settings over the window. */
+.debug-tools {
+  display: grid;
+  gap: var(--fm-space-4);
+  min-width: 0;
+}
+.debug-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fm-space-2);
+}
+
 /* ---------- Documents ---------- */
 
-/* An authored page brings its own colours. A plain one follows the Appearance setting. */
+/* An authored page brings its own colours. A plain one reads as a light page. */
 .html-preview {
   display: block;
   width: 100%;
@@ -2272,8 +2565,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   border-left: 4px solid var(--fm-bench-line);
 }
 /*
- * Paper: prose Scope renders. With authored pages it is the only bright
- * surface, and it fills the pane it is read in.
+ * Paper: prose Scope renders. It is warmer and lighter than the putty drawer,
+ * so a document never reads as part of the cabinet, and it fills the pane it
+ * is read in.
  */
 .fm-paper {
   min-height: 100%;
@@ -2347,8 +2641,8 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 .pull-requests-freshness {
   padding: var(--fm-space-2) var(--fm-space-3);
-  border-bottom: 1px solid var(--fm-bench-line);
-  background: var(--fm-bench-raised);
+  border-bottom: 1px solid #000;
+  background: var(--fm-mat-iron);
   color: var(--fm-bone-dim);
   font-size: var(--fm-text-detail);
   line-height: var(--fm-leading-detail);
@@ -2356,7 +2650,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 
 /* ---------- Plan and retrospective ---------- */
 
-/* A bar of tools inside a tab: a raised strip of the bench, no texture. */
+/* A bar of tools inside a tab: a cast-iron rail over the mat. */
 .plan-toolbar,
 .retro-status,
 .folder-bar,
@@ -2367,9 +2661,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   gap: var(--fm-space-2);
   min-height: var(--fm-control);
   padding: var(--fm-space-1) var(--fm-space-3);
-  border-bottom: 1px solid var(--fm-bench-line);
-  background: var(--fm-bench-raised);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  border-bottom: 1px solid #000;
+  background: var(--fm-mat-iron);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1);
 }
 .plan-view {
   position: relative;
@@ -2558,8 +2852,8 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .retro-notice {
   margin: 0;
   padding: var(--fm-space-2) var(--fm-space-3);
-  border-bottom: 1px solid var(--fm-bench-line);
-  background: var(--fm-bench-raised);
+  border-bottom: 1px solid #000;
+  background: var(--fm-mat-iron);
 }
 .retro-source {
   display: grid;
@@ -2686,7 +2980,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   background: var(--fm-bench-raised);
   color: var(--fm-bone);
 }
-/* Selected: a lifted enamel plate with the bone bar on its leading edge. */
+/* Selected: a black-iron plate with the bone bar on its leading edge. */
 .folder-row[aria-selected="true"] {
   background: var(--fm-bench-selected);
   box-shadow:
@@ -2715,8 +3009,8 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  border-bottom: 1px solid var(--fm-bench-line);
-  background: var(--fm-bench-raised);
+  border-bottom: 1px solid #000;
+  background: var(--fm-mat-iron);
 }
 .folder-transfer {
   display: flex;

@@ -49,7 +49,7 @@ function AddCard({ onAdd }: { onAdd: (type: string, label: string) => void }) {
         <Plus /> Add card
       </Button>
       {open && (
-        <div className="canvas-add-menu" role="menu" aria-label="Card types">
+        <div className="canvas-add-menu fm-dark" role="menu" aria-label="Card types">
           {cardTypes.map((type) => (
             <button
               key={type.type}
@@ -126,7 +126,7 @@ export function BoardToolbar({
   onDelete: () => void;
 }) {
   return (
-    <div className="canvas-toolbar" role="toolbar" aria-label="Board">
+    <div className="canvas-toolbar fm-light" role="toolbar" aria-label="Board">
       <CanvasName name={name} onRename={onRename} />
       <AddCard onAdd={onAdd} />
       <HistoryButtons history={history} onStep={onStep} />

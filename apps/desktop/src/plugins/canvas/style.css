@@ -9,10 +9,15 @@
   position: relative;
   flex: 1;
 }
-/* Floating tool plates over the board: brushed steel, one texture each. */
+/*
+ * Floating tool plates over the mat: brushed aluminium, like the strip. Their
+ * markup names the light side, so the tools on them are lettered in ink.
+ */
 .canvas-toolbar,
 .canvas-bar,
 .canvas-card-toolbar {
+  /* Tools on a small plate are lettered at full strength. */
+  --fm-text-dim: var(--fm-ink);
   position: absolute;
   z-index: 2;
   display: flex;
@@ -20,11 +25,12 @@
   gap: var(--fm-space-1);
   padding: var(--fm-space-1) var(--fm-space-1) 5px;
   border-radius: var(--fm-radius-control);
-  background: var(--fm-mat-strip);
+  background: var(--fm-mat-alu);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.16),
-    0 0 0 1px #000,
-    0 3px 0 rgb(0 0 0 / 0.55);
+    inset 0 1px 0 rgb(255 255 255 / 0.8),
+    0 0 0 1px #071a13,
+    0 3px 0 var(--fm-board-deep),
+    0 8px 12px rgb(5 28 20 / 0.5);
 }
 .canvas-toolbar {
   top: var(--fm-space-3);
@@ -42,8 +48,9 @@
   padding: 5px;
   border: 1px solid #000;
   border-radius: var(--fm-radius-plate);
-  background: var(--fm-mat-cabinet);
+  background: var(--fm-mat-iron);
   box-shadow: var(--fm-raise-3);
+  font-size: var(--fm-text-ui);
 }
 .canvas-add-item {
   display: block;
@@ -62,9 +69,9 @@
   background: var(--fm-steel-500);
 }
 /*
- * The board is flat machine enamel with registration crosses printed on it.
- * board.tsx sets the three camera variables, so the crosses pan and zoom with
- * the cards.
+ * The board is a green cutting mat with a faint printed grid, calm enough that
+ * it never competes with a diagram's strokes. board.tsx sets the three camera
+ * variables, so the grid pans and zooms with the cards.
  */
 .canvas-surface {
   position: relative;
@@ -72,43 +79,46 @@
   min-height: 0;
   overflow: clip;
   background-color: var(--fm-board);
-  background-image: var(--fm-tex-cross);
+  background-image: var(--fm-tex-grid);
   background-position: var(--board-x, 0) var(--board-y, 0);
   background-size: calc(80px * var(--board-zoom, 1));
   touch-action: none;
 }
 .canvas-surface:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--fm-bone-dim);
+  box-shadow: inset 0 0 0 1px var(--fm-bone);
 }
 .canvas-layer {
   position: absolute;
   inset: 0 auto auto 0;
   transform-origin: 0 0;
 }
-/* A card is a dark iron body under a steel title plate. Its picture is the card's own. */
+/* A card is a dark iron body under an iron title plate. Its picture is the card's own. */
 .canvas-card {
   position: absolute;
   display: flex;
   flex-direction: column;
-  border-radius: var(--fm-radius-plate);
+  border-radius: var(--fm-radius-control);
   background: var(--fm-steel-900);
   box-shadow:
-    0 0 0 1px #071711,
-    0 3px 0 rgb(0 0 0 / 0.45),
-    0 8px 14px rgb(0 0 0 / 0.45);
+    0 0 0 1px #071a13,
+    0 3px 0 var(--fm-board-deep),
+    0 9px 14px rgb(5 28 20 / 0.5);
   cursor: grab;
   user-select: none;
 }
 .canvas-card:active {
   cursor: grabbing;
 }
-/* Selected: a bone outline, the title plate raised with the bone bar, and brass grips. */
+/*
+ * Selected: a frame and a title plate in bone held back toward putty, lettered
+ * in ink, with brass grips on the corners.
+ */
 .canvas-card-selected {
   box-shadow:
-    0 0 0 1.5px var(--fm-bone),
-    0 0 0 2.5px #071711,
-    0 5px 0 rgb(0 0 0 / 0.5),
-    0 11px 18px rgb(0 0 0 / 0.52);
+    0 0 0 3px var(--fm-bone-plate),
+    0 0 0 4px #071a13,
+    0 6px 0 var(--fm-board-deep),
+    0 12px 16px rgb(5 28 20 / 0.55);
 }
 .canvas-card-title {
   display: flex;
@@ -117,16 +127,18 @@
   height: 28px;
   padding: 0 10px;
   border-bottom: 1px solid #000;
-  border-radius: var(--fm-radius-plate) var(--fm-radius-plate) 0 0;
-  background: linear-gradient(#2d3238, #23272c);
-  color: var(--fm-bone-quiet);
+  border-radius: var(--fm-radius-control) var(--fm-radius-control) 0 0;
+  background: linear-gradient(#33373b, #24272a);
+  color: var(--fm-bone);
   font-size: var(--fm-text-detail);
   font-weight: var(--fm-weight-strong);
 }
 .canvas-card-selected > .canvas-card-title {
-  background: var(--fm-mat-raised);
-  box-shadow: inset 0 var(--fm-bar) 0 var(--fm-bone);
-  color: var(--fm-bone);
+  border-bottom-color: var(--fm-ink);
+  border-radius: 1px 1px 0 0;
+  background: var(--fm-bone-plate);
+  box-shadow: inset 0 -1px 0 var(--fm-ink);
+  color: var(--fm-ink);
 }
 .canvas-card-title > span {
   overflow: hidden;
@@ -153,7 +165,7 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  border-radius: 0 0 var(--fm-radius-plate) var(--fm-radius-plate);
+  border-radius: 0 0 var(--fm-radius-control) var(--fm-radius-control);
   place-items: center;
 }
 .canvas-card-empty {
@@ -164,9 +176,9 @@
 .canvas-card-resize {
   position: absolute;
   z-index: 1;
-  width: 9px;
-  height: 9px;
-  border: 1px solid #1b1607;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--fm-ink);
   background: var(--fm-mat-brass);
   transform: scale(calc(1 / var(--board-zoom, 1)));
 }
@@ -180,30 +192,30 @@
   background: linear-gradient(180deg, #fff3cf, var(--fm-brass-hi) 45%, var(--fm-brass));
 }
 .canvas-card-resize[data-corner="nw"] {
-  top: -5px;
-  left: -5px;
+  top: -7px;
+  left: -7px;
   cursor: nwse-resize;
 }
 .canvas-card-resize[data-corner="ne"] {
-  top: -5px;
-  right: -5px;
+  top: -7px;
+  right: -7px;
   cursor: nesw-resize;
 }
 .canvas-card-resize[data-corner="sw"] {
-  bottom: -5px;
-  left: -5px;
+  bottom: -7px;
+  left: -7px;
   cursor: nesw-resize;
 }
 .canvas-card-resize[data-corner="se"] {
-  right: -5px;
-  bottom: -5px;
+  right: -7px;
+  bottom: -7px;
   cursor: nwse-resize;
 }
 .canvas-empty {
   position: absolute;
   inset: 50% 0 auto;
   margin: 0;
-  color: var(--fm-bone-dim);
+  color: var(--fm-bone);
   text-align: center;
   pointer-events: none;
 }
@@ -231,17 +243,17 @@
   border: 1px solid transparent;
   border-radius: var(--fm-radius-well);
   background: transparent;
-  color: var(--fm-bone);
+  color: var(--fm-text);
   font: inherit;
   font-weight: var(--fm-weight-strong);
 }
 .canvas-name:hover {
-  border-color: #000;
-  background: rgb(0 0 0 / 0.25);
+  border-color: var(--fm-well-edge);
+  background: var(--fm-hover);
 }
 .canvas-name:focus-visible {
-  border-color: #000;
-  background: var(--fm-steel-950);
+  border-color: var(--fm-well-edge);
+  background: var(--fm-well);
   outline-offset: 0;
 }
 .canvas-bar {
@@ -251,11 +263,11 @@
 }
 .canvas-zoom {
   min-width: 48px;
-  border-radius: var(--fm-radius-well);
-  background: var(--fm-steel-950);
+  border-radius: var(--fm-radius-plate);
+  background: var(--fm-steel-850);
   box-shadow: inset 0 2px 3px #000;
   color: var(--fm-bone);
-  font: 600 var(--fm-text-strip) / var(--fm-control-small) var(--fm-font-mono);
+  font: 600 12px / var(--fm-control-small) var(--fm-font-mono);
   text-align: center;
 }
 .canvas-guide {
@@ -277,7 +289,7 @@
 }
 .canvas-card-area > .content-notice {
   margin: auto;
-  border: 1px solid var(--fm-bench-line);
+  border: 1px solid #000;
   border-radius: var(--fm-radius-plate);
 }
 .canvas-card-editor[data-resizing="true"] {
@@ -321,7 +333,7 @@
   flex: none;
   width: 16px;
   height: 16px;
-  color: var(--fm-bone-dim);
+  color: var(--fm-text-dim);
 }
 .canvas-card-tools {
   display: flex;

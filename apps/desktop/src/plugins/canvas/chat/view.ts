@@ -12,7 +12,6 @@ import {
   defaultChatPanel,
   type ChatBounds,
   type ChatTarget,
-  type ChatTheme,
 } from "./contract.ts";
 import type { CardToolService } from "./card-tools.ts";
 import type { ChatHarness } from "./harness.ts";
@@ -45,7 +44,6 @@ export function registerCardChat(
 ) {
   let view: WebContentsView | undefined;
   let target: ChatTarget | null = null;
-  let theme: ChatTheme = "light";
   const saved = artifacts.chats;
   const chats = new CardChats(
     harnesses,
@@ -68,7 +66,6 @@ export function registerCardChat(
 
   function publish() {
     if (view && !view.webContents.isDestroyed()) {
-      view.webContents.send("scope-chat:theme", theme);
       view.webContents.send("scope-chat:state", chats.state(target));
     }
   }
@@ -130,10 +127,9 @@ export function registerCardChat(
       return;
     }
     if (layout.bounds) {
-      const moved = !sameTarget(layout.target, target) || layout.theme !== theme;
+      const moved = !sameTarget(layout.target, target);
       if (!sameTarget(layout.target, target)) await chats.load(layout.target);
       if (latest !== layouts) return;
-      theme = layout.theme;
       target = layout.target;
       place(layout.bounds);
       if (moved) publish();

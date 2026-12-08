@@ -48,11 +48,10 @@ export function ChatSlot({
       );
       const bounds: ChatBounds | null =
         room.width < 1 || room.height < 1 || document.querySelector(COVERING) ? null : room;
-      const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-      const key = JSON.stringify([bounds, theme]);
+      const key = JSON.stringify(bounds);
       if (key === sent) return;
       sent = key;
-      void window.scope.chatLayout({ target, bounds, theme }).catch(() => {});
+      void window.scope.chatLayout({ target, bounds }).catch(() => {});
     };
     const schedule = () => {
       frame ||= requestAnimationFrame(report);
@@ -62,7 +61,6 @@ export function ChatSlot({
     sizes.observe(document.documentElement);
     const portals = new MutationObserver(schedule);
     portals.observe(document.body, { childList: true });
-    portals.observe(document.documentElement, { attributeFilter: ["data-theme"] });
     const controlsMoves = new MutationObserver(schedule);
     const watchControls = () => {
       controlsMoves.disconnect();
@@ -84,7 +82,7 @@ export function ChatSlot({
       controlsMounts.disconnect();
       window.removeEventListener("resize", schedule);
       document.removeEventListener("focusin", schedule);
-      void window.scope.chatLayout({ target, bounds: null, theme: "light" }).catch(() => {});
+      void window.scope.chatLayout({ target, bounds: null }).catch(() => {});
     };
   }, [tabId, cardId]);
   return <div ref={slot} className="canvas-chat-slot" style={{ width }} aria-hidden />;

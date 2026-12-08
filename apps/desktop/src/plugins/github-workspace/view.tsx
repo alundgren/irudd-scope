@@ -10,7 +10,7 @@ import type { ContentWindow } from "./window-content.ts";
 const failureMessage = (error: unknown) =>
   error instanceof Error ? error.message : "Could not load the workspace.";
 
-export function GitHubWorkspaceTabView({ artifact, active, theme, context }: TabProps) {
+export function GitHubWorkspaceTabView({ artifact, active, context }: TabProps) {
   const name = artifact?.name;
   const [content, setContent] = useState<{ html: string; revision: number }>();
   const [readError, setReadError] = useState("");
@@ -139,10 +139,6 @@ export function GitHubWorkspaceTabView({ artifact, active, theme, context }: Tab
       mounted = false;
     };
   }, [artifact?.id, artifact?.revision, retry]);
-
-  useEffect(() => {
-    host.setTheme(theme);
-  }, [theme, host]);
 
   useEffect(() => {
     if (!name) return;
