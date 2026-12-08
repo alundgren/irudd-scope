@@ -23,22 +23,6 @@
   background: var(--s-bg);
   color: var(--s-ink);
 }
-/* A Storybook specimen stands on the stage instead of filling a tab. */
-.sessions-view.sessions-specimen {
-  display: grid;
-  gap: var(--fm-space-4);
-  height: auto;
-  overflow: visible;
-  background: none;
-}
-.sessions-specimen .sessions-nav {
-  position: static;
-  padding: 0;
-  background: none;
-}
-.sessions-specimen .sessions-filters {
-  margin: 0;
-}
 /* Token kinds are categories, so each takes an oxide. */
 .sessions-view .tok-uncached {
   background: var(--fm-oxide-3);

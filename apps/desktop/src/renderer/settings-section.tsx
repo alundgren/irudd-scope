@@ -60,12 +60,6 @@ const settingsSections = [
     description: "Reduce Keychain permission prompts",
     terms: "permission nag identity name fingerprint connect certificate cert local sign",
   },
-  {
-    id: "debug",
-    title: "Debug",
-    description: "Inspect Scope's own controls in the Storybook",
-    terms: "developer storybook stories components design tokens palette specimens",
-  },
 ] as const;
 
 export function matchingSettings(query: string) {

@@ -4,24 +4,19 @@ import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Switch } from "./components/ui/switch.tsx";
 import { CardChatSettings } from "./card-chat-settings.tsx";
-import { DebugSettings } from "./debug-settings.tsx";
 import { InstallationSettings } from "./installation-settings.tsx";
 import { RemoteSettings } from "./remote-settings.tsx";
 import { RetroSettings } from "./retro-settings.tsx";
 import { MemorySettings } from "./memory-settings.tsx";
 import { ProviderSettings } from "./provider-settings.tsx";
 import { matchingSettings, SettingsSection } from "./settings-section.tsx";
-import type { StoryChapter } from "./storybook/story.tsx";
 
 export function SettingsViewPanel({
   onSettingsChange,
   initialQuery = "",
-  stories,
 }: {
   onSettingsChange: (settings: SettingsView) => void;
   initialQuery?: string;
-  /** The chapters of Settings → Debug → Storybook, composed by the workspace. */
-  stories: readonly StoryChapter[];
 }) {
   const [settings, setSettings] = useState<SettingsView>();
   const [query, setQuery] = useState(initialQuery);
@@ -166,9 +161,6 @@ export function SettingsViewPanel({
         <RetroSettings query={query} />
         <MemorySettings query={query} />
         <InstallationSettings query={query} />
-        <SettingsSection id="debug" query={query}>
-          {(active) => <DebugSettings active={active} stories={stories} />}
-        </SettingsSection>
       </div>
     </>
   );

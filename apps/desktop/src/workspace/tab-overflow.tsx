@@ -1,12 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type ElementType,
-  type KeyboardEvent,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Popover } from "@base-ui/react/popover";
 import {
   ArrowLeft,
@@ -32,7 +24,7 @@ import { findPlugin, tabArtifactId, tabLabel } from "../plugins/registry.rendere
 import type { TabLabelContext } from "../plugins/api.ts";
 import { isBuiltinTab } from "../plugins/registry.ts";
 import type { Tab } from "./contract.ts";
-import { TRASH_RETENTION_MS, type RetainedTab, type TrashEntry } from "./retention.ts";
+import { TRASH_RETENTION_MS, type RetainedTab } from "./retention.ts";
 import { TabPermanence } from "./tab-permanence.tsx";
 import { EmptyTrash } from "./empty-trash.tsx";
 import type { TabDrag } from "./use-tab-drag.ts";
@@ -89,7 +81,6 @@ type DrawerTabs = {
   onRestore: (id: string) => Promise<void>;
   drag: TabDrag;
   onOpenChange: (open: boolean) => void;
-  onEmptyTrash: (entries: readonly TrashEntry[]) => Promise<unknown>;
 };
 type RetentionFilter = "all" | "permanent" | "temporary";
 
@@ -162,14 +153,6 @@ export function TabOverflow({
               onFilter={setFilter}
               input={input}
               chosen={chosen}
-              Title={Popover.Title}
-              close={
-                <Popover.Close
-                  render={<Button variant="ghost" size="icon-xs" aria-label="Close tab picker" />}
-                >
-                  <X />
-                </Popover.Close>
-              }
             />
           </Popover.Popup>
         </Popover.Positioner>
@@ -182,7 +165,7 @@ export function TabOverflow({
  * What the drawer holds: search, the retention keys, the tab rows and the Trashcan. It mounts
  * when the drawer opens, so each opening starts on the active tabs with an empty search.
  */
-export function TabDrawer({
+function TabDrawer({
   tabs: allTabs,
   retainedTabs,
   selectedId,
@@ -195,24 +178,16 @@ export function TabDrawer({
   onRestore,
   drag,
   onOpenChange,
-  onEmptyTrash,
   filter,
   onFilter,
   input,
   chosen,
-  startIn = "active",
-  Title,
-  close,
 }: DrawerTabs & {
   filter: RetentionFilter;
   onFilter: (filter: RetentionFilter) => void;
   input: RefObject<HTMLInputElement | null>;
   /** The tab picked from the drawer, which takes focus when the drawer closes. */
   chosen: RefObject<string | null>;
-  /** The view the drawer opens on. The Storybook shows the Trashcan without a click. */
-  startIn?: "active" | "trash";
-  Title: ElementType<{ className?: string; children: ReactNode }>;
-  close: ReactNode;
 }) {
   const tabs = drawerTabs(allTabs);
   const [query, setQuery] = useState("");
@@ -221,7 +196,7 @@ export function TabDrawer({
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  const [section, setSection] = useState<"active" | "trash">(startIn);
+  const [section, setSection] = useState<"active" | "trash">("active");
   const [pending, setPending] = useState<string | null>(null);
   const results = useRef<HTMLDivElement>(null);
   const needle = query.trim().toLowerCase();
@@ -303,16 +278,20 @@ export function TabDrawer({
   return (
     <div className="contents" onKeyDown={navigate}>
       {section === "active" ? (
-        <Title className="sr-only">Active tabs</Title>
+        <Popover.Title className="sr-only">Active tabs</Popover.Title>
       ) : (
         <div className="tab-overflow-heading">
-          <Title>Trashcan</Title>
+          <Popover.Title>Trashcan</Popover.Title>
           <span>
             <Button variant="ghost" size="sm" onClick={() => setSection("active")}>
               <ArrowLeft /> Active
             </Button>
           </span>
-          {close}
+          <Popover.Close
+            render={<Button variant="ghost" size="icon-xs" aria-label="Close tab picker" />}
+          >
+            <X />
+          </Popover.Close>
         </div>
       )}
       <div className="workspace-search-field">
@@ -462,11 +441,7 @@ export function TabDrawer({
           </Button>
         </div>
       ) : (
-        <EmptyTrash
-          key={JSON.stringify(trashEntries)}
-          entries={trashEntries}
-          onEmpty={onEmptyTrash}
-        />
+        <EmptyTrash key={JSON.stringify(trashEntries)} entries={trashEntries} />
       )}
     </div>
   );

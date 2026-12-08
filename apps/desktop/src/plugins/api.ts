@@ -8,7 +8,6 @@ import type {
   TabState,
   WorkspaceFlushPurpose,
 } from "../workspace/contract.ts";
-import type { StoryChapter } from "../renderer/storybook/story.tsx";
 import type { TabEvents } from "./events.ts";
 
 export type TabContext = {
@@ -53,8 +52,6 @@ export type TabProps = {
 export type TabPlugin = {
   type: string;
   View: ComponentType<TabProps>;
-  /** Specimens of the plugin's own controls for Settings → Debug → Storybook. */
-  stories?: readonly StoryChapter[];
   label?: (tab: Tab, context: TabLabelContext) => TabLabel;
   publication?: {
     accepts: (artifact: Artifact) => boolean;

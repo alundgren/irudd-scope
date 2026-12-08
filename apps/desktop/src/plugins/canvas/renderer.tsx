@@ -9,16 +9,6 @@ const CanvasView = lazy(() =>
 
 export const canvasPlugin: TabPlugin = {
   type: CANVAS_TAB_TYPE,
-  stories: [
-    {
-      id: "canvas",
-      title: "Canvas cards and toolbars",
-      summary: "Real cards and tool plates on the cutting mat, with invented diagrams.",
-      Stories: lazy(() =>
-        import("./stories.tsx").then((module) => ({ default: module.CanvasStories })),
-      ),
-    },
-  ],
   View: ({ tab, context, active, viewing }) => (
     <CanvasView tab={tab} context={context} active={active} viewing={viewing} />
   ),

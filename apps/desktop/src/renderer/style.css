@@ -2530,20 +2530,6 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   justify-items: start;
 }
 
-/* Debug tools share one bar: the tool tabs, and a key that stretches Settings over the window. */
-.debug-tools {
-  display: grid;
-  gap: var(--fm-space-4);
-  min-width: 0;
-}
-.debug-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--fm-space-2);
-}
-
 /* ---------- Documents ---------- */
 
 /* An authored page brings its own colours. A plain one reads as a dark page. */

@@ -1,7 +1,5 @@
 import {
-  createContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -70,26 +68,13 @@ function adjustBounds(
   return { left, top, width: right - left, height: bottom - top };
 }
 
-/** Lets a section that needs room, such as Debug, stretch Settings over the whole window. */
-export const SettingsDialogSize = createContext<{
-  filled: boolean;
-  setFilled: (filled: boolean) => void;
-} | null>(null);
-
 export function SettingsDialog({
   children,
   finalFocus,
 }: Pick<ComponentProps<typeof DialogContent>, "children" | "finalFocus">) {
   const [viewport, setViewport] = useState(viewportSize);
   const [customBounds, setCustomBounds] = useState<Bounds | null>(null);
-  const [filled, setFilled] = useState(false);
-  const size = useMemo(() => ({ filled, setFilled }), [filled]);
-  const bounds = fitBounds(
-    filled
-      ? { left: 0, top: 0, width: viewport.width, height: viewport.height }
-      : (customBounds ?? defaultBounds(viewport)),
-    viewport,
-  );
+  const bounds = fitBounds(customBounds ?? defaultBounds(viewport), viewport);
   const interaction = useRef<{
     pointerId: number;
     adjustment: Adjustment;
@@ -111,9 +96,6 @@ export function SettingsDialog({
     if (event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    // A dialog that fills the window keeps that size until it is dragged.
-    if (filled) setCustomBounds(bounds);
-    setFilled(false);
     interaction.current = {
       pointerId: event.pointerId,
       adjustment,
@@ -153,7 +135,6 @@ export function SettingsDialog({
     event.preventDefault();
     event.stopPropagation();
     const step = event.shiftKey ? 40 : 10;
-    setFilled(false);
     setCustomBounds(
       adjustBounds(bounds, adjustment, direction[0]! * step, direction[1]! * step, viewport),
     );
@@ -185,7 +166,7 @@ export function SettingsDialog({
         </Button>
         <DialogTitle>Settings</DialogTitle>
       </DialogHeader>
-      <SettingsDialogSize.Provider value={size}>{children}</SettingsDialogSize.Provider>
+      {children}
       <div className="settings-dialog-footer" />
       {resizeEdges.map((edge) => (
         <div

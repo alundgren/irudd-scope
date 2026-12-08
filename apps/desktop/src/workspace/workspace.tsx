@@ -52,7 +52,6 @@ import { flushWorkspace } from "./persistence.ts";
 import { PresentationPointer } from "./presentation-pointer.tsx";
 import { observeFrameKeyboard } from "./frame-documents.ts";
 import { isBuiltinTab } from "../plugins/registry.ts";
-import { storyChapters } from "./story-chapters.ts";
 import { pluginForArtifact, tabArtifactId } from "../plugins/registry.renderer.ts";
 
 type FullscreenMode = "edit" | "view" | "present";
@@ -448,7 +447,6 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
           onReorder={moveTab}
           onClose={close}
           onTrash={trash}
-          onEmptyTrash={window.scope.emptyTrash}
           onSearch={openSearch}
         />
       )}
@@ -728,7 +726,6 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             key={settingsQuery}
             initialQuery={settingsQuery}
             onSettingsChange={setPreferences}
-            stories={storyChapters}
           />
         </SettingsDialog>
       </Dialog>

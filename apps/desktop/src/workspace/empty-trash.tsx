@@ -3,13 +3,7 @@ import { Trash2 } from "lucide-react";
 import { Button } from "../renderer/components/ui/button.tsx";
 import type { TrashEntry } from "./retention.ts";
 
-export function EmptyTrash({
-  entries,
-  onEmpty,
-}: {
-  entries: readonly TrashEntry[];
-  onEmpty: (entries: readonly TrashEntry[]) => Promise<unknown>;
-}) {
+export function EmptyTrash({ entries }: { entries: readonly TrashEntry[] }) {
   const [expanded, setExpanded] = useState(false);
   const [unlocked, setUnlocked] = useState(0);
   const [pending, setPending] = useState(false);
@@ -27,7 +21,7 @@ export function EmptyTrash({
     setPending(true);
     setError("");
     try {
-      await onEmpty(entries);
+      await window.scope.emptyTrash(entries);
       setExpanded(false);
     } catch {
       setError("Could not empty Trashcan. Slide again to retry.");

@@ -16,15 +16,6 @@ one option for a list; keep the two apart. Primary yellow belongs on dark iron o
 pages that set no colors of their own are dark. Sketchpad drawing colors are
 separate from the controls.
 
-`storybook/` is Settings → Debug → Storybook: specimens of the real controls
-with invented content. A story renders the real component or its real classes,
-never saves, deletes or asks main for anything, and holds pointer and keyboard
-states with `Hold` instead of restyling them. Shared control chapters live
-here; the workspace contributes the strip and drawer chapters and composes the
-list in `../workspace/story-chapters.ts`; a plugin contributes its own through
-`stories` on its registry entry. When a control gains a state, add it to its
-chapter.
-
 Call named operations on `window.scope`. Use type-only imports for main-owned
 contracts; do not bundle main-process code into the renderer. Persist drafts
 and preferences through the desktop API, with visible retry on failed writes.
