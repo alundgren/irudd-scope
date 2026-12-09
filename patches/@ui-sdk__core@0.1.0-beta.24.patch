@@ -86,7 +86,7 @@ index 82ecbd8..8be2c32 100644
      },
      /** `+` and `-` zoom at the center, `0` goes back to 100%. Returns whether it handled the key. */
 diff --git a/dist/foundation/drag-and-drop/pointer.js b/dist/foundation/drag-and-drop/pointer.js
-index 8cb639b..6f7b274 100644
+index 8cb639b..e772b78 100644
 --- a/dist/foundation/drag-and-drop/pointer.js
 +++ b/dist/foundation/drag-and-drop/pointer.js
 @@ -2,7 +2,8 @@
@@ -112,7 +112,7 @@ index 8cb639b..6f7b274 100644
      } catch {
      }
    };
-@@ -93,6 +97,27 @@ function bindDrag(el, down, options) {
+@@ -93,6 +97,30 @@ function bindDrag(el, down, options) {
        end(event, true);
      }
    };
@@ -121,13 +121,16 @@ index 8cb639b..6f7b274 100644
 +      return;
 +    }
 +    captured = false;
-+    if (!el.isConnected) {
-+      return;
++    if (options.recaptureOnLost) {
++      if (!el.isConnected) {
++        return;
++      }
++      capture();
++      if (el.hasPointerCapture?.(pointerId)) {
++        return;
++      }
 +    }
-+    capture();
-+    if (!el.hasPointerCapture?.(pointerId)) {
-+      end(pending.event, true);
-+    }
++    end(pending.event, true);
 +  };
 +  const onAway = () => {
 +    end(pending.event, true);
@@ -140,7 +143,7 @@ index 8cb639b..6f7b274 100644
    const onEscape = (event) => {
      if (event.key !== "Escape") {
        return;
-@@ -112,10 +137,14 @@ function bindDrag(el, down, options) {
+@@ -112,10 +140,14 @@ function bindDrag(el, down, options) {
    for (const [type, listener] of listeners) {
      el.ownerDocument.addEventListener(type, listener);
    }
@@ -155,7 +158,7 @@ index 8cb639b..6f7b274 100644
      if (frame) {
        view.cancelAnimationFrame(frame);
      }
-@@ -123,15 +152,26 @@ function bindDrag(el, down, options) {
+@@ -123,15 +155,26 @@ function bindDrag(el, down, options) {
      for (const [type, listener] of listeners) {
        el.ownerDocument.removeEventListener(type, listener);
      }
@@ -183,3 +186,15 @@ index 8cb639b..6f7b274 100644
      flush();
      stop();
      options.onEnd(event, canceled);
+diff --git a/dist/foundation/drag-and-drop/reorder.js b/dist/foundation/drag-and-drop/reorder.js
+index bbac799..c8917a3 100644
+--- a/dist/foundation/drag-and-drop/reorder.js
++++ b/dist/foundation/drag-and-drop/reorder.js
+@@ -264,6 +264,7 @@ function createReorder(context, options) {
+     drags.start(el, event, {
+       threshold: dragThreshold,
+       cancelOnEscape: true,
++      recaptureOnLost: true,
+       onStart: () => {
+         if (!grab(key, true)) {
+           return false;

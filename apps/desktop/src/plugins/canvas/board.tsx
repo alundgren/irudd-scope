@@ -1,17 +1,28 @@
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { CanvasRect, SnapGuide } from "@ui-sdk/core";
 import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-} from "react";
+  CanvasItems,
+  CanvasItemsGuide,
+  type CanvasFrame,
+} from "../../renderer/primitives/canvas-items-react.tsx";
+import {
+  boundsOf,
+  boundsToRect,
+  cameraToViewport,
+  CanvasSurface,
+  CanvasSurfaceGrid,
+  CanvasSurfaceShield,
+  CanvasSurfaceWorld,
+  FIT_PADDING,
+  useCanvasSurfaceController,
+  viewportToCamera,
+  type Bounds,
+} from "../../renderer/primitives/canvas-surface-react.tsx";
 import { boardActions } from "./board-actions.ts";
 import { BoardBar } from "./board-bar.tsx";
 import { BoardToolbar } from "./board-toolbar.tsx";
-import { boundsOf, fit, useCameraControls, zoomStep, type Bounds } from "./camera.ts";
-import { CardFrame, type Corner, type Frame } from "./card-frame.tsx";
-import type { CanvasCamera, CanvasSnapshot } from "./contract.ts";
+import { CardFrame, CORNERS, type Corner, type Frame } from "./card-frame.tsx";
+import { CARD_SIZE, type CanvasCamera, type CanvasOp, type CanvasSnapshot } from "./contract.ts";
 import { byOrder } from "./order.ts";
 import { snapFrame, type Guide } from "./snap.ts";
 import type { CanvasWrite } from "./use-canvas.ts";
@@ -41,29 +52,124 @@ function boardKey(
   }
 }
 
-function Guides({ guides, zoom }: { guides: readonly Guide[]; zoom: number }) {
-  return guides.map((guide) => (
-    <div
-      key={`${guide.axis}${guide.at}`}
-      className={`canvas-guide canvas-guide-${guide.axis}`}
-      data-guide={guide.axis}
-      style={
-        guide.axis === "x"
-          ? {
-              left: guide.at,
-              top: guide.from,
-              height: guide.to - guide.from,
-              borderLeftWidth: 1 / zoom,
-            }
-          : {
-              top: guide.at,
-              left: guide.from,
-              width: guide.to - guide.from,
-              borderTopWidth: 1 / zoom,
-            }
+function toSnapGuides(guides: readonly Guide[]): SnapGuide[] {
+  return guides.map((guide) =>
+    guide.axis === "x"
+      ? { x1: guide.at, y1: guide.from, x2: guide.at, y2: guide.to }
+      : { x1: guide.from, y1: guide.at, x2: guide.to, y2: guide.at },
+  );
+}
+
+function near(card: Bounds, cull: CanvasRect): boolean {
+  return (
+    card.x + card.w > cull.left &&
+    card.y + card.h > cull.top &&
+    card.x < cull.right &&
+    card.y < cull.bottom
+  );
+}
+
+function framePatchFields(patch: {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}): Partial<Frame> {
+  return {
+    ...(patch.x !== undefined ? { x: Math.round(patch.x) } : {}),
+    ...(patch.y !== undefined ? { y: Math.round(patch.y) } : {}),
+    ...(patch.width !== undefined ? { w: Math.round(patch.width) } : {}),
+    ...(patch.height !== undefined ? { h: Math.round(patch.height) } : {}),
+  };
+}
+
+function otherBounds(allFrames: Record<string, CanvasFrame>, exclude: readonly string[]): Bounds[] {
+  return Object.entries(allFrames)
+    .filter(([other]) => !exclude.includes(other))
+    .map(([, f]) => ({ x: f.x, y: f.y, w: f.width, h: f.height }));
+}
+
+function snapBoardMove(
+  offset: { dx: number; dy: number },
+  details: { keys: string[]; frames: Record<string, CanvasFrame>; zoom: number },
+) {
+  const start = details.keys[0] ? details.frames[details.keys[0]] : undefined;
+  if (!start) return { dx: offset.dx, dy: offset.dy, guides: [] };
+  const moved: Bounds = {
+    x: Math.round(start.x + offset.dx),
+    y: Math.round(start.y + offset.dy),
+    w: start.width,
+    h: start.height,
+  };
+  const snapped = snapFrame(
+    moved,
+    "move",
+    otherBounds(details.frames, details.keys),
+    details.zoom,
+    "se",
+  );
+  return {
+    dx: snapped.frame.x - start.x,
+    dy: snapped.frame.y - start.y,
+    guides: toSnapGuides(snapped.guides),
+  };
+}
+
+function snapBoardResize(
+  box: CanvasFrame,
+  details: { key: string; handle: string; frames: Record<string, CanvasFrame>; zoom: number },
+) {
+  const corner: Corner =
+    details.handle === "nw" ||
+    details.handle === "ne" ||
+    details.handle === "sw" ||
+    details.handle === "se"
+      ? details.handle
+      : "se";
+  const raw: Bounds = {
+    x: Math.round(box.x),
+    y: Math.round(box.y),
+    w: Math.round(box.width),
+    h: Math.round(box.height),
+  };
+  const snapped = snapFrame(
+    raw,
+    "resize",
+    otherBounds(details.frames, [details.key]),
+    details.zoom,
+    corner,
+  );
+  return {
+    x: snapped.frame.x,
+    y: snapped.frame.y,
+    width: snapped.frame.w,
+    height: snapped.frame.h,
+    guides: toSnapGuides(snapped.guides),
+  };
+}
+
+function commitOps(
+  cards: CanvasSnapshot["board"]["cards"],
+  patches: Record<string, { x?: number; y?: number; width?: number; height?: number }>,
+  details: { kind: string; keys: string[] },
+): { label: string; ops: CanvasOp[] } | null {
+  const ops: CanvasOp[] = [];
+  for (const [id, patch] of Object.entries(patches)) {
+    const current = cards[id];
+    const fields = framePatchFields(patch);
+    const changed: Record<string, number> = {};
+    for (const [field, value] of Object.entries(fields)) {
+      if (!current || current[field as "x" | "y" | "w" | "h"] !== value) {
+        changed[field] = value;
       }
-    />
-  ));
+    }
+    if (Object.keys(changed).length) ops.push({ op: "set", id, fields: changed });
+  }
+  if (!ops.length) return null;
+  const verb = details.kind === "move" ? "Move" : "Resize";
+  const single = details.keys.length === 1 ? cards[details.keys[0]] : undefined;
+  const label = single ? `${verb} ${single.title}` : `${verb} ${details.keys.length} cards`;
+  return { label, ops };
 }
 
 /** The board: cards you can add, move, resize, rename, restack, delete and arrange. */
@@ -93,78 +199,51 @@ export function Board({
   step: (direction: "undo" | "redo") => void;
 }) {
   const surface = useRef<HTMLDivElement>(null);
-  const [selection, setSelection] = useState<ReadonlySet<string>>(new Set());
-  const [guides, setGuides] = useState<Guide[]>([]);
+  const controller = useCanvasSurfaceController();
+  const initialViewport = useMemo(() => cameraToViewport(camera), []);
+  const cameraRef = useRef(camera);
+  const [zoomPercent, setZoomPercent] = useState(() => Math.round(camera.zoom * 100));
+  const pointerFocus = useRef(false);
+  const [selected, setSelected] = useState<string[]>([]);
   const cards = snapshot.board.cards;
   const ordered = useMemo(
     () => Object.entries(cards).toSorted(([, a], [, b]) => byOrder(a.z, b.z)),
     [cards],
   );
-  const selected = useMemo(
-    () => ordered.map(([id]) => id).filter((id) => selection.has(id)),
-    [ordered, selection],
+  const order = useMemo(() => ordered.map(([id]) => id), [ordered]);
+  const activeSelected = useMemo(
+    () => order.filter((id) => selected.includes(id)),
+    [order, selected],
   );
-  useCameraControls(surface, camera, onCamera, active);
+  const frames = useMemo(() => {
+    const map: Record<string, CanvasFrame> = {};
+    for (const [id, card] of ordered) {
+      map[id] = { x: card.x, y: card.y, width: card.w, height: card.h };
+    }
+    return map;
+  }, [ordered]);
 
-  const [size, setSize] = useState({ w: 1200, h: 800 });
-  useEffect(() => {
-    const element = surface.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setSize({ w: entry.contentRect.width, h: entry.contentRect.height }),
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  // Pictures are drawn only for cards in or near the view.
-  const near = (card: Bounds) => {
-    const margin = 400 / camera.zoom;
-    return (
-      card.x + card.w > camera.x - margin &&
-      card.y + card.h > camera.y - margin &&
-      card.x < camera.x + size.w / camera.zoom + margin &&
-      card.y < camera.y + size.h / camera.zoom + margin
-    );
-  };
   const view = (): Bounds => {
     const box = surface.current?.getBoundingClientRect();
-    return { x: 0, y: 0, w: box?.width ?? 1200, h: box?.height ?? 800 };
+    if (box && box.width > 0 && box.height > 0) {
+      return { x: 0, y: 0, w: box.width, h: box.height };
+    }
+    const size = controller.size();
+    return { x: 0, y: 0, w: size.width, h: size.height };
   };
 
-  function select(id: string, additive: boolean) {
-    setSelection((current) => {
-      if (!additive) return current.has(id) ? current : new Set([id]);
-      const next = new Set(current);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-  }
   const actions = boardActions({
     cards,
     ordered,
-    selected,
-    camera,
+    selected: activeSelected,
+    getCamera: () => cameraRef.current,
     view,
     write,
-    setSelection,
+    setSelected,
     focus: () => surface.current?.focus(),
   });
-  function adjust(
-    id: string,
-    frame: Frame,
-    kind: "move" | "resize",
-    free: boolean,
-    corner: Corner,
-  ) {
-    if (free) {
-      setGuides([]);
-      return frame;
-    }
-    const others = ordered.filter(([other]) => other !== id).map(([, card]) => card);
-    const snapped = snapFrame(frame, kind, others, camera.zoom, corner);
-    setGuides(snapped.guides);
-    return snapped.frame;
-  }
+
+  const boardHistory = snapshot.history[""];
 
   return (
     <div className="canvas-board-view">
@@ -172,76 +251,142 @@ export function Board({
         <BoardToolbar
           name={name}
           onRename={onRename}
-          history={snapshot.history[""]}
-          selected={selected.length}
+          history={boardHistory}
+          selected={activeSelected.length}
           onAdd={actions.addCard}
           onStep={step}
-          onOpen={() => onOpen(selected[0])}
+          onOpen={() => onOpen(activeSelected[0])}
           onRestack={actions.restack}
           onDelete={actions.remove}
         />
       )}
-      <div
+      <CanvasSurface
         ref={surface}
         className="canvas-surface"
-        // The registration crosses are printed on the board, so they follow the camera.
-        style={
-          {
-            "--board-zoom": camera.zoom,
-            "--board-x": `${-camera.x * camera.zoom}px`,
-            "--board-y": `${-camera.y * camera.zoom}px`,
-          } as CSSProperties
-        }
-        tabIndex={0}
         aria-label="Canvas board"
-        onPointerDown={(event) => {
-          if (event.target === event.currentTarget) setSelection(new Set());
+        controller={controller}
+        defaultViewport={initialViewport}
+        active={active}
+        onViewportChange={(nextViewport) => {
+          const next = viewportToCamera(nextViewport);
+          cameraRef.current = next;
+          const nextPercent = Math.round(next.zoom * 100);
+          setZoomPercent((prev) => (prev === nextPercent ? prev : nextPercent));
+          onCamera(next);
+        }}
+        onSurfacePress={(event) => {
+          setSelected([]);
+          // Plain left-drag over the empty mat clears selection; only Space+drag or middle-drag pans.
+          if (event.button === 0 && !controller.isArmed()) event.preventDefault();
+        }}
+        onPointerDownCapture={() => {
+          pointerFocus.current = true;
+          queueMicrotask(() => {
+            pointerFocus.current = false;
+          });
         }}
         onKeyDown={(event) => {
-          if (active && editable && !(event.target instanceof HTMLInputElement))
-            boardKey(event, selected, step, actions.remove, onOpen);
+          if (
+            active &&
+            editable &&
+            !event.defaultPrevented &&
+            !(event.target instanceof HTMLInputElement)
+          ) {
+            boardKey(event, activeSelected, step, actions.remove, onOpen);
+          }
         }}
       >
-        <div
-          className="canvas-layer"
-          style={{
-            transform: `scale(${camera.zoom}) translate(${-camera.x}px, ${-camera.y}px)`,
-          }}
-        >
-          {ordered.map(([id, card]) => (
-            <CardFrame
-              key={id}
-              id={id}
-              card={card}
-              tabId={tabId}
-              row={snapshot.cards[id]}
-              zoom={camera.zoom}
-              visible={near(card)}
-              onOpen={onOpen}
-              selected={selection.has(id)}
-              editable={editable}
-              onSelect={select}
-              adjust={adjust}
-              onGestureEnd={() => setGuides([])}
-              onFrame={(id, frame: Partial<Frame>, label) =>
-                void write(BOARD, label, [{ op: "set", id, fields: frame }])
-              }
-              onRename={(id, title) =>
-                void write(BOARD, `Rename ${cards[id].title}`, [
-                  { op: "set", id, fields: { title } },
-                ])
-              }
-            />
-          ))}
-          <Guides guides={guides} zoom={camera.zoom} />
-        </div>
-        {!ordered.length && <p className="canvas-empty">Add a card to start this canvas.</p>}
-      </div>
+        {({ cull }) => {
+          const zoom = cameraRef.current.zoom;
+          return (
+            <>
+              <CanvasSurfaceGrid className="canvas-grid">
+                <CanvasSurfaceWorld className="canvas-layer">
+                  <CanvasItems
+                    aria-label="Board cards"
+                    frames={frames}
+                    order={order}
+                    selected={activeSelected}
+                    onSelectedChange={(next) => setSelected(next)}
+                    editable={editable}
+                    zoom={zoom}
+                    handles={CORNERS}
+                    min={{ width: CARD_SIZE.min, height: CARD_SIZE.min }}
+                    max={{ width: CARD_SIZE.max, height: CARD_SIZE.max }}
+                    getTitle={(id) => cards[id]?.title ?? ""}
+                    onOpen={(id) => onOpen(id)}
+                    onRename={(id, text) => {
+                      const next = text.trim();
+                      const prev = cards[id]?.title;
+                      if (!next || !prev || next === prev) return;
+                      void write(BOARD, `Rename ${prev}`, [
+                        { op: "set", id, fields: { title: next } },
+                      ]);
+                    }}
+                    onUndo={() => step("undo")}
+                    onRedo={() => step("redo")}
+                    canUndo={Boolean(boardHistory?.canUndo)}
+                    canRedo={Boolean(boardHistory?.canRedo)}
+                    snapMove={snapBoardMove}
+                    snapResize={snapBoardResize}
+                    onCommit={(patches, details) => {
+                      const commit = commitOps(cards, patches, details);
+                      if (commit) void write(BOARD, commit.label, commit.ops);
+                    }}
+                  >
+                    {ordered.map(([id, card]) => (
+                      <CardFrame
+                        key={id}
+                        id={id}
+                        card={card}
+                        tabId={tabId}
+                        row={snapshot.cards[id]}
+                        zoom={zoom}
+                        visible={near(card, cull)}
+                        selected={activeSelected.includes(id)}
+                        editable={editable}
+                        onFocusSelect={(focusId) => {
+                          if (!pointerFocus.current) setSelected([focusId]);
+                        }}
+                        onOpen={onOpen}
+                      />
+                    ))}
+                    <CanvasItemsGuide
+                      id="board-guide-x"
+                      axis="x"
+                      index={0}
+                      className="canvas-guide canvas-guide-x"
+                    />
+                    <CanvasItemsGuide
+                      id="board-guide-y"
+                      axis="y"
+                      index={0}
+                      className="canvas-guide canvas-guide-y"
+                    />
+                  </CanvasItems>
+                </CanvasSurfaceWorld>
+              </CanvasSurfaceGrid>
+              <CanvasSurfaceShield className="canvas-shield" />
+              {!ordered.length && <p className="canvas-empty">Add a card to start this canvas.</p>}
+            </>
+          );
+        }}
+      </CanvasSurface>
       <BoardBar
-        zoom={camera.zoom}
+        zoom={zoomPercent / 100}
         editable={editable && ordered.length > 0}
-        onZoom={(direction) => onCamera(zoomStep(camera, view(), direction))}
-        onFit={() => onCamera(fit(boundsOf(ordered.map(([, card]) => card)), view()))}
+        fitTitle="Fit all cards"
+        onZoom={(direction) => controller.zoomStep(direction, { reason: "trigger-press" })}
+        onResetZoom={() => controller.resetZoom({ reason: "trigger-press" })}
+        onFit={() => {
+          const bounds = boundsOf(ordered.map(([, card]) => card));
+          if (bounds) controller.fitTo(boundsToRect(bounds), undefined, { reason: "fit" });
+          else
+            controller.setViewport(
+              cameraToViewport({ x: -FIT_PADDING, y: -FIT_PADDING, zoom: 1 }),
+              { reason: "fit" },
+            );
+        }}
         onArrange={actions.tidy}
       />
     </div>

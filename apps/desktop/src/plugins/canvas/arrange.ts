@@ -1,4 +1,4 @@
-import type { Bounds } from "./camera.ts";
+import type { Bounds } from "../../renderer/primitives/canvas-surface.ts";
 
 export const ARRANGE_GAP = 40;
 

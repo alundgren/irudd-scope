@@ -448,8 +448,9 @@ test(
 
       // Zooming out in Fit widens the frame's logical viewport to fit more of the screen, and
       // resetting returns to 100%.
-      const zoomOut = tools.getByRole("button", { name: "Zoom out" });
-      const resetZoom = tools.getByRole("button", { name: "Reset zoom" });
+      const viewBar = editor.getByRole("toolbar", { name: "View" });
+      const zoomOut = viewBar.getByRole("button", { name: "Zoom out" });
+      const resetZoom = viewBar.getByRole("button", { name: "Reset zoom" });
       const fitInnerWidth = (await inner())[0];
       expect(await resetZoom.textContent()).toBe("100%");
       await zoomOut.click();

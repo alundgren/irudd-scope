@@ -5,6 +5,7 @@
 // The frame also posts { type: "prototype:ready" } once it listens for commands,
 // { type: "prototype:error", message } for uncaught errors and
 // { type: "prototype:navigate", screen } when a screen changes.
+import { bindDrag } from "@ui-sdk/core";
 import { createAgent } from "@ui-sdk/web/agent";
 
 const errorLimit = 50;
@@ -151,4 +152,142 @@ window.addEventListener("message", async (event) => {
     post({ type: "prototype:result", id, ok: false, error: messageOf(error) });
   }
 });
+
+const SPACE_INTERACTIVE =
+  'button, a[href], input, textarea, select, summary, [contenteditable], [role="button"], [role="checkbox"], [role="switch"], [role="radio"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [role="combobox"], [role="listbox"], [role="slider"], [role="spinbutton"], [role="textbox"], [role="searchbox"]';
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
+
+function takesSpace(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target instanceof HTMLElement && target.isContentEditable) return true;
+  return target.closest(SPACE_INTERACTIVE) !== null;
+}
+
+let spaceArmed = false;
+let stopMiddlePan: (() => void) | null = null;
+
+function releaseCamera() {
+  if (spaceArmed) {
+    spaceArmed = false;
+    post({ type: "prototype:camera", kind: "arm", armed: false });
+  }
+  if (stopMiddlePan) {
+    const stop = stopMiddlePan;
+    stopMiddlePan = null;
+    stop();
+    post({ type: "prototype:camera", kind: "pan-end" });
+  }
+}
+
+window.addEventListener(
+  "wheel",
+  (event) => {
+    if (!(event.ctrlKey || event.metaKey)) return;
+    event.preventDefault();
+    post({
+      type: "prototype:camera",
+      kind: "wheel",
+      deltaY: event.deltaY,
+      x: event.clientX,
+      y: event.clientY,
+      width: window.innerWidth,
+      height: window.innerHeight,
+    });
+  },
+  { passive: false },
+);
+
+const CAMERA_ZOOM_KEYS = new Set(["+", "=", "-", "_", "0"]);
+
+function isCameraZoomShortcut(event: KeyboardEvent): boolean {
+  return (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !isTypingTarget(event.target) &&
+    CAMERA_ZOOM_KEYS.has(event.key)
+  );
+}
+
+function isSpaceKey(event: KeyboardEvent): boolean {
+  return event.key === " " || event.code === "Space";
+}
+
+function isArmSpaceShortcut(event: KeyboardEvent): boolean {
+  return (
+    isSpaceKey(event) &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !takesSpace(event.target)
+  );
+}
+
+window.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented) return;
+  if (isCameraZoomShortcut(event)) {
+    event.preventDefault();
+    post({ type: "prototype:camera", kind: "key", key: event.key });
+    return;
+  }
+  if (isArmSpaceShortcut(event)) {
+    event.preventDefault();
+    if (!spaceArmed) {
+      spaceArmed = true;
+      post({ type: "prototype:camera", kind: "arm", armed: true });
+    }
+  }
+});
+
+window.addEventListener("keyup", (event) => {
+  if (isSpaceKey(event) && spaceArmed) {
+    spaceArmed = false;
+    post({ type: "prototype:camera", kind: "arm", armed: false });
+  }
+});
+
+window.addEventListener(
+  "pointerdown",
+  (event) => {
+    if (event.button !== 1 || !event.isPrimary) return;
+    event.preventDefault();
+    if (stopMiddlePan) {
+      stopMiddlePan();
+      stopMiddlePan = null;
+    }
+    let lastX = event.screenX;
+    let lastY = event.screenY;
+    stopMiddlePan = bindDrag(document.documentElement, event, {
+      onMove({ event: moveEvent }) {
+        // Use screen deltas because the scaled iframe moves under the pointer during pan.
+        const dx = moveEvent.screenX - lastX;
+        const dy = moveEvent.screenY - lastY;
+        lastX = moveEvent.screenX;
+        lastY = moveEvent.screenY;
+        if (dx !== 0 || dy !== 0) {
+          post({ type: "prototype:camera", kind: "pan", dx, dy });
+        }
+      },
+      onEnd() {
+        stopMiddlePan = null;
+        post({ type: "prototype:camera", kind: "pan-end" });
+      },
+    });
+  },
+  { capture: true },
+);
+
+window.addEventListener("blur", releaseCamera);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") releaseCamera();
+});
+
 post({ type: "prototype:ready" });

@@ -1,6 +1,5 @@
-import type { Dispatch, SetStateAction } from "react";
+import type { Bounds } from "../../renderer/primitives/canvas-surface.ts";
 import { arrange } from "./arrange.ts";
-import type { Bounds } from "./camera.ts";
 import type { BoardCard, CanvasCamera, CanvasOp } from "./contract.ts";
 import { keyBetween } from "./order.ts";
 import type { CanvasWrite } from "./use-canvas.ts";
@@ -16,25 +15,26 @@ export function boardActions({
   cards,
   ordered,
   selected,
-  camera,
+  getCamera,
   view,
   write,
-  setSelection,
+  setSelected,
   focus,
 }: {
   cards: Record<string, BoardCard>;
   ordered: readonly (readonly [string, BoardCard])[];
   selected: readonly string[];
-  camera: CanvasCamera;
+  getCamera: () => CanvasCamera;
   view: () => Bounds;
   write: CanvasWrite;
-  setSelection: Dispatch<SetStateAction<ReadonlySet<string>>>;
+  setSelected: (ids: string[]) => void;
   focus: () => void;
 }) {
   const top = ordered.at(-1)?.[1].z;
   const bottom = ordered[0]?.[1].z;
   function addCard(type: string, label: string) {
     const { w, h } = view();
+    const camera = getCamera();
     const value: BoardCard = {
       type,
       title: label,
@@ -44,7 +44,7 @@ export function boardActions({
       z: keyBetween(top, undefined),
     };
     void write(BOARD, `Add ${label}`, [{ op: "put", id: "$card", value }]).then((result) => {
-      if (result.ok) setSelection(new Set([result.refs.$card]));
+      if (result.ok) setSelected([result.refs.$card]);
     });
   }
   function restack(front: boolean) {
@@ -68,7 +68,7 @@ export function boardActions({
       `Delete ${describe(cards, selected)}`,
       selected.map((id) => ({ op: "del", id })),
     );
-    setSelection(new Set());
+    setSelected([]);
     focus();
   }
   function tidy() {

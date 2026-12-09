@@ -1,16 +1,13 @@
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type RefObject,
-} from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ArrowLeft, GripVertical, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { FloatingOverlay } from "../../renderer/components/ui/floating-overlay.tsx";
-import { usePointerDrag } from "../../renderer/components/ui/pointer-drag.ts";
+import {
+  createResizableController,
+  Resizable,
+  ResizableHandle,
+  ResizablePanel,
+} from "../../renderer/components/ui/resizable.tsx";
 import { SettingsContext } from "../../renderer/settings-context.tsx";
 import { HistoryButtons } from "./board-toolbar.tsx";
 import {
@@ -67,72 +64,33 @@ function clampChatWidth(width: number, containerWidth: number): number {
   return Math.min(max, Math.max(CHAT_PANEL_MIN_WIDTH, Math.round(width)));
 }
 
-function ChatResizer({
-  editorRef,
-  width,
-  dragWidth,
-  onDrag,
-  onCommit,
-}: {
-  editorRef: RefObject<HTMLDivElement | null>;
-  width: number;
-  dragWidth: number | null;
-  onDrag: (width: number | null) => void;
-  onCommit: (width: number) => void;
+function measureChatWidth(
+  editor: HTMLDivElement | null,
+  layout: readonly number[],
+  fallbackWidth: number,
+): number | null {
+  const slotEl = editor?.querySelector<HTMLElement>(".canvas-chat-slot");
+  if (!slotEl) return null;
+  const containerWidth = editor?.getBoundingClientRect().width || 1200;
+  const slotWidth = slotEl.getBoundingClientRect().width;
+  const measured =
+    slotWidth > 0
+      ? slotWidth
+      : layout[1] !== undefined
+        ? (layout[1] / 100) * containerWidth
+        : fallbackWidth;
+  return clampChatWidth(measured, containerWidth);
+}
+
+function isPlainHomeKey(event: {
+  key: string;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
 }) {
-  const drag = usePointerDrag();
-  const clamp = (next: number) =>
-    clampChatWidth(next, editorRef.current?.getBoundingClientRect().width ?? 1200);
-  const onKeyDown = (event: KeyboardEvent) => {
-    const delta = event.shiftKey ? 48 : 16;
-    const next =
-      event.key === "ArrowLeft"
-        ? width + delta
-        : event.key === "ArrowRight"
-          ? width - delta
-          : event.key === "Home"
-            ? CHAT_PANEL_DEFAULT_WIDTH
-            : null;
-    if (next === null) return;
-    event.preventDefault();
-    onCommit(clamp(next));
-  };
   return (
-    <div
-      className="canvas-chat-resizer"
-      role="separator"
-      aria-label="Resize chat panel"
-      aria-orientation="vertical"
-      aria-valuemin={CHAT_PANEL_MIN_WIDTH}
-      aria-valuemax={CHAT_PANEL_MAX_WIDTH}
-      aria-valuenow={dragWidth ?? width}
-      tabIndex={0}
-      onPointerDown={(event) => {
-        let latest = width;
-        const target = event.currentTarget;
-        drag.start(target, event, {
-          onStart() {
-            event.preventDefault();
-            target.focus();
-            onDrag(width);
-          },
-          onMove(moveEvent) {
-            if (!editorRef.current) return;
-            const rect = editorRef.current.getBoundingClientRect();
-            latest = clampChatWidth(rect.right - moveEvent.clientX, rect.width);
-            onDrag(latest);
-          },
-          onEnd() {
-            onCommit(latest);
-            onDrag(null);
-          },
-          onCancel() {
-            onDrag(null);
-          },
-        });
-      }}
-      onKeyDown={onKeyDown}
-    />
+    event.key === "Home" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
   );
 }
 
@@ -178,10 +136,11 @@ export function CardEditor({
     useContext(SettingsContext)?.settings?.cardChatEnabled && editable && active,
   );
   const { panel: chatPanel, save: saveChatPanel } = useChatPanel();
-  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const [resizable] = useState(createResizableController);
   const editorRef = useRef<HTMLDivElement>(null);
   const chatOpen = chatEnabled && !chatPanel.hidden;
-  const chatWidth = dragWidth ?? chatPanel.width;
+  const chatStateRef = useRef({ open: chatOpen, panel: chatPanel });
+  chatStateRef.current = { open: chatOpen, panel: chatPanel };
   const known = row.typeVersion <= (findCardType(row.type)?.version ?? 0);
   const view = known ? findCardView(row.type) : undefined;
   const target = { card: cardId };
@@ -191,13 +150,33 @@ export function CardEditor({
   );
   const toolbar = useToolbarPosition();
   const [tools, setTools] = useState<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!chatOpen) return;
+    resizable.resize("chat", `${chatPanel.width}px`);
+  }, [chatOpen, chatPanel.width, resizable]);
+
   return (
-    <div
+    <Resizable
       ref={editorRef}
+      controller={resizable}
+      orientation="horizontal"
+      step={2}
+      largeStep={6}
       className="canvas-card-editor"
-      data-resizing={dragWidth !== null ? "true" : undefined}
+      render={(props, state) => (
+        <div {...props} data-resizing={chatOpen && state.dragging ? "true" : undefined} />
+      )}
+      onLayoutCommit={(layout, details) => {
+        const current = chatStateRef.current;
+        if (!current.open || details.reason === "resize" || details.reason === "imperative") return;
+        const width = measureChatWidth(editorRef.current, layout, current.panel.width);
+        if (width !== null && width !== current.panel.width) {
+          saveChatPanel({ ...current.panel, width });
+        }
+      }}
     >
-      <div className="canvas-card-area">
+      <ResizablePanel id="card" minSize={`${MIN_EDITOR_WIDTH}px`} className="canvas-card-area">
         {view ? (
           <view.Editor
             key={cardId}
@@ -267,19 +246,35 @@ export function CardEditor({
             </div>
           </FloatingOverlay>
         )}
-      </div>
+      </ResizablePanel>
       {chatOpen && (
         <>
-          <ChatResizer
-            editorRef={editorRef}
-            width={chatPanel.width}
-            dragWidth={dragWidth}
-            onDrag={setDragWidth}
-            onCommit={(width) => saveChatPanel({ ...chatPanel, width })}
+          <ResizableHandle
+            className="canvas-chat-resizer"
+            aria-label="Resize chat panel"
+            onKeyDownCapture={(event) => {
+              if (!isPlainHomeKey(event)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const width = clampChatWidth(
+                CHAT_PANEL_DEFAULT_WIDTH,
+                editorRef.current?.getBoundingClientRect().width || 1200,
+              );
+              resizable.resize("chat", `${width}px`);
+              saveChatPanel({ ...chatPanel, width });
+            }}
           />
-          <ChatSlot tabId={tabId} cardId={cardId} width={chatWidth} />
+          <ResizablePanel
+            id="chat"
+            className="canvas-chat-panel"
+            defaultSize={`${chatPanel.width}px`}
+            minSize={`${CHAT_PANEL_MIN_WIDTH}px`}
+            maxSize={`${CHAT_PANEL_MAX_WIDTH}px`}
+          >
+            <ChatSlot tabId={tabId} cardId={cardId} width={chatPanel.width} />
+          </ResizablePanel>
         </>
       )}
-    </div>
+    </Resizable>
   );
 }

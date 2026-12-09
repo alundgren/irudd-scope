@@ -309,7 +309,7 @@ overrides:
   cross-spawn@>=7.0.0 <7.1.2: 7.1.2
 
 patchedDependencies:
-  '@ui-sdk/core@0.1.0-beta.24': 51356f4f4825f0063e8c4aad48ef576d4cf57e1283aec5b2722f24f99b57485e
+  '@ui-sdk/core@0.1.0-beta.24': bfc84765d7215b85fd3b7ba807063af0b36f3636b869889b5856ed09b417e549
 
 importers:
 
@@ -347,10 +347,10 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@ui-sdk/core':
         specifier: 'catalog:'
-        version: 0.1.0-beta.24(patch_hash=51356f4f4825f0063e8c4aad48ef576d4cf57e1283aec5b2722f24f99b57485e)
+        version: 0.1.0-beta.24(patch_hash=bfc84765d7215b85fd3b7ba807063af0b36f3636b869889b5856ed09b417e549)
       '@ui-sdk/react':
         specifier: 'catalog:'
-        version: 0.1.0-beta.24(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.24(patch_hash=51356f4f4825f0063e8c4aad48ef576d4cf57e1283aec5b2722f24f99b57485e))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 0.1.0-beta.24(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.24(patch_hash=bfc84765d7215b85fd3b7ba807063af0b36f3636b869889b5856ed09b417e549))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@vitejs/plugin-react':
         specifier: 'catalog:'
         version: 6.3.1(@voidzero-dev/vite-plus-core@8.4.0(@types/node@26.6.11)(jiti@2.7.0)(tsrs@7.1.0-beta.tsrs7)(typescript@7.0.2))
@@ -419,13 +419,13 @@ importers:
         version: 2.1.2
       '@ui-sdk/core':
         specifier: 'catalog:'
-        version: 0.1.0-beta.24(patch_hash=51356f4f4825f0063e8c4aad48ef576d4cf57e1283aec5b2722f24f99b57485e)
+        version: 0.1.0-beta.24(patch_hash=bfc84765d7215b85fd3b7ba807063af0b36f3636b869889b5856ed09b417e549)
       '@ui-sdk/react':
         specifier: 'catalog:'
-        version: 0.1.0-beta.24(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.24(patch_hash=51356f4f4825f0063e8c4aad48ef576d4cf57e1283aec5b2722f24f99b57485e))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 0.1.0-beta.24(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.24(patch_hash=bfc84765d7215b85fd3b7ba807063af0b36f3636b869889b5856ed09b417e549))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@ui-sdk/web':
         specifier: 'catalog:'
-        version: 0.1.0-beta.24(@ui-sdk/core@0.1.0-beta.24(patch_hash=51356f4f4825f0063e8c4aad48ef576d4cf57e1283aec5b2722f24f99b57485e))
+        version: 0.1.0-beta.24(@ui-sdk/core@0.1.0-beta.24(patch_hash=bfc84765d7215b85fd3b7ba807063af0b36f3636b869889b5856ed09b417e549))
       class-variance-authority:
         specifier: 'catalog:'
         version: 0.7.1
@@ -6174,19 +6174,19 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@ui-sdk/core@0.1.0-beta.24(patch_hash=51356f4f4825f0063e8c4aad48ef576d4cf57e1283aec5b2722f24f99b57485e)': {}
+  '@ui-sdk/core@0.1.0-beta.24(patch_hash=bfc84765d7215b85fd3b7ba807063af0b36f3636b869889b5856ed09b417e549)': {}
 
-  '@ui-sdk/react@0.1.0-beta.24(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.24(patch_hash=51356f4f4825f0063e8c4aad48ef576d4cf57e1283aec5b2722f24f99b57485e))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@ui-sdk/react@0.1.0-beta.24(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.24(patch_hash=bfc84765d7215b85fd3b7ba807063af0b36f3636b869889b5856ed09b417e549))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.24(patch_hash=51356f4f4825f0063e8c4aad48ef576d4cf57e1283aec5b2722f24f99b57485e)
+      '@ui-sdk/core': 0.1.0-beta.24(patch_hash=bfc84765d7215b85fd3b7ba807063af0b36f3636b869889b5856ed09b417e549)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@ui-sdk/web@0.1.0-beta.24(@ui-sdk/core@0.1.0-beta.24(patch_hash=51356f4f4825f0063e8c4aad48ef576d4cf57e1283aec5b2722f24f99b57485e))':
+  '@ui-sdk/web@0.1.0-beta.24(@ui-sdk/core@0.1.0-beta.24(patch_hash=bfc84765d7215b85fd3b7ba807063af0b36f3636b869889b5856ed09b417e549))':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.24(patch_hash=51356f4f4825f0063e8c4aad48ef576d4cf57e1283aec5b2722f24f99b57485e)
+      '@ui-sdk/core': 0.1.0-beta.24(patch_hash=bfc84765d7215b85fd3b7ba807063af0b36f3636b869889b5856ed09b417e549)
 
   '@ungap/structured-clone@1.4.0': {}
 

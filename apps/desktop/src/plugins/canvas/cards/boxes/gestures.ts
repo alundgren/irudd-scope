@@ -1,46 +1,29 @@
-import type { Anchor, Area, BoxRecord, BoxesContent, ConnectorRecord } from "./contract.ts";
-import type { Draft } from "./draft.ts";
+import type { ResizeHandle, SnapGuide } from "@ui-sdk/core";
+import type {
+  AnchorConnectDraft,
+  AnchorEndpoint,
+} from "../../../../renderer/primitives/anchor-connect.ts";
+import type {
+  CanvasFrame,
+  CanvasFramePatch,
+  CanvasItemsDraft,
+} from "../../../../renderer/primitives/canvas-items.ts";
+import type { CanvasOp } from "../../contract.ts";
+import type { Anchor, Area, BoxRecord, BoxesContent } from "./contract.ts";
 import {
-  anchorAt,
+  GRID,
   areas,
   facingAnchors,
   placement,
   resolve,
   snapDraw,
-  snapEndpoint,
   snapMove,
   snapResize,
-  titleWidth,
-  type Candidate,
   type Guide,
   type Point,
-  type Rect,
 } from "./geometry.ts";
 
-export type ConnectStart = Candidate & { id: string };
-export type Gesture =
-  | { kind: "move"; id: string; start: Point; origin: Record<string, Rect>; moved: boolean }
-  | { kind: "resize"; id: string; handle: string; start: Point; origin: Area }
-  | { kind: "draw"; id: string; start: Point; record: Area }
-  | {
-      kind: "connect";
-      from: ConnectStart;
-      candidate: Candidate;
-      /** Set until the pointer moves; a click on a strip waits for a second click instead. */
-      start?: Point;
-      waiting: boolean;
-      moved: boolean;
-    }
-  | { kind: "endpoint"; id: string; which: "from" | "to"; original: Anchor; candidate: Candidate }
-  | { kind: "title"; id: string; start: Point; original: number; moved: boolean };
-
-type Step = { gesture: Gesture; draft: Draft; guides: Guide[] };
-
-const rect = ({ x, y, w, h }: Rect): Rect => ({ x, y, w, h });
-const othersThan = (content: BoxesContent, ids: readonly string[]) =>
-  areas(content)
-    .filter(([id]) => !ids.includes(id))
-    .map(([, area]) => rect(area));
+export type DrawSession = { id: string; rawStart: Point; snappedStart: Point; record: Area };
 
 /** Snaps a section title to the start, middle or end of its border. */
 export function titleStop(position: number, travel: number) {
@@ -51,134 +34,221 @@ export function titleStop(position: number, travel: number) {
   return { position, middle: false };
 }
 
-/** True when a connect drag ends in empty space far enough from where it started. */
-export function createsBox(gesture: Extract<Gesture, { kind: "connect" }>, zoom: number) {
-  if (gesture.candidate.id) return false;
-  return (
-    Math.hypot(gesture.from.x - gesture.candidate.x, gesture.from.y - gesture.candidate.y) >
-    30 / zoom
-  );
-}
-
 /** The dashed box a connect drag into empty space would add, with its guide lines. */
-export function ghostOf(gesture: Gesture | undefined, content: BoxesContent, zoom: number) {
-  if (gesture?.kind !== "connect" || !createsBox(gesture, zoom)) return undefined;
-  const source = content[gesture.from.id];
-  return source?.type === "box" ? placement(source, gesture.candidate, zoom) : undefined;
+export function ghostOfConnect(
+  draft: AnchorConnectDraft | null,
+  content: BoxesContent,
+  zoom: number,
+) {
+  if (!draft || draft.mode === "reattach" || !draft.createBox) return undefined;
+  const source = content[draft.from.boxId];
+  return source?.type === "box" ? placement(source, draft.point, zoom) : undefined;
 }
 
 /** Where a new connector ends on a box: the facing side when it was dropped on the middle. */
 export function connectorEnds(
-  from: ConnectStart,
-  to: Candidate & { id: string },
+  from: AnchorEndpoint,
+  to: AnchorEndpoint,
   content: BoxesContent,
 ): [Anchor, Anchor] {
-  const start = { id: from.id, rx: from.rx, ry: from.ry };
-  if (to.rx !== 0.5 || to.ry !== 0.5) return [start, { id: to.id, rx: to.rx, ry: to.ry }];
-  const a = content[from.id] as BoxRecord;
-  const b = content[to.id] as BoxRecord;
-  const hint = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
-  return [start, facingAnchors(from.id, a, to.id, b, hint)[1]];
+  const start = { id: from.boxId, rx: from.rx, ry: from.ry };
+  if (to.rx !== 0.5 || to.ry !== 0.5) return [start, { id: to.boxId, rx: to.rx, ry: to.ry }];
+  const a = content[from.boxId] as BoxRecord;
+  const b = content[to.boxId] as BoxRecord;
+  const fromPt: Point =
+    from.x !== undefined && from.y !== undefined ? { x: from.x, y: from.y } : resolve(start, a);
+  const toPt: Point =
+    to.x !== undefined && to.y !== undefined
+      ? { x: to.x, y: to.y }
+      : resolve({ id: to.boxId, rx: to.rx, ry: to.ry }, b);
+  const hint = { x: (fromPt.x + toPt.x) / 2, y: (fromPt.y + toPt.y) / 2 };
+  return [start, facingAnchors(from.boxId, a, to.boxId, b, hint)[1]];
 }
 
-function moveStep(
-  g: Extract<Gesture, { kind: "move" }>,
-  p: Point,
-  content: BoxesContent,
-  zoom: number,
-): Step {
-  const dx = p.x - g.start.x;
-  const dy = p.y - g.start.y;
-  const moved = g.moved || Math.hypot(dx, dy) * zoom >= 5;
-  const origin = g.origin[g.id];
-  const snapped = snapMove(origin, dx, dy, othersThan(content, Object.keys(g.origin)), zoom);
-  const draft: Draft = {};
-  for (const [id, start] of Object.entries(g.origin))
-    draft[id] = {
-      ...(content[id] as Area),
-      x: start.x + snapped.rect.x - origin.x,
-      y: start.y + snapped.rect.y - origin.y,
+/** Converts a single-axis boxes alignment guide to a CanvasItems SnapGuide segment. */
+export function toSnapGuide(guide: Guide): SnapGuide {
+  return guide.axis === "x"
+    ? { x1: guide.at, y1: -100000, x2: guide.at, y2: 100000 }
+    : { x1: -100000, y1: guide.at, x2: 100000, y2: guide.at };
+}
+
+/** Converts a CanvasItems SnapGuide segment back to a single-axis boxes Guide. */
+export function fromSnapGuide(guide: SnapGuide): Guide {
+  return Math.abs(guide.x2 - guide.x1) <= Math.abs(guide.y2 - guide.y1)
+    ? { axis: "x", at: guide.x1 }
+    : { axis: "y", at: guide.y1 };
+}
+
+/** Resolves an AnchorEndpoint into world coordinates. */
+export function endpointPoint(endpoint: AnchorEndpoint, content: BoxesContent): Point {
+  const box = content[endpoint.boxId];
+  if (box?.type === "box")
+    return resolve({ id: endpoint.boxId, rx: endpoint.rx, ry: endpoint.ry }, box);
+  return { x: endpoint.x ?? 0, y: endpoint.y ?? 0 };
+}
+
+export function framesOf(content: BoxesContent): Record<string, CanvasFrame> {
+  const frames: Record<string, CanvasFrame> = {};
+  for (const [id, area] of areas(content)) {
+    frames[id] = { x: area.x, y: area.y, width: area.w, height: area.h };
+  }
+  return frames;
+}
+
+export function applyItemsDraft(
+  base: BoxesContent,
+  itemsDraft: CanvasItemsDraft | null,
+  draw: DrawSession | null,
+): BoxesContent {
+  if (!itemsDraft) return base;
+  if (itemsDraft.kind === "move") {
+    const next: BoxesContent = { ...base };
+    for (const id of itemsDraft.draft.keys) {
+      const record = base[id];
+      if (!record || record.type === "connector") continue;
+      next[id] = {
+        ...record,
+        x: Math.round(record.x + itemsDraft.draft.dx),
+        y: Math.round(record.y + itemsDraft.draft.dy),
+      };
+    }
+    return next;
+  }
+  const { key, box } = itemsDraft.draft;
+  if (itemsDraft.kind === "draw") {
+    if (!draw || draw.id !== key) return base;
+    return {
+      ...base,
+      [key]: {
+        ...draw.record,
+        x: Math.round(box.x),
+        y: Math.round(box.y),
+        w: Math.round(box.width),
+        h: Math.round(box.height),
+      },
     };
-  return { gesture: { ...g, moved }, draft, guides: snapped.guides };
-}
-
-function endpointStep(
-  g: Extract<Gesture, { kind: "endpoint" }>,
-  p: Point,
-  content: BoxesContent,
-  zoom: number,
-): Step {
-  const candidate = snapEndpoint(anchorAt(p, content, zoom), p, content, zoom);
-  const connector = content[g.id] as ConnectorRecord;
-  const other = connector[g.which === "from" ? "to" : "from"];
-  const attached = candidate.id && candidate.id !== other.id;
-  const end = attached ? { id: candidate.id!, rx: candidate.rx, ry: candidate.ry } : g.original;
+  }
+  const record = base[key];
+  if (!record || record.type === "connector") return base;
   return {
-    gesture: { ...g, candidate },
-    draft: { [g.id]: { ...connector, [g.which]: end } },
-    guides: [],
+    ...base,
+    [key]: {
+      ...record,
+      x: Math.round(box.x),
+      y: Math.round(box.y),
+      w: Math.max(GRID, Math.round(box.width)),
+      h: Math.max(GRID, Math.round(box.height)),
+    },
   };
 }
 
-/** Follows the pointer during a gesture. `content` is the diagram before the gesture. */
-export function dragTo(g: Gesture, p: Point, content: BoxesContent, zoom: number): Step {
-  switch (g.kind) {
-    case "move":
-      return moveStep(g, p, content, zoom);
-    case "endpoint":
-      return endpointStep(g, p, content, zoom);
-    case "connect": {
-      const moved =
-        g.moved || (g.start ? Math.hypot(p.x - g.start.x, p.y - g.start.y) * zoom >= 8 : true);
-      return {
-        gesture: { ...g, moved, candidate: anchorAt(p, content, zoom) },
-        draft: {},
-        guides: [],
-      };
-    }
-    case "draw": {
-      const snapped = snapDraw(g.start, p, othersThan(content, [g.id]), zoom);
-      return {
-        gesture: g,
-        draft: { [g.id]: { ...g.record, ...snapped.rect } },
-        guides: snapped.guides,
-      };
-    }
-    case "resize": {
-      const snapped = snapResize(
-        rect(g.origin),
-        g.handle,
-        p.x - g.start.x,
-        p.y - g.start.y,
-        othersThan(content, [g.id]),
-        zoom,
-      );
-      return {
-        gesture: g,
-        // Only the frame comes from the gesture, so a text change made meanwhile is kept.
-        draft: {
-          [g.id]: { ...((content[g.id] as Area | undefined) ?? g.origin), ...snapped.rect },
-        },
-        guides: snapped.guides,
-      };
-    }
-    case "title": {
-      const section = content[g.id] as Area & { type: "section" };
-      const dx = p.x - g.start.x;
-      const travel = Math.max(0, section.w - titleWidth(section) - 80);
-      const raw = travel ? Math.max(0, Math.min(1, g.original + dx / travel)) : 0;
-      const stop = titleStop(raw, travel);
-      return {
-        gesture: { ...g, moved: g.moved || Math.abs(dx) * zoom >= 5 },
-        draft: { [g.id]: { ...section, title: stop.position } },
-        guides: stop.middle ? [{ axis: "x", at: section.x + section.w / 2 }] : [],
-      };
-    }
-  }
+function otherRects(frames: Record<string, CanvasFrame>, exclude: readonly string[]) {
+  return Object.entries(frames)
+    .filter(([id]) => !exclude.includes(id))
+    .map(([, f]) => ({ x: f.x, y: f.y, w: f.width, h: f.height }));
 }
 
-/** The point a connector end being placed sits at, on its box or free. */
-export function candidatePoint(candidate: Candidate, content: BoxesContent): Point {
-  const box = candidate.id ? content[candidate.id] : undefined;
-  return box?.type === "box" ? resolve(candidate, box) : candidate;
+export function snapBoxesMove(
+  offset: { dx: number; dy: number },
+  keys: readonly string[],
+  frames: Record<string, CanvasFrame>,
+  zoom: number,
+) {
+  const primary = frames[keys[0]];
+  if (!primary) return { dx: offset.dx, dy: offset.dy, guides: [] as SnapGuide[] };
+  const start = { x: primary.x, y: primary.y, w: primary.width, h: primary.height };
+  const snapped = snapMove(start, offset.dx, offset.dy, otherRects(frames, keys), zoom);
+  return {
+    dx: snapped.rect.x - start.x,
+    dy: snapped.rect.y - start.y,
+    guides: snapped.guides.map(toSnapGuide),
+  };
+}
+
+function handleAxisDelta(
+  box: CanvasFrame,
+  prev: CanvasFrame,
+  handle: ResizeHandle,
+  low: string,
+  high: string,
+  pos: "x" | "y",
+  size: "width" | "height",
+): number {
+  if (handle.includes(low)) return box[pos] - prev[pos];
+  if (handle.includes(high)) return box[pos] + box[size] - (prev[pos] + prev[size]);
+  return 0;
+}
+
+export function snapBoxesResize(
+  box: CanvasFrame,
+  details: {
+    key: string;
+    handle: ResizeHandle;
+    kind: "resize" | "draw";
+    frames: Record<string, CanvasFrame>;
+    zoom: number;
+  },
+  draw: DrawSession | null,
+) {
+  const others = otherRects(details.frames, [details.key]);
+  if (details.kind === "draw") {
+    if (!draw || draw.id !== details.key) return { ...box, guides: [] as SnapGuide[] };
+    const pointerX = box.x < draw.rawStart.x - 0.001 ? box.x : box.x + box.width;
+    const pointerY = box.y < draw.rawStart.y - 0.001 ? box.y : box.y + box.height;
+    const snapped = snapDraw(draw.snappedStart, { x: pointerX, y: pointerY }, others, details.zoom);
+    return {
+      x: snapped.rect.x,
+      y: snapped.rect.y,
+      width: snapped.rect.w,
+      height: snapped.rect.h,
+      guides: snapped.guides.map(toSnapGuide),
+    };
+  }
+  const prev = details.frames[details.key];
+  if (!prev) return { ...box, guides: [] as SnapGuide[] };
+  const dx = handleAxisDelta(box, prev, details.handle, "w", "e", "x", "width");
+  const dy = handleAxisDelta(box, prev, details.handle, "n", "s", "y", "height");
+  const snapped = snapResize(
+    { x: prev.x, y: prev.y, w: prev.width, h: prev.height },
+    details.handle,
+    dx,
+    dy,
+    others,
+    details.zoom,
+  );
+  return {
+    x: snapped.rect.x,
+    y: snapped.rect.y,
+    width: snapped.rect.w,
+    height: snapped.rect.h,
+    guides: snapped.guides.map(toSnapGuide),
+  };
+}
+
+function patchFields(before: Area, patch: CanvasFramePatch): Record<string, number> {
+  const fields: Record<string, number> = {};
+  const setIfChanged = (key: "x" | "y" | "w" | "h", next: number | undefined, min?: number) => {
+    if (next === undefined) return;
+    const rounded = min === undefined ? Math.round(next) : Math.max(min, Math.round(next));
+    if (rounded !== before[key]) fields[key] = rounded;
+  };
+  setIfChanged("x", patch.x);
+  setIfChanged("y", patch.y);
+  setIfChanged("w", patch.width, GRID);
+  setIfChanged("h", patch.height, GRID);
+  return fields;
+}
+
+export function commitFrameOps(
+  content: BoxesContent,
+  patches: Record<string, CanvasFramePatch>,
+): CanvasOp[] {
+  const ops: CanvasOp[] = [];
+  for (const [id, patch] of Object.entries(patches)) {
+    const before = content[id];
+    if (!before || before.type === "connector") continue;
+    const fields = patchFields(before, patch);
+    if (Object.keys(fields).length) ops.push({ op: "set", id, fields });
+  }
+  return ops;
 }

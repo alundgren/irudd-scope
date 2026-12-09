@@ -153,10 +153,10 @@ describe("@ui-sdk/core pointer-capture patch", () => {
     }
   });
 
-  test("bindDrag cancels on lostpointercapture when recapture fails (capture stolen)", () => {
+  test("bindDrag cancels on lostpointercapture even when recapture would succeed", () => {
     const el = document.createElement("div");
     document.body.append(el);
-    const capture = attachCaptureMock(el, { allowRecapture: false });
+    const capture = attachCaptureMock(el, { allowRecapture: true });
     const ends: boolean[] = [];
 
     try {
@@ -169,6 +169,7 @@ describe("@ui-sdk/core pointer-capture patch", () => {
 
       capture.lose(9);
       expect(ends).toEqual([true]);
+      expect(capture.active.has(9)).toBe(false);
     } finally {
       el.remove();
     }

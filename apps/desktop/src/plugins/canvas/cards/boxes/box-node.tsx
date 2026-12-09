@@ -1,4 +1,10 @@
 import { memo, useLayoutEffect, useRef, type PointerEvent } from "react";
+import { AnchorConnectEdgeStrip } from "../../../../renderer/primitives/anchor-connect-react.tsx";
+import {
+  CanvasItemsHandle,
+  CanvasItemsItem,
+  type CanvasResizeEdge,
+} from "../../../../renderer/primitives/canvas-items-react.tsx";
 import { MAX_TEXT, nameOf, type Area, type BoxRecord, type SectionRecord } from "./contract.ts";
 import { titleOffset, titleWidth } from "./geometry.ts";
 import { Outline } from "./outline.tsx";
@@ -9,10 +15,8 @@ export type Strip =
   | { side: "diamond"; from: [number, number]; to: [number, number] };
 
 export type NodeEvents = {
-  move: (event: PointerEvent, id: string) => void;
   select: (event: PointerEvent, id: string) => void;
-  resize: (event: PointerEvent, id: string, handle: string) => void;
-  connect: (event: PointerEvent, id: string, strip: Strip) => void;
+  open: (id: string) => void;
   title: (event: PointerEvent, id: string) => void;
   text: (id: string, text: string) => void;
   finishText: () => void;
@@ -40,8 +44,56 @@ const DIAMOND_EDGES: Strip[] = [
     [0.5, 0],
   ],
 ].map(([from, to]) => ({ side: "diamond", from, to }) as Strip);
-const BOX_HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
-const SECTION_HANDLES = ["nw", "ne", "se", "sw"];
+
+export const BOX_HANDLES: readonly CanvasResizeEdge[] = [
+  "nw",
+  "n",
+  "ne",
+  "e",
+  "se",
+  "s",
+  "sw",
+  "w",
+];
+export const SECTION_HANDLES: readonly CanvasResizeEdge[] = ["nw", "ne", "se", "sw"];
+
+function stripTag(strip: Strip, index: number): string {
+  return strip.side === "diamond" ? `diamond-${index}` : `${strip.side}-${strip.half}`;
+}
+
+export function stripId(boxId: string, strip: Strip, index: number): string {
+  return `${boxId}:${stripTag(strip, index)}`;
+}
+
+export function stripForId(id: string | undefined): Strip | undefined {
+  if (!id) return undefined;
+  const tag = id.slice(id.lastIndexOf(":") + 1);
+  if (tag.startsWith("diamond-")) {
+    return DIAMOND_EDGES[Number(tag.slice("diamond-".length))];
+  }
+  const [side, half] = tag.split("-");
+  if (
+    (side === "n" || side === "e" || side === "s" || side === "w") &&
+    (half === "0" || half === "1")
+  ) {
+    return { side, half: Number(half) as 0 | 1 };
+  }
+  return undefined;
+}
+
+function stripMidpoint(strip: Strip): { rx: number; ry: number } {
+  if (strip.side === "diamond") {
+    return {
+      rx: (strip.from[0] + strip.to[0]) / 2,
+      ry: (strip.from[1] + strip.to[1]) / 2,
+    };
+  }
+  const along = strip.half ? 0.75 : 0.25;
+  return {
+    rx: strip.side === "w" ? 0 : strip.side === "e" ? 1 : along,
+    ry: strip.side === "n" ? 0 : strip.side === "s" ? 1 : along,
+  };
+}
 
 function stripStyle(box: BoxRecord, strip: Strip) {
   if (strip.side === "diamond") {
@@ -113,12 +165,14 @@ function SectionParts({
   section,
   selected,
   typing,
+  editable,
   on,
 }: {
   id: string;
   section: SectionRecord;
   selected: boolean;
   typing: boolean;
+  editable: boolean;
   on: NodeEvents;
 }) {
   return (
@@ -128,16 +182,33 @@ function SectionParts({
           key={side}
           className={`boxes-section-edge boxes-section-${side}`}
           data-movable={selected && side !== "top" ? "" : undefined}
-          onPointerDown={(event) =>
-            selected && side !== "top" ? on.move(event, id) : on.select(event, id)
-          }
+          onPointerDown={(event) => {
+            if (!editable || !selected || side === "top") {
+              event.stopPropagation();
+              on.select(event, id);
+            }
+          }}
+          onDoubleClick={(event) => {
+            if (!editable) return;
+            event.stopPropagation();
+            on.open(id);
+          }}
         />
       ))}
       {!typing && (
         <div
           className="boxes-section-title"
           style={{ left: titleOffset(section, titleWidth(section)) }}
-          onPointerDown={(event) => (selected ? on.title(event, id) : on.select(event, id))}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            if (editable && selected) on.title(event, id);
+            else on.select(event, id);
+          }}
+          onDoubleClick={(event) => {
+            if (!editable) return;
+            event.stopPropagation();
+            on.open(id);
+          }}
         >
           {section.text || "Section"}
         </div>
@@ -155,6 +226,9 @@ export const BoxNode = memo(function BoxNode({
   typing,
   target,
   tools,
+  interactive,
+  drawing,
+  editable,
   on,
 }: {
   id: string;
@@ -167,6 +241,9 @@ export const BoxNode = memo(function BoxNode({
   target: boolean;
   /** Shows strips and handles: selected, editable, and no text or drawing in progress. */
   tools: boolean;
+  interactive: boolean;
+  drawing: boolean;
+  editable: boolean;
   on: NodeEvents;
 }) {
   const section = area.type === "section";
@@ -177,19 +254,19 @@ export const BoxNode = memo(function BoxNode({
     target && "boxes-target",
     highlighted && "boxes-agent",
   ];
-  return (
-    <div
-      role="button"
-      tabIndex={-1}
-      aria-label={nameOf(area)}
-      aria-pressed={selected}
-      data-record-id={id}
-      className={classes.filter(Boolean).join(" ")}
-      style={{ left: area.x, top: area.y, width: area.w, height: area.h }}
-      onPointerDown={section ? undefined : (event) => on.move(event, id)}
-    >
+  const className = classes.filter(Boolean).join(" ");
+  const label = nameOf(area);
+  const body = (
+    <>
       {section ? (
-        <SectionParts id={id} section={area} selected={selected} typing={typing} on={on} />
+        <SectionParts
+          id={id}
+          section={area}
+          selected={selected}
+          typing={typing}
+          editable={editable}
+          on={on}
+        />
       ) : (
         <>
           <svg className="boxes-node-outline" width={area.w} height={area.h} aria-hidden="true">
@@ -199,32 +276,76 @@ export const BoxNode = memo(function BoxNode({
         </>
       )}
       {typing && <TextField id={id} area={area} on={on} />}
-      {tools &&
+      {interactive &&
+        tools &&
         !section &&
-        (area.kind === "diamond" ? DIAMOND_EDGES : SIDES).map((strip, index) => (
-          <div
-            key={index}
-            className="boxes-strip"
-            title="Click or drag to connect"
-            style={stripStyle(area, strip)}
-            onPointerDown={(event) => on.connect(event, id, strip)}
-          />
-        ))}
-      {tools &&
+        (area.kind === "diamond" ? DIAMOND_EDGES : SIDES).map((strip, index) => {
+          const mid = stripMidpoint(strip);
+          const tag = stripTag(strip, index);
+          return (
+            <AnchorConnectEdgeStrip
+              key={tag}
+              id={stripId(id, strip, index)}
+              box={id}
+              rx={mid.rx}
+              ry={mid.ry}
+              className="boxes-strip"
+              data-strip={tag}
+              title="Click or drag to connect"
+              style={stripStyle(area, strip)}
+              onPointerDown={(event) => event.stopPropagation()}
+            />
+          );
+        })}
+      {interactive &&
+        tools &&
         (section ? SECTION_HANDLES : BOX_HANDLES).map((handle) => (
-          <div
+          <CanvasItemsHandle
             key={handle}
+            id={`${id}-${handle}`}
+            box={id}
+            handle={handle}
             className="boxes-handle"
             data-handle={handle}
+            aria-label={`Resize ${label} ${handle}`}
             style={{
               left: `${handle.includes("w") ? 0 : handle.includes("e") ? 100 : 50}%`,
               top: `${handle.includes("n") ? 0 : handle.includes("s") ? 100 : 50}%`,
               cursor: `${handle}-resize`,
             }}
-            onPointerDown={(event) => on.resize(event, id, handle)}
+            onPointerDown={(event) => event.stopPropagation()}
           />
         ))}
-    </div>
+    </>
+  );
+
+  if (!interactive || drawing) {
+    return (
+      <div
+        aria-label={label}
+        data-record-id={id}
+        className={className}
+        style={{ left: area.x, top: area.y, width: area.w, height: area.h }}
+      >
+        {body}
+      </div>
+    );
+  }
+
+  return (
+    <CanvasItemsItem
+      value={id}
+      aria-label={label}
+      data-record-id={id}
+      className={className}
+      onDoubleClick={(event) => {
+        if (!editable) return;
+        event.stopPropagation();
+        on.open(id);
+      }}
+    >
+      {body}
+    </CanvasItemsItem>
   );
 });
 

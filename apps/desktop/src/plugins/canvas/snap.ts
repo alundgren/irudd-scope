@@ -1,4 +1,4 @@
-import type { Bounds } from "./camera.ts";
+import type { Bounds } from "../../renderer/primitives/canvas-surface.ts";
 import { CARD_SIZE } from "./contract.ts";
 
 /** Snapping reaches this far on screen, whatever the zoom. */

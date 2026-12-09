@@ -37,40 +37,9 @@
   left: var(--fm-space-3);
   flex-wrap: wrap;
 }
-.canvas-add {
-  position: relative;
-}
-.canvas-add-menu {
-  position: absolute;
-  top: calc(100% + var(--fm-space-2));
-  left: 0;
-  min-width: 200px;
-  padding: 5px;
-  border: 1px solid #000;
-  border-radius: var(--fm-radius-plate);
-  background: var(--fm-mat-iron);
-  box-shadow: var(--fm-raise-3);
-  font-size: var(--fm-text-ui);
-}
-.canvas-add-item {
-  display: block;
-  width: 100%;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: var(--fm-radius-well);
-  background: none;
-  color: var(--fm-bone);
-  text-align: left;
-}
-.canvas-add-item:hover {
-  background: var(--fm-steel-600);
-}
-.canvas-add-item:focus-visible {
-  background: var(--fm-steel-500);
-}
 /*
  * The board is a green cutting mat with a faint printed grid, calm enough that
- * it never competes with a diagram's strokes. board.tsx sets the three camera
+ * it never competes with a diagram's strokes. CanvasSurfaceGrid sets the camera
  * variables, so the grid pans and zooms with the cards.
  */
 .canvas-surface {
@@ -79,18 +48,33 @@
   min-height: 0;
   overflow: clip;
   background-color: var(--fm-board);
-  background-image: var(--fm-tex-grid);
-  background-position: var(--board-x, 0) var(--board-y, 0);
-  background-size: calc(80px * var(--board-zoom, 1));
   touch-action: none;
 }
 .canvas-surface:focus-visible {
   box-shadow: inset 0 0 0 1px var(--fm-bone);
 }
+.canvas-grid {
+  position: absolute;
+  inset: 0;
+  background-image: var(--fm-tex-grid);
+  background-position: var(--canvas-x, 0) var(--canvas-y, 0);
+  background-size: calc(80px * var(--canvas-zoom, 1));
+  pointer-events: none;
+}
 .canvas-layer {
   position: absolute;
   inset: 0 auto auto 0;
   transform-origin: 0 0;
+  pointer-events: auto;
+}
+.canvas-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.canvas-shield[data-active] {
+  pointer-events: auto;
 }
 /* A card is a dark iron body under an iron title plate. Its picture is the card's own. */
 .canvas-card {
@@ -106,7 +90,8 @@
   cursor: grab;
   user-select: none;
 }
-.canvas-card:active {
+.canvas-card:active,
+.canvas-card[data-dragging] {
   cursor: grabbing;
 }
 /*
@@ -145,6 +130,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.canvas-card[data-editing] > .canvas-card-title > span {
+  display: none;
+}
 .canvas-card-title-input {
   width: 100%;
   height: 22px;
@@ -178,9 +166,10 @@
   z-index: 1;
   width: 10px;
   height: 10px;
+  padding: 0;
   border: 1.5px solid var(--fm-ink);
   background: var(--fm-mat-brass);
-  transform: scale(calc(1 / var(--board-zoom, 1)));
+  transform: scale(calc(1 / var(--canvas-zoom, 1)));
 }
 /* The grip is easier to catch than it looks. */
 .canvas-card-resize::before {
@@ -220,10 +209,14 @@
   pointer-events: none;
 }
 /* Present hides the pointer, so these stay less specific than its rule below. */
+.canvas-surface[data-armed],
+.canvas-surface[data-armed] *,
 [data-camera="pan"],
 [data-camera="pan"] * {
   cursor: grab !important;
 }
+.canvas-surface[data-panning],
+.canvas-surface[data-panning] *,
 [data-camera="panning"],
 [data-camera="panning"] * {
   cursor: grabbing !important;
@@ -236,22 +229,23 @@
   cursor: none !important;
 }
 /* A name that can be edited in place: flush until hovered or focused. */
-.canvas-name {
+.fm-input.canvas-name {
   width: 14rem;
   height: var(--fm-control-compact);
   padding: 0 var(--fm-space-2);
   border: 1px solid transparent;
   border-radius: var(--fm-radius-well);
   background: transparent;
+  box-shadow: none;
   color: var(--fm-text);
   font: inherit;
   font-weight: var(--fm-weight-strong);
 }
-.canvas-name:hover {
+.fm-input.canvas-name:hover {
   border-color: var(--fm-well-edge);
   background: var(--fm-hover);
 }
-.canvas-name:focus-visible {
+.fm-input.canvas-name:focus-visible {
   border-color: var(--fm-well-edge);
   background: var(--fm-well);
   outline-offset: 0;
@@ -274,6 +268,12 @@
   position: absolute;
   border: 0 solid var(--fm-bone);
   pointer-events: none;
+}
+.canvas-guide-x {
+  border-left-width: calc(1px / var(--canvas-zoom, 1));
+}
+.canvas-guide-y {
+  border-top-width: calc(1px / var(--canvas-zoom, 1));
 }
 .canvas-card-editor {
   display: flex;
@@ -311,9 +311,15 @@
   touch-action: none;
 }
 .canvas-chat-resizer:hover,
+.canvas-chat-resizer[data-hovering],
+.canvas-chat-resizer[data-dragging],
 .canvas-chat-resizer:focus-visible,
 .canvas-card-editor[data-resizing="true"] .canvas-chat-resizer {
   background: linear-gradient(90deg, #fff3cf, var(--fm-brass-hi) 55%, var(--fm-brass));
+}
+.canvas-chat-panel {
+  display: flex;
+  background: var(--fm-steel-900);
 }
 /* Main shows the chat view over this space; it stays empty in the workspace page. */
 .canvas-chat-slot {
@@ -321,6 +327,13 @@
   min-width: 220px;
   max-width: calc(100% - 280px);
   background: var(--fm-steel-900);
+}
+.canvas-chat-panel > .canvas-chat-slot {
+  flex: 1;
+  width: 100% !important;
+  min-width: 0;
+  max-width: none;
+  height: 100%;
 }
 .canvas-card-toolbar {
   top: var(--fm-space-3);

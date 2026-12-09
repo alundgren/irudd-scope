@@ -43,7 +43,15 @@
   connected box. Deleting offers Undo for six seconds.
 - **UI prototype cards run live in a sandboxed frame** and are not edited by hand, so their
   toolbar omits the title and hand-edit Undo and Redo. Tools: Screen, Viewport (Fit, Desktop
-  1280×800, Mobile 390×844), zoom, and an error count shown only after an uncaught error.
+  1280×800, Mobile 390×844), and an error count shown only after an uncaught error.
+- **Zoom and Fit unify onto the shared bottom-center view bar** across the board, boxes editor,
+  and UI prototype editor, instead of duplicating zoom buttons in the prototype card's floating
+  toolbar.
+- **Fit viewport mode stays responsive full-bleed at 100%,** filling the card area; pan and zoom
+  activate in Desktop 1280×800, Mobile 390×844, or whenever zoomed away from 100%.
+- **Plain wheel over a live prototype frame scrolls inside the prototype,** while
+  Ctrl/Command+wheel, Ctrl/Command+±/0, Space+drag, and middle-button drag drive the canvas
+  camera.
 - **Escape goes back one step at a time:** typing or a drag, then View or Present to Edit, then
   editor to board, then fullscreen. A prototype card keeps Escape for its own dialogs; Board
   returns.
