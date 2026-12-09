@@ -15,7 +15,8 @@ the identity is not this change's finding; list it under Pre-existing.
 
 Don't recheck by hand what a tool checks. Confirm these ran, or list them under Not checked:
 
-- `vp run check`
+- `vp run check` (includes `vp run design:check`)
+- `vp run ui:inspect` against the built desktop app
 - the tests for the changed code, through `vp run test` with a filter
 
 A failure is a blocker unless the tool is wrong, in which case report the tool bug too.

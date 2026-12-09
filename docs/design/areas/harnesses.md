@@ -9,7 +9,7 @@
 **Primary:** Tending ([journeys.md](../journeys.md#areas-and-what-they-leave-out)).
 
 **Jobs:** See which skills and instruction files each machine's harnesses have. Spot
-differences from this computer. Read one file.
+differences from This PC or This Mac. Read one file.
 
 ## Decisions
 
@@ -18,11 +18,11 @@ differences from this computer. Read one file.
 - **The tab shows only skills and instruction files, as names and counts.** Fingerprints,
   sizes, versions, sign-in, MCP servers and agents stay in the CLI and Copy as JSON. _2026-12-06_
 - **The overview is one table on the bench.** Rows are Claude Code, Codex, Cursor, Grok Build
-  and Shared skills. The table has one machine column, this computer, headed with its scan time as
-  relative time, refreshed every 30 seconds. _2026-12-06_
-- **A difference from this computer is amber words:** "2 missing", "1 extra", Different and
+  and Shared skills. The table has one machine column, This PC or This Mac, headed with its scan time as
+  relative time, refreshed every 30 seconds. _2026-12-09_
+- **A difference from This PC or This Mac shows a warning glyph beside bone words:** "2 missing", "1 extra", Different and
   Missing; Same stays muted. No other machine is listed, so none of these appears. Not installed, Not found and Linked folder are
-  plain text. _Why:_ the words carry the meaning. _2026-12-06_
+  plain text. _Why:_ the words and glyph carry the meaning without failing contrast. _2026-12-09_
 - **Counts and file names are tool buttons that open the reader.** The reader has Back, the
   harness and machine as a title, and Copy NAME as JSON; below, a narrow list and the chosen
   file. The chosen item has the selected row treatment. _2026-12-06_

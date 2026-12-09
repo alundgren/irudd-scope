@@ -80,6 +80,12 @@ function ChatHeader({ state, run }: { state: ChatState; run: Run }) {
   );
 }
 
+const LOCAL_MACHINE = navigator.userAgent.includes("Mac")
+  ? "This Mac"
+  : navigator.userAgent.includes("Windows")
+    ? "This PC"
+    : "This computer";
+
 /** The conversation, kept scrolled to the newest item unless the person scrolled up. */
 function ChatItems({ state, run }: { state: ChatState; run: Run }) {
   const list = useRef<HTMLOListElement>(null);
@@ -101,7 +107,7 @@ function ChatItems({ state, run }: { state: ChatState; run: Run }) {
         <li className="chat-empty">
           {state.harness
             ? "Ask about this card, or ask for changes to it."
-            : "Scope can't find Claude Code or Codex on this computer."}
+            : `Scope can't find Claude Code or Codex on ${LOCAL_MACHINE}.`}
         </li>
       )}
       {state.items.map((item) => (

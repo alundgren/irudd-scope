@@ -158,7 +158,7 @@ export function MemorySettings({ query }: { query: string }) {
             disabled={busy}
             onClick={() => run(() => window.scope.retryMemory(), "Memory synced.")}
           >
-            {busy ? "Syncing…" : "Sync now"}
+            Sync now
           </Button>
         </>
       )}

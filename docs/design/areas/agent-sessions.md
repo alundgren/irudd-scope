@@ -8,7 +8,7 @@
 
 **Primary:** Returning ([journeys.md](../journeys.md#areas-and-what-they-leave-out)).
 
-**Jobs:** See where this computer's T3 Code threads spent time, tokens and money. Find slow
+**Jobs:** See where This PC or This Mac's T3 Code threads spent time, tokens and money. Find slow
 and failing tool calls.
 
 ## Decisions
@@ -21,9 +21,9 @@ and failing tool calls.
   such as "This PC · All projects · last 3 days", and Reload. The button opens a panel with
   the machine, a Project select and a Time span select. Time span is 1, 3 or 7 days, 3 by
   default. Every view follows it. _2026-12-06_
-- **Reading shows "Reading T3 Code history on this computer…";** a later read keeps the
-  current data and shows "Reading…" in the toolbar. A failed read shows its
-  reason with Retry. _2026-12-06_
+- **Reading shows "Reading T3 Code history on This PC…" (or This Mac) with `.fm-gears`;** a later read keeps the
+  current data and shows "Reading…" with `.fm-gears` in the toolbar. A failed read shows its
+  reason with Retry. _2026-12-09_
 - **Threads lists top-level threads newest first.** Each row shows title, project and child
   count, model tags, start as weekday and 24-hour time, Took, Agent time, a token bar,
   list-price cost, tool calls and failed calls. Every number covers the thread and all below
@@ -45,4 +45,4 @@ and failing tool calls.
 
 - **Advice or diagnosis.** Scope shows facts; an agent explains.
 - **Live updating.** Reload is explicit, so numbers do not move while being read.
-- **Other machines.** The tab reads this computer's history only.
+- **Other machines.** The tab reads This PC or This Mac's history only.

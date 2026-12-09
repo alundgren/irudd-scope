@@ -6,6 +6,7 @@ import {
   type HarnessScan,
 } from "@irudd-scope/protocol/harnesses";
 import { Button } from "../../renderer/components/ui/button.tsx";
+import { localMachineName } from "../../renderer/remote-names.ts";
 import { Markdown } from "../../renderer/markdown.tsx";
 import type { MachineColumn } from "./contract.ts";
 import type { Components } from "react-markdown";
@@ -232,7 +233,11 @@ function ChosenPane({
       </article>
     );
   if (column.machine !== "local")
-    return <p className="harnesses-muted">Scope reads files only on this computer.</p>;
+    return (
+      <p className="harnesses-muted">
+        Scope reads files only on {localMachineName(window.scope.platform)}.
+      </p>
+    );
   return <FilePane key={item.key} item={item} owner={owner} onCopy={onCopy} />;
 }
 

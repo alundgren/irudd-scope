@@ -64,12 +64,12 @@ export function Choice<T extends string>({
   );
 }
 
-export function Stats({ items }: { items: Array<[string, string, string?]> }) {
+export function Stats({ items }: { items: Array<[string, string]> }) {
   return (
     <div className="sessions-stats">
-      {items.map(([value, label, tone]) => (
+      {items.map(([value, label]) => (
         <div key={label} className="sessions-stat">
-          <div className={`sessions-stat-value ${tone ?? ""}`}>{value}</div>
+          <div className="sessions-stat-value">{value}</div>
           <div className="sessions-stat-label">{label}</div>
         </div>
       ))}

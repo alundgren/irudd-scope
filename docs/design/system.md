@@ -36,7 +36,7 @@ The owner decided this. A change keeps it and never trades it for a generic look
   whole width. Raised caps carry a fine grain. Putty is paint and iron is cast: neither has texture. The canvas mat carries a
   grid; the bench under tool views carries none. Paper and cards carry none.
 - **Corners, density, icons and motion:** Cut-sheet corners of 2 to 4 px; only knobs, bolts,
-  raised icon buttons, the lever's slot, the lead screw and the unread dot are round. Comfortable desktop density: 36 px controls, 28 px tool
+  raised icon buttons, the lever's slot, the lead screw, the presentation pointer and the unread dot are round. Comfortable desktop density: 36 px controls, 28 px tool
   controls, 44 px rows. The tab strip is the exception: it is as low as its lettering allows,
   because it is on screen all day and what it gives up goes to the artifact. Lucide icons at
   1.8 px stroke, 2.2 px in a kind tile. Motion is mechanical and mass picks the curve: light parts spring, heavy plates
@@ -268,9 +268,11 @@ Settled. Reviewers don't raise these as gaps.
 
 Tools check these. Reviewers read the output instead of checking by hand.
 
-| Rule                                          | Checked by     |
-| :-------------------------------------------- | :------------- |
-| Formatting, lint and plugin import boundaries | `vp run check` |
+| Rule                                                                                                                                                                     | Checked by            |
+| :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------- |
+| Formatting, lint and plugin import boundaries                                                                                                                            | `vp run check`        |
+| Docs name real tokens, classes, components and links, and declared token contrast pairs meet the floors                                                                  | `vp run design:check` |
+| Rendered layout: no horizontal scroll, clipping, covered/unreachable controls, overlap, double primary, drag-region controls or console errors at 1920×1080 and 1440×900 | `vp run ui:inspect`   |
 
 ## Judgment rules
 
@@ -295,7 +297,8 @@ No tool checks these well. Review judges them, so build to them.
   the bolt would be.
 - **Decoration stays rationed.** Corner bolts on dialogs, gears while working, a hazard edge
   on a warning, a failure and the Trashcan interlock, tape for a remote's name, and nothing else.
-- **Text meets the contrast floors** in [Contrast](#contrast) on the surface it lies on.
+- **Any surface or pairing not in `tools/design-check.ts` meets the contrast floors** in
+  [Contrast](#contrast) on the surface it lies on.
 - **Colours, shadows and fonts come from tokens.** A component names a role and never a value.
 - **Parts keep clear of edges.** A knob, cap, tick or fill sits inside its container with a
   gap on every side, the same at both ends of its travel, and lettering never touches the edge

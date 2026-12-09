@@ -201,7 +201,7 @@
   padding: var(--fm-space-6) 30px;
   border-radius: 0;
   translate: none;
-  transition-property: opacity;
+  transition-property: none;
 }
 /* Kept apart from the rule above: the minifier folds transform and translate set together into one. */
 .fm-dialog.prompt-picker[data-starting-style] {

@@ -13,7 +13,7 @@ export function AgentToolSettings({
   disabled: boolean;
   run: (action: () => Promise<unknown>) => void;
 }) {
-  const { available, busy, cliInstalled, cliPath, skillInstalled, message, error } = tools ?? {};
+  const { available, cliInstalled, cliPath, skillInstalled, message, error } = tools ?? {};
   return (
     <SettingsSection id="tools" query={query}>
       {!available && (
@@ -33,7 +33,7 @@ export function AgentToolSettings({
             disabled={disabled}
             onClick={() => run(() => window.scope.installCli())}
           >
-            {busy === "cli" ? "Working…" : cliInstalled ? "Repair CLI" : "Install CLI"}
+            {cliInstalled ? "Repair CLI" : "Install CLI"}
           </Button>
           {cliInstalled && (
             <Button
@@ -67,7 +67,7 @@ export function AgentToolSettings({
             disabled={disabled}
             onClick={() => run(() => window.scope.installSkill())}
           >
-            {busy === "skill" ? "Working…" : skillInstalled ? "Repair skill" : "Install skill"}
+            {skillInstalled ? "Repair skill" : "Install skill"}
           </Button>
           {skillInstalled && (
             <Button

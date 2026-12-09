@@ -71,7 +71,7 @@ export function RemoteSettings({ query }: { query: string }) {
           })
         }
       >
-        {busy ? "Working…" : "Pair remote"}
+        Pair remote
       </Button>
       {error && <p role="alert">{error}</p>}
       {remotes?.length === 0 && <p className="secondary">No remotes paired.</p>}

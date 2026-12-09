@@ -23,12 +23,11 @@ export function Causes({
     <>
       <Stats
         items={[
-          [count(failures), `Failed of ${count(calls.length)} tool calls`, "fail"],
+          [count(failures), `Failed of ${count(calls.length)} tool calls`],
           [`${((100 * failures) / calls.length).toFixed(1)}%`, "Failure rate"],
           [
             `${((100 * other) / failures).toFixed(0)}%`,
             `Cause not recognized (${count(other)} calls)`,
-            "warn",
           ],
         ]}
       />

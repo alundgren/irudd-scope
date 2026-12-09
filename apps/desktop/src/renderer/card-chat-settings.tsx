@@ -10,6 +10,8 @@ import {
 import type { SettingsUpdate, SettingsView } from "../settings.ts";
 import { Button } from "./components/ui/button.tsx";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.tsx";
+import { Working } from "./components/ui/working.tsx";
+import { localMachineName } from "./remote-names.ts";
 
 type Pick = { model?: string; effort?: string; speed?: string };
 
@@ -31,7 +33,9 @@ function picked(program: ChatProgramModels, shown: ChatProgramChoice, pick: Pick
 
 /** Why a program offers no models, in the words Settings shows. */
 const problemOf = (program: ChatProgramModels) =>
-  program.installed ? program.problem : `${program.label} isn't installed on this computer.`;
+  program.installed
+    ? program.problem
+    : `${program.label} isn't installed on ${localMachineName(window.scope.platform)}.`;
 
 /** Program, model, reasoning and speed for every card chat, from the installed programs. */
 export function CardChatSettings({
@@ -80,7 +84,8 @@ export function CardChatSettings({
     );
   if (!programs)
     return (
-      <p className="secondary" role="status">
+      <p className="secondary fm-working" role="status">
+        <Working label="Asking Claude Code and Codex for their models" />
         Asking Claude Code and Codex for their models…
       </p>
     );
@@ -95,7 +100,7 @@ export function CardChatSettings({
   if (!program)
     return (
       <p className="secondary" role="status">
-        Scope can't find Claude Code or Codex on this computer.
+        Scope can't find Claude Code or Codex on {localMachineName(window.scope.platform)}.
       </p>
     );
   // Chat sends the same choice: main checks it against these lists with resolveChoice too.

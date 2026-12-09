@@ -356,9 +356,7 @@ function TabDrawer({
                 </small>
               </span>
               <small title={`Deletes ${new Date(trashedAt + TRASH_RETENTION_MS).toLocaleString()}`}>
-                {pending === tab.id
-                  ? "Restoring…"
-                  : `Restore · ${Math.max(1, Math.ceil((trashedAt + TRASH_RETENTION_MS - now) / 86_400_000))}d left`}
+                {`Restore · ${Math.max(1, Math.ceil((trashedAt + TRASH_RETENTION_MS - now) / 86_400_000))}d left`}
               </small>
             </button>
           ) : (

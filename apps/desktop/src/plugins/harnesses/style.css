@@ -134,9 +134,19 @@
   background: var(--fm-bench-selected);
 }
 .harnesses-differs {
-  color: var(--fm-warning);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fm-bone);
   font-size: var(--fm-text-detail);
   line-height: var(--fm-leading-detail);
+}
+.harnesses-differs::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  flex: none;
+  background: var(--fm-glyph-warning) center / contain no-repeat;
 }
 .harnesses-file-names {
   display: grid;

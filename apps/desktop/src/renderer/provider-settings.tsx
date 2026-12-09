@@ -93,7 +93,7 @@ export function ProviderSettings({
         </p>
         <div className="installation-actions">
           <Button type="submit" disabled={disabled || !apiKey.trim()}>
-            {busy ? "Saving…" : "Save key"}
+            Save key
           </Button>
           {hasApiKey && (
             <Button

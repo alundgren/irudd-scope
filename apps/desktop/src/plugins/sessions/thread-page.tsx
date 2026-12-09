@@ -82,11 +82,11 @@ export function ThreadPage({
                 ],
                 [duration(sum.agentMs || null), "Agent time"],
                 [count(sum.calls), "Tool calls"],
-                [count(sum.failed), "Failed", sum.failed ? "fail" : ""],
+                [count(sum.failed), "Failed"],
               ] as const
-            ).map(([value, label, tone]) => (
+            ).map(([value, label]) => (
               <div key={label} className="sessions-stat">
-                <div className={`sessions-stat-value ${tone ?? ""}`}>{value}</div>
+                <div className="sessions-stat-value">{value}</div>
                 <div className="sessions-stat-label">{label}</div>
               </div>
             ))}
@@ -146,7 +146,11 @@ export function ThreadPage({
                         message.status === "completed" ? "sessions-muted" : "sessions-failed"
                       }
                     >
-                      {message.status}
+                      {message.status === "completed" ? (
+                        message.status
+                      ) : (
+                        <span className="sessions-failed-word">{message.status}</span>
+                      )}
                     </td>
                     <td className="num">{duration(message.durationMs)}</td>
                     <td className="num">{message.tokens ? count(message.tokens.output) : "–"}</td>

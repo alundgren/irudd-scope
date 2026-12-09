@@ -3,6 +3,7 @@ import { RefreshCw } from "lucide-react";
 import { SESSION_DAYS, type SessionDays, type SessionsReply } from "@irudd-scope/sessions/contract";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { NativeSelect, NativeSelectOption } from "../../renderer/components/ui/native-select.tsx";
+import { Working } from "../../renderer/components/ui/working.tsx";
 import { localMachineName } from "../../renderer/remote-names.ts";
 import { operationError } from "../../renderer/operation-error.ts";
 import { ToolCalls } from "./calls.tsx";
@@ -35,7 +36,8 @@ function useSessions(days: SessionDays) {
       },
       (failure: unknown) => {
         if (id !== latest.current) return;
-        setError(operationError(failure, "Scope could not read this computer's agent sessions."));
+        const machine = localMachineName(window.scope.platform);
+        setError(operationError(failure, `Scope could not read agent sessions on ${machine}.`));
         setReading(false);
       },
     );
@@ -153,7 +155,12 @@ export function SessionsView() {
       <div className="sessions-nav">
         {!opened && <PageTabs label="Show" pages={PAGES} page={view} onPage={setView} />}
         <span className="sessions-grow" />
-        {reading && reply && <span className="sessions-muted">Reading…</span>}
+        {reading && reply && (
+          <span className="sessions-muted fm-working">
+            <Working label="Reading agent sessions" />
+            Reading…
+          </span>
+        )}
         <ScopePicker
           days={days}
           setDays={setDays}
@@ -176,7 +183,10 @@ export function SessionsView() {
           </div>
         )}
         {!reply && reading && (
-          <p className="sessions-empty">Reading T3 Code history on this computer…</p>
+          <p className="sessions-empty fm-working">
+            <Working label="Reading agent sessions" />
+            Reading T3 Code history on {localMachineName(window.scope.platform)}…
+          </p>
         )}
         {model &&
           (opened ? (

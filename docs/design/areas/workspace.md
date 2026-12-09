@@ -76,11 +76,11 @@ keep, trash and recover tabs.
 - **Trashing preserves everything:** content, names, drafts, conversations and viewport.
   Restore returns the same tab to the right end, selects it, keeps its permanence and restarts
   the one-day allowance. _2026-12-06_
-- **Empty Trashcan is an interlock.** It expands inline with a hazard edge. Sliding the brass
-  knob to the end enables a separate red Delete button that says how many tabs it deletes. It covers the whole
+- **Empty Trashcan is an interlock.** It expands inline with a hazard edge and says how many tabs
+  it deletes. Sliding the brass knob to the end enables a separate red Empty Trashcan button. It covers the whole
   Trashcan even when search hides entries, focuses the slider on opening, and resets on Cancel,
   close, or any change to the contents. _Why:_ two deliberate movements for the one bulk
-  action that cannot be undone. _2026-12-06_
+  action that cannot be undone, and trigger and confirm share one verb. _2026-12-09_
 - **Failures stay visible.** A failed save or retention action leaves an error and a retry,
   and the tab stays where it was. _2026-12-06_
 - **Quitting, updating and restarting keep active and trashed tabs.** Closing the last window

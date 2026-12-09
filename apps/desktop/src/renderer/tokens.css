@@ -96,19 +96,20 @@
   --fm-tape-edge: rgb(255 255 255 / 0.34); /* the light rim that holds a tape's outline on iron */
 
   /*
-   * Bone: text on iron and on the mat. Bone and bone-dim reach 4.5:1 on every
-   * dark Scope surface. Quiet and sub go on iron only, never on the mat.
+   * Bone: text on iron and on the mat. Bone reaches 4.5:1 on iron, the bench
+   * and the mat; bone-dim reaches 4.5:1 on iron and the bench. Quiet and sub
+   * go on iron only, never on the mat.
    */
   --fm-bone: #f0e9d6;
   --fm-bone-dim: #c9c2af;
   --fm-bone-quiet: #b0a997;
-  --fm-bone-sub: #9a9483;
+  --fm-bone-sub: #9e9887;
   /* A selected canvas card's title plate and frame: bone held back toward putty. */
   --fm-bone-plate: #e0d8c1;
 
   /* Ink: text on putty, aluminium and paper. Both reach 4.5:1 on all three. */
   --fm-ink: #1b1a16;
-  --fm-ink-dim: #4a4538;
+  --fm-ink-dim: #3e392d;
   --fm-ink-link: #6b4300;
 
   /*
@@ -131,26 +132,26 @@
 
   /* Kind enamels: the tile that leads a drawer row, with its label on putty and on iron. */
   --fm-kind-canvas: #1f7a5c;
-  --fm-kind-canvas-ink: #14573f;
+  --fm-kind-canvas-ink: #0f4c36;
   --fm-kind-canvas-light: #7fd6b4;
   --fm-kind-plan: #1f3f7a;
   --fm-kind-plan-ink: #1f3f7a;
   --fm-kind-plan-light: #a3bdf2;
   --fm-kind-retro: #b8476f;
-  --fm-kind-retro-ink: #8a2850;
+  --fm-kind-retro-ink: #7a1f45;
   --fm-kind-retro-light: #f2a9c2;
   --fm-kind-folder: #c08a2e;
-  --fm-kind-folder-ink: #6b4a0c;
+  --fm-kind-folder-ink: #5c3e06;
   --fm-kind-folder-light: #e8c377;
   --fm-kind-folder-glyph: #231800;
   --fm-kind-document: #1f7f8c;
-  --fm-kind-document-ink: #135c66;
+  --fm-kind-document-ink: #0d4c55;
   --fm-kind-document-light: #86d6e0;
   --fm-kind-pulls: #5b4b9a;
   --fm-kind-pulls-ink: #43357a;
   --fm-kind-pulls-light: #c0b5f0;
   --fm-kind-tool: #3a3e42;
-  --fm-kind-tool-ink: #4a4538;
+  --fm-kind-tool-ink: #3e392d;
   --fm-kind-tool-light: #c9c2af;
 
   /* Yellow enamel: the cap of the one primary action. It sits on iron, never on putty or aluminium. */
@@ -167,9 +168,9 @@
   --fm-brass-wall: #40340f;
 
   /* Outcomes and unread. Each colour has one meaning. */
-  --fm-success: #46c999;
+  --fm-success: #62ddb0;
   --fm-failure: #e8344e;
-  --fm-failure-ink: #a80f26; /* failure as lettering or a glyph on putty */
+  --fm-failure-ink: #8c0c1f; /* failure as lettering or a glyph on putty */
   --fm-warning: #f48204;
   --fm-working: #447ab6;
   --fm-working-lo: #2f5b8c;
@@ -179,7 +180,7 @@
   --fm-red-enamel-hi: #d04534;
   --fm-red-enamel-lo: #8a2216;
   --fm-red-wall: #4f1009;
-  --fm-danger-text: #fc9a86;
+  --fm-danger-text: #ffafa0;
 
   /* Oxides: categories in charts, token bars and code. */
   --fm-oxide-1: #58a696;
@@ -306,9 +307,9 @@
 
   /* Outcome glyphs, each already in its colour: information, success, warning, failure. */
   --fm-glyph-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f0e9d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 11v6M12 7.3v.2'/%3E%3C/svg%3E");
-  --fm-glyph-success: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2346c999' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 12.5l5 5 10-11'/%3E%3C/svg%3E");
+  --fm-glyph-success: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2362ddb0' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 12.5l5 5 10-11'/%3E%3C/svg%3E");
   --fm-glyph-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f48204' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5l9.5 16.5h-19z'/%3E%3Cpath d='M12 10v4.5M12 17.2v.2'/%3E%3C/svg%3E");
-  --fm-glyph-failure: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fc9a86' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2.5h8L21.5 8v8L16 21.5H8L2.5 16V8z'/%3E%3Cpath d='M12 7.5v5.5M12 16.5v.2'/%3E%3C/svg%3E");
+  --fm-glyph-failure: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffafa0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2.5h8L21.5 8v8L16 21.5H8L2.5 16V8z'/%3E%3Cpath d='M12 7.5v5.5M12 16.5v.2'/%3E%3C/svg%3E");
   --fm-glyph-chevron-bone: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f0e9d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   --fm-glyph-chevron-ink: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231b1a16' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 

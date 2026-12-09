@@ -24,8 +24,9 @@ from a failure without leaving the dialog.
 - **Movable and resizable.** Drag the head to move and the edges or corners to resize; the
   grip and resize control take arrow keys, Shift for larger steps. It stays inside the window
   and keeps its size and position for the app session. _2026-12-06_
-- **There is no Save button for the dialog.** Levers apply at once, except in Retrospectives,
-  where Save settings applies the section's changes together. A typed key saves with Save key. _2026-12-06_
+- **There is no Save button for the dialog.** Levers apply at once. Retrospectives uses
+  checkboxes and Save settings to apply the section's changes together. A typed key saves with
+  Save key. _2026-12-09_
 - **No Appearance section.** Scope has one look. _2026-12-06_
 - **Fixed values are flush text.** A provider or model with one supported value is never drawn
   in a well or a select. _2026-12-06_

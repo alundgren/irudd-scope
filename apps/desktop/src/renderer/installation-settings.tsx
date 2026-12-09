@@ -87,11 +87,7 @@ function BuildProgress({
             disabled={disabled || !status || busy}
             onClick={onCheck}
           >
-            {busy
-              ? "Updating…"
-              : phase === "error" && !signing
-                ? "Retry update"
-                : "Check for updates"}
+            {phase === "error" && !signing ? "Retry update" : "Check for updates"}
           </Button>
         ) : null}
         {(busy || (signing && phase === "ready")) && (

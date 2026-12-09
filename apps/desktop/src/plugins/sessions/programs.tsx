@@ -28,7 +28,6 @@ export function Programs({
           [
             `${total ? ((100 * (other?.durationMs ?? 0)) / total).toFixed(1) : "0.0"}%`,
             `Time not matched to a program (${count(other?.calls.length ?? 0)} calls)`,
-            "warn",
           ],
         ]}
       />

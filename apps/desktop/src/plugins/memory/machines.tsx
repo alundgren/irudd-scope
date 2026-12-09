@@ -1,5 +1,6 @@
 import type { MemoryMachine, MemoryMachineStatus } from "@irudd-scope/protocol/memory";
 import { Button } from "../../renderer/components/ui/button.tsx";
+import { Working } from "../../renderer/components/ui/working.tsx";
 import { useMemory } from "../../renderer/memory-state.ts";
 import { time } from "./format.ts";
 
@@ -142,7 +143,10 @@ export function MachinesView({ onSettings }: { onSettings: () => void }) {
           </Button>
         </div>
       ) : !status ? (
-        <p role="status">Reading memory status…</p>
+        <p role="status" className="fm-working">
+          <Working label="Reading memory status" />
+          Reading memory status…
+        </p>
       ) : (
         <>
           {(!status.configuration.repository || status.configuration.syncEnabled === false) && (

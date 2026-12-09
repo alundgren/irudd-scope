@@ -357,8 +357,8 @@
   font-weight: var(--fm-weight-medium);
 }
 .librarian-attention {
-  color: var(--fm-danger-text);
-  font-weight: var(--fm-weight-medium);
+  color: var(--fm-bone);
+  font-weight: var(--fm-weight-strong);
 }
 .librarian-unavailable li::before {
   content: "– ";

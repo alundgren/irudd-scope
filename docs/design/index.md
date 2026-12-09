@@ -30,9 +30,11 @@ links and wrong paths are not decisions.
 
 ## Checks
 
-| Command        | What it checks                                                             |
-| :------------- | :------------------------------------------------------------------------- |
-| `vp run check` | Formatting, lint, plugin import boundaries and the affected standard tests |
+| Command               | What it checks                                                                                                                                         |
+| :-------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vp run check`        | Formatting, lint, design naming and contrast (`design:check`), plugin import boundaries and the affected standard tests                                |
+| `vp run design:check` | Every link, `--fm-*` token, `.fm-*` class and UI component named in `docs/design/` exists, and declared token contrast pairs pass                      |
+| `vp run ui:inspect`   | Rendered Electron checks (clipping, overlap, covered controls, double primary, drag regions, console errors) and screenshots at 1920×1080 and 1440×900 |
 
 When a check passes but a screenshot shows the failure it should catch, fix the check too.
 

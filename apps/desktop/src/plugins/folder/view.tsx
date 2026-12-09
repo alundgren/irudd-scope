@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Copy } from "lucide-react";
 import { decode } from "@irudd-scope/protocol";
 import { Button } from "../../renderer/components/ui/button.tsx";
-import { useRemotes } from "../../renderer/remote-names.ts";
+import { localMachineName, useRemotes } from "../../renderer/remote-names.ts";
 import type { TabContext } from "../api.ts";
 import type { Tab } from "../../workspace/contract.ts";
 import { FolderTabState, folderAncestors, type FolderTabData } from "./contract.ts";
@@ -64,7 +64,8 @@ export function FolderView({
   const updateReading = (next: FolderTabData) => context.updateState({ version: 1, data: next });
   const remotes = useRemotes();
   const remote = data.machineId === "local" ? undefined : data.machineId;
-  const machine = remote ? (remotes.get(remote)?.name ?? "The remote") : "This computer";
+  const localMachine = localMachineName(window.scope.platform);
+  const machine = remote ? (remotes.get(remote)?.name ?? "The remote") : localMachine;
   const { listings, failed, status, live, load, retry } = useFolder(tab.id, data, active);
   const filter = useFolderFilter(tab.id, data.filter, data.showIgnored, status.kind === "ok");
   const [mode, setMode] = useState<"files" | "search">("files");
@@ -229,8 +230,7 @@ export function FolderView({
       </header>
       {!live && status.kind === "ok" && (
         <p className="folder-notice" role="status">
-          Live updates are slower on {remote ? machine : "this computer"}. Scope checks for changes
-          every few seconds.
+          Live updates are slower on {machine}. Scope checks for changes every few seconds.
         </p>
       )}
       <FolderTransfers
@@ -290,7 +290,7 @@ export function FolderView({
                       </Button>
                     </>
                   ) : (
-                    filterStatus(filter, remote ? machine : "this computer")
+                    filterStatus(filter, machine)
                   )}
                 </div>
               )}

@@ -387,17 +387,17 @@
   stroke-width: 6px;
 }
 
-/* What an agent changed a moment ago, lit up so the person sees it arrive. */
+/* What an agent changed a moment ago, marked in bone so the person sees it arrive. */
 .boxes-agent .boxes-outline,
 .boxes-line.boxes-line-agent {
-  stroke: var(--fm-unread);
-  stroke-width: 3px;
-  animation: boxes-agent-glow 1.2s ease-in-out 3;
+  stroke: var(--fm-bone);
+  stroke-width: 3.5px;
+  animation: boxes-agent-mark 1.2s ease-in-out 3;
 }
 .boxes-node-section.boxes-agent {
-  border-color: var(--fm-unread);
+  border-color: var(--fm-bone);
 }
-@keyframes boxes-agent-glow {
+@keyframes boxes-agent-mark {
   50% {
     stroke-opacity: 0.35;
   }

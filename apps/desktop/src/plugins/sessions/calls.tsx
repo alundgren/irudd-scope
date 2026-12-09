@@ -146,8 +146,17 @@ function Flat({ calls, title }: { calls: SessionCall[]; title?: (call: SessionCa
                       </td>
                       <td className="sessions-mono sessions-cut">{call.input}</td>
                       <td className={failed(call) ? "sessions-failed" : "sessions-muted"}>
-                        {call.status}
-                        {call.exit ? ` · exit ${call.exit}` : ""}
+                        {failed(call) ? (
+                          <span className="sessions-failed-word">
+                            {call.status}
+                            {call.exit ? ` · exit ${call.exit}` : ""}
+                          </span>
+                        ) : (
+                          <>
+                            {call.status}
+                            {call.exit ? ` · exit ${call.exit}` : ""}
+                          </>
+                        )}
                       </td>
                       <td className="num sessions-bar-cell">
                         <div>{duration(call.durationMs)}</div>

@@ -225,7 +225,7 @@ pre {
 }
 ::-webkit-scrollbar-thumb {
   border: 3px solid var(--fm-scroll-track);
-  border-radius: 6px;
+  border-radius: var(--fm-radius-well);
   background: repeating-linear-gradient(180deg, var(--fm-brass) 0 2px, var(--fm-brass-lo) 2px 4px);
 }
 ::-webkit-scrollbar-thumb:horizontal {
@@ -907,7 +907,7 @@ input[type="range"]:not(.excalidraw *) {
 input[type="range"]:not(.excalidraw *)::-webkit-slider-runnable-track {
   height: 10px;
   border: 1px solid #000;
-  border-radius: 5px;
+  border-radius: var(--fm-radius-well);
   background: var(--fm-steel-950);
   box-shadow: var(--fm-inset-1);
 }
@@ -960,6 +960,11 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 
 /* Work of unknown length is two meshed gears. They take the lettering's colour. */
+.fm-working {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fm-space-2);
+}
 .fm-gears {
   flex: none;
   width: 26px;
@@ -1063,10 +1068,6 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   inset: 0;
   z-index: 50;
   background: var(--fm-overlay);
-  transition: opacity var(--fm-dur-mark) linear;
-}
-.fm-backdrop:is([data-starting-style], [data-ending-style]) {
-  opacity: 0;
 }
 /* The one plate bolted over the work until it is answered: cast iron under a putty head. */
 .fm-dialog {
@@ -1086,16 +1087,12 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   background: var(--fm-mat-iron);
   box-shadow: var(--fm-raise-3);
   translate: -50% -50%;
-  transition:
-    transform var(--fm-dur-drop) var(--fm-thud),
-    opacity var(--fm-dur-mark) linear;
+  transition: transform var(--fm-dur-drop) var(--fm-thud);
 }
 .fm-dialog[data-starting-style] {
-  opacity: 0;
   transform: translateY(-40px);
 }
 .fm-dialog[data-ending-style] {
-  opacity: 0;
   transition-duration: var(--fm-dur-press);
 }
 .fm-dialog-head {
@@ -1334,7 +1331,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   margin-top: -4px;
 }
 /*
- * The bolt, the built-in lock and Close: small round places on a tab. All
+ * The bolt, the built-in lock and Close: small flush places on a tab. All
  * three centre their glyph in the same 18 px box, so they share one midline.
  */
 .artifact-tab :is(.tab-permanent, .tab-close) {
@@ -1345,7 +1342,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   width: 18px;
   height: 18px;
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--fm-radius-plate);
   color: var(--fm-text-dim);
   opacity: 0;
 }
@@ -1408,6 +1405,11 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   width: 14px;
   height: 14px;
 }
+.tab-overflow-trigger .unread-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
 .fm-btn.search-trigger {
   flex: none;
   width: 32px;
@@ -1446,13 +1448,10 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.6),
     6px 0 14px rgb(5 28 20 / 0.5);
-  transition:
-    transform var(--fm-dur-slide) var(--fm-ease-out),
-    opacity var(--fm-dur-mark) linear;
+  transition: transform var(--fm-dur-slide) var(--fm-ease-out);
 }
 .tab-overflow-popup:is([data-starting-style], [data-ending-style]) {
-  opacity: 0;
-  transform: translateX(-32px);
+  transform: translateX(-100%);
 }
 .tab-overflow-heading {
   display: flex;
@@ -1520,11 +1519,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .tab-overflow-result:focus-visible {
   background: rgb(255 255 255 / 0.55);
 }
-/* Selected: a solid black-iron plate, a little wider than the rows, every line in bone. */
+/* Selected: a solid black-iron plate, same width as every other row, every line in bone. */
 .tab-drawer-row.selected {
   z-index: 1;
-  margin: 0 -3px;
-  padding-inline: 11px;
   border-top-color: transparent;
   border-radius: var(--fm-radius-control);
   background: var(--fm-mat-selected);
@@ -1618,12 +1615,20 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   gap: 1px;
   min-width: 0;
 }
-/* The unread dot leads the title and takes room only when there is one. */
+/* The unread dot's gutter is always reserved before the title, so new content moves nothing. */
 .tab-drawer-name {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  padding-left: 14px;
+}
+.tab-drawer-name > .unread-dot {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  margin-top: -4px;
 }
 .tab-drawer-name > svg {
   flex: none;
@@ -1656,6 +1661,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   align-items: center;
   gap: var(--fm-space-2);
   min-width: 0;
+  padding-left: 14px;
   color: var(--kind-ink, var(--fm-text-dim));
   font-size: var(--fm-text-detail);
   font-weight: var(--fm-weight-strong);
@@ -1691,7 +1697,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   width: 24px;
   height: 24px;
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--fm-radius-plate);
   color: var(--fm-text-dim);
   opacity: 0;
 }
@@ -2871,6 +2877,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   text-decoration: underline;
 }
 .plan-evidence {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   margin-left: var(--fm-space-3);
   padding: 0 var(--fm-space-2);
   border: 1px solid var(--fm-bench-line);
@@ -2878,17 +2887,32 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   color: var(--fm-bone-dim);
   font-size: var(--fm-text-detail);
 }
+.plan-evidence:is(
+    [data-result="passed"],
+    [data-result="failed"],
+    [data-result="blocked"],
+    [data-result="stale"]
+  )::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  flex: none;
+  background: var(--plan-glyph) center / contain no-repeat;
+}
 .plan-evidence[data-result="passed"] {
+  --plan-glyph: var(--fm-glyph-success);
   border-color: currentColor;
   color: var(--fm-success);
 }
 .plan-evidence[data-result="failed"] {
+  --plan-glyph: var(--fm-glyph-failure);
   border-color: currentColor;
   color: var(--fm-danger-text);
 }
-/* Amber is under the contrast floor for words here, so it stays on the outline. */
+/* Amber is under the contrast floor for words here, so it stays on the glyph and outline. */
 .plan-evidence[data-result="blocked"],
 .plan-evidence[data-result="stale"] {
+  --plan-glyph: var(--fm-glyph-warning);
   border-color: var(--fm-warning);
   color: var(--fm-bone);
 }
@@ -2936,13 +2960,25 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   display: grid;
   gap: var(--fm-space-2);
 }
+.settings-form label.retro-option,
+.retro-source label.retro-option {
+  display: flex;
+  align-items: center;
+  gap: var(--fm-space-2);
+  cursor: pointer;
+}
 .retro-source summary {
   cursor: pointer;
 }
 .retro-source > p {
   overflow-wrap: anywhere;
 }
-.retro-runtime-choices,
+.retro-runtime-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fm-space-3) var(--fm-space-6);
+}
 .retro-repository,
 .retro-memory-destination {
   display: flex;

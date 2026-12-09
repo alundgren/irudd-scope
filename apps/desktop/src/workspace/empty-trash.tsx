@@ -45,11 +45,13 @@ export function EmptyTrash({ entries }: { entries: readonly TrashEntry[] }) {
       ) : (
         <>
           <p>
-            Permanently delete {entries.length} {entries.length === 1 ? "tab" : "tabs"}. Content and
-            drafts cannot be recovered.
+            Empty Trashcan and permanently delete {entries.length}{" "}
+            {entries.length === 1 ? "tab" : "tabs"}. Content and drafts cannot be recovered.
           </p>
           <label className="trash-unlock">
-            <span>{unlocked === 100 ? "Ready to delete" : "Slide to enable deletion"}</span>
+            <span>
+              {unlocked === 100 ? "Ready to empty Trashcan" : "Slide to enable emptying Trashcan"}
+            </span>
             <input
               ref={slider}
               type="range"
@@ -57,7 +59,7 @@ export function EmptyTrash({ entries }: { entries: readonly TrashEntry[] }) {
               max="100"
               step="1"
               value={unlocked}
-              aria-label="Slide to enable deletion"
+              aria-label="Slide to enable emptying Trashcan"
               disabled={pending}
               onChange={(event) => setUnlocked(Number(event.target.value))}
             />
@@ -80,9 +82,7 @@ export function EmptyTrash({ entries }: { entries: readonly TrashEntry[] }) {
               disabled={unlocked !== 100 || pending}
               onClick={() => void empty()}
             >
-              {pending
-                ? "Deleting…"
-                : `Delete ${entries.length} ${entries.length === 1 ? "tab" : "tabs"} forever`}
+              Empty Trashcan
             </Button>
           </div>
           {error && <p role="alert">{error}</p>}

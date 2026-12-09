@@ -185,12 +185,6 @@
   font: 900 var(--fm-text-hero) / 1.05 var(--fm-font-display);
   letter-spacing: 0.03em;
 }
-.sessions-stat-value.fail {
-  color: var(--s-fail);
-}
-.sessions-stat-value.warn {
-  color: var(--s-warn);
-}
 .sessions-stat-label {
   color: var(--s-ink2);
   font-size: var(--fm-text-detail);
@@ -341,6 +335,18 @@
 .sessions-failed {
   color: var(--s-fail);
   font-weight: var(--fm-weight-strong);
+}
+.sessions-failed-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sessions-failed-word::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  flex: none;
+  background: var(--fm-glyph-failure) center / contain no-repeat;
 }
 .sessions-nowrap {
   white-space: nowrap;
