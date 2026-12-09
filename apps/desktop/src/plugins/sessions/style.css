@@ -98,7 +98,7 @@
   font-size: var(--fm-text-detail);
   color: var(--s-ink3);
 }
-.sessions-pop-field [data-slot="native-select-wrapper"] {
+.sessions-pop-field .fm-select {
   width: 100%;
 }
 .sessions-pop-value {

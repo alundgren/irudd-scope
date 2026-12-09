@@ -1,3 +1,4 @@
+@import "@ui-sdk/core/layer.css";
 @import "tailwindcss";
 @source "../";
 @import "./tokens.css";
@@ -28,6 +29,9 @@
 :root,
 .fm-dark,
 .fm-dialog,
+.fm-select-popup,
+.fm-popover,
+.fm-menu,
 .fm-notice,
 .connection-notice,
 .content-notice,
@@ -528,7 +532,7 @@ h2 {
  * A key that is held down. On iron it is lighter steel with the bone bar along
  * its foot; on putty and aluminium it is a black-iron plate. Bone lettering on both.
  */
-.fm-btn[aria-pressed="true"] {
+.fm-btn:is([aria-pressed="true"], [data-checked], [aria-checked="true"]) {
   transform: none;
   border-color: #08090a;
   background: var(--fm-held);
@@ -537,7 +541,10 @@ h2 {
   text-shadow: 0 -1px 0 rgb(0 0 0 / 0.6);
   box-shadow: var(--fm-held-edge);
 }
-.fm-btn[aria-pressed="true"]:is(:hover, :focus-visible) {
+.fm-btn:is([aria-pressed="true"], [data-checked], [aria-checked="true"]):is(
+    :hover,
+    :focus-visible
+  ) {
   box-shadow:
     var(--fm-held-edge),
     inset 0 0 0 40px rgb(255 255 255 / 0.08);
@@ -545,6 +552,7 @@ h2 {
 
 /* Interlocked keys: pressing one releases the others. The slot clears every key by 3 px. */
 .fm-seg {
+  position: relative;
   display: inline-flex;
   flex: none;
   gap: 2px;
@@ -553,7 +561,8 @@ h2 {
   background: var(--fm-slot);
   box-shadow: var(--fm-slot-shadow);
 }
-.fm-seg > .fm-btn {
+.fm-seg > .fm-btn,
+.fm-seg > .fm-seg-item {
   height: var(--fm-control-small);
   padding: 0 10px;
   border-radius: var(--fm-radius-plate);
@@ -592,7 +601,7 @@ h2 {
 .fm-tabs > button:focus-visible {
   background: var(--fm-bench-raised);
 }
-.fm-tabs > button:is([aria-pressed="true"], [aria-selected="true"]) {
+.fm-tabs > button:is([aria-pressed="true"], [aria-selected="true"], [data-selected]) {
   border-bottom-color: var(--fm-bone);
   color: var(--fm-bone);
 }
@@ -600,6 +609,7 @@ h2 {
   cursor: default;
 }
 .fm-choice {
+  position: relative;
   display: inline-flex;
   flex: none;
   gap: 2px;
@@ -625,14 +635,14 @@ h2 {
   background: rgb(255 255 255 / 0.1);
   color: var(--fm-bone);
 }
-.fm-choice > button[aria-pressed="true"] {
+.fm-choice > button:is([aria-pressed="true"], [aria-checked="true"], [data-checked]) {
   background: linear-gradient(180deg, var(--fm-bone), var(--fm-bone-plate));
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.6),
     0 1px 1px rgb(0 0 0 / 0.6);
   color: var(--fm-ink);
 }
-.fm-choice > button[aria-pressed="true"]:focus-visible {
+.fm-choice > button:is([aria-pressed="true"], [aria-checked="true"], [data-checked]):focus-visible {
   box-shadow:
     inset 0 0 0 2px var(--fm-ink),
     0 1px 1px rgb(0 0 0 / 0.6);
@@ -685,33 +695,30 @@ h2 {
 .fm-select {
   position: relative;
   display: inline-flex;
+  align-items: center;
   min-width: 0;
   height: var(--fm-control);
+  padding: 0 46px 0 12px;
   border: 1px solid var(--fm-well-edge);
   border-radius: var(--fm-radius-control);
   background: var(--fm-well);
-  box-shadow: var(--fm-well-shadow);
-}
-.fm-select > select {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0 46px 0 12px;
-  border: 0;
-  background: none;
   color: var(--fm-text);
-  text-overflow: ellipsis;
-  appearance: none;
+  box-shadow: var(--fm-well-shadow);
+  text-align: left;
   cursor: pointer;
 }
-.fm-select > select:focus-visible {
-  background: none;
+.fm-select:focus-visible {
+  background-color: var(--fm-well);
 }
-/* The list a select opens is the system's own, drawn dark on every surface. */
-.fm-select option,
-.fm-select optgroup {
-  background: var(--fm-steel-900);
-  color: var(--fm-bone);
+.fm-select > [data-slot="select-value"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fm-select > [data-slot="select-value"][data-placeholder] {
+  color: var(--fm-text-sub);
 }
 .fm-select-cap {
   position: absolute;
@@ -729,36 +736,40 @@ h2 {
     0 2px 0 var(--fm-cap-wall);
   pointer-events: none;
 }
-.fm-select:hover .fm-select-cap {
+.fm-select:hover:not(:disabled, [data-disabled]) .fm-select-cap {
   background:
     var(--fm-glyph-chevron) center / 14px no-repeat,
     linear-gradient(180deg, var(--fm-cap-hi), var(--fm-cap));
 }
-.fm-select:has(select:focus-visible) .fm-select-cap {
+.fm-select:focus-visible:not(:disabled, [data-disabled]) .fm-select-cap {
   background:
     var(--fm-glyph-chevron) center / 14px no-repeat,
     linear-gradient(var(--fm-sheen-focus), var(--fm-sheen-focus)),
     linear-gradient(180deg, var(--fm-cap-hi), var(--fm-cap));
 }
-.fm-select:has(select:active) .fm-select-cap {
+.fm-select:is(:active, [data-open]):not(:disabled, [data-disabled]) .fm-select-cap {
   transform: translateY(2px);
   box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.6);
 }
-.fm-select:has(select:disabled) {
+.fm-select:is(:disabled, [data-disabled]) {
   border: 1px dashed var(--fm-off-line);
   background: var(--fm-off);
-  box-shadow: none;
-}
-.fm-select:has(select:disabled) > select {
   color: var(--fm-text-dim);
+  box-shadow: none;
   cursor: not-allowed;
+}
+.fm-select:is(:disabled, [data-disabled]) .fm-select-cap {
+  border-style: dashed;
+  border-color: var(--fm-off-line);
+  background:
+    var(--fm-glyph-chevron) center / 14px no-repeat,
+    var(--fm-off);
+  box-shadow: none;
 }
 .fm-select[data-size="sm"] {
   height: var(--fm-control-compact);
-  font-size: var(--fm-text-detail);
-}
-.fm-select[data-size="sm"] > select {
   padding: 0 36px 0 10px;
+  font-size: var(--fm-text-detail);
 }
 .fm-select[data-size="sm"] .fm-select-cap {
   top: 3px;
@@ -766,6 +777,67 @@ h2 {
   bottom: 5px;
   width: 24px;
   background-size: 12px, auto;
+}
+.fm-select-popup {
+  box-sizing: border-box;
+  min-width: var(--anchor-width);
+  max-height: min(320px, var(--available-height, 320px));
+  margin: 0;
+  overflow: auto;
+  padding: var(--fm-space-1);
+  border: 1px solid #000;
+  border-radius: var(--fm-radius-plate);
+  background: var(--fm-steel-900);
+  color: var(--fm-bone);
+  box-shadow: var(--fm-raise-3);
+}
+.fm-select-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fm-space-2);
+  min-height: var(--fm-control-compact);
+  padding: 4px var(--fm-space-2);
+  border-radius: var(--fm-radius-well);
+  color: var(--fm-bone);
+  font-size: var(--fm-text-ui);
+  line-height: var(--fm-leading-ui);
+  cursor: pointer;
+  user-select: none;
+}
+.fm-select-item[data-highlighted] {
+  background: var(--fm-steel-700);
+  color: var(--fm-bone);
+}
+.fm-select-item[data-disabled] {
+  color: var(--fm-bone-sub);
+  cursor: not-allowed;
+}
+.fm-select-item-indicator {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--fm-bone);
+}
+.fm-select-item-indicator svg {
+  width: 14px;
+  height: 14px;
+}
+.fm-select-group-label {
+  padding: 6px var(--fm-space-2) 2px;
+  color: var(--fm-bone-quiet);
+  font-size: var(--fm-text-detail);
+  font-weight: var(--fm-weight-strong);
+}
+.fm-select-separator {
+  height: 1px;
+  margin: var(--fm-space-1) 0;
+  background: var(--fm-scribe-dark);
+  box-shadow: 0 1px 0 var(--fm-scribe-light);
 }
 
 /* A check is a well; the tick clears its edge by 3 px. Sketchpad keeps its own. */
@@ -875,24 +947,367 @@ input[type="checkbox"]:not(.excalidraw *):disabled {
   transform: rotate(180deg);
   transition: transform var(--fm-dur-throw) var(--fm-spring-throw);
 }
-.fm-toggle[aria-checked="true"] .fm-toggle-lever {
+.fm-toggle:is([data-checked], [aria-checked="true"]) .fm-toggle-lever {
   background: linear-gradient(180deg, #d9dde0, #7c8389 55%, #3f4448);
   box-shadow: 0 2px 2px rgb(0 0 0 / 0.6);
   transform: rotate(0deg);
 }
-.fm-toggle[aria-checked="true"] .fm-toggle-lever::after {
+.fm-toggle:is([data-checked], [aria-checked="true"]) .fm-toggle-lever::after {
   transform: rotate(0deg);
 }
 /* Disabled: nothing to grip, so the brass is gone and the housing is scribed. */
-.fm-toggle:disabled {
+.fm-toggle:is(:disabled, [data-disabled]) {
   border: 1px dashed var(--fm-steel-400);
   background: var(--fm-steel-800);
   box-shadow: none;
   cursor: not-allowed;
 }
-.fm-toggle:disabled .fm-toggle-lever::after {
+.fm-toggle:is(:disabled, [data-disabled]) .fm-toggle-lever::after {
   background: radial-gradient(circle at 36% 30%, var(--fm-steel-300), var(--fm-steel-500) 60%);
   box-shadow: 0 0 0 1px #000;
+}
+
+/* Shared Workshop Bench controls: checkbox, slider, progress, field, popover, menu, resizable, command, collapsible. */
+.fm-checkbox {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--fm-off-line);
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-well);
+  box-shadow: var(--fm-slot-shadow);
+  color: var(--fm-text);
+  cursor: pointer;
+  vertical-align: middle;
+}
+.fm-checkbox:is(:hover, :focus-visible):not(:disabled, [data-disabled]) {
+  border-color: var(--fm-text);
+  background-color: var(--fm-well);
+}
+.fm-checkbox:is(:disabled, [data-disabled]) {
+  border: 1px dashed var(--fm-off-line);
+  background: var(--fm-off);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.fm-checkbox-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  color: var(--fm-text);
+}
+.fm-checkbox-indicator svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.4;
+}
+
+.fm-slider {
+  display: grid;
+  gap: var(--fm-space-2);
+  width: 100%;
+}
+.fm-slider-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  touch-action: none;
+  cursor: grab;
+}
+.fm-slider-control[data-dragging] {
+  cursor: grabbing;
+}
+.fm-slider-control[data-disabled] {
+  cursor: not-allowed;
+}
+.fm-slider-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  border: 1px solid #000;
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-steel-950);
+  box-shadow: var(--fm-inset-1);
+}
+.fm-slider:has(:focus-visible) .fm-slider-track {
+  background: var(--fm-steel-700);
+}
+.fm-slider-indicator {
+  height: 100%;
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-brass-lo);
+}
+.fm-slider-thumb {
+  width: 22px;
+  height: 24px;
+  top: 50%;
+  translate: -50% -50%;
+  border: 1px solid var(--fm-brass-wall);
+  border-radius: var(--fm-radius-control);
+  background:
+    repeating-linear-gradient(90deg, rgb(0 0 0 / 0.28) 0 1px, transparent 1px 4px),
+    var(--fm-mat-brass);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.5),
+    0 2px 0 var(--fm-brass-wall),
+    0 4px 4px rgb(0 0 0 / 0.6);
+}
+.fm-slider-thumb:is(:hover, [data-dragging], :has(:focus-visible)):not([data-disabled]) {
+  background:
+    repeating-linear-gradient(90deg, rgb(0 0 0 / 0.28) 0 1px, transparent 1px 4px),
+    linear-gradient(180deg, var(--fm-brass-hi), var(--fm-brass));
+}
+.fm-slider-thumb[data-disabled] {
+  border: 1px dashed var(--fm-steel-400);
+  background: var(--fm-steel-700);
+  box-shadow: none;
+}
+.fm-slider-value {
+  color: var(--fm-text-dim);
+  font-family: var(--fm-font-mono);
+  font-size: var(--fm-text-mono);
+}
+
+.fm-progress {
+  display: inline-grid;
+  gap: var(--fm-space-1);
+}
+.fm-progress-track {
+  position: relative;
+  width: 160px;
+  height: 14px;
+  overflow: hidden;
+  border: 3px solid var(--fm-steel-950);
+  border-radius: 7px;
+  background: var(--fm-steel-950);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.12);
+}
+.fm-progress-indicator {
+  height: 100%;
+  border-radius: 4px;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.3), transparent 45%, rgb(0 0 0 / 0.3)),
+    repeating-linear-gradient(-60deg, var(--fm-working) 0 5px, var(--fm-working-lo) 5px 10px);
+}
+
+.fm-popover {
+  box-sizing: border-box;
+  margin: 0;
+  max-height: var(--available-height);
+  overflow: auto;
+  padding: var(--fm-space-4);
+  border: 1px solid #000;
+  border-radius: var(--fm-radius-plate);
+  background: var(--fm-mat-iron);
+  color: var(--fm-bone);
+  box-shadow: var(--fm-raise-3);
+}
+
+.fm-menu {
+  box-sizing: border-box;
+  min-width: 180px;
+  max-height: min(360px, var(--available-height, 360px));
+  margin: 0;
+  overflow: auto;
+  padding: var(--fm-space-1);
+  border: 1px solid #000;
+  border-radius: var(--fm-radius-plate);
+  background: var(--fm-steel-900);
+  color: var(--fm-bone);
+  box-shadow: var(--fm-raise-3);
+}
+.fm-menu-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--fm-space-2);
+  min-height: var(--fm-control-compact);
+  padding: 4px var(--fm-space-2);
+  border-radius: var(--fm-radius-well);
+  color: var(--fm-bone);
+  font-size: var(--fm-text-ui);
+  line-height: var(--fm-leading-ui);
+  cursor: pointer;
+  user-select: none;
+}
+.fm-menu-item[data-highlighted] {
+  background: var(--fm-steel-700);
+  color: var(--fm-bone);
+}
+.fm-menu-item[data-destructive] {
+  color: var(--fm-danger-text);
+}
+.fm-menu-item[data-disabled] {
+  color: var(--fm-bone-sub);
+  cursor: not-allowed;
+}
+.fm-menu-indicator {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+.fm-menu-indicator svg {
+  width: 14px;
+  height: 14px;
+}
+.fm-menu-group-label {
+  padding: 6px var(--fm-space-2) 2px;
+  color: var(--fm-bone-quiet);
+  font-size: var(--fm-text-detail);
+  font-weight: var(--fm-weight-strong);
+}
+.fm-menu-separator {
+  height: 1px;
+  margin: var(--fm-space-1) 0;
+  background: var(--fm-scribe-dark);
+  box-shadow: 0 1px 0 var(--fm-scribe-light);
+}
+.fm-menu-shortcut {
+  margin-left: auto;
+  color: var(--fm-bone-quiet);
+  font-family: var(--fm-font-mono);
+  font-size: var(--fm-text-small);
+}
+
+.fm-resizable {
+  min-width: 0;
+  min-height: 0;
+}
+.fm-resizable-panel {
+  min-width: 0;
+  min-height: 0;
+}
+.fm-resizable-handle {
+  position: relative;
+  flex: none;
+  touch-action: none;
+}
+.fm-resizable-handle[data-orientation="horizontal"] {
+  width: 5px;
+  border-left: 1px solid #000;
+  background: var(--fm-mat-brass-across);
+  box-shadow: inset -1px 0 0 rgb(0 0 0 / 0.5);
+  cursor: col-resize;
+}
+.fm-resizable-handle[data-orientation="vertical"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  cursor: row-resize;
+}
+.fm-resizable-handle[data-orientation="vertical"]::before {
+  content: "";
+  width: 100%;
+  height: 1px;
+  background: var(--fm-bench-line);
+}
+.fm-resizable-handle[data-orientation="vertical"]::after {
+  content: "";
+  position: absolute;
+  width: 44px;
+  height: 6px;
+  border: 1px solid var(--fm-brass-wall);
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-mat-brass);
+}
+.fm-resizable-handle[data-orientation="horizontal"]:is(
+    [data-hovering],
+    :focus-visible,
+    [data-dragging]
+  ):not([data-disabled]) {
+  background: linear-gradient(90deg, var(--fm-brass-hi), var(--fm-brass));
+}
+.fm-resizable-handle[data-orientation="vertical"]:is(
+    [data-hovering],
+    :focus-visible,
+    [data-dragging]
+  ):not([data-disabled])::after {
+  background: linear-gradient(180deg, var(--fm-brass-hi), var(--fm-brass));
+}
+.fm-resizable-handle[data-disabled] {
+  cursor: default;
+  background: var(--fm-off);
+}
+
+.fm-field {
+  display: grid;
+  gap: var(--fm-space-2);
+}
+.fm-field-label {
+  font-weight: var(--fm-weight-medium);
+}
+.fm-field-error {
+  color: var(--fm-text-danger);
+  font-size: var(--fm-text-detail);
+  line-height: var(--fm-leading-detail);
+}
+
+.fm-command {
+  display: grid;
+  gap: var(--fm-space-2);
+}
+.fm-command-list {
+  display: grid;
+  gap: 2px;
+  overflow: auto;
+}
+.fm-command-item {
+  display: flex;
+  align-items: center;
+  gap: var(--fm-space-2);
+  min-height: var(--fm-control-compact);
+  padding: 4px var(--fm-space-2);
+  border-radius: var(--fm-radius-well);
+  cursor: pointer;
+  user-select: none;
+}
+.fm-command-item[data-highlighted] {
+  background: var(--fm-focus-light);
+}
+.fm-command-item[data-disabled] {
+  color: var(--fm-text-dim);
+  cursor: not-allowed;
+}
+.fm-command-group-label {
+  padding: 6px var(--fm-space-2) 2px;
+  color: var(--fm-text-dim);
+  font-size: var(--fm-text-detail);
+  font-weight: var(--fm-weight-strong);
+}
+.fm-command-separator {
+  height: 1px;
+  margin: var(--fm-space-1) 0;
+  background: var(--fm-line);
+}
+.fm-command-empty {
+  padding: var(--fm-space-4) var(--fm-space-2);
+  color: var(--fm-text-dim);
+  font-size: var(--fm-text-detail);
+  text-align: center;
+}
+.fm-command-shortcut {
+  margin-left: auto;
+  color: var(--fm-text-dim);
+  font-family: var(--fm-font-mono);
+  font-size: var(--fm-text-small);
+}
+
+.fm-collapsible-panel {
+  overflow: hidden;
 }
 
 /* Range: a brass knob in a slot. */
@@ -1067,11 +1482,17 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   position: fixed;
   inset: 0;
   z-index: 50;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
   background: var(--fm-overlay);
 }
 /* The one plate bolted over the work until it is answered: cast iron under a putty head. */
 .fm-dialog {
   position: fixed;
+  inset: auto;
   top: 50%;
   left: 50%;
   z-index: 50;
@@ -1080,6 +1501,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   width: 440px;
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
+  margin: 0;
   overflow: auto;
   padding: var(--fm-space-6) 30px;
   border: 1px solid #000;
@@ -2410,7 +2832,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   color: var(--fm-text-dim);
   text-align: right;
 }
-.setting-switch-control:has([aria-checked="true"]) .setting-switch-state {
+.setting-switch-control:has(:is([data-checked], [aria-checked="true"])) .setting-switch-state {
   color: var(--fm-text);
   font-weight: var(--fm-weight-strong);
 }

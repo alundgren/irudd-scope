@@ -77,8 +77,11 @@ async function frameProblem(page: Page): Promise<string | null> {
   const menu = pane(page)
     .getByRole("toolbar", { name: "Card" })
     .getByLabel("Screen", { exact: true });
-  if ((await menu.count()) && (await menu.inputValue()) !== showing[0].name)
-    return `menu says ${await menu.inputValue()}, frame shows ${showing[0].name}`;
+  if (await menu.count()) {
+    const selected = await menu.getAttribute("data-value", BRIEF);
+    if (selected !== showing[0].name)
+      return `menu says ${selected}, frame shows ${showing[0].name}`;
+  }
   return null;
 }
 

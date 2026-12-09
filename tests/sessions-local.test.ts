@@ -69,7 +69,8 @@ test(
       // The project filter limits every view to one repository.
       await view.getByRole("button", { name: "Threads", exact: true }).click();
       await view.getByRole("button", { name: /All projects · last 3 days/ }).click();
-      await view.getByLabel("Project").selectOption("site");
+      await view.getByRole("combobox", { name: "Project" }).click();
+      await page.getByRole("option", { name: "site", exact: true }).click();
       await view.getByRole("button", { name: /site · last 3 days/ }).click();
       await view.getByRole("button", { name: "Tool calls", exact: true }).click();
       await view.getByRole("button", { name: "Failure cause" }).click();
@@ -79,7 +80,8 @@ test(
       // Secrets in commands, output and messages never reach the page or logs.
       await view.getByRole("button", { name: "Nothing" }).click();
       await view.getByRole("button", { name: /site · last 3 days/ }).click();
-      await view.getByLabel("Project").selectOption("");
+      await view.getByRole("combobox", { name: "Project" }).click();
+      await page.getByRole("option", { name: "All projects", exact: true }).click();
       await view.getByRole("button", { name: /All projects · last 3 days/ }).click();
       await view.getByLabel("Search commands and output").fill("cargo build");
       await view.getByRole("row", { name: /^shell: export TOKEN=\[hidden\]/ }).click();

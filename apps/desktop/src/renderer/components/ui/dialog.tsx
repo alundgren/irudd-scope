@@ -1,68 +1,128 @@
-import * as React from "react";
-import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import {
+  Dialog as DialogPrimitive,
+  DialogBackdrop as DialogBackdropPrimitive,
+  DialogClose as DialogClosePrimitive,
+  DialogContent as DialogContentPrimitive,
+  DialogDescription as DialogDescriptionPrimitive,
+  DialogShortcut,
+  DialogTitle as DialogTitlePrimitive,
+  DialogTrigger as DialogTriggerPrimitive,
+  createDialogController,
+  type DialogBackdropState,
+  type DialogContentState,
+  type DialogFinalFocus,
+  type DialogInitialFocus,
+  type DialogProps,
+} from "@ui-sdk/react/dialog";
 import { cn } from "cn";
-
-import { Button } from "./button.tsx";
 import { XIcon } from "lucide-react";
+import * as React from "react";
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
+import { buttonVariants } from "./button.tsx";
+
+type FocusTargetInput<T> = T | boolean | React.RefObject<HTMLElement | null>;
+
+function isRefObject(value: unknown): value is React.RefObject<HTMLElement | null> {
+  return typeof value === "object" && value !== null && "current" in value;
 }
 
-function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
-  return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />;
+function normalizeInitialFocus(
+  target: FocusTargetInput<DialogInitialFocus> | undefined,
+): DialogInitialFocus | undefined {
+  if (target === undefined || target === true) return undefined;
+  if (target === false) return "none";
+  if (isRefObject(target)) return () => target.current;
+  return target;
 }
 
-function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
-  return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />;
+function normalizeFinalFocus(
+  target: FocusTargetInput<DialogFinalFocus> | undefined,
+): DialogFinalFocus | undefined {
+  if (target === undefined || target === true) return undefined;
+  if (target === false) return "none";
+  if (isRefObject(target)) return () => target.current;
+  return target;
 }
 
-function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
-  return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
+function mergeClass<S>(
+  base: string,
+  className: string | ((state: S) => string | undefined) | undefined,
+): string | ((state: S) => string) {
+  if (typeof className === "function") return (state) => cn(base, className(state));
+  return cn(base, className);
 }
 
-function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) {
+const CORNERS = ["nw", "ne", "sw", "se"] as const;
+
+function Dialog(props: DialogProps) {
+  return <DialogPrimitive {...props} />;
+}
+
+function DialogTrigger(props: React.ComponentProps<typeof DialogTriggerPrimitive>) {
+  return <DialogTriggerPrimitive {...props} />;
+}
+
+function DialogPortal({ children }: { children?: React.ReactNode }) {
+  return <>{children}</>;
+}
+
+function DialogClose(props: React.ComponentProps<typeof DialogClosePrimitive>) {
+  return <DialogClosePrimitive {...props} />;
+}
+
+function DialogOverlay({
+  className,
+  ...props
+}: React.ComponentProps<typeof DialogBackdropPrimitive>) {
   return (
-    <DialogPrimitive.Backdrop
-      data-slot="dialog-overlay"
-      className={cn("fm-backdrop", className)}
+    <DialogBackdropPrimitive
+      className={mergeClass<DialogBackdropState>("fm-backdrop", className)}
       {...props}
     />
   );
 }
 
-/** A dialog is the one plate bolted over the work until it is answered, so it carries the bolts. */
-function DialogContent({
+type DialogContentProps<Payload = unknown> = Omit<
+  React.ComponentProps<typeof DialogContentPrimitive<Payload>>,
+  "children" | "initialFocus" | "finalFocus"
+> & {
+  children?: React.ReactNode;
+  showCloseButton?: boolean;
+  initialFocus?: FocusTargetInput<DialogInitialFocus>;
+  finalFocus?: FocusTargetInput<DialogFinalFocus>;
+};
+
+function DialogContent<Payload = unknown>({
   className,
   children,
   showCloseButton = true,
+  initialFocus,
+  finalFocus,
   ...props
-}: DialogPrimitive.Popup.Props & {
-  showCloseButton?: boolean;
-}) {
+}: DialogContentProps<Payload>) {
   return (
-    <DialogPortal>
+    <>
       <DialogOverlay />
-      <DialogPrimitive.Popup
-        data-slot="dialog-content"
-        className={cn("fm-dialog", className)}
+      <DialogContentPrimitive<Payload>
+        className={mergeClass<DialogContentState<Payload>>("fm-dialog", className)}
+        initialFocus={normalizeInitialFocus(initialFocus)}
+        finalFocus={normalizeFinalFocus(finalFocus)}
         {...props}
       >
         {children}
         {showCloseButton && (
-          <DialogPrimitive.Close
-            data-slot="dialog-close"
-            render={<Button variant="ghost" className="fm-dialog-close" size="icon-sm" />}
+          <DialogClosePrimitive
+            className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "fm-dialog-close")}
+            aria-label="Close"
           >
-            <XIcon />
-            <span className="sr-only">Close</span>
-          </DialogPrimitive.Close>
+            <XIcon aria-hidden="true" />
+          </DialogClosePrimitive>
         )}
-        {["nw", "ne", "sw", "se"].map((corner) => (
+        {CORNERS.map((corner) => (
           <span key={corner} className="fm-bolt" data-corner={corner} aria-hidden="true" />
         ))}
-      </DialogPrimitive.Popup>
-    </DialogPortal>
+      </DialogContentPrimitive>
+    </>
   );
 }
 
@@ -82,30 +142,23 @@ function DialogFooter({
     <div data-slot="dialog-footer" className={cn("fm-dialog-foot", className)} {...props}>
       {children}
       {showCloseButton && (
-        <DialogPrimitive.Close render={<Button variant="outline" />}>Close</DialogPrimitive.Close>
+        <DialogClosePrimitive className={buttonVariants({ variant: "outline" })}>
+          Close
+        </DialogClosePrimitive>
       )}
     </div>
   );
 }
 
-function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
-  return (
-    <DialogPrimitive.Title
-      data-slot="dialog-title"
-      className={cn("fm-title", className)}
-      {...props}
-    />
-  );
+function DialogTitle({ className, ...props }: React.ComponentProps<typeof DialogTitlePrimitive>) {
+  return <DialogTitlePrimitive className={mergeClass("fm-title", className)} {...props} />;
 }
 
-function DialogDescription({ className, ...props }: DialogPrimitive.Description.Props) {
-  return (
-    <DialogPrimitive.Description
-      data-slot="dialog-description"
-      className={cn("fm-detail", className)}
-      {...props}
-    />
-  );
+function DialogDescription({
+  className,
+  ...props
+}: React.ComponentProps<typeof DialogDescriptionPrimitive>) {
+  return <DialogDescriptionPrimitive className={mergeClass("fm-detail", className)} {...props} />;
 }
 
 export {
@@ -117,6 +170,10 @@ export {
   DialogHeader,
   DialogOverlay,
   DialogPortal,
+  DialogShortcut,
   DialogTitle,
   DialogTrigger,
+  createDialogController,
+  type DialogContentProps,
+  type DialogProps,
 };

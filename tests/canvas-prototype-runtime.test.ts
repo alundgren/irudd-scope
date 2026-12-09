@@ -301,10 +301,14 @@ test(
       await openCard(page, "UI prototype");
       const editor = pane(page);
       const tools = editor.getByRole("toolbar", { name: "Card" });
-      const viewport = tools.getByLabel("Viewport", { exact: true });
+      const choose = async (select: ReturnType<Page["locator"]>, option: string) => {
+        await select.click();
+        await page.getByRole("option", { name: option, exact: true }).click();
+      };
+      const viewport = tools.getByRole("combobox", { name: "Viewport", exact: true });
       await editor.getByText("This prototype has no screens yet.").waitFor();
       await viewport.waitFor();
-      expect(await tools.getByLabel("Screen", { exact: true }).count()).toBe(0);
+      expect(await tools.getByRole("combobox", { name: "Screen", exact: true }).count()).toBe(0);
       expect(await tools.getByRole("heading").count()).toBe(0);
       expect(await tools.getByRole("button", { name: "Undo" }).count()).toBe(0);
       expect(await tools.getByRole("button", { name: "Redo" }).count()).toBe(0);
@@ -379,7 +383,7 @@ test(
           appFiles: false,
         });
       expect(await heading("Home").evaluate((h) => getComputedStyle(h).color)).toBe("rgb(1, 2, 3)");
-      const screen = tools.getByLabel("Screen", { exact: true });
+      const screen = tools.getByRole("combobox", { name: "Screen", exact: true });
 
       // The bridge reaches the agent in runtime.js, which sees what web.js upgraded.
       await expect
@@ -389,7 +393,7 @@ test(
       // navigate() inside the prototype moves the host's screen menu along.
       await prototype.getByRole("button", { name: "Open settings" }).dispatchEvent("click");
       await heading("Settings").waitFor();
-      await expect.poll(() => screen.inputValue()).toBe("settings");
+      await expect.poll(() => screen.textContent()).toBe("Settings");
       await shows({ frame: true, chat: false });
       await prototype.getByRole("switch", { name: "Airplane mode" }).dispatchEvent("click");
       await expect.poll(() => prototype.locator("#status").textContent()).toBe("airplane on");
@@ -414,7 +418,7 @@ test(
       await tools.getByRole("button", { name: "Board" }).waitFor();
       await shows({ frame: true, chat: false });
 
-      await screen.selectOption("home");
+      await choose(screen, "Home");
       await heading("Home").waitFor();
       await shows({ frame: true, chat: false });
 
@@ -426,7 +430,7 @@ test(
           element.offsetHeight,
         ]);
       const fit = (await iframe.boundingBox())!;
-      await viewport.selectOption("mobile");
+      await choose(viewport, "Mobile 390×844");
       await expect.poll(inner).toEqual([390, 844]);
       await shows({ frame: true, chat: false });
       const mobile = (await iframe.boundingBox())!;
@@ -435,10 +439,10 @@ test(
       expect(mobile.width / mobile.height).toBeCloseTo(390 / 844, 2);
       const offCenter = mobile.x + mobile.width / 2 - (stage.x + stage.width / 2);
       expect(Math.abs(offCenter)).toBeLessThan(2);
-      await viewport.selectOption("desktop");
+      await choose(viewport, "Desktop 1280×800");
       await expect.poll(inner).toEqual([1280, 800]);
       await shows({ frame: true, chat: false });
-      await viewport.selectOption("fit");
+      await choose(viewport, "Fit");
       await expect.poll(async () => (await iframe.boundingBox())!.width).toBeCloseTo(fit.width, 0);
       await shows({ frame: true, chat: false });
 
@@ -482,7 +486,7 @@ test(
       await shows({ frame: true, chat: false });
 
       // A content change rebuilds the frame and keeps the screen that was showing.
-      await screen.selectOption("settings");
+      await choose(screen, "Settings");
       await heading("Settings").waitFor();
       await seed("Rename settings", [
         {
@@ -493,7 +497,7 @@ test(
       ]);
       await heading("Preferences").waitFor();
       await shows({ frame: true, chat: false });
-      expect(await screen.inputValue()).toBe("settings");
+      expect(await screen.textContent()).toBe("Preferences");
 
       // A script that cannot load shows as an error too, instead of leaving the frame silent.
       await seed("Add broken script", [

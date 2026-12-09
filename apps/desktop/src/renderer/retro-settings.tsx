@@ -2,13 +2,24 @@ import { useEffect, useState } from "react";
 import type { RetroConfiguration, RetroRuntime } from "@irudd-scope/protocol/retro";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
-import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.tsx";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./components/ui/select.tsx";
 import { Working } from "./components/ui/working.tsx";
 import { SettingsSection } from "./settings-section.tsx";
 import { RetroHistory } from "./retro-history.tsx";
 import { retroError } from "./retro-error.ts";
 import { isPersonalMemoryDestination } from "../memory-contract.ts";
 import { useMemory } from "./memory-state.ts";
+
+const REPOSITORY_CHOICE_ITEMS = [
+  { value: "include", label: "Include" },
+  { value: "exclude", label: "Exclude" },
+];
 
 type Source = RetroConfiguration["sources"][number];
 const destinationLabel = {
@@ -251,24 +262,33 @@ export function RetroSettings({ query }: { query: string }) {
           {configuration.repositories.map((repository) => (
             <div className="retro-repository" key={repository.repository}>
               <span>{repository.repository}</span>
-              <NativeSelect
-                aria-label={`Review ${repository.repository}`}
+              <Select
+                items={REPOSITORY_CHOICE_ITEMS}
                 disabled={busy}
                 value={repository.included ? "include" : "exclude"}
-                onChange={(event) =>
+                onValueChange={(next) => {
+                  if (!next) return;
                   change({
                     ...configuration,
                     repositories: configuration.repositories.map((entry) =>
                       entry.repository === repository.repository
-                        ? { ...entry, included: event.target.value === "include" }
+                        ? { ...entry, included: next === "include" }
                         : entry,
                     ),
-                  })
-                }
+                  });
+                }}
               >
-                <NativeSelectOption value="include">Include</NativeSelectOption>
-                <NativeSelectOption value="exclude">Exclude</NativeSelectOption>
-              </NativeSelect>
+                <SelectTrigger aria-label={`Review ${repository.repository}`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {REPOSITORY_CHOICE_ITEMS.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           ))}
           <h3>Optional memory</h3>

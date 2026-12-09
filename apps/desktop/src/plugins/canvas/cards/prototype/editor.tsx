@@ -1,11 +1,22 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { TriangleAlert, X, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "../../../../renderer/components/ui/native-select.tsx";
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../../../../renderer/components/ui/select.tsx";
 import type { CardContent } from "../../contract.ts";
 import type { CardEditorProps } from "../views.ts";
 import { assemblePrototypeHtml, prototypeParts, startScreen } from "./assemble.ts";
@@ -53,6 +64,12 @@ const VIEWPORTS: Record<PrototypeViewport, { label: string; size?: readonly [num
   mobile: { label: "Mobile 390×844", size: PROTOTYPE_VIEWPORT_SIZES.mobile },
 };
 
+const VIEWPORT_ITEMS: { value: PrototypeViewport; label: string }[] = [
+  { value: "fit", label: VIEWPORTS.fit.label },
+  { value: "desktop", label: VIEWPORTS.desktop.label },
+  { value: "mobile", label: VIEWPORTS.mobile.label },
+];
+
 type FrameMessage = { type?: unknown; screen?: unknown; message?: unknown };
 
 /**
@@ -95,7 +112,7 @@ function useFrameReports(
 /** Scales a fixed viewport down until it fits the stage, centered on the backdrop. */
 function useStageScale(stage: RefObject<HTMLDivElement | null>, size?: readonly [number, number]) {
   const [scale, setScale] = useState(1);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = stage.current;
     if (!element || !size) return setScale(1);
     const fit = () => {
@@ -323,34 +340,48 @@ export function PrototypeEditor({ content, tools, active }: CardEditorProps) {
         createPortal(
           <div className="prototype-tools" role="group" aria-label="Prototype">
             {parts.screens.length > 1 && (
-              <NativeSelect
-                size="sm"
-                aria-label="Screen"
-                value={current}
-                onChange={(event) => navigate(event.currentTarget.value)}
+              <Select
+                items={parts.screens.map((item) => ({
+                  value: item.name,
+                  label: item.title ?? item.name,
+                }))}
+                value={current ?? null}
+                onValueChange={(next) => {
+                  if (next) navigate(next);
+                }}
               >
-                {parts.screens.map((screen) => (
-                  <NativeSelectOption key={screen.name} value={screen.name}>
-                    {screen.title ?? screen.name}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+                <SelectTrigger size="sm" aria-label="Screen" data-value={current ?? ""}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {parts.screens.map((item) => (
+                    <SelectItem key={item.name} value={item.name}>
+                      {item.title ?? item.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             )}
-            <NativeSelect
-              size="sm"
-              aria-label="Viewport"
+            <Select
+              items={VIEWPORT_ITEMS}
               value={viewport}
-              onChange={(event) => {
-                setViewport(event.currentTarget.value as PrototypeViewport);
+              onValueChange={(next) => {
+                if (!next) return;
+                setViewport(next);
                 setManualZoom(null);
               }}
             >
-              {Object.entries(VIEWPORTS).map(([id, { label }]) => (
-                <NativeSelectOption key={id} value={id}>
-                  {label}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+              <SelectTrigger size="sm" aria-label="Viewport">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {VIEWPORT_ITEMS.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <ZoomControls
               scale={scale}
               manual={manualZoom !== null}

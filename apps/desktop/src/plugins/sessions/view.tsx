@@ -2,7 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { SESSION_DAYS, type SessionDays, type SessionsReply } from "@irudd-scope/sessions/contract";
 import { Button } from "../../renderer/components/ui/button.tsx";
-import { NativeSelect, NativeSelectOption } from "../../renderer/components/ui/native-select.tsx";
+import { Field, FieldLabel } from "../../renderer/components/ui/field.tsx";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../../renderer/components/ui/select.tsx";
 import { Working } from "../../renderer/components/ui/working.tsx";
 import { localMachineName } from "../../renderer/remote-names.ts";
 import { operationError } from "../../renderer/operation-error.ts";
@@ -14,6 +21,11 @@ import { ThreadsList } from "./threads.tsx";
 import "./style.css";
 
 const ALL = "";
+const ALL_PROJECTS = "__all__";
+const DAY_ITEMS = SESSION_DAYS.map((value) => ({
+  value: String(value),
+  label: `Last ${value} day${value > 1 ? "s" : ""}`,
+}));
 const PAGES = [
   ["threads", "Threads"],
   ["calls", "Tool calls"],
@@ -72,7 +84,7 @@ function ScopePicker({
     const close = (event: Event) => {
       if (
         event instanceof KeyboardEvent
-          ? event.key === "Escape"
+          ? event.key === "Escape" && !event.defaultPrevented
           : !box.current?.contains(event.target as Node)
       )
         setOpen(false);
@@ -85,6 +97,10 @@ function ScopePicker({
     };
   }, [open]);
   const machine = localMachineName(window.scope.platform);
+  const projectItems = [
+    { value: ALL_PROJECTS, label: "All projects" },
+    ...projects.map((name) => ({ value: name, label: name })),
+  ];
   return (
     <div className="sessions-scope" ref={box}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -96,30 +112,46 @@ function ScopePicker({
             <span>Machine</span>
             <span className="sessions-pop-value">{machine}</span>
           </div>
-          <label className="sessions-pop-field">
-            <span>Project</span>
-            <NativeSelect value={project} onChange={(event) => setProject(event.target.value)}>
-              <NativeSelectOption value={ALL}>All projects</NativeSelectOption>
-              {projects.map((name) => (
-                <NativeSelectOption key={name} value={name}>
-                  {name}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </label>
-          <label className="sessions-pop-field">
-            <span>Time span</span>
-            <NativeSelect
-              value={days}
-              onChange={(event) => setDays(Number(event.target.value) as SessionDays)}
+          <Field className="sessions-pop-field">
+            <FieldLabel>Project</FieldLabel>
+            <Select
+              items={projectItems}
+              value={project || ALL_PROJECTS}
+              onValueChange={(next) => setProject(!next || next === ALL_PROJECTS ? ALL : next)}
             >
-              {SESSION_DAYS.map((value) => (
-                <NativeSelectOption key={value} value={value}>
-                  Last {value} day{value > 1 ? "s" : ""}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </label>
+              <SelectTrigger className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {projectItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field className="sessions-pop-field">
+            <FieldLabel>Time span</FieldLabel>
+            <Select
+              items={DAY_ITEMS}
+              value={String(days)}
+              onValueChange={(next) => {
+                if (next) setDays(Number(next) as SessionDays);
+              }}
+            >
+              <SelectTrigger className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DAY_ITEMS.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
         </div>
       )}
     </div>

@@ -1,11 +1,27 @@
 import type { LibrarianActivity, LibrarianView } from "@irudd-scope/protocol/librarian";
 import { Button } from "../../renderer/components/ui/button.tsx";
-import { NativeSelect, NativeSelectOption } from "../../renderer/components/ui/native-select.tsx";
+import { Field, FieldLabel } from "../../renderer/components/ui/field.tsx";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../../renderer/components/ui/select.tsx";
 import type { MemoryActivity } from "./contract.ts";
 import { action, actor, outcome, time } from "./format.ts";
 import type { Navigation } from "./navigation.ts";
 import { ChangeItem } from "./reader.tsx";
 import { Markdown } from "./wiki.tsx";
+
+const ALL_OUTCOMES = "__all__";
+const OUTCOME_ITEMS = [
+  { value: ALL_OUTCOMES, label: "All" },
+  ...(["pending", "accepted", "rejected", "superseded"] as const).map((value) => ({
+    value,
+    label: outcome(value),
+  })),
+];
 
 const body = (raw: string | null | undefined) =>
   raw === null || raw === undefined ? null : raw.replace(/^---\n[\s\S]*?\n---\n/, "");
@@ -206,27 +222,32 @@ export function ActivityView({
       aria-label="Activity"
     >
       <div className="librarian-toolbar">
-        <label className="librarian-filter">
-          <span>Outcome</span>
-          <NativeSelect
-            aria-label="Outcome"
-            size="sm"
-            value={options.status ?? ""}
+        <Field className="librarian-filter">
+          <FieldLabel>Outcome</FieldLabel>
+          <Select
+            items={OUTCOME_ITEMS}
+            value={options.status ?? ALL_OUTCOMES}
             disabled={busy}
-            onChange={(event) =>
+            onValueChange={(next) =>
               update({
-                status: (event.target.value || undefined) as LibrarianActivity["status"],
+                status: (!next || next === ALL_OUTCOMES
+                  ? undefined
+                  : next) as LibrarianActivity["status"],
               })
             }
           >
-            <NativeSelectOption value="">All</NativeSelectOption>
-            {(["pending", "accepted", "rejected", "superseded"] as const).map((value) => (
-              <NativeSelectOption key={value} value={value}>
-                {outcome(value)}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </label>
+            <SelectTrigger size="sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {OUTCOME_ITEMS.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
         <Button
           variant={selectedOnly ? "secondary" : "outline"}
           size="sm"
