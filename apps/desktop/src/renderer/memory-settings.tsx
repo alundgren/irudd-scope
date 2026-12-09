@@ -3,6 +3,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import type { MemoryMachine, MemoryStatus } from "@irudd-scope/protocol/memory";
 import { Button } from "./components/ui/button.tsx";
 import { Switch } from "./components/ui/switch.tsx";
+import { Working } from "./components/ui/working.tsx";
 import { SettingsSection } from "./settings-section.tsx";
 import { useLibrarian } from "./librarian-state.ts";
 import { useMemory } from "./memory-state.ts";
@@ -152,14 +153,22 @@ export function MemorySettings({ query }: { query: string }) {
               </li>
             ))}
           </ul>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={busy}
-            onClick={() => run(() => window.scope.retryMemory(), "Memory synced.")}
-          >
-            Sync now
-          </Button>
+          <div className="installation-actions">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => run(() => window.scope.retryMemory(), "Memory synced.")}
+            >
+              Sync now
+            </Button>
+            {busy && (
+              <span className="secondary fm-working" role="status">
+                <Working label="Syncing memory" />
+                Syncing…
+              </span>
+            )}
+          </div>
         </>
       )}
       {(error || notice) && <p role="status">{error || notice}</p>}

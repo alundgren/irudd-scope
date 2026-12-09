@@ -399,7 +399,7 @@
 }
 @keyframes boxes-agent-mark {
   50% {
-    stroke-opacity: 0.35;
+    opacity: 0.35;
   }
 }
 @media (prefers-reduced-motion: reduce) {

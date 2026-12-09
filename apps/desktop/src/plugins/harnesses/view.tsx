@@ -161,12 +161,12 @@ export function HarnessesView() {
     if (!scanned.length) {
       if (state.error) return null;
       return (
-        <p className="harnesses-empty fm-working" role="status">
+        <p className="harnesses-empty" role="status">
           {state.scanning ? (
-            <>
+            <span className="fm-working">
               <Working label={`Scanning ${columns[0]!.label}`} />
               {`Scanning ${columns[0]!.label}…`}
-            </>
+            </span>
           ) : (
             "No scan yet. Select Rescan."
           )}

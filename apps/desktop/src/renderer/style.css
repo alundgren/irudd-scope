@@ -1092,9 +1092,6 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .fm-dialog[data-starting-style] {
   transform: translateY(-40px);
 }
-.fm-dialog[data-ending-style] {
-  transition-duration: var(--fm-dur-press);
-}
 .fm-dialog-head {
   display: flex;
   flex-direction: column;
@@ -1205,7 +1202,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .tabs {
   /* tab-bar.tsx reads these two to work out how many tabs fit. */
   --tab-min-width: var(--fm-tab-min-width);
-  --tab-picker-width: 64px;
+  --tab-picker-width: 78px;
   display: flex;
   flex: 1;
   align-items: flex-end;
@@ -1373,12 +1370,12 @@ progress:not(.excalidraw *)::-webkit-progress-value {
  */
 .fm-btn.tab-overflow-trigger {
   flex: 0 0 calc(var(--tab-picker-width) - 6px);
-  justify-content: center;
+  justify-content: flex-start;
   gap: 5px;
   align-self: flex-start;
   height: calc(var(--fm-tab-height) - 4px);
   margin-right: 6px;
-  padding: 0 var(--fm-space-2);
+  padding: 0 18px 0 var(--fm-space-2);
   border: 1px solid var(--fm-alu-line);
   border-radius: var(--fm-radius-control);
   background: linear-gradient(180deg, var(--fm-alu-cap-hi), var(--fm-alu-cap-lo));
@@ -1407,8 +1404,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 .tab-overflow-trigger .unread-dot {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 50%;
+  right: 6px;
+  margin-top: -4px;
 }
 .fm-btn.search-trigger {
   flex: none;

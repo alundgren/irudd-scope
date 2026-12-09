@@ -217,6 +217,10 @@ function scan(opts: ScanOptions): PageReport {
   const controls = Array.from(document.querySelectorAll(controlSelector)).filter(
     (el) => !skip(el) && !visuallyHidden(el) && style(el).pointerEvents !== "none",
   );
+  const savedScrolls = new Map<Element, readonly [number, number]>();
+  const recordScroll = (el: Element) => {
+    if (!savedScrolls.has(el)) savedScrolls.set(el, [el.scrollLeft, el.scrollTop]);
+  };
   for (const control of controls) {
     const s = style(control);
     const region = s.getPropertyValue("app-region") || s.getPropertyValue("-webkit-app-region");
@@ -275,11 +279,13 @@ function scan(opts: ScanOptions): PageReport {
     if (!visibleRect(control, control.getBoundingClientRect())) {
       const locked: Element[] = [];
       for (let ancestor = control.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        recordScroll(ancestor);
         const ls = style(ancestor);
         if ([ls.overflowX, ls.overflowY].some((o) => o === "hidden" || o === "clip")) {
           locked.push(ancestor);
         }
       }
+      recordScroll(root);
       if (locked.includes(document.body) || locked.includes(document.documentElement)) {
         locked.push(root);
       }
@@ -317,6 +323,7 @@ function scan(opts: ScanOptions): PageReport {
       });
     }
   }
+  for (const [el, [x, y]] of savedScrolls) el.scrollTo(x, y);
   root.scrollTo(0, 0);
 
   const runs: Array<{

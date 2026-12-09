@@ -349,9 +349,17 @@ export function RetroSettings({ query }: { query: string }) {
               )}
             </>
           )}
-          <Button type="button" disabled={busy || !dirty} onClick={() => void save()}>
-            Save settings
-          </Button>
+          <div className="installation-actions">
+            <Button type="button" disabled={busy || !dirty} onClick={() => void save()}>
+              Save settings
+            </Button>
+            {busy && (
+              <span className="secondary fm-working" role="status">
+                <Working label="Saving retrospective settings" />
+                Saving…
+              </span>
+            )}
+          </div>
         </>
       )}
       {notice && <p role="status">{notice}</p>}

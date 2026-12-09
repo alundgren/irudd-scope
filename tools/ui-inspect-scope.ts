@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { _electron, type ElectronApplication, type Page } from "@playwright/test";
 import { decodeLocalConnection } from "@irudd-scope/protocol";
@@ -45,6 +46,80 @@ async function waitForConnection(connectionFile: string, timeoutMs = 15_000): Pr
     }
   }
   throw new Error(`Timed out waiting for Scope connection file at ${connectionFile}.`);
+}
+
+function seedSyntheticHome(home: string) {
+  const write = (rel: string, content: string) => {
+    const target = join(home, rel);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content, "utf8");
+  };
+  write(".claude/CLAUDE.md", "# Synthetic instructions\n\nUsed only by ui:inspect.\n");
+  write(
+    ".claude/skills/example-skill/SKILL.md",
+    "---\nname: example-skill\ndescription: Synthetic skill for ui:inspect.\n---\n\n# Example\n",
+  );
+  write(".codex/AGENTS.md", "# Synthetic Codex instructions\n");
+  write(".t3/userdata/usage-model-rates.json", JSON.stringify({ document: {} }));
+  const dbPath = join(home, ".t3", "userdata", "statev2.sqlite");
+  mkdirSync(dirname(dbPath), { recursive: true });
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      create table projection_projects (project_id text primary key, title text);
+      create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text, created_at text, updated_at text, deleted_at text);
+      create table orchestration_v2_projection_subagents (thread_id text, child_thread_id text, origin text, updated_at text);
+      create table orchestration_v2_projection_runs (run_id text primary key, thread_id text, ordinal integer, provider text, status text, requested_at text, completed_at text, payload_json text);
+      create table orchestration_v2_projection_run_attempts (attempt_id text primary key, run_id text);
+      create table orchestration_v2_projection_provider_turns (provider_turn_id text primary key, run_attempt_id text, started_at text, completed_at text, payload_json text);
+      create table orchestration_v2_projection_turn_items (thread_id text, provider_turn_id text, run_id text, ordinal integer, type text, status text, payload_json text, updated_at text);
+      create table orchestration_v2_projection_messages (thread_id text, role text, payload_json text, streaming integer, created_at text);
+      create table orchestration_v2_projection_provider_threads (thread_id text, payload_json text, updated_at text);
+    `);
+    const recent = new Date(Date.now() - 10 * 60_000).toISOString();
+    const ended = new Date(Date.now() - 8 * 60_000).toISOString();
+    db.prepare("insert into projection_projects values (?, ?)").run("proj-1", "synthetic-app");
+    db.prepare("insert into orchestration_v2_projection_threads values (?, ?, ?, ?, ?, null)").run(
+      "thread-1",
+      "proj-1",
+      "Verify workshop bench layout",
+      recent,
+      ended,
+    );
+    db.prepare(
+      "insert into orchestration_v2_projection_runs values (?, ?, 1, 'claudeAgent', 'completed', ?, ?, ?)",
+    ).run("run-1", "thread-1", recent, ended, JSON.stringify({ model: "claude-opus-5-5" }));
+    db.prepare("insert into orchestration_v2_projection_run_attempts values (?, ?)").run(
+      "att-1",
+      "run-1",
+    );
+    db.prepare("insert into orchestration_v2_projection_provider_turns values (?, ?, ?, ?, ?)").run(
+      "turn-1",
+      "att-1",
+      recent,
+      ended,
+      JSON.stringify({
+        usage: { input_tokens: 1200, cache_read_input_tokens: 8000, output_tokens: 600 },
+      }),
+    );
+    db.prepare(
+      "insert into orchestration_v2_projection_turn_items values (?, ?, ?, 1, 'command_execution', 'failed', ?, ?)",
+    ).run(
+      "thread-1",
+      "turn-1",
+      "run-1",
+      JSON.stringify({
+        title: "vp run check",
+        detail: "exit 1",
+        exitCode: 1,
+        durationMs: 1420,
+        output: "synthetic failure output",
+      }),
+      ended,
+    );
+  } finally {
+    db.close();
+  }
 }
 
 async function seedSyntheticArtifacts(client: ScopeClient) {
@@ -138,13 +213,13 @@ function scopeStates(): Record<string, StateStep> {
       await closeOverlays(page);
       await page.getByRole("button", { name: "Search and controls" }).click();
       await page.getByRole("button", { name: "Harnesses", exact: true }).click();
-      await page.locator(".harnesses-view").waitFor({ state: "visible" });
+      await page.locator(".harnesses-matrix").waitFor({ state: "visible", timeout: 10_000 });
     },
     sessions: async ({ page }) => {
       await closeOverlays(page);
       await page.getByRole("button", { name: "Search and controls" }).click();
       await page.getByRole("button", { name: "Agent sessions", exact: true }).click();
-      await page.locator(".sessions-view").waitFor({ state: "visible" });
+      await page.locator(".sessions-threads").waitFor({ state: "visible", timeout: 10_000 });
     },
   };
 }
@@ -174,6 +249,8 @@ async function main(): Promise<number> {
   if (values.screenshots) mkdirSync(values.screenshots, { recursive: true });
 
   const dataDir = mkdtempSync(join(tmpdir(), "scope-ui-inspect-"));
+  const homeDir = join(dataDir, "home");
+  seedSyntheticHome(homeDir);
   const settingsDir = join(dataDir, "desktop");
   const connectionFile = join(dataDir, "connection.json");
   const env: Record<string, string> = {};
@@ -184,6 +261,8 @@ async function main(): Promise<number> {
   delete env.SCOPE_TOKEN;
   delete env.SCOPE_TOKEN_FILE;
   Object.assign(env, {
+    HOME: homeDir,
+    USERPROFILE: homeDir,
     SCOPE_CONNECTION_FILE: connectionFile,
     SCOPE_DESKTOP_DATA_DIR: settingsDir,
     SCOPE_DATA_DIR: join(settingsDir, "artifacts"),
