@@ -30,19 +30,18 @@ links and wrong paths are not decisions.
 
 ## Checks
 
-| Command               | What it checks                                                                                                                                                     |
-| :-------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `vp run check`        | Formatting, lint, design naming and contrast (`design:check`), plugin import boundaries and the affected standard tests                                            |
-| `vp run design:check` | Every link, `--fm-*` token, `.fm-*` class and UI component named in `docs/design/` exists, no dates or placeholders appear, and declared token contrast pairs pass |
-| `vp run ui:inspect`   | Rendered Electron checks (clipping, overlap, covered controls, double primary, drag regions, console errors) and screenshots at 1920×1080 and 1440×900             |
+| Command               | What it checks                                                                                                                                         |
+| :-------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vp run check`        | Formatting, lint, design naming and contrast (`design:check`), plugin import boundaries and the affected standard tests                                |
+| `vp run design:check` | Every link, `--fm-*` token, `.fm-*` class and UI component named in `docs/design/` exists, and declared token contrast pairs pass                      |
+| `vp run ui:inspect`   | Rendered Electron checks (clipping, overlap, covered controls, double primary, drag regions, console errors) and screenshots at 1920×1080 and 1440×900 |
 
 When a check passes but a screenshot shows the failure it should catch, fix the check too.
 
 ## Changing the guidance
 
 - **New or changed decision:** add it to the right file with a one-line reason, in its own
-  change or with the owner's approval. Do not add dates, history or archaeological notes; git
-  tracks when decisions changed.
+  change or with the owner's approval.
 - **A judgment rule became measurable:** add the check, make it pass, delete the prose and name
   the check in system.md.
 - **New token or shared control:** add it to `tokens.css`, `style.css` or `components/ui`,

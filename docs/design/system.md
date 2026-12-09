@@ -271,7 +271,7 @@ Tools check these. Reviewers read the output instead of checking by hand.
 | Rule                                                                                                                                                                     | Checked by            |
 | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------- |
 | Formatting, lint and plugin import boundaries                                                                                                                            | `vp run check`        |
-| Docs name real tokens, classes, components and links, carry no dates or placeholders, and declared token contrast pairs meet the floors                                  | `vp run design:check` |
+| Docs name real tokens, classes, components and links, and declared token contrast pairs meet the floors                                                                  | `vp run design:check` |
 | Rendered layout: no horizontal scroll, clipping, covered/unreachable controls, overlap, double primary, drag-region controls or console errors at 1920×1080 and 1440×900 | `vp run ui:inspect`   |
 
 ## Judgment rules
