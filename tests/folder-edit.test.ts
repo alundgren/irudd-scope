@@ -49,7 +49,7 @@ async function editJourney(page: Page, label: string, folder: string) {
 
 test(
   "Folder tab files are edited in place on the folder's machine without replacing newer changes, and previews expand to fill the tab",
-  { tags: ["folders-stay-inside", "no-lost-updates"], timeout: 240_000 },
+  { timeout: 240_000 },
   async () => {
     const f = await desktopFixture({ hideInitialPrompts: true });
     const local = join(f.directory, "work", "app");

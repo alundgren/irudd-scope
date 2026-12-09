@@ -55,10 +55,7 @@ async function expectReport(
 
 test(
   "harness scans change no file and reveal no secret in output, HTTP, storage or logs",
-  {
-    tags: ["harnesses-look-dont-touch", "secrets-stay-secret", "survives-restart"],
-    timeout: 60_000,
-  },
+  { timeout: 60_000 },
   async () => {
     const fixture = await harnessHome({ cursor: true, grokStub: true, linkedFolders: true });
     const { launch, cli, connectionFile, settingsDirectory, stderr } = await desktopFixture({

@@ -5,7 +5,7 @@ import { desktopFixture } from "./desktop-fixture.ts";
 
 test(
   "new CLI publications open visible tabs and preserve reading and saved selection while closing retains content in Trashcan",
-  { tags: ["tabs-stay-put", "publish", "deletion-is-final"], timeout: 60_000 },
+  { timeout: 60_000 },
   async () => {
     const { directory, launch, cli } = await desktopFixture({ hideInitialPrompts: true });
     let application = await launch();

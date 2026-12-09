@@ -254,14 +254,8 @@ export const lintExceptions: readonly LintException[] = [
   },
   {
     file: "tests/installation.test.ts",
-    limits: { "max-lines": 635 },
+    limits: { "max-lines": 525 },
     reason:
       "Installer, activation, update, and signing tests share synthetic app bundles and process fixtures. Keeping those installation lifecycle cases together avoids duplicating fixture setup across files.",
-  },
-  {
-    file: "tests/lifecycle.test.ts",
-    limits: { "max-lines": 561 },
-    reason:
-      "The tab-owned storage tests share database inspection and child-process helpers across deletion races, staging expiry, import crashes, and cache recovery. File length alone does not justify splitting that fixture ownership.",
   },
 ];

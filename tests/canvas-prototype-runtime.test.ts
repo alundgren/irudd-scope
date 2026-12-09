@@ -257,7 +257,7 @@ async function verifyResizerRecovery(
 
 test(
   "a UI prototype card runs live in a sandboxed frame, card chat inspects it offscreen, and the board shows its thumbnail",
-  { tags: ["no-lost-updates"], timeout: 180_000 },
+  { timeout: 180_000 },
   async () => {
     const f = await desktopFixture({ hideInitialPrompts: true });
     const application = await f.launch();

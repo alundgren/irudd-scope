@@ -9,71 +9,65 @@ const fixture = () => librarianFixture(cleanup);
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
-test(
-  "dreaming shows one exact human decision, records automatic work, rejects stale evidence and resumes explicitly",
-  { tags: ["librarian-finds-memory"] },
-  async () => {
-    const f = await fixture();
-    await f.open();
-    await f.page.getByRole("button", { name: "recovery", exact: true }).waitFor();
-    const run = await dreaming(f, ["format"]);
-    await run.propose("recovery.md", raw("Recovery", "Keep interrupted work."));
-    await run.propose(
-      "validation.md",
-      raw("Validation", "Check synthetic fixtures."),
-      "human",
-      undefined,
-      [{ path: "recovery.md", hash: hash(raw("Recovery", "Keep interrupted work.")) }],
-    );
-    const automated = await run.propose(
-      "routine.md",
-      raw("Routine", "Normalize formatting."),
-      "automatic",
-      "format",
-    );
-    expect(automated.state.pendingCount).toBe(2);
-    expect(automated.state.completedCount).toBe(1);
-    expect(automated.state.run!.proposals).toHaveLength(1);
-    await f.page.getByRole("button", { name: "Accept proposal", exact: true }).waitFor();
-    expect(await f.page.locator(".librarian-proposal").count()).toBe(1);
-    expect(await f.page.getByRole("textbox", { name: "Search memory", exact: true }).count()).toBe(
-      0,
-    );
-    expect(await f.page.getByRole("heading", { name: "Validation", exact: true }).count()).toBe(0);
-    if (process.env.SCOPE_TEST_SCREENSHOTS)
-      await f.page.screenshot({
-        path: join(process.env.SCOPE_TEST_SCREENSHOTS, "librarian-decision.png"),
-      });
-    await f.page.getByRole("button", { name: "Accept proposal", exact: true }).click();
-    await f.page.getByRole("heading", { name: "Validation", exact: true }).waitFor();
-    await writeFile(join(f.root, "recovery.md"), "# Changed source\n");
-    await f.page.getByRole("button", { name: "Accept proposal", exact: true }).click();
-    await f.page.getByRole("alert").filter({ hasText: "source revision changed" }).waitFor();
-    expect((await f.client.librarian({ action: "read" })).state.pendingCount).toBe(1);
-    await writeFile(join(f.root, "recovery.md"), raw("Recovery", "Keep interrupted work."));
-    await f.page.getByRole("button", { name: "Reject proposal", exact: true }).click();
-    await f.page.getByRole("button", { name: "Inspect completed changes", exact: true }).waitFor();
-    const resolved = await f.client.librarian({ action: "read" });
-    const finished = await f.client.librarian({
-      action: "finish",
-      requestId: randomUUID(),
-      expectedUiRevision: resolved.state.uiRevision,
-      runId: run.runId,
-      capability: run.capability,
-      sessionId: "existing-session",
-      userRequest: "Finish dreaming.",
+test("dreaming shows one exact human decision, records automatic work, rejects stale evidence and resumes explicitly", async () => {
+  const f = await fixture();
+  await f.open();
+  await f.page.getByRole("button", { name: "recovery", exact: true }).waitFor();
+  const run = await dreaming(f, ["format"]);
+  await run.propose("recovery.md", raw("Recovery", "Keep interrupted work."));
+  await run.propose(
+    "validation.md",
+    raw("Validation", "Check synthetic fixtures."),
+    "human",
+    undefined,
+    [{ path: "recovery.md", hash: hash(raw("Recovery", "Keep interrupted work.")) }],
+  );
+  const automated = await run.propose(
+    "routine.md",
+    raw("Routine", "Normalize formatting."),
+    "automatic",
+    "format",
+  );
+  expect(automated.state.pendingCount).toBe(2);
+  expect(automated.state.completedCount).toBe(1);
+  expect(automated.state.run!.proposals).toHaveLength(1);
+  await f.page.getByRole("button", { name: "Accept proposal", exact: true }).waitFor();
+  expect(await f.page.locator(".librarian-proposal").count()).toBe(1);
+  expect(await f.page.getByRole("textbox", { name: "Search memory", exact: true }).count()).toBe(0);
+  expect(await f.page.getByRole("heading", { name: "Validation", exact: true }).count()).toBe(0);
+  if (process.env.SCOPE_TEST_SCREENSHOTS)
+    await f.page.screenshot({
+      path: join(process.env.SCOPE_TEST_SCREENSHOTS, "librarian-decision.png"),
     });
-    expect(finished.state.run!.status).toBe("completed");
-    await f.page.getByText("3 completed changes.", { exact: true }).waitFor();
-    expect(await f.page.locator(".librarian-proposal").count()).toBe(0);
-    if (process.env.SCOPE_TEST_SCREENSHOTS)
-      await f.page.screenshot({
-        path: join(process.env.SCOPE_TEST_SCREENSHOTS, "librarian-overview.png"),
-      });
-    await f.page.getByRole("button", { name: "Routine", exact: true }).click();
-    await f.page.getByRole("heading", { name: "Routine", exact: true }).waitFor();
-    expect((await f.client.librarian({ action: "read" })).state.displayed).toMatchObject({
-      change: { review: { actor: { type: "agent" } } },
+  await f.page.getByRole("button", { name: "Accept proposal", exact: true }).click();
+  await f.page.getByRole("heading", { name: "Validation", exact: true }).waitFor();
+  await writeFile(join(f.root, "recovery.md"), "# Changed source\n");
+  await f.page.getByRole("button", { name: "Accept proposal", exact: true }).click();
+  await f.page.getByRole("alert").filter({ hasText: "source revision changed" }).waitFor();
+  expect((await f.client.librarian({ action: "read" })).state.pendingCount).toBe(1);
+  await writeFile(join(f.root, "recovery.md"), raw("Recovery", "Keep interrupted work."));
+  await f.page.getByRole("button", { name: "Reject proposal", exact: true }).click();
+  await f.page.getByRole("button", { name: "Inspect completed changes", exact: true }).waitFor();
+  const resolved = await f.client.librarian({ action: "read" });
+  const finished = await f.client.librarian({
+    action: "finish",
+    requestId: randomUUID(),
+    expectedUiRevision: resolved.state.uiRevision,
+    runId: run.runId,
+    capability: run.capability,
+    sessionId: "existing-session",
+    userRequest: "Finish dreaming.",
+  });
+  expect(finished.state.run!.status).toBe("completed");
+  await f.page.getByText("3 completed changes.", { exact: true }).waitFor();
+  expect(await f.page.locator(".librarian-proposal").count()).toBe(0);
+  if (process.env.SCOPE_TEST_SCREENSHOTS)
+    await f.page.screenshot({
+      path: join(process.env.SCOPE_TEST_SCREENSHOTS, "librarian-overview.png"),
     });
-  },
-);
+  await f.page.getByRole("button", { name: "Routine", exact: true }).click();
+  await f.page.getByRole("heading", { name: "Routine", exact: true }).waitFor();
+  expect((await f.client.librarian({ action: "read" })).state.displayed).toMatchObject({
+    change: { review: { actor: { type: "agent" } } },
+  });
+});

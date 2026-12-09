@@ -23,6 +23,7 @@
     "@modelcontextprotocol/sdk": "catalog:",
     "@napi-rs/keyring": "catalog:",
     "@ui-sdk/core": "catalog:",
+    "@ui-sdk/react": "catalog:",
     "@ui-sdk/web": "catalog:",
     "class-variance-authority": "catalog:",
     "cn": "catalog:",

@@ -6,7 +6,7 @@ import { sessionsHome } from "./sessions-fixture.ts";
 
 test(
   "Agent sessions shows threads, tool calls and failure causes without changing session data",
-  { tags: ["sessions-look-dont-touch"], timeout: 180_000 },
+  { timeout: 180_000 },
   async () => {
     const fixture = await sessionsHome();
     const before = await snapshot(fixture.home, [".t3", ".claude"]);

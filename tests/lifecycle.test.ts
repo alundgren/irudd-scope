@@ -104,238 +104,218 @@ const chunks = async function* (content: string) {
   yield Buffer.from(content);
 };
 
-test(
-  "publication persists a tab first, rejects missing owners, and deletes shared content only after its last tab",
-  { tags: ["publish", "deletion-is-final"] },
-  async () => {
-    const f = await fixture();
-    expect(
-      (
-        await f.request(
-          "/v1/artifacts/no-tab",
-          "PUT",
-          JSON.stringify({ ...metadata, blob: "a".repeat(64) }),
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (await f.request(`/v1/tabs/${crypto.randomUUID()}/blobs`, "POST", Buffer.from("No owner")))
-        .status,
-    ).toBe(404);
-    const { tabId } = await (
-      await f.request("/v1/artifacts/first/tab", "POST", JSON.stringify({ expectedRevision: 0 }))
-    ).json();
-    inspect(f.directory, (db) => {
-      expect(db.prepare("SELECT count(*) AS n FROM live_tabs").get()?.n).toBe(1);
-      expect(db.prepare("SELECT count(*) AS n FROM artifacts").get()?.n).toBe(0);
-      expect(db.prepare("SELECT count(*) AS n FROM blobs").get()?.n).toBe(0);
-      db.exec("PRAGMA foreign_keys = ON");
-      expect(() =>
-        db
-          .prepare("INSERT INTO tab_drafts VALUES (?, ?)")
-          .run(crypto.randomUUID(), JSON.stringify(draft)),
-      ).toThrow();
-    });
-    const { blob } = await (
-      await f.request(`/v1/tabs/${tabId}/blobs`, "POST", Buffer.from("Shared content"))
-    ).json();
-    const first = await (
-      await f.request("/v1/artifacts/first", "PUT", JSON.stringify({ ...metadata, tabId, blob }))
-    ).json();
-    await f.client.publish("second", metadata, Buffer.from("Shared content"));
-    writeDraft(f.directory, tabId);
-    inspect(f.directory, (db) => {
-      expect(db.prepare("SELECT count(*) AS n FROM blobs").get()?.n).toBe(1);
-    });
-    expect(await f.client.delete("first")).toEqual({ id: "first", deleted: true });
-    expect(draftCount(f.directory, tabId)).toBe(0);
-    writeDraft(f.directory, tabId);
-    expect(draftCount(f.directory, tabId)).toBe(0);
-    expect(await f.client.delete("first")).toEqual({ id: "first", deleted: false });
-    expect(Buffer.from(await f.client.content("second")).toString()).toBe("Shared content");
-    const recreated = await f.client.publish("first", metadata, Buffer.from("New content"));
-    expect(recreated.revision).toBeGreaterThan(first.revision);
-    expect(
-      (
-        await f.request(
-          "/v1/artifacts/first",
-          "PUT",
-          JSON.stringify({ ...metadata, expectedRevision: first.revision, tabId, blob }),
-        )
-      ).status,
-    ).toBe(409);
-    await expect(
-      f.client.publish(
-        "first",
-        { ...metadata, expectedRevision: first.revision },
-        Buffer.from("Stale update"),
-      ),
-    ).rejects.toMatchObject({ status: 409 });
-    await f.client.delete("first");
-    await f.client.delete("second");
-    inspect(f.directory, (db) => {
-      for (const table of ["live_tabs", "artifacts", "tab_drafts", "tab_blobs", "blobs"])
-        expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n).toBe(0);
-    });
-  },
-);
+test("publication persists a tab first, rejects missing owners, and deletes shared content only after its last tab", async () => {
+  const f = await fixture();
+  expect(
+    (
+      await f.request(
+        "/v1/artifacts/no-tab",
+        "PUT",
+        JSON.stringify({ ...metadata, blob: "a".repeat(64) }),
+      )
+    ).status,
+  ).toBe(400);
+  expect(
+    (await f.request(`/v1/tabs/${crypto.randomUUID()}/blobs`, "POST", Buffer.from("No owner")))
+      .status,
+  ).toBe(404);
+  const { tabId } = await (
+    await f.request("/v1/artifacts/first/tab", "POST", JSON.stringify({ expectedRevision: 0 }))
+  ).json();
+  inspect(f.directory, (db) => {
+    expect(db.prepare("SELECT count(*) AS n FROM live_tabs").get()?.n).toBe(1);
+    expect(db.prepare("SELECT count(*) AS n FROM artifacts").get()?.n).toBe(0);
+    expect(db.prepare("SELECT count(*) AS n FROM blobs").get()?.n).toBe(0);
+    db.exec("PRAGMA foreign_keys = ON");
+    expect(() =>
+      db
+        .prepare("INSERT INTO tab_drafts VALUES (?, ?)")
+        .run(crypto.randomUUID(), JSON.stringify(draft)),
+    ).toThrow();
+  });
+  const { blob } = await (
+    await f.request(`/v1/tabs/${tabId}/blobs`, "POST", Buffer.from("Shared content"))
+  ).json();
+  const first = await (
+    await f.request("/v1/artifacts/first", "PUT", JSON.stringify({ ...metadata, tabId, blob }))
+  ).json();
+  await f.client.publish("second", metadata, Buffer.from("Shared content"));
+  writeDraft(f.directory, tabId);
+  inspect(f.directory, (db) => {
+    expect(db.prepare("SELECT count(*) AS n FROM blobs").get()?.n).toBe(1);
+  });
+  expect(await f.client.delete("first")).toEqual({ id: "first", deleted: true });
+  expect(draftCount(f.directory, tabId)).toBe(0);
+  writeDraft(f.directory, tabId);
+  expect(draftCount(f.directory, tabId)).toBe(0);
+  expect(await f.client.delete("first")).toEqual({ id: "first", deleted: false });
+  expect(Buffer.from(await f.client.content("second")).toString()).toBe("Shared content");
+  const recreated = await f.client.publish("first", metadata, Buffer.from("New content"));
+  expect(recreated.revision).toBeGreaterThan(first.revision);
+  expect(
+    (
+      await f.request(
+        "/v1/artifacts/first",
+        "PUT",
+        JSON.stringify({ ...metadata, expectedRevision: first.revision, tabId, blob }),
+      )
+    ).status,
+  ).toBe(409);
+  await expect(
+    f.client.publish(
+      "first",
+      { ...metadata, expectedRevision: first.revision },
+      Buffer.from("Stale update"),
+    ),
+  ).rejects.toMatchObject({ status: 409 });
+  await f.client.delete("first");
+  await f.client.delete("second");
+  inspect(f.directory, (db) => {
+    for (const table of ["live_tabs", "artifacts", "tab_drafts", "tab_blobs", "blobs"])
+      expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n).toBe(0);
+  });
+});
 
-test(
-  "obsolete opens cannot adopt a deleted artifact's replacement, with or without a revision",
-  { tags: ["deletion-is-final"] },
-  async () => {
-    const f = await fixture();
-    const first = await f.client.publish("open-race", metadata, Buffer.from("Original content"));
-    const workspace = await f.lifecycle.workspace();
-    const request = {
-      id: crypto.randomUUID(),
-      groupId: workspace.groups[0].id,
-      type: "file",
-      title: first.title,
-      state: { version: 1, data: { artifactId: first.id } },
-    };
-    const original = await f.lifecycle.openTab(request, first.revision);
-    expect(original).not.toBeNull();
-    await f.client.delete(first.id);
-    expect(await f.lifecycle.openTab(request, first.revision)).toBeNull();
-    const replacement = await f.client.publish(
-      first.id,
+test("obsolete opens cannot adopt a deleted artifact's replacement, with or without a revision", async () => {
+  const f = await fixture();
+  const first = await f.client.publish("open-race", metadata, Buffer.from("Original content"));
+  const workspace = await f.lifecycle.workspace();
+  const request = {
+    id: crypto.randomUUID(),
+    groupId: workspace.groups[0].id,
+    type: "file",
+    title: first.title,
+    state: { version: 1, data: { artifactId: first.id } },
+  };
+  const original = await f.lifecycle.openTab(request, first.revision);
+  expect(original).not.toBeNull();
+  await f.client.delete(first.id);
+  expect(await f.lifecycle.openTab(request, first.revision)).toBeNull();
+  const replacement = await f.client.publish(
+    first.id,
+    metadata,
+    Buffer.from("Replacement content"),
+  );
+  expect(await f.lifecycle.openTab(request, first.revision)).toBeNull();
+  expect(await f.lifecycle.openTab(original)).toBeNull();
+  expect((await f.lifecycle.workspace()).tabs).toEqual([]);
+  const opened = await f.lifecycle.openTab(request, replacement.revision);
+  expect(opened).not.toBeNull();
+  expect(opened?.id).not.toBe(original?.id);
+  expect((await f.lifecycle.workspace()).tabs).toEqual([opened]);
+});
+
+test("uploads stay attached to queued tabs through deletion of another reference and expire without orphaned rows", async () => {
+  const f = await fixture();
+  const store = f.server.store;
+  await f.client.publish("survivor", metadata, Buffer.from("Shared staging"));
+  const tabId = await store.reserve("waiting", 0);
+  const blob = await store.upload(tabId, chunks("Shared staging"));
+  await f.client.delete("survivor");
+  let expires = 0;
+  inspect(f.directory, (db) => {
+    expires = Number(
+      db.prepare("SELECT staged_until FROM tab_blobs WHERE tab_id = ?").get(tabId)?.staged_until,
+    );
+  });
+  expect(await store.reclaim(expires - 1)).toBe(Buffer.byteLength("Shared staging"));
+  await store.put("waiting", { ...metadata, tabId, blob });
+  await store.reclaim(expires + 1);
+  expect(Buffer.from(await f.client.content("waiting")).toString()).toBe("Shared staging");
+  const abandoned = await store.reserve("abandoned", 0);
+  await store.upload(abandoned, chunks("Unused content"));
+  expect((await f.client.shrink()).databases[0].deferredBytes).toBeGreaterThan(0);
+  await store.reclaim(Date.now() + UPLOAD_GRACE_MS + 1);
+  inspect(f.directory, (db) => {
+    expect(db.prepare("SELECT id FROM live_tabs WHERE id = ?").get(abandoned)).toBeUndefined();
+    expect(db.prepare("SELECT count(*) AS n FROM blobs").get()?.n).toBe(1);
+  });
+  const old = await f.client.get("waiting");
+  await f.client.publish(
+    "waiting",
+    { ...metadata, expectedRevision: old.revision },
+    Buffer.from("New revision"),
+  );
+  await store.reclaim(Date.now() + UPLOAD_GRACE_MS + 1);
+  inspect(f.directory, (db) => {
+    expect(db.prepare("SELECT count(*) AS n FROM blobs").get()?.n).toBe(1);
+  });
+});
+
+test("closing during an upload and racing an update never restores the old tab", async () => {
+  const f = await fixture();
+  const first = await f.client.publish("race", metadata, Buffer.from("Before"));
+  const owner = (await f.server.store.tabs())[0].id;
+  let release!: () => void;
+  let started!: () => void;
+  const reading = new Promise<void>((done) => {
+    started = done;
+  });
+  const finish = new Promise<void>((done) => {
+    release = done;
+  });
+  const upload = f.server.store.upload(
+    owner,
+    (async function* () {
+      started();
+      await finish;
+      yield Buffer.from("Late content");
+    })(),
+  );
+  await reading;
+  await f.client.delete("race");
+  release();
+  await expect(upload).rejects.toMatchObject({ status: 404 });
+  await expect(
+    f.client.publish(
+      "race",
+      { ...metadata, expectedRevision: first.revision },
+      Buffer.from("Late metadata"),
+    ),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(await f.client.list()).toEqual([]);
+  inspect(f.directory, (db) => {
+    expect(db.prepare("SELECT count(*) AS n FROM blobs").get()?.n).toBe(0);
+  });
+});
+
+test("deletion events precede recreation even when close completion is delayed", async () => {
+  let committed!: () => void;
+  let release!: () => void;
+  const closeCommitted = new Promise<void>((done) => {
+    committed = done;
+  });
+  const finishClose = new Promise<void>((done) => {
+    release = done;
+  });
+  const f = await fixture(async (point) => {
+    if (point !== "after-close-commit") return;
+    committed();
+    await finishClose;
+  });
+  const first = await f.client.publish("event-order", metadata, Buffer.from("Before close"));
+  const library = new ArtifactLibrary(f.client, () => {});
+  const connection = library.connect();
+  try {
+    await expect.poll(() => library.snapshot().artifacts.length).toBe(1);
+    const deleting = f.client.delete("event-order");
+    await closeCommitted;
+    const next = await f.client.publish(
+      "event-order",
       metadata,
-      Buffer.from("Replacement content"),
+      Buffer.from("Explicit recreation"),
     );
-    expect(await f.lifecycle.openTab(request, first.revision)).toBeNull();
-    expect(await f.lifecycle.openTab(original)).toBeNull();
-    expect((await f.lifecycle.workspace()).tabs).toEqual([]);
-    const opened = await f.lifecycle.openTab(request, replacement.revision);
-    expect(opened).not.toBeNull();
-    expect(opened?.id).not.toBe(original?.id);
-    expect((await f.lifecycle.workspace()).tabs).toEqual([opened]);
-  },
-);
-
-test(
-  "uploads stay attached to queued tabs through deletion of another reference and expire without orphaned rows",
-  { tags: ["deletion-is-final"] },
-  async () => {
-    const f = await fixture();
-    const store = f.server.store;
-    await f.client.publish("survivor", metadata, Buffer.from("Shared staging"));
-    const tabId = await store.reserve("waiting", 0);
-    const blob = await store.upload(tabId, chunks("Shared staging"));
-    await f.client.delete("survivor");
-    let expires = 0;
-    inspect(f.directory, (db) => {
-      expires = Number(
-        db.prepare("SELECT staged_until FROM tab_blobs WHERE tab_id = ?").get(tabId)?.staged_until,
-      );
-    });
-    expect(await store.reclaim(expires - 1)).toBe(Buffer.byteLength("Shared staging"));
-    await store.put("waiting", { ...metadata, tabId, blob });
-    await store.reclaim(expires + 1);
-    expect(Buffer.from(await f.client.content("waiting")).toString()).toBe("Shared staging");
-    const abandoned = await store.reserve("abandoned", 0);
-    await store.upload(abandoned, chunks("Unused content"));
-    expect((await f.client.shrink()).databases[0].deferredBytes).toBeGreaterThan(0);
-    await store.reclaim(Date.now() + UPLOAD_GRACE_MS + 1);
-    inspect(f.directory, (db) => {
-      expect(db.prepare("SELECT id FROM live_tabs WHERE id = ?").get(abandoned)).toBeUndefined();
-      expect(db.prepare("SELECT count(*) AS n FROM blobs").get()?.n).toBe(1);
-    });
-    const old = await f.client.get("waiting");
-    await f.client.publish(
-      "waiting",
-      { ...metadata, expectedRevision: old.revision },
-      Buffer.from("New revision"),
-    );
-    await store.reclaim(Date.now() + UPLOAD_GRACE_MS + 1);
-    inspect(f.directory, (db) => {
-      expect(db.prepare("SELECT count(*) AS n FROM blobs").get()?.n).toBe(1);
-    });
-  },
-);
-
-test(
-  "closing during an upload and racing an update never restores the old tab",
-  { tags: ["deletion-is-final", "no-lost-updates"] },
-  async () => {
-    const f = await fixture();
-    const first = await f.client.publish("race", metadata, Buffer.from("Before"));
-    const owner = (await f.server.store.tabs())[0].id;
-    let release!: () => void;
-    let started!: () => void;
-    const reading = new Promise<void>((done) => {
-      started = done;
-    });
-    const finish = new Promise<void>((done) => {
-      release = done;
-    });
-    const upload = f.server.store.upload(
-      owner,
-      (async function* () {
-        started();
-        await finish;
-        yield Buffer.from("Late content");
-      })(),
-    );
-    await reading;
-    await f.client.delete("race");
+    expect(next.revision).toBeGreaterThan(first.revision);
+    await expect.poll(() => library.snapshot().artifacts[0]?.revision).toBe(next.revision);
     release();
-    await expect(upload).rejects.toMatchObject({ status: 404 });
-    await expect(
-      f.client.publish(
-        "race",
-        { ...metadata, expectedRevision: first.revision },
-        Buffer.from("Late metadata"),
-      ),
-    ).rejects.toMatchObject({ status: 409 });
-    expect(await f.client.list()).toEqual([]);
-    inspect(f.directory, (db) => {
-      expect(db.prepare("SELECT count(*) AS n FROM blobs").get()?.n).toBe(0);
-    });
-  },
-);
-
-test(
-  "deletion events precede recreation even when close completion is delayed",
-  { tags: ["deletion-is-final"] },
-  async () => {
-    let committed!: () => void;
-    let release!: () => void;
-    const closeCommitted = new Promise<void>((done) => {
-      committed = done;
-    });
-    const finishClose = new Promise<void>((done) => {
-      release = done;
-    });
-    const f = await fixture(async (point) => {
-      if (point !== "after-close-commit") return;
-      committed();
-      await finishClose;
-    });
-    const first = await f.client.publish("event-order", metadata, Buffer.from("Before close"));
-    const library = new ArtifactLibrary(f.client, () => {});
-    const connection = library.connect();
-    try {
-      await expect.poll(() => library.snapshot().artifacts.length).toBe(1);
-      const deleting = f.client.delete("event-order");
-      await closeCommitted;
-      const next = await f.client.publish(
-        "event-order",
-        metadata,
-        Buffer.from("Explicit recreation"),
-      );
-      expect(next.revision).toBeGreaterThan(first.revision);
-      await expect.poll(() => library.snapshot().artifacts[0]?.revision).toBe(next.revision);
-      release();
-      await deleting;
-      expect(library.snapshot().artifacts).toEqual([next]);
-    } finally {
-      release();
-      library.close();
-      await connection;
-    }
-  },
-);
+    await deleting;
+    expect(library.snapshot().artifacts).toEqual([next]);
+  } finally {
+    release();
+    library.close();
+    await connection;
+  }
+});
 
 let processDirectory: string;
 beforeAll(async () => {
@@ -391,7 +371,6 @@ async function killAt(directory: string, point: string): Promise<void> {
 
 test.for(["before-close-commit", "after-close-commit"])(
   "a real process death at %s preserves either the whole tab or its complete deletion",
-  { tags: ["survives-restart", "deletion-is-final"] },
   async (point) => {
     const directory = await mkdtemp(join(tmpdir(), "scope-crash-"));
     cleanup.push(() => rm(directory, { recursive: true, force: true }));
@@ -440,86 +419,82 @@ test.for(["before-close-commit", "after-close-commit"])(
   },
 );
 
-test(
-  "library refresh and content responses cannot restore a deleted artifact, including after reconnect",
-  { tags: ["deletion-is-final"] },
-  async () => {
-    const f = await fixture();
-    const first = await f.client.publish("list-race", metadata, Buffer.from("Before deletion"));
-    const client = new ScopeClient(f.server.url, token);
-    let releaseList!: () => void;
-    let listed!: () => void;
-    const listStarted = new Promise<void>((done) => {
-      listed = done;
+test("library refresh and content responses cannot restore a deleted artifact, including after reconnect", async () => {
+  const f = await fixture();
+  const first = await f.client.publish("list-race", metadata, Buffer.from("Before deletion"));
+  const client = new ScopeClient(f.server.url, token);
+  let releaseList!: () => void;
+  let listed!: () => void;
+  const listStarted = new Promise<void>((done) => {
+    listed = done;
+  });
+  const listGate = new Promise<void>((done) => {
+    releaseList = done;
+  });
+  const list = client.list.bind(client);
+  let hold = true;
+  client.list = async (signal) => {
+    const result = await list(signal);
+    if (hold) {
+      hold = false;
+      listed();
+      await listGate;
+    }
+    return result;
+  };
+  let deleted = false;
+  const watch = client.watch.bind(client);
+  client.watch = (receive, signal) =>
+    watch((event) => {
+      if (event.type === "deleted") deleted = true;
+      receive(event);
+    }, signal);
+  const library = new ArtifactLibrary(client, () => {});
+  const connections = [library.connect()];
+  try {
+    await listStarted;
+    await f.client.delete("list-race");
+    await expect.poll(() => deleted).toBe(true);
+    releaseList();
+    await expect.poll(() => library.snapshot().connection).toBe("connected");
+    expect(library.snapshot().artifacts).toEqual([]);
+    const next = await f.client.publish("list-race", metadata, Buffer.from("New lifetime"));
+    expect(next.revision).toBeGreaterThan(first.revision);
+    await expect.poll(() => library.snapshot().artifacts.length).toBe(1);
+    let releaseContent!: () => void;
+    let contentStarted!: () => void;
+    const contentReady = new Promise<void>((done) => {
+      contentStarted = done;
     });
-    const listGate = new Promise<void>((done) => {
-      releaseList = done;
+    const contentGate = new Promise<void>((done) => {
+      releaseContent = done;
     });
-    const list = client.list.bind(client);
-    let hold = true;
-    client.list = async (signal) => {
-      const result = await list(signal);
-      if (hold) {
-        hold = false;
-        listed();
-        await listGate;
-      }
+    const content = client.content.bind(client);
+    client.content = async (id, revision, signal) => {
+      const result = await content(id, revision, signal);
+      contentStarted();
+      await contentGate;
       return result;
     };
-    let deleted = false;
-    const watch = client.watch.bind(client);
-    client.watch = (receive, signal) =>
-      watch((event) => {
-        if (event.type === "deleted") deleted = true;
-        receive(event);
-      }, signal);
-    const library = new ArtifactLibrary(client, () => {});
-    const connections = [library.connect()];
-    try {
-      await listStarted;
-      await f.client.delete("list-race");
-      await expect.poll(() => deleted).toBe(true);
-      releaseList();
-      await expect.poll(() => library.snapshot().connection).toBe("connected");
-      expect(library.snapshot().artifacts).toEqual([]);
-      const next = await f.client.publish("list-race", metadata, Buffer.from("New lifetime"));
-      expect(next.revision).toBeGreaterThan(first.revision);
-      await expect.poll(() => library.snapshot().artifacts.length).toBe(1);
-      let releaseContent!: () => void;
-      let contentStarted!: () => void;
-      const contentReady = new Promise<void>((done) => {
-        contentStarted = done;
-      });
-      const contentGate = new Promise<void>((done) => {
-        releaseContent = done;
-      });
-      const content = client.content.bind(client);
-      client.content = async (id, revision, signal) => {
-        const result = await content(id, revision, signal);
-        contentStarted();
-        await contentGate;
-        return result;
-      };
-      const loading = library.content(next.id, next.revision);
-      await contentReady;
-      deleted = false;
-      await f.client.delete(next.id);
-      await expect.poll(() => deleted).toBe(true);
-      releaseContent();
-      await expect(loading).rejects.toThrow();
-      await expect(library.content(next.id, next.revision)).rejects.toMatchObject({ status: 404 });
-      await f.client.publish("missed-delete", metadata, Buffer.from("Disconnected"));
-      await expect.poll(() => library.snapshot().artifacts.length).toBe(1);
-      library.close();
-      await connections[0];
-      await f.client.delete("missed-delete");
-      connections.push(library.connect());
-      await expect.poll(() => library.snapshot().connection).toBe("connected");
-      expect(library.snapshot().artifacts).toEqual([]);
-    } finally {
-      releaseList();
-      library.close();
-      await Promise.all(connections);
-    }
-  },
-);
+    const loading = library.content(next.id, next.revision);
+    await contentReady;
+    deleted = false;
+    await f.client.delete(next.id);
+    await expect.poll(() => deleted).toBe(true);
+    releaseContent();
+    await expect(loading).rejects.toThrow();
+    await expect(library.content(next.id, next.revision)).rejects.toMatchObject({ status: 404 });
+    await f.client.publish("missed-delete", metadata, Buffer.from("Disconnected"));
+    await expect.poll(() => library.snapshot().artifacts.length).toBe(1);
+    library.close();
+    await connections[0];
+    await f.client.delete("missed-delete");
+    connections.push(library.connect());
+    await expect.poll(() => library.snapshot().connection).toBe("connected");
+    expect(library.snapshot().artifacts).toEqual([]);
+  } finally {
+    releaseList();
+    library.close();
+    await Promise.all(connections);
+  }
+});

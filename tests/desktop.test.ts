@@ -6,7 +6,7 @@ import { desktopFixture } from "./desktop-fixture.ts";
 
 test(
   "Electron receives and reopens interactive HTML and keeps development keys out of files",
-  { tags: ["publish", "html-runs-like-a-page", "secrets-stay-secret"], timeout: 60_000 },
+  { timeout: 60_000 },
   async () => {
     const { directory, settingsDirectory, connectionFile, launch, connect, cli } =
       await desktopFixture({ hideInitialPrompts: true });

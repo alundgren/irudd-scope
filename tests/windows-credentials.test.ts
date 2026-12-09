@@ -40,55 +40,157 @@ function preferences(directory: string) {
   }
 }
 
-test(
-  "Windows credentials survive restart, remain encrypted, and preserve unrelated keys on removal",
-  { tags: ["secrets-stay-secret", "survives-restart"] },
-  async () => {
-    const directory = await mkdtemp(join(tmpdir(), "scope windows credentials-"));
-    const encryption = protection();
-    const factory = windowsCredentials(encryption);
-    let store = new DesktopStore(directory, factory);
-    const providerKey = "synthetic-provider-" + "a".repeat(3000);
-    const token = "synthetic-remote-token-long-enough-for-validation";
-    const remote = {
-      id: randomUUID(),
-      name: "Remote",
-      endpoint: "https://remote.example.test",
-      enabled: true,
+test("Windows credentials survive restart, remain encrypted, and preserve unrelated keys on removal", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "scope windows credentials-"));
+  const encryption = protection();
+  const factory = windowsCredentials(encryption);
+  let store = new DesktopStore(directory, factory);
+  const providerKey = "synthetic-provider-" + "a".repeat(3000);
+  const token = "synthetic-remote-token-long-enough-for-validation";
+  const remote = {
+    id: randomUUID(),
+    name: "Remote",
+    endpoint: "https://remote.example.test",
+    enabled: true,
+  };
+  const peerId = randomUUID();
+  const guestKey = randomBytes(32).toString("base64url");
+  try {
+    await store.load();
+    expect(store.settings()).toMatchObject({ hasApiKey: null, keyStorage: "windows" });
+    await Promise.all([
+      store.saveSettings({ apiKey: providerKey }),
+      store.saveRemote(remote, token),
+    ]);
+    const persisted = JSON.stringify(preferences(directory));
+    for (const secret of [providerKey, token]) expect(persisted).not.toContain(secret);
+    expect(persisted).toContain("ciphertext");
+    await store.close();
+    const saved = {
+      apiKey: providerKey,
+      remoteTokens: { [remote.id]: token },
+      guestPairs: {
+        [peerId]: {
+          key: guestKey,
+          endpoint: { address: "100.64.0.2", port: 41234 },
+          confirmed: true,
+        },
+      },
+      transferKeys: { retired: 42 },
+      guestKey: "synthetic-retired-guest-key",
+      guestEndpoints: {
+        [peerId]: { address: "100.64.0.2", port: 41234 },
+        retired: { address: "tc" + "z".repeat(80), port: 41234 },
+        invalid: { address: "8.8.8.8", port: 41234 },
+      },
     };
-    const peerId = randomUUID();
-    const guestKey = randomBytes(32).toString("base64url");
+    const ciphertext = await encryption.encryptStringAsync(JSON.stringify(saved));
+    const db = new DatabaseSync(join(directory, "desktop.db"));
     try {
-      await store.load();
-      expect(store.settings()).toMatchObject({ hasApiKey: null, keyStorage: "windows" });
-      await Promise.all([
-        store.saveSettings({ apiKey: providerKey }),
-        store.saveRemote(remote, token),
-      ]);
-      const persisted = JSON.stringify(preferences(directory));
-      for (const secret of [providerKey, token]) expect(persisted).not.toContain(secret);
-      expect(persisted).toContain("ciphertext");
-      await store.close();
-      const saved = {
-        apiKey: providerKey,
-        remoteTokens: { [remote.id]: token },
-        guestPairs: {
-          [peerId]: {
-            key: guestKey,
-            endpoint: { address: "100.64.0.2", port: 41234 },
-            confirmed: true,
-          },
-        },
-        transferKeys: { retired: 42 },
-        guestKey: "synthetic-retired-guest-key",
-        guestEndpoints: {
-          [peerId]: { address: "100.64.0.2", port: 41234 },
-          retired: { address: "tc" + "z".repeat(80), port: 41234 },
-          invalid: { address: "8.8.8.8", port: 41234 },
-        },
-      };
-      const ciphertext = await encryption.encryptStringAsync(JSON.stringify(saved));
-      const db = new DatabaseSync(join(directory, "desktop.db"));
+      db.prepare("UPDATE preferences SET document = ? WHERE name = 'windows-credentials'").run(
+        JSON.stringify({ version: 1, ciphertext: ciphertext.toString("base64") }),
+      );
+    } finally {
+      db.close();
+    }
+    const beforeRead = preferences(directory).find((row) => row.name === "windows-credentials");
+    store = new DesktopStore(directory, factory);
+    await store.load();
+    expect(store.settings().hasApiKey).toBeNull();
+    expect(await store.providerSettings()).toMatchObject({
+      hasApiKey: true,
+      keyStorage: "windows",
+    });
+    expect(JSON.stringify(store.settings())).not.toContain(providerKey);
+    expect(await store.secret("apiKey")).toBe(providerKey);
+    expect(await store.remoteToken(remote.id)).toBe(token);
+    expect(preferences(directory).find((row) => row.name === "windows-credentials")).toEqual(
+      beforeRead,
+    );
+    await store.saveSettings({ apiKey: "synthetic-replacement-provider-key" });
+    expect(await store.secret("apiKey")).toBe("synthetic-replacement-provider-key");
+    const updated = preferences(directory).find((row) => row.name === "windows-credentials")!;
+    const protectedValue = JSON.parse(String(updated.document));
+    const plaintext = await encryption.decryptStringAsync(
+      Buffer.from(protectedValue.ciphertext, "base64"),
+    );
+    expect(plaintext.result).not.toContain("transferKeys");
+    expect(plaintext.result).not.toContain("guestKey");
+    expect(plaintext.result).not.toContain("guestEndpoints");
+    expect(plaintext.result).not.toContain("guestPairs");
+    expect(plaintext.result).not.toContain(guestKey);
+    expect(plaintext.result).not.toContain("100.64.0.2");
+    expect(plaintext.result).not.toContain("retired");
+    expect(plaintext.result).not.toContain("8.8.8.8");
+    await store.saveSettings({ removeApiKey: true });
+    expect(await store.remoteToken(remote.id)).toBe(token);
+    await store.removeRemote(remote.id);
+    expect(await store.secret("apiKey")).toBeUndefined();
+  } finally {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Windows protection failures keep saved credentials and allow retry without a plaintext fallback", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "scope windows protection-"));
+  const encryption = protection();
+  const store = new DesktopStore(directory, windowsCredentials(encryption));
+  try {
+    await store.load();
+    await store.saveSettings({ apiKey: "synthetic-original-key" });
+    const saved = preferences(directory);
+    encryption.failures.encrypt = true;
+    await expect(store.saveSettings({ apiKey: "synthetic-replacement-key" })).rejects.toThrow(
+      "Windows protection",
+    );
+    expect(preferences(directory)).toEqual(saved);
+    encryption.failures.encrypt = false;
+    encryption.failures.decrypt = true;
+    expect(await store.providerSettings()).toHaveProperty("credentialError");
+    await expect(store.saveSettings({ removeApiKey: true })).rejects.toThrow(
+      "protected by Windows",
+    );
+    expect(preferences(directory)).toEqual(saved);
+    encryption.failures.decrypt = false;
+    encryption.failures.unavailable = true;
+    await expect(store.secret("apiKey")).rejects.toThrow("protected by Windows");
+    encryption.failures.unavailable = false;
+    expect(await store.secret("apiKey")).toBe("synthetic-original-key");
+    expect(await store.providerSettings()).not.toHaveProperty("credentialError");
+  } finally {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("invalid Windows credential records remain intact and do not expose their contents in errors", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "scope windows invalid-"));
+  const encryption = protection();
+  const store = new DesktopStore(directory, windowsCredentials(encryption));
+  try {
+    await store.load();
+    const db = new DatabaseSync(store.filename);
+    try {
+      db.prepare("INSERT INTO preferences(name, document) VALUES ('windows-credentials', ?)").run(
+        JSON.stringify({ version: 1, ciphertext: "invalid synthetic secret" }),
+      );
+    } finally {
+      db.close();
+    }
+    const saved = preferences(directory);
+    const settings = await store.providerSettings();
+    expect(settings).toHaveProperty("credentialError");
+    expect(JSON.stringify(settings)).not.toContain("invalid synthetic secret");
+    await expect(store.saveSettings({ apiKey: "synthetic-new-key" })).rejects.toThrow(
+      "protected by Windows",
+    );
+    expect(preferences(directory)).toEqual(saved);
+    for (const invalid of [{ apiKey: 42 }, { remoteTokens: { hub: 42 } }]) {
+      const ciphertext = await encryption.encryptStringAsync(
+        JSON.stringify({ guestKey: "retired", guestEndpoints: null, ...invalid }),
+      );
+      const db = new DatabaseSync(store.filename);
       try {
         db.prepare("UPDATE preferences SET document = ? WHERE name = 'windows-credentials'").run(
           JSON.stringify({ version: 1, ciphertext: ciphertext.toString("base64") }),
@@ -96,129 +198,15 @@ test(
       } finally {
         db.close();
       }
-      const beforeRead = preferences(directory).find((row) => row.name === "windows-credentials");
-      store = new DesktopStore(directory, factory);
-      await store.load();
-      expect(store.settings().hasApiKey).toBeNull();
-      expect(await store.providerSettings()).toMatchObject({
-        hasApiKey: true,
-        keyStorage: "windows",
-      });
-      expect(JSON.stringify(store.settings())).not.toContain(providerKey);
-      expect(await store.secret("apiKey")).toBe(providerKey);
-      expect(await store.remoteToken(remote.id)).toBe(token);
-      expect(preferences(directory).find((row) => row.name === "windows-credentials")).toEqual(
-        beforeRead,
-      );
-      await store.saveSettings({ apiKey: "synthetic-replacement-provider-key" });
-      expect(await store.secret("apiKey")).toBe("synthetic-replacement-provider-key");
-      const updated = preferences(directory).find((row) => row.name === "windows-credentials")!;
-      const protectedValue = JSON.parse(String(updated.document));
-      const plaintext = await encryption.decryptStringAsync(
-        Buffer.from(protectedValue.ciphertext, "base64"),
-      );
-      expect(plaintext.result).not.toContain("transferKeys");
-      expect(plaintext.result).not.toContain("guestKey");
-      expect(plaintext.result).not.toContain("guestEndpoints");
-      expect(plaintext.result).not.toContain("guestPairs");
-      expect(plaintext.result).not.toContain(guestKey);
-      expect(plaintext.result).not.toContain("100.64.0.2");
-      expect(plaintext.result).not.toContain("retired");
-      expect(plaintext.result).not.toContain("8.8.8.8");
-      await store.saveSettings({ removeApiKey: true });
-      expect(await store.remoteToken(remote.id)).toBe(token);
-      await store.removeRemote(remote.id);
-      expect(await store.secret("apiKey")).toBeUndefined();
-    } finally {
-      await store.close();
-      await rm(directory, { recursive: true, force: true });
-    }
-  },
-);
-
-test(
-  "Windows protection failures keep saved credentials and allow retry without a plaintext fallback",
-  { tags: ["secrets-stay-secret"] },
-  async () => {
-    const directory = await mkdtemp(join(tmpdir(), "scope windows protection-"));
-    const encryption = protection();
-    const store = new DesktopStore(directory, windowsCredentials(encryption));
-    try {
-      await store.load();
-      await store.saveSettings({ apiKey: "synthetic-original-key" });
-      const saved = preferences(directory);
-      encryption.failures.encrypt = true;
-      await expect(store.saveSettings({ apiKey: "synthetic-replacement-key" })).rejects.toThrow(
-        "Windows protection",
-      );
-      expect(preferences(directory)).toEqual(saved);
-      encryption.failures.encrypt = false;
-      encryption.failures.decrypt = true;
-      expect(await store.providerSettings()).toHaveProperty("credentialError");
-      await expect(store.saveSettings({ removeApiKey: true })).rejects.toThrow(
-        "protected by Windows",
-      );
-      expect(preferences(directory)).toEqual(saved);
-      encryption.failures.decrypt = false;
-      encryption.failures.unavailable = true;
+      const before = preferences(directory);
       await expect(store.secret("apiKey")).rejects.toThrow("protected by Windows");
-      encryption.failures.unavailable = false;
-      expect(await store.secret("apiKey")).toBe("synthetic-original-key");
-      expect(await store.providerSettings()).not.toHaveProperty("credentialError");
-    } finally {
-      await store.close();
-      await rm(directory, { recursive: true, force: true });
-    }
-  },
-);
-
-test(
-  "invalid Windows credential records remain intact and do not expose their contents in errors",
-  { tags: ["secrets-stay-secret"] },
-  async () => {
-    const directory = await mkdtemp(join(tmpdir(), "scope windows invalid-"));
-    const encryption = protection();
-    const store = new DesktopStore(directory, windowsCredentials(encryption));
-    try {
-      await store.load();
-      const db = new DatabaseSync(store.filename);
-      try {
-        db.prepare("INSERT INTO preferences(name, document) VALUES ('windows-credentials', ?)").run(
-          JSON.stringify({ version: 1, ciphertext: "invalid synthetic secret" }),
-        );
-      } finally {
-        db.close();
-      }
-      const saved = preferences(directory);
-      const settings = await store.providerSettings();
-      expect(settings).toHaveProperty("credentialError");
-      expect(JSON.stringify(settings)).not.toContain("invalid synthetic secret");
       await expect(store.saveSettings({ apiKey: "synthetic-new-key" })).rejects.toThrow(
         "protected by Windows",
       );
-      expect(preferences(directory)).toEqual(saved);
-      for (const invalid of [{ apiKey: 42 }, { remoteTokens: { hub: 42 } }]) {
-        const ciphertext = await encryption.encryptStringAsync(
-          JSON.stringify({ guestKey: "retired", guestEndpoints: null, ...invalid }),
-        );
-        const db = new DatabaseSync(store.filename);
-        try {
-          db.prepare("UPDATE preferences SET document = ? WHERE name = 'windows-credentials'").run(
-            JSON.stringify({ version: 1, ciphertext: ciphertext.toString("base64") }),
-          );
-        } finally {
-          db.close();
-        }
-        const before = preferences(directory);
-        await expect(store.secret("apiKey")).rejects.toThrow("protected by Windows");
-        await expect(store.saveSettings({ apiKey: "synthetic-new-key" })).rejects.toThrow(
-          "protected by Windows",
-        );
-        expect(preferences(directory)).toEqual(before);
-      }
-    } finally {
-      await store.close();
-      await rm(directory, { recursive: true, force: true });
+      expect(preferences(directory)).toEqual(before);
     }
-  },
-);
+  } finally {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

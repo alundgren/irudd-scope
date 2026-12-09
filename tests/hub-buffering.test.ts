@@ -127,7 +127,7 @@ async function fixture() {
 
 test(
   "offline publications and folder operation outcomes survive hub restart with original bytes",
-  { tags: ["hub-delivers-later", "folders-stay-inside", "survives-restart"], timeout: 60_000 },
+  { timeout: 60_000 },
   async () => {
     const f = await fixture();
     await folderOperationChecks(join(f.directory, "folder-host"));
@@ -202,173 +202,149 @@ test(
   },
 );
 
-test(
-  "an offline CLI update uses the last observed revision and blocks instead of replacing newer content",
-  { tags: ["hub-delivers-later", "no-lost-updates"] },
-  async () => {
-    const f = await fixture();
-    await f.offline();
-    await f.reconnect();
-    const original = await f.direct.publish(
-      "read-tab",
-      { ...metadata, name: "named-read-tab" },
-      Buffer.from("original"),
-    );
-    expect(await f.client.named("named-read-tab")).toEqual(original);
-    await f.offline();
-    await f.direct.publish(
-      original.id,
-      { ...metadata, name: original.name, expectedRevision: original.revision },
-      Buffer.from("newer desktop content"),
-    );
-    const file = join(f.directory, "stale.txt");
-    await writeFile(file, "offline edit");
-    expect(await f.cli("update", "named-read-tab", file)).toMatchObject({ queued: true });
-    await f.reconnect();
-    await expect
-      .poll(async () => (await f.queue()).items)
-      .toEqual([
-        expect.objectContaining({
-          id: original.id,
-          status: "blocked",
-          error: expect.stringContaining("changed"),
-        }),
-      ]);
-    expect(Buffer.from(await f.direct.content(original.id)).toString()).toBe(
-      "newer desktop content",
-    );
-  },
-);
+test("an offline CLI update uses the last observed revision and blocks instead of replacing newer content", async () => {
+  const f = await fixture();
+  await f.offline();
+  await f.reconnect();
+  const original = await f.direct.publish(
+    "read-tab",
+    { ...metadata, name: "named-read-tab" },
+    Buffer.from("original"),
+  );
+  expect(await f.client.named("named-read-tab")).toEqual(original);
+  await f.offline();
+  await f.direct.publish(
+    original.id,
+    { ...metadata, name: original.name, expectedRevision: original.revision },
+    Buffer.from("newer desktop content"),
+  );
+  const file = join(f.directory, "stale.txt");
+  await writeFile(file, "offline edit");
+  expect(await f.cli("update", "named-read-tab", file)).toMatchObject({ queued: true });
+  await f.reconnect();
+  await expect
+    .poll(async () => (await f.queue()).items)
+    .toEqual([
+      expect.objectContaining({
+        id: original.id,
+        status: "blocked",
+        error: expect.stringContaining("changed"),
+      }),
+    ]);
+  expect(Buffer.from(await f.direct.content(original.id)).toString()).toBe("newer desktop content");
+});
 
-test(
-  "a desktop revision conflict is reported in the queue while other buffered tabs still deliver",
-  { tags: ["hub-delivers-later", "no-lost-updates"] },
-  async () => {
-    const f = await fixture();
-    const artifact = await f.direct.publish("existing", metadata, Buffer.from("original"));
-    await f.offline();
-    await f.client.publishOrQueue(
-      "existing",
-      { ...metadata, expectedRevision: artifact.revision },
-      Buffer.from("stale offline update"),
-    );
-    await f.client.publishOrQueue("other", metadata, Buffer.from("other"));
-    await f.direct.publish(
-      "existing",
-      { ...metadata, expectedRevision: artifact.revision },
-      Buffer.from("new desktop update"),
-    );
-    await f.reconnect();
-    await expect
-      .poll(async () => (await f.queue()).items)
-      .toEqual([
-        expect.objectContaining({
-          id: "existing",
-          status: "blocked",
-          error: expect.stringContaining("changed"),
-        }),
-      ]);
-    expect(new TextDecoder().decode(await f.direct.content("existing"))).toBe("new desktop update");
-    expect(new TextDecoder().decode(await f.direct.content("other"))).toBe("other");
-  },
-);
+test("a desktop revision conflict is reported in the queue while other buffered tabs still deliver", async () => {
+  const f = await fixture();
+  const artifact = await f.direct.publish("existing", metadata, Buffer.from("original"));
+  await f.offline();
+  await f.client.publishOrQueue(
+    "existing",
+    { ...metadata, expectedRevision: artifact.revision },
+    Buffer.from("stale offline update"),
+  );
+  await f.client.publishOrQueue("other", metadata, Buffer.from("other"));
+  await f.direct.publish(
+    "existing",
+    { ...metadata, expectedRevision: artifact.revision },
+    Buffer.from("new desktop update"),
+  );
+  await f.reconnect();
+  await expect
+    .poll(async () => (await f.queue()).items)
+    .toEqual([
+      expect.objectContaining({
+        id: "existing",
+        status: "blocked",
+        error: expect.stringContaining("changed"),
+      }),
+    ]);
+  expect(new TextDecoder().decode(await f.direct.content("existing"))).toBe("new desktop update");
+  expect(new TextDecoder().decode(await f.direct.content("other"))).toBe("other");
+});
 
-test(
-  "a lost delivery acknowledgement is recovered after reconnect without duplicating a revision",
-  { tags: ["hub-delivers-later"] },
-  async () => {
-    const f = await fixture();
-    await f.offline();
-    await f.client.publishOrQueue("uncertain", metadata, Buffer.from("accepted bytes"));
-    const original = globalThis.fetch;
-    let interrupted = false;
-    let disconnecting: Promise<void> | undefined;
-    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = input instanceof Request ? input.url : input.toString();
-      const response = await original(input, init);
-      if (!interrupted && url.endsWith("/v1/artifacts/uncertain") && init?.method === "PUT") {
-        interrupted = true;
-        disconnecting = f.remotes.setEnabled(f.remotes.snapshot()[0].id, false);
-        throw new Error("Synthetic lost acknowledgement after desktop commit.");
-      }
-      return response;
-    });
-    cleanup.push(() => fetcher.mockRestore());
-    await f.reconnect().catch(() => {});
-    await expect.poll(() => interrupted).toBe(true);
-    await disconnecting;
-    expect((await f.direct.get("uncertain")).revision).toBe(1);
-    expect((await f.queue()).items).toHaveLength(1);
-    fetcher.mockRestore();
-    await f.restart();
-    await f.reconnect();
-    await expect.poll(async () => (await f.queue()).items.length).toBe(0);
-    expect((await f.direct.get("uncertain")).revision).toBe(1);
-  },
-);
+test("a lost delivery acknowledgement is recovered after reconnect without duplicating a revision", async () => {
+  const f = await fixture();
+  await f.offline();
+  await f.client.publishOrQueue("uncertain", metadata, Buffer.from("accepted bytes"));
+  const original = globalThis.fetch;
+  let interrupted = false;
+  let disconnecting: Promise<void> | undefined;
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = input instanceof Request ? input.url : input.toString();
+    const response = await original(input, init);
+    if (!interrupted && url.endsWith("/v1/artifacts/uncertain") && init?.method === "PUT") {
+      interrupted = true;
+      disconnecting = f.remotes.setEnabled(f.remotes.snapshot()[0].id, false);
+      throw new Error("Synthetic lost acknowledgement after desktop commit.");
+    }
+    return response;
+  });
+  cleanup.push(() => fetcher.mockRestore());
+  await f.reconnect().catch(() => {});
+  await expect.poll(() => interrupted).toBe(true);
+  await disconnecting;
+  expect((await f.direct.get("uncertain")).revision).toBe(1);
+  expect((await f.queue()).items).toHaveLength(1);
+  fetcher.mockRestore();
+  await f.restart();
+  await f.reconnect();
+  await expect.poll(async () => (await f.queue()).items.length).toBe(0);
+  expect((await f.direct.get("uncertain")).revision).toBe(1);
+});
 
-test(
-  "buffering requires pairing and opt-in, preserves authentication and rejects oversized input",
-  { tags: ["hub-delivers-later", "bad-requests-change-nothing"] },
-  async () => {
-    const f = await fixture();
-    await expect(
-      f.client.publishOrQueue("unpaired", metadata, Buffer.from("test")),
-    ).rejects.toMatchObject({ status: 503, message: expect.stringContaining("Pair") });
-    await f.offline();
-    await expect(
-      f.client.publish("synchronous", metadata, Buffer.from("test")),
-    ).rejects.toMatchObject({ status: 503 });
-    expect(
-      (await f.request("/v1/hub/queue", { headers: { Authorization: "Bearer invalid" } })).status,
-    ).toBe(401);
-    expect(
-      (await f.request("/v1/hub/queue", { headers: { Origin: "https://example.invalid" } })).status,
-    ).toBe(403);
-    const reserved = await (
-      await f.request("/v1/artifacts/large/tab", {
+test("buffering requires pairing and opt-in, preserves authentication and rejects oversized input", async () => {
+  const f = await fixture();
+  await expect(
+    f.client.publishOrQueue("unpaired", metadata, Buffer.from("test")),
+  ).rejects.toMatchObject({ status: 503, message: expect.stringContaining("Pair") });
+  await f.offline();
+  await expect(
+    f.client.publish("synchronous", metadata, Buffer.from("test")),
+  ).rejects.toMatchObject({ status: 503 });
+  expect(
+    (await f.request("/v1/hub/queue", { headers: { Authorization: "Bearer invalid" } })).status,
+  ).toBe(401);
+  expect(
+    (await f.request("/v1/hub/queue", { headers: { Origin: "https://example.invalid" } })).status,
+  ).toBe(403);
+  const reserved = await (
+    await f.request("/v1/artifacts/large/tab", {
+      method: "POST",
+      headers: { "Scope-Buffer-Publication": "1" },
+      body: JSON.stringify({ expectedRevision: 0 }),
+    })
+  ).json();
+  expect(
+    (
+      await f.request(`/v1/tabs/${reserved.tabId}/blobs`, {
         method: "POST",
-        headers: { "Scope-Buffer-Publication": "1" },
-        body: JSON.stringify({ expectedRevision: 0 }),
+        body: Buffer.alloc(MAX_CONTENT_BYTES + 1),
       })
-    ).json();
-    expect(
-      (
-        await f.request(`/v1/tabs/${reserved.tabId}/blobs`, {
-          method: "POST",
-          body: Buffer.alloc(MAX_CONTENT_BYTES + 1),
-        })
-      ).status,
-    ).toBe(413);
-    await expect(
-      f.client.publishOrQueue(
-        "invalid-media",
-        { ...metadata, mediaType: "text/html" },
-        Buffer.from("test"),
-      ),
-    ).rejects.toMatchObject({ status: 400 });
-    await expect(
-      f.client.publishOrQueue("empty", metadata, Buffer.alloc(0)),
-    ).resolves.toMatchObject({
-      queued: true,
-    });
-    await f.reconnect();
-    await expect.poll(async () => (await f.direct.get("empty")).size).toBe(0);
-    await expect(f.direct.get("large")).rejects.toMatchObject({ status: 404 });
-  },
-);
+    ).status,
+  ).toBe(413);
+  await expect(
+    f.client.publishOrQueue(
+      "invalid-media",
+      { ...metadata, mediaType: "text/html" },
+      Buffer.from("test"),
+    ),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(f.client.publishOrQueue("empty", metadata, Buffer.alloc(0))).resolves.toMatchObject({
+    queued: true,
+  });
+  await f.reconnect();
+  await expect.poll(async () => (await f.direct.get("empty")).size).toBe(0);
+  await expect(f.direct.get("large")).rejects.toMatchObject({ status: 404 });
+});
 
-test(
-  "unpairing deletes buffered content before another Mac can pair",
-  { tags: ["pairing-is-explicit"] },
-  async () => {
-    const f = await fixture();
-    await f.offline();
-    await f.client.publishOrQueue("private", metadata, Buffer.from("synthetic private report"));
-    expect((await f.request("/v1/hub/unpair", { method: "POST" })).status).toBe(200);
-    expect((await f.queue()).items).toEqual([]);
-    await expect(
-      f.client.publishOrQueue("after-unpair", metadata, Buffer.from("test")),
-    ).rejects.toMatchObject({ status: 503 });
-  },
-);
+test("unpairing deletes buffered content before another Mac can pair", async () => {
+  const f = await fixture();
+  await f.offline();
+  await f.client.publishOrQueue("private", metadata, Buffer.from("synthetic private report"));
+  expect((await f.request("/v1/hub/unpair", { method: "POST" })).status).toBe(200);
+  expect((await f.queue()).items).toEqual([]);
+  await expect(
+    f.client.publishOrQueue("after-unpair", metadata, Buffer.from("test")),
+  ).rejects.toMatchObject({ status: 503 });
+});

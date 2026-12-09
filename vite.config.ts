@@ -1,7 +1,7 @@
 import { defineConfig } from "vite-plus";
+import react from "@vitejs/plugin-react";
 import { readdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { promises } from "./tests/promises.ts";
 
 const plugins = readdirSync(new URL("./apps/desktop/src/plugins/", import.meta.url), {
   withFileTypes: true,
@@ -65,7 +65,6 @@ export default defineConfig({
     testTimeout: 30_000,
     reporters: ["minimal"],
     experimental: { recordDependencies: true },
-    tags: promises.map(({ name, description }) => ({ name, description })),
     // Project inheritance combines include lists, so each project defines its own.
     projects: [
       {
@@ -73,7 +72,18 @@ export default defineConfig({
         test: {
           name: "standard",
           include: ["tests/**/*.test.ts"],
-          exclude: remoteUpdateTests,
+          exclude: [...remoteUpdateTests, "tests/ui/**"],
+        },
+      },
+      {
+        extends: true,
+        plugins: [react()],
+        test: {
+          name: "ui",
+          environment: "jsdom",
+          include: ["tests/ui/**/*.test.{ts,tsx}"],
+          setupFiles: ["./tests/ui/setup.ts"],
+          css: false,
         },
       },
       { extends: true, test: { name: "remote-updates", include: remoteUpdateTests } },

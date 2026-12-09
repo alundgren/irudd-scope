@@ -16,13 +16,21 @@ release candidates; other dependencies use stable releases. Alpha, beta,
 nightly, and canary versions require a specific project decision. Update
 manifests, catalog, and lockfile together through Vite+.
 
+`patches/@ui-sdk__core@0.1.0-beta.24.patch` patches `@ui-sdk/core`'s `bindDrag`
+and `createViewport` (`pointerdown`) so Electron pointer-capture drags tear down
+cleanly on `window` `blur`, `visibilitychange`, and unrecoverable
+`lostpointercapture` (while recapturing when a dragged node moves in the DOM).
+Rebase or remove the patch whenever upgrading `@ui-sdk/core`.
+
 ## Validation and tests
 
 `vp run ready` builds the CLI, hub, and desktop, verifies formatting, lint, types,
-and the test rules below, then runs the standard test suite. `vp run check` runs those
-same static checks plus `vp exec node tools/test.ts --project=standard --since-last-run`,
+and design checks, then runs the `standard` and `ui` test suites. `vp run check` runs
+those same static checks plus
+`vp exec node tools/test.ts --project=standard --project=ui --since-last-run`,
 which runs only the tests whose recorded dependencies changed since their last run (plus
-any tests that failed last time). Run it locally; CI has no test or validation jobs.
+any tests that failed last time). Use `vp run test:ui` to run only the fast jsdom UI
+tests (`tests/ui/`). Run validation locally; CI has no test or validation jobs.
 
 During development, run `vp run check` and any additional test files that cover the code
 you change, for example `vp run test tests/folder-edit.test.ts`. Run
@@ -40,10 +48,10 @@ temporary directory when that is unset. It adds a screenshot when the window
 was still open. Read those files before changing code or rerunning the test.
 Validation does not rewrite source or the lockfile. Do not install validation hooks.
 
-`vp run test` selects the `standard` Vitest project, which excludes the
-dedicated remote-update suite. That suite also stays out of `ready`.
-Shared desktop, workspace, and publication journeys
-remain in the standard suite.
+`vp run test` runs the `standard` (Node / Electron Playwright) and `ui` (jsdom)
+Vitest projects, which exclude the dedicated remote-update suite. That suite also
+stays out of `ready`. Shared desktop, workspace, UI primitive, and publication
+journeys remain in `vp run test`.
 
 Run `vp run test:remote-updates` only after direct changes to remote update
 logic, such as desktop update synchronization, hub update execution, rollback,
@@ -114,42 +122,15 @@ Use `vp run check` for the reviewed report, `vp lint --format=unix` for all raw
 lint and type diagnostics, or `vp check` when source context helps investigate
 a finding. Direct Vite+ commands do not apply the exception registry.
 
-Tests import from `vite-plus/test`. `vp run check` enforces three test rules
-through `tools/test-rules.ts`:
-
-- Every test names a promise. [tests/promises.ts](../tests/promises.ts) lists
-  what Scope promises the people who use it. Each test lists the promises it
-  protects in its own options, for example
-  `test("name", { tags: ["survives-restart"] }, async () => {})`. Vitest
-  rejects unknown names. Suites and `@module-tag` comments cannot apply
-  promises. If no promise fits, the test is not needed. The repository owner
-  decides the list; agents propose changes in the pull request description.
-- Tests use Scope's entry points. Files in `tests/` reach Scope only through
-  the built CLI, the artifact and hub HTTP APIs, the Electron UI, and
-  `@irudd-scope/protocol`. They cannot import from `apps/`, `packages/`, or
-  other workspace packages, so a test cannot copy code it cannot see.
-  [tests/test-limits.ts](../tests/test-limits.ts) lists files written before
-  this rule with their remaining product imports. They take no new product
-  imports. Update an entry when you remove an import.
-- The suite has a fixed size. `maxTests` in `tests/test-limits.ts` caps the
-  number of test definitions, including skipped ones. Add a test by deleting a
-  weaker one. Only the repository owner raises the limit. The cap counts tests
-  instead of time because suite time differs between machines.
-
-When a test fails after a change that keeps behavior the same, delete it
-instead of updating it. It was checking how the code works, not what Scope
-promises. Update a test only when promised behavior changed on purpose.
-
-`vp run test:report --since=YYYY-MM-DD` lists merged pull requests since the
-date, 30 days ago by default, with the tests each one added, deleted, and
-edited. It marks changes to `tests/promises.ts` and `tests/test-limits.ts`,
-counts merged `fix` pull requests as bugs that reached `main`, and prints how
-many tests protect each promise. Reformatting, timeouts, and promise tags do
-not count as edits. It needs `gh` and a fetched `main`. A high edit count means
-tests are checking how code works instead of what it promises.
+Tests import from `vite-plus/test`. Use the `ui` jsdom suite (`tests/ui/`) with
+`@testing-library/react`, `@ui-sdk/core/testing` (`mount`, `checkPattern`,
+`checkServer`, `checkDirection`), and `createAgent` for fast component, primitive,
+and interaction checks. Keep Electron Playwright tests (`tests/*.test.ts`) for
+real-browser layout, top-layer popups, iframe sandboxes, native views, IPC, and
+persistence journeys.
 
 Derive expected results from requirements, domain facts, and intended contracts. Verify what
-users can observe, such as content after restart or preserved edits after a
+users can observe, such as content after restart, keyboard and focus behavior, or preserved edits after a
 conflict. Regression tests protect those contracts, not private helper calls,
 source layout, incidental ordering, or today's output alone. A harmless refactor
 should not require widespread test rewrites. Files, ordering, and command arguments

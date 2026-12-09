@@ -16,28 +16,24 @@ async function temp() {
   return directory;
 }
 
-test(
-  "an interrupted shrink has no success timestamp and can be retried without losing bytes",
-  { tags: ["survives-restart"] },
-  async () => {
-    const filename = join(await temp(), "scope.db");
-    const db = new DatabaseSync(filename);
-    db.exec(
-      "PRAGMA journal_mode = WAL; CREATE TABLE content(id INTEGER PRIMARY KEY, bytes BLOB); INSERT INTO content VALUES (1, zeroblob(16777216));",
-    );
-    const maintenance = new DatabaseMaintenance(filename, "scope.db");
-    cleanup.push(async () => {
-      await maintenance.close();
-      db.close();
-    });
-    const interrupted = await maintenance.run(true, 1);
-    expect(interrupted.status).toBe("deferred");
-    expect(interrupted.lastSuccess).toBeNull();
-    const complete = await maintenance.run();
-    expect(complete.status).toBe("completed");
-    expect(db.prepare("SELECT length(bytes) AS size FROM content").get()?.size).toBe(
-      16 * 1024 * 1024,
-    );
-    expect(db.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
-  },
-);
+test("an interrupted shrink has no success timestamp and can be retried without losing bytes", async () => {
+  const filename = join(await temp(), "scope.db");
+  const db = new DatabaseSync(filename);
+  db.exec(
+    "PRAGMA journal_mode = WAL; CREATE TABLE content(id INTEGER PRIMARY KEY, bytes BLOB); INSERT INTO content VALUES (1, zeroblob(16777216));",
+  );
+  const maintenance = new DatabaseMaintenance(filename, "scope.db");
+  cleanup.push(async () => {
+    await maintenance.close();
+    db.close();
+  });
+  const interrupted = await maintenance.run(true, 1);
+  expect(interrupted.status).toBe("deferred");
+  expect(interrupted.lastSuccess).toBeNull();
+  const complete = await maintenance.run();
+  expect(complete.status).toBe("completed");
+  expect(db.prepare("SELECT length(bytes) AS size FROM content").get()?.size).toBe(
+    16 * 1024 * 1024,
+  );
+  expect(db.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
+});

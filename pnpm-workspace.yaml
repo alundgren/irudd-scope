@@ -40,7 +40,15 @@ catalog:
   "@modelcontextprotocol/sdk": 1.32.2
   zod: 4.6.7
   "@ui-sdk/core": 0.1.0-beta.24
+  "@ui-sdk/react": 0.1.0-beta.24
   "@ui-sdk/web": 0.1.0-beta.24
+  jsdom: 31.0.1
+  "@testing-library/dom": 10.4.2
+  "@testing-library/react": 16.3.3
+  "@testing-library/user-event": 14.6.14
+
+patchedDependencies:
+  "@ui-sdk/core@0.1.0-beta.24": patches/@ui-sdk__core@0.1.0-beta.24.patch
 
 overrides:
   vite@*: "catalog:"
