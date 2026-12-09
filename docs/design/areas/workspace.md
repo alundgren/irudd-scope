@@ -1,7 +1,7 @@
 # Workspace
 
-> - **Job:** Product decisions for the window frame: tab strip, drawer, Trashcan, retention, the search panel, fullscreen and how artifacts are shown.
-> - **Read when:** You change anything in the strip, drawer, search panel, fullscreen controls or tab lifecycle.
+> - **Job:** Product decisions for the window frame: tab strip, drawer, Trashcan, retention, the search dialog, fullscreen and how artifacts are shown.
+> - **Read when:** You change anything in the strip, drawer, search dialog, fullscreen controls or tab lifecycle.
 > - **Does not hold:** General component, token or copy rules ([system.md](../system.md)). Changing a decision here needs the owner's approval ([index.md](../index.md#the-decision-rule)).
 
 ## Primary persona and jobs
@@ -16,7 +16,7 @@ keep, trash and recover tabs.
 
 ### Frame
 
-- **The artifact gets the window.** One strip holds the drawer button, tabs and Search. Everything else lives in the search panel or the artifact's own controls.
+- **The artifact gets the window.** One strip holds the drawer button, tabs and Search. Everything else lives in the search dialog or the artifact's own controls.
   Prose has a reading width; images, HTML and drawings use the whole well. _Why:_ the artifact
   is why the window is open. _2026-12-06_
 - **The work area is plain.** No texture or ornament around the artifact.
@@ -54,8 +54,8 @@ keep, trash and recover tabs.
 - **Built-in tabs show a lock and no bolt.** Librarian, Prompts, Sketchpad, Harnesses, Agent
   sessions and PR inboxes are always permanent. Close, Delete and dropping on Trashcan hide
   them; they never enter Trashcan and their data is never deleted that way. _2026-12-06_
-- **Drag reorders in strip and drawer through one saved order.** A bone insertion line marks
-  the drop. A dragged plate follows the pointer sideways and keeps its height. Holding a dragged tab over the drawer
+- **Drag reorders in strip and drawer through one saved order.** An ink insertion line marks
+  the drop. Holding a dragged tab over the drawer
   button opens the drawer; dropping on Trashcan trashes it. A focused title takes Alt+arrows to
   reorder and Delete to trash. _2026-12-06_
 
@@ -77,7 +77,7 @@ keep, trash and recover tabs.
   Restore returns the same tab to the right end, selects it, keeps its permanence and restarts
   the one-day allowance. _2026-12-06_
 - **Empty Trashcan is an interlock.** It expands inline with a hazard edge. Sliding the brass
-  knob to the end lifts the guard off a separate red Delete button; the shut guard repeats that button's label. It covers the whole
+  knob to the end enables a separate red Delete button that says how many tabs it deletes. It covers the whole
   Trashcan even when search hides entries, focuses the slider on opening, and resets on Cancel,
   close, or any change to the contents. _Why:_ two deliberate movements for the one bulk
   action that cannot be undone. _2026-12-06_
@@ -93,23 +93,24 @@ keep, trash and recover tabs.
   when every tab fits or none remain. _2026-12-06_
 - **The drawer button and Search sit at the two ends of the strip.** The drawer button holds the drawer symbol and the count of active tabs, including
   those outside the strip and excluding Trashcan and the built-in tabs that search opens;
-  digits roll when the count changes, and the unread dot shows when an unread tab is off the
-  strip. Search holds the magnifier alone, with its shortcut in the tooltip. _Why:_ space in
+  the unread dot shows when an unread tab is off the strip. Search holds the magnifier, with
+  its shortcut in the tooltip and the unread dot when an unread artifact has no open tab. _Why:_ space in
   the strip belongs to titles. _2026-12-07_
 - **The drawer is a putty cabinet lettered in ink.** Each row leads with a tile in its kind's
-  colour, and the selected row is a black-iron plate. _Why:_ a dark drawer lacked clarity; a
+  colour, and the selected row is a black-iron plate. _Why:_ a
   light cabinet with a coloured lead per kind reads at a glance. _2026-12-08_
 - **Trashcan is a quiet text action in the drawer footer, without a count.** Trashed tabs
   appear only there. _Why:_ recovery is infrequent. _2026-12-06_
 - **The drawer rolls out over the work and lands against its stop;** it does not push the
   artifact aside. _Why:_ the artifact must not reflow while someone looks for a tab. _2026-12-06_
 
-### Search panel
+### Search dialog
 
-- **Search (Ctrl+K, Command-K) opens a panel under the strip.** It opens with labelled Import
-  tab, Settings and Fullscreen controls and a tinted current-tab area holding the title,
-  Download, Artifact details and Move to Trashcan. Workspace controls and current-tab actions
-  are separate areas. Unavailable actions are omitted. _2026-12-07_
+- **Search (Ctrl+K, Command-K) opens a light dialog over the work.** It opens with the
+  workspace controls (Librarian, Prompts, New canvas, Sketchpad, Harnesses, Agent sessions,
+  Settings and Fullscreen) and a separate current-tab area holding the title, Download,
+  Artifact details, the permanence action and Move to Trashcan, or Close tab for a built-in
+  tab. Unavailable actions are omitted. _2026-12-07_
 - **Results appear only after typing:** artifacts, tools and specific settings. Plans and PR
   inboxes have no manual creation controls; agents create them. _2026-12-06_
 
@@ -131,8 +132,8 @@ keep, trash and recover tabs.
 
 ## Left out
 
-- **Per-row trash buttons, a drawer heading, repeated status icons.** The Returning persona
-  scans titles; Delete, drag and the search panel already trash.
+- **Per-row trash buttons, a heading over the active tabs, repeated status icons.** The Returning persona
+  scans titles; Delete, drag and the search dialog already trash.
 - **A group indicator.** Group membership is plumbing.
 - **Tab previews on hover.** The artifact is one click away and stays mounted.
 - **Light or dark variants of the frame.** One look ([system.md](../system.md#standing-decisions)).

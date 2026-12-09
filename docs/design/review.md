@@ -47,20 +47,20 @@ A failure is a blocker unless the tool is wrong, in which case report the tool b
 - Blurred by 8–12 px, does it read in ladder order? In greyscale, do the primary action,
   current location and selection stay distinct?
 - Is there more than one yellow enamel button, or a rare action drawn louder than everyday ones?
-- Does each material keep its one job? Look for brass that cannot be gripped, bolts anywhere
+- Does each material keep its one job? Look for brass that cannot be gripped, corner bolts anywhere
   but a dialog, gears that are not reporting work, a hazard stripe or label tape used as
   decoration, and rust, lamps or glow anywhere.
-- Is there texture anywhere but aluminium, or a texture that restarts partway across a
+- Is there texture anywhere but brushed aluminium, cap grain and the mat's grid, or a texture that restarts partway across a
   surface?
 - Does lettering match its surface: ink on putty, aluminium and paper, bone on iron and the
-  mat? Is the yellow cap anywhere but on iron?
+  mat? Is the yellow cap on a light surface?
 - Does new or changed text meet the [contrast floors](./system.md#contrast) on the surface it
   lies on, in every state including disabled?
 - Does every part sit clear of its container's edge, the same at both ends of its travel?
 - Is a shortcut hint flat text, with nothing raised inside a button?
 - Is there a small uppercase or tracked label above a group, or a mono tag on something that
   is not code, a path, an ID or a key?
-- Does anything raised do nothing, or anything flush respond to a click?
+- Does anything raised do nothing, or a flush control give no response under the pointer?
 
 **Signals**
 
@@ -74,8 +74,8 @@ row:
   new state; a black-iron plate or bone bar on something that is not selected or open; a kind
   enamel as a state; a focus ring on anything but a field a person types into; a bar, ring,
   dot or coloured edge as decoration?
-- Does a notice or progress bar say which outcome it is with the outcome's glyph,
-  colour and words together?
+- Does a notice say which outcome it is with the outcome's glyph, colour and words together,
+  and do a progress bar and the gears carry words naming the work?
 - Does it need a meaning the table lacks? Then the table changes first, with the owner's
   approval.
 - Does a dot, badge or chip mark something that is always true? Does any dot or glyph lack a
@@ -105,7 +105,14 @@ Any yes to the second or fifth question, or a no to the third, is a blocker.
 
 - Did the change add or edit a decision, or change a token the identity names, without the
   owner's approval in the change? Blocker.
-- Does the code contradict a decision the change left alone, or a judgment rule? Blocker.
+- Does the code contradict a decision the change left alone, a
+  [judgment rule](./system.md#judgment-rules) or a
+  [standing decision](./system.md#standing-decisions)? Blocker.
+- Does a colour, shadow or font appear as a value where a token exists, or is a control built
+  by hand where [components](./system.md#tokens-and-components) has one, or one of `.fm-tabs`,
+  `.fm-choice` and `.fm-seg` used for another's job?
+- Can a state the change produces leave the person with no way forward, show a failed load as
+  empty, show an internal name, or offer an action or number that is not true now?
 
 **Words**
 

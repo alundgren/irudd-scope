@@ -15,7 +15,7 @@ to the agent.
 
 - **Agents create plans; Scope offers no manual creation.** Plans have an immutable unique
   name and start permanent. Later updates respect the person's permanence choice. _2026-12-06_
-- **Overview and Work items are interlocked pushbuttons on a compact toolbar.** Overview gives
+- **Overview and Work items are two buttons on a compact toolbar.** Overview gives
   the authored HTML the rest of the well. _2026-12-06_
 - **The overview document is a borrowed surface.** Authored plans use a dark neutral
   presentation with strong scenario boundaries; trusted scripts and external resources run.
@@ -24,8 +24,7 @@ to the agent.
   Done shows a check mark; others show nothing. Items whose dependencies are not done are
   dimmed. _2026-12-06_
 - **Selecting a title expands one row at a time** with context, constraints and full checks,
-  each labelled Passed, Failed, Blocked, Stale or No evidence in words, with the glyph of
-  its outcome where it has one.
+  each labelled Passed, Failed, Blocked, Stale or No evidence in words of the outcome's colour.
   _2026-12-06_
 - **Agents record progress; the table has no status controls.** _Why:_ the plan is evidence,
   not a to-do list the person maintains. _2026-12-06_

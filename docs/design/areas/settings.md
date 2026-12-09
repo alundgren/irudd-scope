@@ -16,16 +16,16 @@ from a failure without leaving the dialog.
 ### The dialog
 
 - **A large bolted plate using most of the window height,** opened with search focused and
-  every section collapsed. Each section head shows its name, a one-line description and,
-  where there is machinery, its state in words. _Why:_ the overview is the status board. _2026-12-07_
+  every section collapsed. Each section head shows its name and a one-line description;
+  state appears inside the open section. _Why:_ a setting is found by search, not by browsing. _2026-12-07_
 - **Search opens matching sections; clearing it returns to the overview.** Search and the
   close button stay visible while sections scroll. Empty results offer Clear search and return
   focus to the field. Fields keep unsaved input when collapsed or filtered out. _2026-12-06_
 - **Movable and resizable.** Drag the head to move and the edges or corners to resize; the
   grip and resize control take arrow keys, Shift for larger steps. It stays inside the window
   and keeps its size and position for the app session. _2026-12-06_
-- **Settings save as they change.** Levers apply at once; there is no Save button for the
-  dialog. _2026-12-06_
+- **There is no Save button for the dialog.** Levers apply at once, except in Retrospectives,
+  where Save settings applies the section's changes together. A typed key saves with Save key. _2026-12-06_
 - **No Appearance section.** Scope has one look. _2026-12-06_
 - **Fixed values are flush text.** A provider or model with one supported value is never drawn
   in a well or a select. _2026-12-06_
@@ -65,14 +65,13 @@ from a failure without leaving the dialog.
 
 - **Pairing accepts a pasted URL, shows the destination before pairing, and clears the input
   after saving.** Stored credentials are never displayed. _2026-12-06_
-- **Each remote shows connection and update progress as separate things:** words for
-  connection, with the warning or failure glyph when it is down, and a lead screw for the
-  update. _2026-12-07_
+- **Each remote shows connection and update as separate lines of words,** with Update details
+  to open when the update produced output. _2026-12-07_
 - **Enabled remotes connect at startup and reconnect after a drop.** Disconnect persists until
   Connect is chosen. Remove remote revokes access on the hub; if the hub is unreachable Scope
   keeps a disconnected record with a retryable error. _2026-12-06_
-- **Paired hubs buffer publications for up to 48 hours, capped at 50 tabs;** the section shows
-  what is queued and when it expires. Conflicts never overwrite newer desktop content.
+- **Paired hubs buffer publications for up to 48 hours, capped at 50 tabs.** Settings does not
+  show what is queued. Conflicts never overwrite newer desktop content.
   _2026-12-06_
 - **The desktop updates connected remotes to its own version after it restarts.** Failures
   offer Retry update without interrupting the workspace. Skill errors stay visible with the
@@ -95,5 +94,5 @@ from a failure without leaving the dialog.
 ## Left out
 
 - **Theme, accent or density options.** One look.
-- **A dialog-wide Save or Apply.** Changes apply when made.
+- **A dialog-wide Save or Apply.** Each section saves its own changes.
 - **Displaying a stored secret.** Presence is enough to manage it.

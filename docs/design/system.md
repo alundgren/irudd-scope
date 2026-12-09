@@ -21,26 +21,28 @@ The owner decided this. A change keeps it and never trades it for a generic look
   text on the light materials and bone is text on the dark ones. Brass is the part a hand
   grips and drags. Yellow enamel, green, red, amber, steel blue and blue each carry the one
   meaning the [signal table](#signals) gives them. The kind enamels name what a drawer row
-  holds. Text is never coloured to carry state, except red lettering on a destructive button
-  and the kind's name under a drawer title. Charts and code use the oxide set.
+  holds. Text is coloured to carry state in four places only: red lettering on a destructive button,
+  failure lettering, the kind's name under a drawer title, and an outcome word in a tool
+  view's table or list. Charts and code use the oxide set.
 - **Light and dark sides:** Iron and the mat are dark and take bone lettering. Putty,
   aluminium and paper are light and take ink. A control reads its surface's side, so one
   button or field suits either. `fm-light` and `fm-dark` name the side where markup puts
   controls on the other one.
-- **Depth and surfaces:** Raised can be pressed, inset holds a value, flush is information.
+- **Depth and surfaces:** Raised can be pressed, inset holds a value, flush is information or a tool that lies in its
+  surface.
   A raised control shows its travel as a hard wall beneath it and loses the wall when pressed.
   Light comes from the top; shadows are short and hard. Nothing glows.
 - **Texture:** Only aluminium is brushed, and a surface draws the texture once across its
-  whole width. Putty is paint and iron is cast: neither has texture. The canvas mat carries a
+  whole width. Raised caps carry a fine grain. Putty is paint and iron is cast: neither has texture. The canvas mat carries a
   grid; the bench under tool views carries none. Paper and cards carry none.
-- **Corners, density, icons and motion:** Cut-sheet corners of 2 to 4 px; only knobs, bolts
-  and the unread dot are round. Comfortable desktop density: 36 px controls, 28 px tool
+- **Corners, density, icons and motion:** Cut-sheet corners of 2 to 4 px; only knobs, bolts,
+  raised icon buttons, the lever's slot, the lead screw and the unread dot are round. Comfortable desktop density: 36 px controls, 28 px tool
   controls, 44 px rows. The tab strip is the exception: it is as low as its lettering allows,
   because it is on screen all day and what it gives up goes to the artifact. Lucide icons at
-  2 px stroke. Motion is mechanical and mass picks the curve: light parts spring, heavy plates
+  1.8 px stroke, 2.2 px in a kind tile. Motion is mechanical and mass picks the curve: light parts spring, heavy plates
   land with one short rebound. Gears turn only while Scope works.
-- **Decoration is rationed.** Bolts appear in one place only: the corners of a dialog, the one
-  plate fixed over the work until it is answered. Gears appear only as the working indicator.
+- **Decoration is rationed.** Corner bolts, `.fm-bolt`, appear in one place only: a dialog, the
+  one plate fixed over the work until it is answered. The bolt that keeps a tab is a control. Gears appear only as the working indicator.
   A hazard stripe appears only on the edge of a warning or a failure and on the Trashcan
   interlock. Label tape appears only as the name of the machine a remote artifact comes from.
   Nothing else is ornament: no rust, lamps, rivets, nameplates or engraving. _Why:_ a mark that
@@ -54,7 +56,8 @@ The owner decided this. A change keeps it and never trades it for a generic look
 - **Borrowed surfaces:** The native title bar, menus, file dialogs and the list a select opens
   keep the platform look, drawn dark. Authored HTML and images keep their own styling, as do
   the pictures on canvas cards. A page that sets no colours of its own reads as a dark page.
-  The Excalidraw editor keeps its own controls, headings and focus marks. These are exempt
+  The Excalidraw editor keeps its own controls, headings and focus marks, coloured through its
+  theme variables. These are exempt
   from the wordmark test.
 - **Subject first:** The selected artifact is the largest thing on screen and nothing in the
   frame moves or shines to compete with it.
@@ -72,25 +75,25 @@ alone.
 
 | Meaning            | Colour                     | Icon         | Form and place                                                                                                                                                       |
 | :----------------- | :------------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Primary action     | Yellow, `--fm-primary`     | None         | The whole cap of one raised pushbutton, `.fm-btn--primary`. One per window or topmost overlay. It sits on iron, never on putty or aluminium                          |
+| Primary action     | Yellow, `--fm-primary`     | None         | The whole cap of one raised pushbutton, `.fm-btn--primary`. One per window or topmost overlay. It sits on iron or bench green, never on a light surface              |
 | Selected           | Black iron, bone lettering | None         | A black-iron plate under the selected tab, drawer row, open Settings section or held-down key on a light surface. On iron, a lighter key with a bone bar at its foot |
 | Open page          | Bone                       | None         | The bone bar under the lettering of the open page in `.fm-tabs`, on bench green                                                                                      |
 | Chosen option      | Bone plate, ink lettering  | None         | The held key in `.fm-choice`, on bench green                                                                                                                         |
-| Typing goes here   | Bone                       | None         | A ring, `--fm-focus`, around a field a person types into: inputs, textareas, search fields and editable text                                                         |
+| Typing goes here   | Bone; ink on light         | None         | A ring, `--fm-focus`, around a field a person types into: inputs, textareas, search fields and editable text                                                         |
 | Keyboard's place   | None: light                | None         | Stronger light on the control's own surface. No ring                                                                                                                 |
 | Success            | Green, `--fm-success`      | Tick         | The glyph before words on a `.fm-notice--success`                                                                                                                    |
 | Failure            | Red, `--fm-failure`        | Octagon      | The glyph before words that say what to do, with a hazard edge, on a `.fm-notice--failure`                                                                           |
 | Warning            | Amber, `--fm-warning`      | Triangle     | The glyph before words, with a hazard edge, on a `.fm-notice--warning`                                                                                               |
 | Information        | None: bone                 | The letter i | The glyph before words on a `.fm-notice`                                                                                                                             |
 | In progress        | Steel blue, `--fm-working` | None         | The moving fill of a `progress` lead screw when the length is known; meshed `.fm-gears` with a few words when it is not                                              |
-| Unread             | Blue, `--fm-unread`        | None         | The one dot in Scope, `.unread-dot`: before the title of a tab or drawer row, and in the drawer's count plate for unread tabs off the strip                          |
+| Unread             | Blue, `--fm-unread`        | None         | The one dot in Scope, `.unread-dot`: before the title of a tab or drawer row, on the drawer button for unread tabs off the strip, and on Search for unread artifacts |
 | On and off         | None                       | None         | Where the lever of a `.fm-toggle` rests, with the word On or Off beside it; a tick in a check well                                                                   |
 | Destructive action | Red                        | The action's | Red lettering on a blackened cap, `.fm-btn--danger`; a red enamel cap, `.fm-btn--stop`, only in a confirmation or behind an interlock                                |
 | Disabled           | None                       | None         | Down, matte, with a scribed or dashed outline and no brass; the words keep their contrast. Only where the person can enable it from the same view                    |
 | Permanent          | None                       | Bolt         | A filled bolt head after the title in a tab and a drawer row; an outline bolt under the pointer offers it                                                            |
 | Built-in           | None                       | Lock         | Where the bolt would be                                                                                                                                              |
 | Kind of artifact   | The kind's enamel          | The kind's   | An enamel tile leading a drawer row, and the kind's name under the title in a cut of the same colour                                                                 |
-| Remote machine     | None: black tape           | None         | Label tape, `.fm-dymo`, after a tab's title and on a drawer row's second line                                                                                        |
+| Remote machine     | None: black tape           | None         | Label tape, `.fm-dymo`: after a tab's title, on a drawer row's second line, in a Folder tab's toolbar and beside a remote in Settings                                |
 | Grip               | Brass                      | None         | A brass part that is dragged or thrown: lever knob, slider knob, scroll thumb, divider, resize grip                                                                  |
 
 Yellow is the primary action and nothing else, apart from the presentation pointer, which lies
@@ -187,7 +190,7 @@ Shared controls are in [components/ui](../../apps/desktop/src/renderer/component
 
 | Need                                  | Use                                                         | Not                                       |
 | :------------------------------------ | :---------------------------------------------------------- | :---------------------------------------- |
-| The one main action                   | `.fm-btn--primary` on `button.tsx`                          | A second primary, or yellow off iron      |
+| The one main action                   | `.fm-btn--primary` on `button.tsx`                          | A second primary, or yellow on light      |
 | A supporting command                  | `.fm-btn`; `.fm-btn--tool` inside a tab's toolbar           | Link styling for an action                |
 | Cancel or dismiss                     | `.fm-btn--quiet`                                            | A raised button competing with the action |
 | A tool that lies in its surface       | `.fm-btn--flush`, `.fm-btn--icon`                           | A raised cap for every icon               |
@@ -205,7 +208,7 @@ Shared controls are in [components/ui](../../apps/desktop/src/renderer/component
 | The machine a remote artifact is from | `.fm-dymo`                                                  | Tape as a general tag                     |
 | Work with known progress              | A native `progress` element                                 | A spinner                                 |
 | Work of unknown length                | `.fm-gears` with a few words, on `working.tsx`              | A bare spinner, or gears as decoration    |
-| A menu or popover                     | `floating-overlay.tsx`                                      | A hand-placed absolute box                |
+| A movable toolbar or content window   | `floating-overlay.tsx`                                      | A hand-placed absolute box                |
 | Prose Scope renders                   | `.fm-paper` at `--fm-reading-width`                         | Prose on iron or putty                    |
 | A fixed command example               | `.fm-cmd`                                                   | An input well                             |
 | Code, a path, an ID, a shortcut       | `.fm-mono`                                                  | Mono on anything else                     |
@@ -219,7 +222,8 @@ against the surface actually behind it. Text of 24 px or more, or bold from 18.6
 
 What keeps it passing:
 
-- Bone and bone-dim go on iron and the mat. Bone-quiet and bone-sub go on iron only.
+- Bone goes on iron, the bench and the mat. Bone-dim goes on iron and the bench.
+  Bone-quiet and bone-sub go on iron only.
 - Ink and ink-dim go on putty, aluminium and paper.
 - A cap that carries dark or coloured lettering has its own face: the yellow cap stays light
   from top to bottom, the red cap stays dark enough for white, and red lettering sits on a
@@ -277,19 +281,20 @@ No tool checks these well. Review judges them, so build to them.
 - **No plumbing on screen.** No internal names, enum keys, raw data or stack traces, including
   in text Scope generates. Artifact IDs and paths appear only where the person asked for them.
   Copy talks about the person's task, never about how Scope is built.
-- **The focus ring marks typing.** A field a person types into shows the bone ring when it
+- **The focus ring marks typing.** A field a person types into shows the ring when it
   has focus. Nothing else does.
 - **What the screen says is true now.** Counts, statuses and offered actions come from current
   state, and two places showing the same thing agree. Unavailable actions are omitted, not
   disabled, unless the person can make them available from the same view.
-- **Depth tells the truth.** Nothing raised is inert, nothing flush is clickable, and a fixed
-  value is never drawn in a well.
+- **Depth tells the truth.** Nothing raised is inert, a flush control responds under the pointer,
+  and a fixed value is never drawn in a well.
 - **One meaning per signal.** A state is shown the way the [signal table](#signals) gives and
   nowhere differently; no colour, form or position from the table is used for anything else.
 - **A mark reports a state that can change.** The unread dot and an outcome glyph each sit
-  beside words. Nothing marks something that is always true.
-- **Decoration stays rationed.** Bolts on dialogs, gears while working, a hazard edge on a
-  warning or failure, tape for a remote's name, and nothing else.
+  beside words. Nothing else marks something that is always true; the lock on a built-in tab stands where
+  the bolt would be.
+- **Decoration stays rationed.** Corner bolts on dialogs, gears while working, a hazard edge
+  on a warning, a failure and the Trashcan interlock, tape for a remote's name, and nothing else.
 - **Text meets the contrast floors** in [Contrast](#contrast) on the surface it lies on.
 - **Colours, shadows and fonts come from tokens.** A component names a role and never a value.
 - **Parts keep clear of edges.** A knob, cap, tick or fill sits inside its container with a

@@ -18,10 +18,10 @@ differences from this computer. Read one file.
 - **The tab shows only skills and instruction files, as names and counts.** Fingerprints,
   sizes, versions, sign-in, MCP servers and agents stay in the CLI and Copy as JSON. _2026-12-06_
 - **The overview is one table on the bench.** Rows are Claude Code, Codex, Cursor, Grok Build
-  and Shared skills. Each machine has a heading with its scan time as relative time,
-  refreshed every 30 seconds. This computer is first and others are compared with it. _2026-12-06_
-- **Differences are words, marked second:** "2 missing", "1 extra", Different and Missing
-  follow the warning glyph; Same stays muted. Not installed, Not found and Linked folder are
+  and Shared skills. The table has one machine column, this computer, headed with its scan time as
+  relative time, refreshed every 30 seconds. _2026-12-06_
+- **A difference from this computer is amber words:** "2 missing", "1 extra", Different and
+  Missing; Same stays muted. No other machine is listed, so none of these appears. Not installed, Not found and Linked folder are
   plain text. _Why:_ the words carry the meaning. _2026-12-06_
 - **Counts and file names are tool buttons that open the reader.** The reader has Back, the
   harness and machine as a title, and Copy NAME as JSON; below, a narrow list and the chosen
@@ -36,8 +36,7 @@ differences from this computer. Read one file.
   _2026-12-06_
 - **Back or Escape returns to the overview and focuses the button that opened the reader.**
   _2026-12-06_
-- **The toolbar has Copy agent request and Rescan.** Rescan shows the working gears and
-  "Scanning…". A failed scan keeps the last scan and shows a notice with Retry. There is no
+- **The toolbar has Copy agent request and Rescan.** Rescan shows "Scanning…". A failed scan keeps the last scan and shows a notice with Retry. There is no
   periodic scan. _2026-12-06_
 
 ## Left out

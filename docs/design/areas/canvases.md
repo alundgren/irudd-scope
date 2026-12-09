@@ -16,7 +16,7 @@
 
 - **Search offers New canvas;** each opens a separate permanent tab named Untitled canvas. The
   name field starts the board toolbar. _2026-12-06_
-- **The board and card contents are borrowed surfaces.** The board is plain bench; toolbars
+- **The board and card contents are borrowed surfaces.** The board is the gridded green mat; toolbars
   and the zoom bar are Scope's compact tool controls. _Why:_ drawings are the person's
   content. _2026-12-06_
 - **The toolbar holds name, Add card, Undo, Redo and, for a selection, Bring to front, Send to

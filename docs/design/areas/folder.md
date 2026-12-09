@@ -20,10 +20,10 @@ edit or move a file across machines.
   Reopening marks it unread, renames it if the agent passes a title, and returns a closed or
   trashed tab to the end without changing selection. _Why:_ the strip and menus stay
   unchanged. _2026-12-06_
-- **Every Folder tab starts with a folder icon.** A remote's tab shows the machine name in
-  heavier type, then `·` and the title; only the title is shortened. The tooltip lists title,
-  machine (This Mac, This PC or the remote's name) and full path. The drawer's second line is
-  the folder name, machine first for remotes. _2026-12-06_
+- **A remote's tab carries the machine's name on label tape after the title,** and the tape
+  shortens before the title does. The tooltip lists title, machine (This Mac, This PC or the
+  remote's name) and full path. The drawer row leads with the folder tile; its second line is
+  the folder name, then the tape for remotes. _2026-12-06_
 - **`folder select` reveals a file every time,** opening folders down to it and scrolling it
   into view. With `--lines` the preview marks those lines, centred when they fit. The tab is
   marked unread and selection does not change. A file outside the folder fails in the agent's
@@ -34,14 +34,14 @@ edit or move a file across machines.
 - **A toolbar on the bench shows the machine tag for remotes, the full path, Show ignored
   files and Copy path.** _2026-12-06_
 - **Folders before files, each by name; only visible rows render.** `.git` is always hidden.
-  Ignored files are hidden by default and dimmed when shown. Links pointing outside the folder
+  Ignored files are hidden by default and italic when shown. Links pointing outside the folder
   show a link icon and do not open. _2026-12-06_
 - **Changes on disk appear without losing scroll, expanded folders or selection.** A deleted
   selected file stays, struck through and tagged Deleted. _2026-12-06_
 - **States are stated in words:** `This folder no longer exists` with path and Close;
   `NAME is offline` with no cached files; `Update Scope on NAME to view this folder`; slower
   live updates when a Linux machine runs out of file watches. _2026-12-06_
-- **Files and Search are interlocked pushbuttons above the tree; switching keeps both.**
+- **Files and Search are a `.fm-choice` pair above the tree; switching keeps both.**
   _2026-12-06_
 - **The filter matches any part of the path, in any letter case,** survives restart, and never
   changes the saved expanded folders. It shows at most 10,000 files and says so; above 200,000
@@ -87,4 +87,5 @@ edit or move a file across machines.
 - **Rename, delete and new file.** Agents and the file manager do those; the tab is for
   looking and small fixes.
 - **Cached files for offline remotes.** Showing stale files as current would mislead.
-- **A layout for narrow windows.** The tree and preview are always side by side.
+- **A designed layout for narrow windows.** Under 720 px the preview drops below the tree and
+  nothing else adapts.

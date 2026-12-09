@@ -52,7 +52,8 @@ without the owner's explicit approval ([the decision rule](docs/design/index.md#
 If the code needs a decision changed, leave the decision and flag the conflict.
 
 After a UI change, run `vp run check` and the tests for the changed code, then get one review
-from a subagent or new session given only the diff and `docs/design/review.md`. If you can't,
+from a subagent or new session given only the diff and `docs/design/review.md`, which names the other files to read. If you
+can't,
 say so in the change description.
 
 ## Project rules

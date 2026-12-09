@@ -23,8 +23,8 @@
   Home to reset. Its position survives restart. _2026-12-06_
 - **Each field heading is a button that opens a full-window picker** with field guidance,
   search across names, fragments and descriptions, and explicit pagination. Example images load
-  near the visible area. Its search and return control stay above the list. Use fragment is the
-  picker's one yellow button. Escape closes the picker before leaving fullscreen. _2026-12-06_
+  near the visible area. Its search and return control stay above the list. Each item has a Use
+  fragment button, which reads Use again on the one already picked. Escape closes the picker before leaving fullscreen. _2026-12-06_
 - **Picking copies text into the field.** Editing the copy never changes the library, and
   library edits never change field text. The item title and an Edited tag identify the copy.
   Restore rereads the library fragment explicitly. _2026-12-06_
