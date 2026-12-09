@@ -37,25 +37,16 @@ export async function expectTextKept(element: Locator, kept: string, action: () 
   ).toBe(false);
 }
 
-/** Saves the tab in both appearances and widths when SCOPE_TEST_SCREENSHOTS names a folder. */
+/** Saves the tab in both widths when SCOPE_TEST_SCREENSHOTS names a folder. */
 export async function saveScreenshots(page: Page, name: string) {
   const folder = process.env.SCOPE_TEST_SCREENSHOTS;
   if (!folder) return;
   await mkdir(folder, { recursive: true });
-  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
-  for (const appearance of ["light", "dark"] as const) {
-    await page.keyboard.press("ControlOrMeta+,");
-    await settings.getByLabel("Search settings").fill("color scheme");
-    await settings.getByLabel("Appearance", { exact: true }).selectOption(appearance);
-    await expect.poll(() => page.locator("html").getAttribute("data-theme")).toBe(appearance);
-    await page.keyboard.press("Escape");
-    await settings.waitFor({ state: "detached" });
-    for (const [width, size] of [
-      [1366, "laptop"],
-      [600, "narrow"],
-    ] as const) {
-      await page.setViewportSize({ width, height: 860 });
-      await page.screenshot({ path: join(folder, `harnesses-${name}-${appearance}-${size}.png`) });
-    }
+  for (const [width, size] of [
+    [1366, "laptop"],
+    [600, "narrow"],
+  ] as const) {
+    await page.setViewportSize({ width, height: 860 });
+    await page.screenshot({ path: join(folder, `harnesses-${name}-${size}.png`) });
   }
 }

@@ -9,96 +9,136 @@
   position: relative;
   flex: 1;
 }
-.canvas-toolbar {
+/*
+ * Floating tool plates over the mat: brushed aluminium, like the strip. Their
+ * markup names the light side, so the tools on them are lettered in ink.
+ */
+.canvas-toolbar,
+.canvas-bar,
+.canvas-card-toolbar {
+  /* Tools on a small plate are lettered at full strength. */
+  --fm-text-dim: var(--fm-ink);
   position: absolute;
-  top: var(--scope-space-3);
-  left: var(--scope-space-3);
   z-index: 2;
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--scope-space-1);
   align-items: center;
-  padding: var(--scope-space-1);
-  background: var(--scope-panel);
-  border: 1px solid var(--scope-line);
-  border-radius: var(--scope-radius-tab);
-  box-shadow: var(--scope-shadow);
+  gap: var(--fm-space-1);
+  padding: var(--fm-space-1) var(--fm-space-1) 5px;
+  border-radius: var(--fm-radius-control);
+  background: var(--fm-mat-alu);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.8),
+    0 0 0 1px #071a13,
+    0 3px 0 var(--fm-board-deep),
+    0 8px 12px rgb(5 28 20 / 0.5);
+}
+.canvas-toolbar {
+  top: var(--fm-space-3);
+  left: var(--fm-space-3);
+  flex-wrap: wrap;
 }
 .canvas-add {
   position: relative;
 }
 .canvas-add-menu {
   position: absolute;
-  top: calc(100% + var(--scope-space-1));
+  top: calc(100% + var(--fm-space-2));
   left: 0;
   min-width: 200px;
-  padding: var(--scope-space-1);
-  background: var(--scope-panel);
-  border: 1px solid var(--scope-line);
-  border-radius: var(--scope-radius-control);
-  box-shadow: var(--scope-shadow);
+  padding: 5px;
+  border: 1px solid #000;
+  border-radius: var(--fm-radius-plate);
+  background: var(--fm-mat-iron);
+  box-shadow: var(--fm-raise-3);
+  font-size: var(--fm-text-ui);
 }
 .canvas-add-item {
   display: block;
   width: 100%;
-  padding: var(--scope-space-2) var(--scope-space-3);
-  text-align: left;
-  color: var(--scope-text);
-  background: none;
+  padding: 6px 10px;
   border: 0;
-  border-radius: var(--scope-radius-control);
+  border-radius: var(--fm-radius-well);
+  background: none;
+  color: var(--fm-bone);
+  text-align: left;
 }
-.canvas-add-item:hover,
+.canvas-add-item:hover {
+  background: var(--fm-steel-600);
+}
 .canvas-add-item:focus-visible {
-  background: var(--scope-selected);
+  background: var(--fm-steel-500);
 }
+/*
+ * The board is a green cutting mat with a faint printed grid, calm enough that
+ * it never competes with a diagram's strokes. board.tsx sets the three camera
+ * variables, so the grid pans and zooms with the cards.
+ */
 .canvas-surface {
   position: relative;
   flex: 1;
   min-height: 0;
   overflow: clip;
-  background-color: var(--scope-strip);
-  background-image: radial-gradient(var(--scope-line) 1px, transparent 1px);
-  background-size: 24px 24px;
-  outline: none;
+  background-color: var(--fm-board);
+  background-image: var(--fm-tex-grid);
+  background-position: var(--board-x, 0) var(--board-y, 0);
+  background-size: calc(80px * var(--board-zoom, 1));
   touch-action: none;
 }
 .canvas-surface:focus-visible {
-  box-shadow: inset 0 0 0 var(--scope-focus-width) var(--scope-accent);
+  box-shadow: inset 0 0 0 1px var(--fm-bone);
 }
 .canvas-layer {
   position: absolute;
   inset: 0 auto auto 0;
   transform-origin: 0 0;
 }
+/* A card is a dark iron body under an iron title plate. Its picture is the card's own. */
 .canvas-card {
   position: absolute;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  background: var(--scope-canvas);
-  border: 1px solid var(--scope-line);
-  border-radius: var(--scope-radius-tab);
-  box-shadow: var(--scope-shadow);
+  border-radius: var(--fm-radius-control);
+  background: var(--fm-steel-900);
+  box-shadow:
+    0 0 0 1px #071a13,
+    0 3px 0 var(--fm-board-deep),
+    0 9px 14px rgb(5 28 20 / 0.5);
   cursor: grab;
   user-select: none;
 }
 .canvas-card:active {
   cursor: grabbing;
 }
-.canvas-card:focus-visible,
+/*
+ * Selected: a frame and a title plate in bone held back toward putty, lettered
+ * in ink, with brass grips on the corners.
+ */
 .canvas-card-selected {
-  outline: var(--scope-focus-width) solid var(--scope-accent);
-  outline-offset: var(--scope-focus-offset);
+  box-shadow:
+    0 0 0 3px var(--fm-bone-plate),
+    0 0 0 4px #071a13,
+    0 6px 0 var(--fm-board-deep),
+    0 12px 16px rgb(5 28 20 / 0.55);
 }
 .canvas-card-title {
   display: flex;
+  flex: none;
   align-items: center;
-  min-height: 36px;
-  padding: 0 var(--scope-space-3);
-  font-weight: 600;
-  color: var(--scope-text);
-  border-bottom: 1px solid var(--scope-line);
+  height: 28px;
+  padding: 0 10px;
+  border-bottom: 1px solid #000;
+  border-radius: var(--fm-radius-control) var(--fm-radius-control) 0 0;
+  background: linear-gradient(#33373b, #24272a);
+  color: var(--fm-bone);
+  font-size: var(--fm-text-detail);
+  font-weight: var(--fm-weight-strong);
+}
+.canvas-card-selected > .canvas-card-title {
+  border-bottom-color: var(--fm-ink);
+  border-radius: 1px 1px 0 0;
+  background: var(--fm-bone-plate);
+  box-shadow: inset 0 -1px 0 var(--fm-ink);
+  color: var(--fm-ink);
 }
 .canvas-card-title > span {
   overflow: hidden;
@@ -107,40 +147,76 @@
 }
 .canvas-card-title-input {
   width: 100%;
-  padding: var(--scope-space-1);
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid #000;
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-steel-950);
+  box-shadow: var(--fm-inset-1);
+  color: var(--fm-bone);
   font: inherit;
-  color: var(--scope-text);
-  background: var(--scope-panel);
-  border: 1px solid var(--scope-accent);
-  border-radius: var(--scope-radius-control);
+}
+.canvas-card-title-input:focus-visible {
+  outline-offset: 0;
 }
 .canvas-card-body {
   position: relative;
   display: grid;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+  border-radius: 0 0 var(--fm-radius-control) var(--fm-radius-control);
   place-items: center;
 }
 .canvas-card-empty {
-  color: var(--scope-muted);
-  font-size: var(--scope-text-detail);
+  color: var(--fm-bone-dim);
+  font-size: var(--fm-text-detail);
 }
+/* Brass resize grips on the four corners; they keep their size on screen at any zoom. */
 .canvas-card-resize {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 16px;
-  height: 16px;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--fm-ink);
+  background: var(--fm-mat-brass);
+  transform: scale(calc(1 / var(--board-zoom, 1)));
+}
+/* The grip is easier to catch than it looks. */
+.canvas-card-resize::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+.canvas-card-resize:hover {
+  background: linear-gradient(180deg, #fff3cf, var(--fm-brass-hi) 45%, var(--fm-brass));
+}
+.canvas-card-resize[data-corner="nw"] {
+  top: -7px;
+  left: -7px;
   cursor: nwse-resize;
-  background: linear-gradient(135deg, transparent 50%, var(--scope-accent) 50%);
-  border-bottom-right-radius: var(--scope-radius-tab);
+}
+.canvas-card-resize[data-corner="ne"] {
+  top: -7px;
+  right: -7px;
+  cursor: nesw-resize;
+}
+.canvas-card-resize[data-corner="sw"] {
+  bottom: -7px;
+  left: -7px;
+  cursor: nesw-resize;
+}
+.canvas-card-resize[data-corner="se"] {
+  right: -7px;
+  bottom: -7px;
+  cursor: nwse-resize;
 }
 .canvas-empty {
   position: absolute;
   inset: 50% 0 auto;
   margin: 0;
+  color: var(--fm-bone);
   text-align: center;
-  color: var(--scope-muted);
   pointer-events: none;
 }
 /* Present hides the pointer, so these stay less specific than its rule below. */
@@ -159,50 +235,45 @@
 .presentation-mode .canvas-view * {
   cursor: none !important;
 }
+/* A name that can be edited in place: flush until hovered or focused. */
 .canvas-name {
   width: 14rem;
-  height: 28px;
-  padding: 0 var(--scope-space-2);
-  font: inherit;
-  font-weight: 600;
-  color: var(--scope-text);
-  background: transparent;
+  height: var(--fm-control-compact);
+  padding: 0 var(--fm-space-2);
   border: 1px solid transparent;
-  border-radius: var(--scope-radius-control);
+  border-radius: var(--fm-radius-well);
+  background: transparent;
+  color: var(--fm-text);
+  font: inherit;
+  font-weight: var(--fm-weight-strong);
 }
 .canvas-name:hover {
-  border-color: var(--scope-line);
+  border-color: var(--fm-well-edge);
+  background: var(--fm-hover);
 }
 .canvas-name:focus-visible {
-  border-color: var(--scope-accent);
-  outline: none;
+  border-color: var(--fm-well-edge);
+  background: var(--fm-well);
+  outline-offset: 0;
 }
 .canvas-bar {
-  position: absolute;
-  bottom: var(--scope-space-3);
+  bottom: var(--fm-space-3);
   left: 50%;
-  z-index: 2;
-  display: flex;
-  gap: var(--scope-space-1);
-  align-items: center;
-  padding: var(--scope-space-1);
-  background: var(--scope-panel);
-  border: 1px solid var(--scope-line);
-  border-radius: var(--scope-radius-tab);
-  box-shadow: var(--scope-shadow);
   transform: translateX(-50%);
 }
 .canvas-zoom {
-  min-width: 3.5em;
-  font-size: var(--scope-text-detail);
-  font-variant-numeric: tabular-nums;
+  min-width: 48px;
+  border-radius: var(--fm-radius-plate);
+  background: var(--fm-steel-850);
+  box-shadow: inset 0 2px 3px #000;
+  color: var(--fm-bone);
+  font: 600 12px / var(--fm-control-small) var(--fm-font-mono);
   text-align: center;
-  color: var(--scope-muted);
 }
 .canvas-guide {
   position: absolute;
+  border: 0 solid var(--fm-bone);
   pointer-events: none;
-  border: 0 solid var(--scope-accent);
 }
 .canvas-card-editor {
   display: flex;
@@ -213,11 +284,13 @@
   position: relative;
   display: flex;
   flex: 1;
-  min-width: 0;
   flex-direction: column;
+  min-width: 0;
 }
 .canvas-card-area > .content-notice {
   margin: auto;
+  border: 1px solid #000;
+  border-radius: var(--fm-radius-plate);
 }
 .canvas-card-editor[data-resizing="true"] {
   cursor: col-resize;
@@ -226,64 +299,48 @@
 .canvas-card-editor[data-resizing="true"] .canvas-card-area {
   pointer-events: none;
 }
+/* The divider between a card and its chat: a brass strip to take hold of. */
 .canvas-chat-resizer {
   position: relative;
   flex: none;
   width: 5px;
+  border-left: 1px solid #000;
+  background: var(--fm-mat-brass-across);
+  box-shadow: inset -1px 0 0 rgb(0 0 0 / 0.5);
   cursor: col-resize;
   touch-action: none;
-  background: var(--scope-panel);
-  border-left: 1px solid var(--scope-line);
-  outline: none;
 }
-.canvas-chat-resizer::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 -2px;
-  width: 3px;
-  background: transparent;
-  transition: background var(--scope-motion);
-}
-.canvas-chat-resizer:hover::before,
-.canvas-chat-resizer:focus-visible::before,
-.canvas-card-editor[data-resizing="true"] .canvas-chat-resizer::before {
-  background: var(--scope-accent);
+.canvas-chat-resizer:hover,
+.canvas-chat-resizer:focus-visible,
+.canvas-card-editor[data-resizing="true"] .canvas-chat-resizer {
+  background: linear-gradient(90deg, #fff3cf, var(--fm-brass-hi) 55%, var(--fm-brass));
 }
 /* Main shows the chat view over this space; it stays empty in the workspace page. */
 .canvas-chat-slot {
   flex: none;
   min-width: 220px;
   max-width: calc(100% - 280px);
-  background: var(--scope-panel);
+  background: var(--fm-steel-900);
 }
 .canvas-card-toolbar {
-  position: absolute;
-  top: var(--scope-space-3);
-  left: var(--scope-space-3);
+  top: var(--fm-space-3);
+  left: var(--fm-space-3);
   z-index: 20;
-  display: flex;
-  max-width: calc(100% - 2 * var(--scope-space-3));
-  align-items: center;
-  gap: var(--scope-space-1);
-  padding: var(--scope-space-1);
+  max-width: calc(100% - 2 * var(--fm-space-3));
   touch-action: none;
-  background: var(--scope-panel);
-  border: 1px solid var(--scope-line);
-  border-radius: var(--scope-radius-tab);
-  box-shadow: var(--scope-shadow);
 }
 .canvas-card-grip {
   flex: none;
   width: 16px;
   height: 16px;
-  color: var(--scope-muted);
+  color: var(--fm-text-dim);
 }
 .canvas-card-tools {
   display: flex;
-  min-width: 0;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--scope-space-1);
+  gap: var(--fm-space-1);
+  min-width: 0;
 }
 .canvas-card-type-tools {
   display: contents;
@@ -291,10 +348,10 @@
 .canvas-card-heading {
   min-width: 0;
   max-width: 16rem;
-  margin: 0 var(--scope-space-1);
+  margin: 0 var(--fm-space-1);
   overflow: hidden;
-  font-size: var(--scope-text-ui);
-  font-weight: var(--scope-weight-medium);
+  font-size: var(--fm-text-ui);
+  font-weight: var(--fm-weight-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

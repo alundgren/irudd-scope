@@ -1,14 +1,15 @@
 # Desktop UI
 
-Read the [repo UX skill](../../../../.agents/skills/ux-guidance/SKILL.md) for UI
-changes and reviews. [UI decisions](../../../../ux.md) records product choices;
-[visual design](../../../../docs/visual-design.md) maps controls to shared tokens.
-
 `tokens.css` owns shared visual values. `style.css` maps them to component roles
 and lays out the desktop. Its Tailwind source scan covers all of `src/`,
 including plugin and workspace views. Reuse `components/ui/` controls. Keep arbitrary
-palette values out of components. Artifact content and Sketchpad drawing
-colors are separate from the control theme.
+palette values out of components. `fonts/` and `textures/` hold the bundled
+typefaces and metal textures the tokens name; the interface requests no fonts
+from the network. The look, its materials and which class to use for what are
+in [the design system](../../../../docs/design/system.md). `style.css` names the
+surfaces that take ink or bone lettering; add `fm-light` or `fm-dark` to markup
+that puts controls on the other side. Sketchpad drawing colors are separate
+from the controls.
 
 Call named operations on `window.scope`. Use type-only imports for main-owned
 contracts; do not bundle main-process code into the renderer. Persist drafts
@@ -19,5 +20,5 @@ views belong to `../plugins/`; library subscriptions and loading belong to
 `../library/`. This directory owns renderer startup, shared controls, settings,
 and theme tokens. Read the relevant area's instructions when changing a flow.
 
-Inspect the changed flow in real Electron with synthetic data. Verify both
-appearances, keyboard access, and the affected narrow-window and failure states.
+Inspect the changed flow in real Electron with synthetic data. Verify keyboard
+access and the affected failure states at 1920×1080 and 1440×900.

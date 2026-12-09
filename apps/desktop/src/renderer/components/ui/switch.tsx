@@ -1,5 +1,6 @@
 import { useId } from "react";
 
+/** A lever: the side its brass knob rests on says on or off, and the word sits beside it. */
 export function Switch({
   label,
   checked,
@@ -26,7 +27,7 @@ export function Switch({
         <button
           id={id}
           type="button"
-          className="setting-switch-button"
+          className="fm-toggle"
           role="switch"
           aria-labelledby={`${id}-label`}
           aria-describedby={describedBy}
@@ -34,7 +35,7 @@ export function Switch({
           disabled={disabled}
           onClick={() => onCheckedChange(!checked)}
         >
-          <span className="setting-switch-thumb" aria-hidden="true" />
+          <span className="fm-toggle-lever" aria-hidden="true" />
         </button>
       </div>
     </div>

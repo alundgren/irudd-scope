@@ -475,6 +475,7 @@ export function PromptsView({ context, tab, active }: TabProps) {
                 </small>
               </span>
               <Button
+                variant="primary"
                 disabled={!rendered}
                 onClick={async () => {
                   try {

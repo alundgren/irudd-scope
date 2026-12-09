@@ -1,7 +1,16 @@
-import { Bookmark, LockKeyhole } from "lucide-react";
+import { Bolt, LockKeyhole } from "lucide-react";
 import { Button } from "../renderer/components/ui/button.tsx";
 import { isBuiltinTab } from "../plugins/registry.ts";
 import type { Tab } from "./contract.ts";
+
+/** A permanent tab's bolt: the filled head. The outline bolt offers it on a temporary tab. */
+function BoltHead() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z" />
+    </svg>
+  );
+}
 
 export function TabPermanence({
   tab,
@@ -17,13 +26,13 @@ export function TabPermanence({
   if (isBuiltinTab(tab))
     return (
       <span
-        className="tab-permanent is-permanent inline-flex size-6 shrink-0 items-center justify-center"
+        className="tab-permanent is-permanent"
         role="img"
         aria-label={`Built-in tab: ${title}`}
         title="Built-in · Always permanent"
         data-tab-drag-ignore
       >
-        <LockKeyhole size={14} aria-hidden="true" />
+        <LockKeyhole aria-hidden="true" />
       </span>
     );
   return (
@@ -37,7 +46,7 @@ export function TabPermanence({
       title={permanent ? "Permanent · Make temporary" : "Keep permanently"}
       onClick={() => void onPermanent(tab.id, !permanent)}
     >
-      <Bookmark fill={permanent ? "currentColor" : "none"} />
+      {permanent ? <BoltHead /> : <Bolt />}
     </Button>
   );
 }

@@ -125,6 +125,7 @@ export function TabBar({
           onRestore={onRestore}
           drag={drag}
           hiddenIds={hiddenIds}
+          selectedId={selectedId}
           artifacts={artifacts}
           unread={unread}
           unreadTabs={unreadTabs}
@@ -180,20 +181,8 @@ export function TabBar({
                   }
                   onClick={() => onSelect(id)}
                 >
-                  {label?.icon || label?.machine ? (
-                    <>
-                      {label.icon && <label.icon className="tab-icon" aria-hidden />}
-                      {label.machine && (
-                        <>
-                          <span className="tab-machine">{label.machine}</span>
-                          <span className="tab-machine-separator"> · </span>
-                        </>
-                      )}
-                      <span className="tab-label-title">{title}</span>
-                    </>
-                  ) : (
-                    title
-                  )}
+                  <span className="tab-name">{title}</span>
+                  {label?.machine && <span className="fm-dymo">{label.machine}</span>}
                 </button>
                 {((artifactId && unread.has(artifactId)) || unreadTabs.has(id)) && (
                   <span
@@ -227,7 +216,7 @@ export function TabBar({
       </nav>
       <Button
         variant="ghost"
-        size="icon"
+        size="icon-sm"
         className="search-trigger"
         ref={controlsButton}
         aria-label="Search and controls"

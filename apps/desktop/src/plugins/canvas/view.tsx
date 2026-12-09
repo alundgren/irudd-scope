@@ -88,7 +88,6 @@ export function CanvasView({
         .chatLayout({
           target: { tabId: context.tabId, cardId: before },
           bounds: null,
-          theme: "light",
           closed: true,
         })
         .catch(() => {});

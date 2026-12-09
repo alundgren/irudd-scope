@@ -167,7 +167,9 @@ export function ClashQuestion({ question: current }: { question: Question | unde
           <Button variant="secondary" onClick={() => current?.answer("keep", all)}>
             Keep both
           </Button>
-          <Button onClick={() => current?.answer("replace", all)}>Replace</Button>
+          <Button variant="primary" onClick={() => current?.answer("replace", all)}>
+            Replace
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

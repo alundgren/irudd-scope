@@ -6,8 +6,7 @@ Each document owns one kind of information:
 - `development.md`: setup, commands, tests, lint, format, and runtime configuration.
 - `storage.md`: data locations, backup, recovery, and supported imports.
 - `technology.md`: installed technologies and their practical costs.
-- `visual-design.md`: current desktop controls and token usage.
-- Root `ux.md`: settled product behavior and reasons for house-style exceptions.
+- `design/`: who each area is for, the look, per-area product decisions, and UI review. Start at `design/index.md`.
 - `packages/protocol/README.md`: the public artifact API beside its contracts.
 
 Verify behavior against code before documenting it. Keep version numbers in

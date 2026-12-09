@@ -348,7 +348,7 @@ export function FolderTree({
               data-placeholder={row.placeholder}
               style={{
                 transform: `translateY(${index * ROW_HEIGHT}px)`,
-                paddingLeft: `calc(${row.depth - 1} * var(--folder-indent) + var(--scope-space-2))`,
+                paddingLeft: `calc(${row.depth - 1} * var(--folder-indent) + var(--fm-space-2))`,
               }}
               onClick={() => activate(row)}
               onContextMenu={(event) => {

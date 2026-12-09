@@ -325,7 +325,7 @@ function MemoryView({ tab, active, context }: TabProps) {
             <div
               role="tablist"
               aria-label="Librarian views"
-              className="librarian-tabs"
+              className="librarian-tabs fm-tabs"
               onKeyDown={(event) => {
                 if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
                 event.preventDefault();
@@ -422,7 +422,7 @@ function MemoryView({ tab, active, context }: TabProps) {
                 }
               />
               <div className="memory-note-actions">
-                <Button disabled={busy} onClick={() => void decide("accept")}>
+                <Button variant="primary" disabled={busy} onClick={() => void decide("accept")}>
                   Accept proposal
                 </Button>
                 <Button variant="secondary" disabled={busy} onClick={() => void decide("reject")}>

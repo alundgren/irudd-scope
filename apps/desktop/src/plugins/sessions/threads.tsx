@@ -11,6 +11,7 @@ import {
   type ThreadNode,
   type TreeTotals,
 } from "./model.ts";
+import { Choice } from "./parts.tsx";
 
 export function TokenBar({ tokens }: { tokens: SessionTokens }) {
   const sum = TOKEN_KINDS.reduce((total, [key]) => total + tokens[key], 0);
@@ -222,18 +223,7 @@ export function ThreadsList({
           onChange={(event) => setSearch(event.target.value)}
         />
         <span className="sessions-label">in</span>
-        <div className="sessions-seg" role="group" aria-label="Search in">
-          {WHERE.map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={where === value}
-              onClick={() => setWhere(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <Choice label="Search in" options={WHERE} value={where} onChange={setWhere} />
       </div>
       {where !== "titles" && needle ? (
         <SearchHits hits={hits} total={all.length} where={where} needle={needle} onOpen={onOpen} />

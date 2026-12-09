@@ -8,7 +8,6 @@ import type {
   TabState,
   WorkspaceFlushPurpose,
 } from "../workspace/contract.ts";
-import type { Theme } from "../renderer/appearance.ts";
 import type { TabEvents } from "./events.ts";
 
 export type TabContext = {
@@ -31,9 +30,9 @@ export type TabContext = {
 /** How the strip, tooltip, and drawer describe a tab that is not a publication. */
 export type TabLabel = {
   title: string;
-  /** Shown before the title in the strip, so the tab's kind is visible at a glance. */
+  /** Leads the tab's drawer row, so its kind is visible at a glance. */
   icon?: LucideIcon;
-  /** Shown first in the accent colour, and never cut when the title is shortened. */
+  /** The remote machine: a prefix of the title in the strip, a label tape in the drawer. */
   machine?: string;
   /** The drawer's second line. */
   detail: string;
@@ -46,7 +45,6 @@ export type TabProps = {
   active: boolean;
   tab: Tab;
   context: TabContext;
-  theme: Theme;
   focus: boolean;
   viewing: boolean;
   artifact?: Artifact;

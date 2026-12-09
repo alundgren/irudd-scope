@@ -1,8 +1,8 @@
 .memory-view {
   height: 100%;
   overflow: auto;
-  padding: var(--scope-space-4);
-  color: var(--scope-text);
+  padding: var(--fm-space-4);
+  color: var(--fm-bone);
 }
 .memory-toolbar,
 .memory-note-actions,
@@ -11,82 +11,91 @@
 .memory-graph-controls {
   display: flex;
   align-items: center;
-  gap: var(--scope-space-2);
+  gap: var(--fm-space-2);
   flex-wrap: wrap;
 }
 .memory-toolbar {
   position: sticky;
-  top: calc(-1 * var(--scope-space-4));
-  background: var(--scope-canvas);
-  padding-block: var(--scope-space-2);
+  top: calc(-1 * var(--fm-space-4));
+  background: var(--fm-bench);
+  padding-block: var(--fm-space-2);
   z-index: 1;
 }
 .memory-search {
   display: flex;
-  gap: var(--scope-space-1);
+  gap: var(--fm-space-1);
   flex: 1;
   min-width: 160px;
 }
 .memory-location {
   justify-content: space-between;
-  color: var(--scope-muted);
-  margin-block: var(--scope-space-2);
+  color: var(--fm-bone-dim);
+  margin-block: var(--fm-space-2);
   overflow-wrap: anywhere;
 }
 .memory-note,
 .memory-results,
 .memory-editor {
   max-width: 1000px;
-  margin: var(--scope-space-4) auto;
+  margin: var(--fm-space-4) auto;
 }
 .memory-note-actions {
-  margin-bottom: var(--scope-space-3);
+  margin-bottom: var(--fm-space-3);
 }
 .memory-note-actions code,
 .memory-note-actions small {
   overflow-wrap: anywhere;
 }
+/* A memory is read on paper. */
 .memory-wiki.markdown-document {
-  padding: var(--scope-space-4) 0;
+  max-width: var(--fm-reading-width);
+  min-height: 0;
   margin: 0;
-  max-width: 76ch;
+  padding: var(--fm-space-6) var(--fm-space-8);
+  border: 1px solid #000;
+  border-radius: var(--fm-radius-well);
 }
 .memory-wiki a,
 .memory-link-list button {
-  color: var(--scope-accent);
+  color: var(--fm-bone);
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
+}
+.memory-wiki a {
+  color: var(--fm-ink-link);
 }
 .memory-link-list {
   list-style: none;
   padding: 0;
 }
 .memory-link-list li {
-  margin-block: var(--scope-space-3);
+  margin-block: var(--fm-space-3);
 }
 .memory-link-list small {
   display: block;
-  color: var(--scope-muted);
+  color: var(--fm-bone-dim);
   overflow-wrap: anywhere;
 }
 .memory-link-list button {
-  background: none;
+  margin-left: calc(var(--fm-space-2) * -1);
+  padding: 2px var(--fm-space-2);
   border: 0;
-  padding: 0;
-  text-align: left;
+  border-radius: var(--fm-radius-well);
+  background: none;
   font: inherit;
+  text-align: left;
 }
 .memory-error {
-  color: var(--scope-danger);
+  color: var(--fm-danger-text);
 }
 .memory-notice,
 .memory-error {
-  margin-block: var(--scope-space-3);
+  margin-block: var(--fm-space-3);
   overflow-wrap: anywhere;
 }
 .memory-editor textarea {
-  font-family: var(--scope-font-mono);
+  font-family: var(--fm-font-mono);
   min-height: 280px;
   max-height: 65vh;
   field-sizing: fixed;
@@ -97,10 +106,11 @@
   overflow-wrap: anywhere;
   max-height: 45vh;
   overflow: auto;
-  font-family: var(--scope-font-mono);
-  border: 1px solid var(--scope-outline);
-  border-radius: var(--scope-radius-control);
-  padding: var(--scope-space-3);
+  font-family: var(--fm-font-mono);
+  border: 1px solid #000;
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-bench-well);
+  padding: var(--fm-space-3);
 }
 .memory-graph-scroll {
   overflow: auto;
@@ -111,31 +121,30 @@
   min-width: 620px;
 }
 .memory-graph-edge {
-  stroke: var(--scope-outline);
+  stroke: var(--fm-bench-line);
   stroke-width: 1.5;
 }
 .memory-graph-node {
   cursor: pointer;
 }
 .memory-graph-node rect {
-  fill: var(--scope-panel);
-  stroke: var(--scope-outline);
+  fill: var(--fm-bench-raised);
+  stroke: var(--fm-bench-line);
 }
 .memory-graph-node:hover rect,
 .memory-graph-node:focus rect {
-  fill: var(--scope-selected);
-  stroke: var(--scope-accent);
+  fill: var(--fm-bench-selected);
+  stroke: var(--fm-bone);
   stroke-width: 2;
 }
 .memory-graph-node text {
-  fill: var(--scope-text);
-  font-family: var(--scope-font-ui);
-  font-size: var(--scope-text-ui);
+  fill: var(--fm-bone);
+  font-family: var(--fm-font-ui);
+  font-size: var(--fm-text-ui);
 }
 .memory-link-list button:focus-visible {
-  outline: var(--scope-focus-width) solid var(--scope-accent);
-  outline-offset: var(--scope-focus-offset);
-  border-radius: var(--scope-radius-control);
+  background: var(--fm-bench-selected);
+  text-decoration-thickness: 2px;
 }
 @media (max-width: 640px) {
   .memory-search {
@@ -143,10 +152,10 @@
     flex-basis: 100%;
   }
   .memory-view {
-    padding: var(--scope-space-2);
+    padding: var(--fm-space-2);
   }
   .memory-toolbar {
-    top: calc(-1 * var(--scope-space-2));
+    top: calc(-1 * var(--fm-space-2));
   }
 }
 .librarian-view {
@@ -161,49 +170,28 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--scope-space-2);
-  margin-bottom: var(--scope-space-3);
+  gap: var(--fm-space-2);
+  margin-bottom: var(--fm-space-3);
 }
 .librarian-header > .memory-note-actions {
   margin-bottom: 0;
 }
 .librarian-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--scope-space-1);
-  border-bottom: 1px solid var(--scope-line);
+  border-bottom: 1px solid var(--fm-bench-line);
   flex-basis: 100%;
   order: 3;
 }
-.librarian-tabs [role="tab"] {
-  background: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: var(--scope-text);
-  font: inherit;
-  padding: var(--scope-space-2) var(--scope-space-3);
-  cursor: pointer;
-}
-.librarian-tabs [role="tab"][aria-selected="true"] {
-  border-bottom-color: var(--scope-accent);
-  color: var(--scope-accent);
-}
-.librarian-tabs [role="tab"]:focus-visible {
-  outline: var(--scope-focus-width) solid var(--scope-accent);
-  outline-offset: calc(-1 * var(--scope-focus-width));
-  border-radius: var(--scope-radius-control);
-}
 .librarian-note,
 .librarian-path {
-  color: var(--scope-muted);
+  color: var(--fm-bone-dim);
   overflow-wrap: anywhere;
 }
 .librarian-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: var(--scope-space-2);
-  margin-bottom: var(--scope-space-3);
+  gap: var(--fm-space-2);
+  margin-bottom: var(--fm-space-3);
 }
 .librarian-toolbar .memory-search {
   flex: 1 1 260px;
@@ -214,7 +202,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: var(--scope-space-2);
+  gap: var(--fm-space-2);
 }
 .librarian-filters .librarian-note {
   flex-basis: 100%;
@@ -223,25 +211,28 @@
 .librarian-filter {
   display: grid;
   gap: 2px;
-  color: var(--scope-muted);
+  color: var(--fm-bone-dim);
 }
 .librarian-split {
   display: grid;
   grid-template-columns: minmax(240px, 2fr) minmax(0, 3fr);
-  gap: var(--scope-space-4);
+  gap: var(--fm-space-4);
   align-items: start;
 }
 .librarian-results {
   min-width: 0;
 }
+/* The open result: a lifted enamel plate with the bone bar on its leading edge. */
 .librarian-results [aria-current="true"] {
-  font-weight: var(--scope-weight-strong);
+  background: var(--fm-bench-selected);
+  box-shadow: inset var(--fm-bar) 0 0 var(--fm-bone);
+  font-weight: var(--fm-weight-strong);
 }
 .librarian-reader,
 .librarian-detail {
   min-width: 0;
-  border-left: 1px solid var(--scope-line);
-  padding-left: var(--scope-space-4);
+  border-left: 1px solid var(--fm-bench-line);
+  padding-left: var(--fm-space-4);
 }
 .librarian-detail h2 {
   overflow-wrap: anywhere;
@@ -249,10 +240,10 @@
 .librarian-facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--scope-space-1) var(--scope-space-3);
+  gap: var(--fm-space-1) var(--fm-space-3);
 }
 .librarian-facts dt {
-  color: var(--scope-muted);
+  color: var(--fm-bone-dim);
 }
 .librarian-facts dd {
   margin: 0;
@@ -263,22 +254,22 @@
 }
 
 .librarian-labels {
-  color: var(--scope-muted);
+  color: var(--fm-bone-dim);
   margin: 0;
 }
 .librarian-view h3 {
-  font-weight: var(--scope-weight-strong);
-  margin-top: var(--scope-space-4);
+  font-weight: var(--fm-weight-strong);
+  margin-top: var(--fm-space-4);
 }
 .librarian-tags,
 .librarian-sections {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--scope-space-1);
+  gap: var(--fm-space-1);
 }
 .librarian-sections {
-  border-top: 1px solid var(--scope-line);
-  padding-top: var(--scope-space-3);
+  border-top: 1px solid var(--fm-bench-line);
+  padding-top: var(--fm-space-3);
 }
 .librarian-narrow-only {
   display: none;
@@ -286,21 +277,21 @@
 .librarian-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--scope-space-3);
-  color: var(--scope-muted);
+  gap: var(--fm-space-3);
+  color: var(--fm-bone-dim);
 }
 .librarian-legend .reference::before,
 .librarian-legend .tagged::before {
   content: "";
   display: inline-block;
   width: 24px;
-  margin-right: var(--scope-space-1);
+  margin-right: var(--fm-space-1);
   vertical-align: middle;
-  border-top: 2px solid var(--scope-outline);
+  border-top: 2px solid var(--fm-bench-line);
 }
 .librarian-legend .tagged::before {
   border-top-style: dotted;
-  border-top-color: var(--scope-accent);
+  border-top-color: var(--fm-bone);
 }
 .librarian-graph svg {
   display: block;
@@ -308,46 +299,49 @@
   max-height: 60vh;
 }
 .librarian-edge {
-  stroke: var(--scope-outline);
+  stroke: var(--fm-bench-line);
   stroke-width: 1.5;
 }
 .librarian-edge.tagged {
-  stroke: var(--scope-accent);
+  stroke: var(--fm-bone);
   stroke-dasharray: 2 4;
 }
 .memory-graph-node.focus rect {
-  stroke: var(--scope-accent);
+  stroke: var(--fm-bone);
   stroke-width: 2;
 }
 .memory-graph-node text.detail {
-  fill: var(--scope-muted);
+  fill: var(--fm-bone-dim);
 }
 .memory-graph-node:focus-visible {
   outline: none;
 }
 .memory-graph-node:focus-visible rect {
-  stroke: var(--scope-accent);
+  stroke: var(--fm-bone);
   stroke-width: 3;
 }
 .librarian-stages > .librarian-note {
-  margin-bottom: var(--scope-space-3);
+  margin-bottom: var(--fm-space-3);
 }
 .librarian-stage-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: var(--scope-space-4);
+  gap: var(--fm-space-4);
 }
 .librarian-stage {
-  border-top: 3px solid var(--scope-outline);
-  padding-top: var(--scope-space-2);
+  border-top: 3px solid var(--fm-bench-line);
+  padding-top: var(--fm-space-2);
   min-width: 0;
 }
-.librarian-stage.silver,
-.librarian-stage.gold {
-  border-top-color: var(--scope-accent);
+/* The three stages are categories, so each takes an oxide. */
+.librarian-stage.bronze {
+  border-top-color: var(--fm-oxide-4);
+}
+.librarian-stage.silver {
+  border-top-color: var(--fm-steel-200);
 }
 .librarian-stage.gold {
-  border-top-width: 5px;
+  border-top-color: var(--fm-oxide-3);
 }
 .librarian-machine-list,
 .librarian-unavailable {
@@ -355,25 +349,25 @@
   list-style: none;
 }
 .librarian-machine {
-  border-top: 1px solid var(--scope-line);
-  padding-block: var(--scope-space-3);
+  border-top: 1px solid var(--fm-bench-line);
+  padding-block: var(--fm-space-3);
 }
 .librarian-offline {
-  color: var(--scope-muted);
-  font-weight: var(--scope-weight-regular);
+  color: var(--fm-bone-dim);
+  font-weight: var(--fm-weight-medium);
 }
 .librarian-attention {
-  color: var(--scope-danger);
-  font-weight: var(--scope-weight-regular);
+  color: var(--fm-bone);
+  font-weight: var(--fm-weight-strong);
 }
 .librarian-unavailable li::before {
   content: "– ";
-  color: var(--scope-muted);
+  color: var(--fm-bone-dim);
 }
 .librarian-stage-detail {
-  border-top: 1px solid var(--scope-line);
-  margin-top: var(--scope-space-4);
-  padding-top: var(--scope-space-3);
+  border-top: 1px solid var(--fm-bench-line);
+  margin-top: var(--fm-space-4);
+  padding-top: var(--fm-space-3);
 }
 @container (max-width: 899px) {
   .librarian-split {
@@ -411,13 +405,13 @@
 .librarian-comparison {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--scope-space-4);
+  gap: var(--fm-space-4);
 }
 .librarian-comparison pre,
 .librarian-recovered {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-family: var(--scope-font-mono);
+  font-family: var(--fm-font-mono);
   max-height: 45vh;
   overflow: auto;
 }
@@ -425,7 +419,7 @@
   overflow-wrap: anywhere;
 }
 .librarian-proposal details {
-  margin-block: var(--scope-space-4);
+  margin-block: var(--fm-space-4);
 }
 .librarian-proposal details code {
   overflow-wrap: anywhere;

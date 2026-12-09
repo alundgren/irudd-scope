@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import type { GrammarState, HighlighterCore } from "shiki/core";
 
-/** A run of text in one colour. `style` holds `light-dark()` colours for both appearances. */
+/** A run of text in one colour. `style` names a `--fm-code-*` token from tokens.css. */
 export type ColoredText = { text: string; style?: CSSProperties };
 
 /** Text larger than this stays plain, so huge logs and data files open quickly. */
@@ -27,6 +27,11 @@ const EXTENSIONS: Record<string, string> = {
 // Plain text formats that have a Shiki grammar but gain nothing from it.
 const PLAIN = new Set(["txt", "text", "log", "csv", "tsv"]);
 
+// Colours are CSS variables, so the palette lives with the other tokens.
+const THEME = "factory-metal";
+const ITALIC = 1;
+const BOLD = 2;
+
 let highlighter: Promise<HighlighterCore> | undefined;
 let languages: Promise<typeof import("shiki/langs")> | undefined;
 
@@ -48,19 +53,15 @@ export async function languageFor(fileName: string): Promise<string | undefined>
 }
 
 async function load(language: string): Promise<HighlighterCore> {
-  highlighter ??= Promise.all([
-    import("shiki/core"),
-    import("shiki/engine/javascript"),
-    import("shiki/themes/github-light.mjs"),
-    import("shiki/themes/github-dark.mjs"),
-  ]).then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }, light, dark]) =>
-    // The JavaScript engine avoids WebAssembly; `forgiving` leaves the rare unsupported
-    // pattern uncoloured instead of failing the whole file.
-    createHighlighterCore({
-      themes: [light.default, dark.default],
-      langs: [],
-      engine: createJavaScriptRegexEngine({ forgiving: true }),
-    }),
+  highlighter ??= Promise.all([import("shiki/core"), import("shiki/engine/javascript")]).then(
+    ([{ createHighlighterCore, createCssVariablesTheme }, { createJavaScriptRegexEngine }]) =>
+      // The JavaScript engine avoids WebAssembly; `forgiving` leaves the rare unsupported
+      // pattern uncoloured instead of failing the whole file.
+      createHighlighterCore({
+        themes: [createCssVariablesTheme({ name: THEME, variablePrefix: "--fm-code-" })],
+        langs: [],
+        engine: createJavaScriptRegexEngine({ forgiving: true }),
+      }),
   );
   const core = await highlighter;
   if (!core.getLoadedLanguages().includes(language)) {
@@ -72,11 +73,16 @@ async function load(language: string): Promise<HighlighterCore> {
   return core;
 }
 
-function style(htmlStyle: Record<string, string>): CSSProperties {
-  const result: Record<string, string> = {};
-  for (const [key, value] of Object.entries(htmlStyle))
-    result[key.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())] = value;
-  return result as CSSProperties;
+function style(
+  color: string | undefined,
+  fontStyle: number | undefined,
+): CSSProperties | undefined {
+  if (!color && !fontStyle) return undefined;
+  return {
+    ...(color ? { color } : {}),
+    ...(fontStyle && fontStyle & ITALIC ? { fontStyle: "italic" } : {}),
+    ...(fontStyle && fontStyle & BOLD ? { fontWeight: 600 } : {}),
+  };
 }
 
 /**
@@ -97,8 +103,7 @@ export async function colorBlocks(
   for (let first = 0; first < lines.length && !signal.aborted; first += blockLines) {
     const result = core.codeToTokens(lines.slice(first, first + blockLines).join("\n"), {
       lang: language,
-      themes: { light: "github-light", dark: "github-dark" },
-      defaultColor: "light-dark()",
+      theme: THEME,
       tokenizeMaxLineLength: MAX_COLORED_LINE,
       ...(grammarState ? { grammarState } : {}),
     });
@@ -107,10 +112,10 @@ export async function colorBlocks(
     onBlock(
       first / blockLines,
       result.tokens.map((line) =>
-        line.map((token) => ({
-          text: token.content,
-          ...(token.htmlStyle ? { style: style(token.htmlStyle) } : {}),
-        })),
+        line.map((token) => {
+          const tokenStyle = style(token.color, token.fontStyle);
+          return { text: token.content, ...(tokenStyle ? { style: tokenStyle } : {}) };
+        }),
       ),
     );
     await new Promise((resolve) => setTimeout(resolve, 0));

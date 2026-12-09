@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { SettingsUpdate, SettingsView } from "../settings.ts";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
+import { Working } from "./components/ui/working.tsx";
 
 export function ProviderSettings({
   active,
@@ -93,7 +94,7 @@ export function ProviderSettings({
         </p>
         <div className="installation-actions">
           <Button type="submit" disabled={disabled || !apiKey.trim()}>
-            {busy ? "Saving…" : "Save key"}
+            Save key
           </Button>
           {hasApiKey && (
             <Button
@@ -105,6 +106,12 @@ export function ProviderSettings({
             >
               Remove key
             </Button>
+          )}
+          {busy && (
+            <span className="secondary fm-working" role="status">
+              <Working label="Saving key" />
+              Saving…
+            </span>
           )}
         </div>
       </form>

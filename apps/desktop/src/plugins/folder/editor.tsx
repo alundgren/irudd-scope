@@ -232,6 +232,7 @@ export function FolderEditActions({
       </span>
       <Button
         size="sm"
+        variant="primary"
         disabled={!unsaved || edit.saving || edit.changed === "changed"}
         onClick={() => void edits.save(path, edit.changed === "deleted")}
       >

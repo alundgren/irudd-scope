@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Copy } from "lucide-react";
 import { decode } from "@irudd-scope/protocol";
 import { Button } from "../../renderer/components/ui/button.tsx";
-import { useRemotes } from "../../renderer/remote-names.ts";
-import type { Theme } from "../../renderer/appearance.ts";
+import { localMachineName, useRemotes } from "../../renderer/remote-names.ts";
 import type { TabContext } from "../api.ts";
 import type { Tab } from "../../workspace/contract.ts";
 import { FolderTabState, folderAncestors, type FolderTabData } from "./contract.ts";
@@ -56,18 +55,17 @@ export function FolderView({
   tab,
   context,
   active,
-  theme,
 }: {
   tab: Tab;
   context: TabContext;
   active: boolean;
-  theme: Theme;
 }) {
   const data = decode(FolderTabState, tab.state).data;
   const updateReading = (next: FolderTabData) => context.updateState({ version: 1, data: next });
   const remotes = useRemotes();
   const remote = data.machineId === "local" ? undefined : data.machineId;
-  const machine = remote ? (remotes.get(remote)?.name ?? "The remote") : "This computer";
+  const localMachine = localMachineName(window.scope.platform);
+  const machine = remote ? (remotes.get(remote)?.name ?? "The remote") : localMachine;
   const { listings, failed, status, live, load, retry } = useFolder(tab.id, data, active);
   const filter = useFolderFilter(tab.id, data.filter, data.showIgnored, status.kind === "ok");
   const [mode, setMode] = useState<"files" | "search">("files");
@@ -214,7 +212,7 @@ export function FolderView({
         </p>
       )}
       <header className="folder-bar" hidden={fullPreview}>
-        {remote && <span className="folder-machine">{machine}</span>}
+        {remote && <span className="fm-dymo">{machine}</span>}
         <code className="folder-path" title={data.path}>
           {data.path}
         </code>
@@ -232,8 +230,7 @@ export function FolderView({
       </header>
       {!live && status.kind === "ok" && (
         <p className="folder-notice" role="status">
-          Live updates are slower on {remote ? machine : "this computer"}. Scope checks for changes
-          every few seconds.
+          Live updates are slower on {machine}. Scope checks for changes every few seconds.
         </p>
       )}
       <FolderTransfers
@@ -245,23 +242,21 @@ export function FolderView({
       {status.kind === "ok" ? (
         <div className="folder-body">
           <div className="folder-side" hidden={fullPreview}>
-            <nav className="folder-find-modes" aria-label="Find in folder">
-              <Button
-                variant={mode === "files" ? "secondary" : "ghost"}
-                size="sm"
+            <nav className="folder-find-modes fm-choice" aria-label="Find in folder">
+              <button
+                type="button"
                 aria-pressed={mode === "files"}
                 onClick={() => setMode("files")}
               >
                 Files
-              </Button>
-              <Button
-                variant={mode === "search" ? "secondary" : "ghost"}
-                size="sm"
+              </button>
+              <button
+                type="button"
                 aria-pressed={mode === "search"}
                 onClick={() => setMode("search")}
               >
                 Search
-              </Button>
+              </button>
             </nav>
             <div className="folder-find" hidden={mode !== "files"}>
               <input
@@ -295,7 +290,7 @@ export function FolderView({
                       </Button>
                     </>
                   ) : (
-                    filterStatus(filter, remote ? machine : "this computer")
+                    filterStatus(filter, machine)
                   )}
                 </div>
               )}
@@ -339,7 +334,6 @@ export function FolderView({
               edits={edits}
               expanded={fullPreview}
               onExpand={setFullPreview}
-              theme={theme}
             />
           ) : (
             <p className="folder-preview folder-state">Select a file to preview it.</p>

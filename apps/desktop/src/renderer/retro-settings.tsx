@@ -3,7 +3,7 @@ import type { RetroConfiguration, RetroRuntime } from "@irudd-scope/protocol/ret
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.tsx";
-import { Switch } from "./components/ui/switch.tsx";
+import { Working } from "./components/ui/working.tsx";
 import { SettingsSection } from "./settings-section.tsx";
 import { RetroHistory } from "./retro-history.tsx";
 import { retroError } from "./retro-error.ts";
@@ -160,7 +160,12 @@ export function RetroSettings({ query }: { query: string }) {
       <Button type="button" variant="secondary" onClick={() => setHistory(true)}>
         Open retrospective history
       </Button>
-      {!configuration && !error && <p role="status">Loading retrospective settings…</p>}
+      {!configuration && !error && (
+        <p role="status" className="fm-working">
+          <Working label="Loading retrospective settings" />
+          Loading retrospective settings…
+        </p>
+      )}
       {configuration && (
         <>
           <h3>Session locations</h3>
@@ -178,25 +183,31 @@ export function RetroSettings({ query }: { query: string }) {
                     ? source.location.endpoint
                     : source.name}
               </p>
-              <Switch
-                label={`Include ${source.name}`}
-                checked={source.included}
-                onCheckedChange={(included) => updateSource(source.id, { included })}
-              />
+              <label className="retro-option">
+                <input
+                  type="checkbox"
+                  checked={source.included}
+                  onChange={(event) => updateSource(source.id, { included: event.target.checked })}
+                />
+                <span>Include {source.name}</span>
+              </label>
               <div className="retro-runtime-choices">
                 {(["codex", "claude"] as const).map((runtime) => (
-                  <Switch
-                    key={runtime}
-                    label={runtime === "codex" ? "Codex sessions" : "Claude sessions"}
-                    checked={source.runtimes.includes(runtime)}
-                    onCheckedChange={(checked) =>
-                      updateSource(source.id, {
-                        runtimes: checked
-                          ? [...source.runtimes, runtime]
-                          : source.runtimes.filter((value: RetroRuntime) => value !== runtime),
-                      })
-                    }
-                  />
+                  <label className="retro-option" key={runtime}>
+                    <input
+                      type="checkbox"
+                      checked={source.runtimes.includes(runtime)}
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        updateSource(source.id, {
+                          runtimes: checked
+                            ? [...source.runtimes, runtime]
+                            : source.runtimes.filter((value: RetroRuntime) => value !== runtime),
+                        });
+                      }}
+                    />
+                    <span>{runtime === "codex" ? "Codex sessions" : "Claude sessions"}</span>
+                  </label>
                 ))}
               </div>
               <details>
@@ -261,14 +272,20 @@ export function RetroSettings({ query }: { query: string }) {
             </div>
           ))}
           <h3>Optional memory</h3>
-          <Switch
-            label="Memory suggestions"
-            checked={configuration.memory.enabled}
-            disabled={busy}
-            onCheckedChange={(enabled) =>
-              change({ ...configuration, memory: { ...configuration.memory, enabled } })
-            }
-          />
+          <label className="retro-option">
+            <input
+              type="checkbox"
+              checked={configuration.memory.enabled}
+              disabled={busy}
+              onChange={(event) =>
+                change({
+                  ...configuration,
+                  memory: { ...configuration.memory, enabled: event.target.checked },
+                })
+              }
+            />
+            <span>Memory suggestions</span>
+          </label>
           <p className="secondary">
             Off by default. General corrections remain available. This setting does not change the
             runtime's own memory controls.
@@ -332,9 +349,17 @@ export function RetroSettings({ query }: { query: string }) {
               )}
             </>
           )}
-          <Button type="button" disabled={busy || !dirty} onClick={() => void save()}>
-            {busy ? "Saving…" : "Save settings"}
-          </Button>
+          <div className="installation-actions">
+            <Button type="button" disabled={busy || !dirty} onClick={() => void save()}>
+              Save settings
+            </Button>
+            {busy && (
+              <span className="secondary fm-working" role="status">
+                <Working label="Saving retrospective settings" />
+                Saving…
+              </span>
+            )}
+          </div>
         </>
       )}
       {notice && <p role="status">{notice}</p>}

@@ -91,7 +91,7 @@ export const PlanGuide = {
   bindings:
     "window.scopePlan.data is injected before authored scripts. data-plan-goal=ID fills a goal outcome; data-plan-check=ID fills its expectation; data-plan-procedure=CHECK_ID provides a folded full Test procedure. data-plan-checks=VISUAL_ID lists canonical checks in explicit order. Author visual check interactions freely and keep procedures accessible.",
   style:
-    "Use dark neutral authored HTML, clear whole-scenario boundaries, purposeful color and visual conditions/action/results throughout checks. Native controls follow Scope appearance. Keep discussion in chat. Do not infer approval or verification from publication.",
+    "Use dark neutral authored HTML, clear whole-scenario boundaries, purposeful color and visual conditions/action/results throughout checks. Native controls use the dark color scheme. Keep discussion in chat. Do not infer approval or verification from publication.",
   limits:
     "32 MiB total; 2,000 records per collection. Reads and progress commands require the desktop online. Same-version hubs can queue explicit revision publications; queued is not delivered. Older hubs need a separate update before accepting JSON. Legacy add --plan HTML creates ordinary HTML. Generic update cannot overwrite structured plans.",
 };

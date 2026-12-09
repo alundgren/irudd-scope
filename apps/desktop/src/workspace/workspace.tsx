@@ -14,7 +14,7 @@ import {
   Settings,
   X,
   Info,
-  Bookmark,
+  Bolt,
   Activity,
   Bot,
   Trash2,
@@ -34,7 +34,6 @@ import { SettingsDialog } from "../renderer/settings-dialog.tsx";
 import { UpdateNotice } from "../renderer/installation-settings.tsx";
 import { MemoryNotice } from "../renderer/memory-settings.tsx";
 import type { Artifact } from "@irudd-scope/protocol";
-import { useAppearance } from "../renderer/appearance.ts";
 import { SettingsContext } from "../renderer/settings-context.tsx";
 import type { SettingsView } from "../settings.ts";
 import { useArtifactLibrary } from "../library/use-library.ts";
@@ -58,7 +57,6 @@ import { pluginForArtifact, tabArtifactId } from "../plugins/registry.renderer.t
 type FullscreenMode = "edit" | "view" | "present";
 
 export function App({ initialSettings }: { initialSettings: SettingsView | undefined }) {
-  const { theme, setAppearance } = useAppearance(initialSettings?.appearance ?? "system");
   const [preferences, setPreferences] = useState(initialSettings);
   const [settings, setSettings] = useState(false);
   const [settingsQuery, setSettingsQuery] = useState("");
@@ -144,6 +142,10 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   const artifacts = new Map(snapshot.artifacts.map((artifact) => [artifact.id, artifact]));
   const active = workspace.tabs.find((tab) => tab.id === workspace.selected);
   const activeArtifact = active ? artifacts.get(tabArtifactId(active) ?? "") : undefined;
+  const windowTitle = activeArtifact?.title ?? active?.title;
+  useEffect(() => {
+    document.title = windowTitle ? `${windowTitle} — Scope` : "Scope";
+  }, [windowTitle]);
   const html = ["html", "plan", "pull-requests", "github-workspace"].includes(
     activeArtifact?.kind ?? "",
   );
@@ -548,7 +550,6 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                   escapes={escapes.current}
                   updateOverlayPosition={updateOverlayPosition}
                   onClose={(id) => void close(id)}
-                  theme={theme}
                   focus={focus && id === workspace.selected}
                   viewing={viewing && id === workspace.selected}
                 />
@@ -697,7 +698,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                           id: "permanent",
                           title: activePermanent ? "Make temporary" : "Keep permanently",
                           keywords: "retention bookmark permanent temporary",
-                          icon: Bookmark,
+                          icon: Bolt,
                           pressed: activePermanent,
                           onSelect: () => void retention.setPermanent(active.id, !activePermanent),
                         },
@@ -724,10 +725,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
           <SettingsViewPanel
             key={settingsQuery}
             initialQuery={settingsQuery}
-            onSettingsChange={(value) => {
-              setPreferences(value);
-              setAppearance(value.appearance);
-            }}
+            onSettingsChange={setPreferences}
           />
         </SettingsDialog>
       </Dialog>

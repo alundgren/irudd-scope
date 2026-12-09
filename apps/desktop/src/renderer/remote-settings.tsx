@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { RemoteStatus } from "../remote-contract.ts";
 import { Input } from "./components/ui/input.tsx";
 import { Button } from "./components/ui/button.tsx";
+import { Working } from "./components/ui/working.tsx";
 import { readPairingUrl } from "@irudd-scope/protocol/remote";
 import { SettingsSection } from "./settings-section.tsx";
 
@@ -61,23 +62,31 @@ export function RemoteSettings({ query }: { query: string }) {
         />
       </label>
       {endpoint && <p className="secondary installation-path">Pair with {endpoint}</p>}
-      <Button
-        type="button"
-        disabled={!url.trim() || busy}
-        onClick={() =>
-          run(async () => {
-            await window.scope.pairRemote(url);
-            setUrl("");
-          })
-        }
-      >
-        {busy ? "Working…" : "Pair remote"}
-      </Button>
+      <div className="installation-actions">
+        <Button
+          type="button"
+          disabled={!url.trim() || busy}
+          onClick={() =>
+            run(async () => {
+              await window.scope.pairRemote(url);
+              setUrl("");
+            })
+          }
+        >
+          Pair remote
+        </Button>
+        {busy && (
+          <span className="secondary fm-working" role="status">
+            <Working label="Updating remotes" />
+            Working…
+          </span>
+        )}
+      </div>
       {error && <p role="alert">{error}</p>}
       {remotes?.length === 0 && <p className="secondary">No remotes paired.</p>}
       {remotes?.map((remote) => (
         <div key={remote.id} className="installation-tool">
-          <strong>{remote.name}</strong>
+          <span className="fm-dymo">{remote.name}</span>
           <p className="secondary installation-path">{remote.endpoint}</p>
           <p role="status">{remote.message}</p>
           {remote.enabled && remote.update && (

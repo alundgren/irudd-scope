@@ -149,10 +149,10 @@ export const lintExceptions: readonly LintException[] = [
   },
   {
     file: "apps/desktop/src/workspace/tab-overflow.tsx",
-    at: "export function TabOverflow({",
+    at: "function TabDrawer({",
     limits: { "max-lines-per-function": 162 },
     reason:
-      "The picker shares its query, chosen tab, and focus targets between the trigger, search field, and results. Keeping this small popup together makes dismissal and focus restoration visible beside selection.",
+      "The drawer shares its query, chosen tab, and focus targets between the search field and results. Keeping its contents together makes dismissal and focus restoration visible beside selection.",
   },
   {
     file: "apps/desktop/src/workspace/tab-overflow.tsx",

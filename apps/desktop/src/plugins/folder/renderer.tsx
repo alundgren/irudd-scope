@@ -11,9 +11,7 @@ const FolderView = lazy(() =>
 
 export const folderPlugin: TabPlugin = {
   type: FOLDER_TAB_TYPE,
-  View: ({ tab, context, active, theme }) => (
-    <FolderView tab={tab} context={context} active={active} theme={theme} />
-  ),
+  View: ({ tab, context, active }) => <FolderView tab={tab} context={context} active={active} />,
   label(tab, { remoteName, platform }) {
     const { machineId, path } = decode(FolderTabState, tab.state).data;
     const machine = machineId === "local" ? undefined : (remoteName(machineId) ?? "Removed remote");
@@ -22,7 +20,7 @@ export const folderPlugin: TabPlugin = {
       title: tab.title,
       icon: Folder,
       ...(machine ? { machine } : {}),
-      detail: machine ? `${machine} · ${name}` : name,
+      detail: name,
       tooltip: `${tab.title}\n${machine ?? localMachineName(platform)}\n${path}`,
       keywords: `${machine ?? ""} ${name}`,
     };

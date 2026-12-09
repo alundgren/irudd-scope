@@ -59,9 +59,7 @@ test(
       });
       await page.getByRole("button", { name: "Search and controls" }).click();
       await page.getByRole("button", { name: "Settings", exact: true }).click();
-      for (const appearance of ["light", "dark"]) {
-        await page.getByLabel("Search settings").fill("appearance");
-        await page.getByLabel("Appearance", { exact: true }).selectOption(appearance);
+      for (const width of [1280, 640]) {
         await page.getByLabel("Search settings").fill("remote update");
         await page.getByText("The remote update failed. Retry the update.").waitFor();
         expect(await page.getByRole("button", { name: "Retry update", exact: true }).count()).toBe(
@@ -69,17 +67,15 @@ test(
         );
         await page.getByText("Run the standalone installer", { exact: false }).waitFor();
         await app.evaluate(
-          ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 820),
-          appearance === "light" ? 1280 : 640,
+          ({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(size, 820),
+          width,
         );
-        await expect
-          .poll(() => page.evaluate(() => window.innerWidth))
-          .toBe(appearance === "light" ? 1280 : 640);
+        await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
         if (process.env.SCOPE_REVIEW_DIR) {
           await mkdir(process.env.SCOPE_REVIEW_DIR, { recursive: true });
           await page.screenshot({
             animations: "disabled",
-            path: join(process.env.SCOPE_REVIEW_DIR, `remote-updates-${appearance}.png`),
+            path: join(process.env.SCOPE_REVIEW_DIR, `remote-updates-${width}.png`),
           });
         }
       }

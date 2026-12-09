@@ -1,59 +1,60 @@
 .harnesses-view {
   height: 100%;
   overflow: auto;
-  padding: var(--scope-space-4);
-  color: var(--scope-text);
-  font-size: var(--scope-text-ui);
-  line-height: var(--scope-leading-ui);
+  padding: var(--fm-space-4);
+  color: var(--fm-bone);
+  font-size: var(--fm-text-ui);
+  line-height: var(--fm-leading-ui);
 }
 /* Rendered Markdown keeps its own spacing. */
 .harnesses-view :is(h2, h3, h4, p):not(.markdown-document *) {
   margin: 0;
 }
 .harnesses-view code:not(.markdown-document *) {
-  font-family: var(--scope-font-mono);
-  font-size: var(--scope-text-detail);
+  font-family: var(--fm-font-mono);
+  font-size: var(--fm-text-detail);
   overflow-wrap: anywhere;
 }
 .harnesses-muted,
 .harnesses-cell-detail {
-  color: var(--scope-muted);
-  font-size: var(--scope-text-detail);
-  line-height: var(--scope-leading-detail);
+  color: var(--fm-bone-dim);
+  font-size: var(--fm-text-detail);
+  line-height: var(--fm-leading-detail);
 }
 .harnesses-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--scope-space-2) var(--scope-space-3);
-  padding-bottom: var(--scope-space-3);
-  border-bottom: 1px solid var(--scope-line);
+  gap: var(--fm-space-2) var(--fm-space-3);
+  padding-bottom: var(--fm-space-3);
+  border-bottom: 1px solid var(--fm-bench-line);
 }
 .harnesses-toolbar h2 {
-  font-size: var(--scope-text-ui);
-  font-weight: var(--scope-weight-strong);
+  font: 700 20px/24px var(--fm-font-display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 .harnesses-notice {
-  font-size: var(--scope-text-detail);
+  font-size: var(--fm-text-detail);
 }
 .harnesses-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--scope-space-2);
+  gap: var(--fm-space-2);
   margin-left: auto;
 }
 .harnesses-error {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--scope-space-3);
-  margin-top: var(--scope-space-3);
-  color: var(--scope-danger);
+  gap: var(--fm-space-3);
+  margin-top: var(--fm-space-3);
+  color: var(--fm-danger-text);
 }
 .harnesses-empty {
   display: grid;
-  gap: var(--scope-space-1);
-  margin-top: var(--scope-space-4);
+  gap: var(--fm-space-1);
+  margin-top: var(--fm-space-4);
 }
 .harnesses-scroll {
   overflow-x: auto;
@@ -76,24 +77,27 @@
 }
 .harnesses-matrix > * > tr > th,
 .harnesses-matrix > * > tr > td {
-  padding: var(--scope-space-2) var(--scope-space-3);
+  padding: var(--fm-space-2) var(--fm-space-3);
   text-align: left;
   vertical-align: top;
-  font-weight: var(--scope-weight-regular);
+  font-weight: var(--fm-weight-medium);
 }
 .harnesses-matrix > tbody > tr > * {
-  border-top: 1px solid var(--scope-line);
+  border-top: 1px solid var(--fm-bench-line);
 }
 .harnesses-matrix thead th {
-  font-weight: var(--scope-weight-medium);
+  font-weight: var(--fm-weight-strong);
+}
+.harnesses-matrix thead tr:last-child > * {
+  border-bottom: 1px solid #000;
 }
 .harnesses-matrix thead tr:first-child > * {
-  padding-bottom: var(--scope-space-1);
+  padding-bottom: var(--fm-space-1);
 }
 .harnesses-subhead > th {
-  color: var(--scope-muted);
-  font-size: var(--scope-text-detail);
-  line-height: var(--scope-leading-detail);
+  color: var(--fm-bone-dim);
+  font-size: var(--fm-text-detail);
+  line-height: var(--fm-leading-detail);
 }
 .harnesses-matrix > tbody > tr > th code {
   display: block;
@@ -103,18 +107,18 @@
   display: block;
 }
 .harnesses-machine {
-  font-weight: var(--scope-weight-strong);
+  font-weight: var(--fm-weight-strong);
 }
 /* A quiet button: no underline or fill until hover or focus. */
 .harnesses-cell {
   display: inline-flex;
   align-items: baseline;
-  gap: var(--scope-space-3);
+  gap: var(--fm-space-3);
   min-width: 3rem;
-  margin: calc(-1 * var(--scope-space-1)) calc(-1 * var(--scope-space-2));
-  padding: var(--scope-space-1) var(--scope-space-2);
+  margin: calc(-1 * var(--fm-space-1)) calc(-1 * var(--fm-space-2));
+  padding: var(--fm-space-1) var(--fm-space-2);
   border: 1px solid transparent;
-  border-radius: var(--scope-radius-control);
+  border-radius: var(--fm-radius-plate);
   background: none;
   color: inherit;
   font: inherit;
@@ -122,20 +126,31 @@
   cursor: pointer;
 }
 .harnesses-cell:hover {
-  border-color: var(--scope-outline);
+  border-color: var(--fm-bench-line);
+  background: var(--fm-bench-raised);
 }
 .harnesses-cell:focus-visible {
-  outline: var(--scope-focus-width) solid var(--scope-accent);
-  outline-offset: var(--scope-focus-offset);
+  border-color: var(--fm-bone-dim);
+  background: var(--fm-bench-selected);
 }
 .harnesses-differs {
-  color: var(--scope-warning);
-  font-size: var(--scope-text-detail);
-  line-height: var(--scope-leading-detail);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fm-bone);
+  font-size: var(--fm-text-detail);
+  line-height: var(--fm-leading-detail);
+}
+.harnesses-differs::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  flex: none;
+  background: var(--fm-glyph-warning) center / contain no-repeat;
 }
 .harnesses-file-names {
   display: grid;
-  gap: var(--scope-space-1);
+  gap: var(--fm-space-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -144,10 +159,10 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--scope-space-2);
+  gap: var(--fm-space-2);
 }
 .harnesses-cell code {
-  font-size: var(--scope-text-ui);
+  font-size: var(--fm-text-ui);
 }
 
 /* The reader fills the tab below the toolbar; the list and the file scroll on their own. */
@@ -167,16 +182,16 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--scope-space-2) var(--scope-space-3);
-  padding: var(--scope-space-3) 0;
+  gap: var(--fm-space-2) var(--fm-space-3);
+  padding: var(--fm-space-3) 0;
 }
 .harnesses-reader-bar h2 {
-  font-size: var(--scope-text-ui);
-  font-weight: var(--scope-weight-strong);
+  font-size: var(--fm-text-ui);
+  font-weight: var(--fm-weight-strong);
 }
 .harnesses-reader-bar h2 .harnesses-muted {
-  font-size: var(--scope-text-ui);
-  font-weight: var(--scope-weight-regular);
+  font-size: var(--fm-text-ui);
+  font-weight: var(--fm-weight-regular);
 }
 .harnesses-reader-json {
   margin-left: auto;
@@ -186,94 +201,101 @@
   flex: 1;
   grid-template-columns: minmax(12rem, 16rem) 1fr;
   min-height: 0;
-  border: 1px solid var(--scope-line);
-  border-radius: var(--scope-radius-control);
+  border: 1px solid var(--fm-bench-line);
+  border-radius: var(--fm-radius-plate);
 }
 .harnesses-reader-list {
   overflow-y: auto;
-  padding: var(--scope-space-3) var(--scope-space-2);
-  border-right: 1px solid var(--scope-line);
-  background: var(--scope-strip);
+  padding: var(--fm-space-3) var(--fm-space-2);
+  border-right: 1px solid var(--fm-bench-line);
+  background: var(--fm-bench-raised);
 }
 .harnesses-reader-list ul {
-  margin: 0 0 var(--scope-space-3);
+  margin: 0 0 var(--fm-space-3);
   padding: 0;
   list-style: none;
 }
 .harnesses-list-label {
-  padding: 0 var(--scope-space-2) var(--scope-space-1);
-  color: var(--scope-muted);
-  font-size: var(--scope-text-detail);
-  line-height: var(--scope-leading-detail);
+  padding: 0 var(--fm-space-2) var(--fm-space-1);
+  color: var(--fm-bone-dim);
+  font-size: var(--fm-text-detail);
+  line-height: var(--fm-leading-detail);
 }
 .harnesses-reader-item {
   display: flex;
-  gap: var(--scope-space-1);
+  gap: var(--fm-space-1);
   width: 100%;
-  padding: 2px var(--scope-space-2);
+  padding: 3px var(--fm-space-2);
   border: 0;
-  border-radius: var(--scope-radius-control);
+  border-radius: var(--fm-radius-well);
   background: none;
-  color: inherit;
+  color: var(--fm-bone-dim);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 .harnesses-reader-item code {
-  font-size: var(--scope-text-detail);
-  line-height: var(--scope-leading-detail);
+  font-size: var(--fm-text-detail);
+  line-height: var(--fm-leading-detail);
 }
 .harnesses-reader-item:hover {
-  background: var(--scope-panel);
-}
-/* Tint alone does not mark a choice; a solid accent bar does, like the selected tab. */
-.harnesses-reader-item[aria-current="true"] {
-  background: var(--scope-selected);
-  box-shadow: inset 2px 0 var(--scope-accent);
+  background: rgb(255 255 255 / 0.05);
+  color: var(--fm-bone);
 }
 .harnesses-reader-item:focus-visible {
-  outline: var(--scope-focus-width) solid var(--scope-accent);
-  outline-offset: calc(-1 * var(--scope-focus-width));
+  background: rgb(255 255 255 / 0.05);
+  box-shadow: inset 0 0 0 1px var(--fm-bone-dim);
+  color: var(--fm-bone);
+}
+/* Selected: a lifted enamel plate with the bone bar on its leading edge. */
+.harnesses-reader-item[aria-current="true"] {
+  background: var(--fm-bench-selected);
+  box-shadow:
+    inset var(--fm-bar) 0 0 var(--fm-bone),
+    inset 0 1px 0 rgb(255 255 255 / 0.14);
+  color: var(--fm-bone);
+  font-weight: var(--fm-weight-strong);
 }
 .harnesses-reader-pane {
   min-width: 0;
   overflow-y: auto;
-  padding: var(--scope-space-4) var(--scope-space-6);
+  padding: var(--fm-space-4) var(--fm-space-6);
 }
 .harnesses-reader-pane:focus-visible {
-  outline: var(--scope-focus-width) solid var(--scope-accent);
-  outline-offset: calc(-1 * var(--scope-focus-width));
+  box-shadow: inset 0 0 0 1px var(--fm-bone-dim);
 }
 .harnesses-reader-list .harnesses-list-note {
-  padding: 0 var(--scope-space-2);
+  padding: 0 var(--fm-space-2);
 }
 .harnesses-file {
   display: grid;
-  gap: var(--scope-space-1);
-  max-width: 78ch;
+  gap: var(--fm-space-1);
+  max-width: var(--fm-reading-width);
 }
 .harnesses-file-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--scope-space-2) var(--scope-space-4);
-  min-height: var(--scope-leading-title);
+  gap: var(--fm-space-2) var(--fm-space-4);
+  min-height: var(--fm-leading-title);
 }
 .harnesses-view .harnesses-file-head h3 {
   min-width: 0;
-  font-size: var(--scope-text-title);
-  line-height: var(--scope-leading-title);
-  font-weight: var(--scope-weight-strong);
+  font: 700 var(--fm-text-title) / var(--fm-leading-title) var(--fm-font-display);
+  letter-spacing: 0.04em;
   overflow-wrap: anywhere;
 }
 .harnesses-file-path {
   display: block;
 }
+/* The file itself is read on paper. */
 .harnesses-markdown.markdown-document {
   max-width: none;
-  margin: var(--scope-space-3) 0 0;
-  padding: var(--scope-space-4) 0 0;
-  border-top: 1px solid var(--scope-line);
+  min-height: 0;
+  margin: var(--fm-space-3) 0 0;
+  padding: var(--fm-space-6) var(--fm-space-8);
+  border: 1px solid #000;
+  border-radius: var(--fm-radius-well);
 }
 @container (width < 40rem) {
   .harnesses-reader-body {
@@ -283,26 +305,25 @@
   .harnesses-reader-list {
     max-height: 9rem;
     border-right: 0;
-    border-bottom: 1px solid var(--scope-line);
+    border-bottom: 1px solid var(--fm-bench-line);
   }
   .harnesses-reader-pane {
-    padding: var(--scope-space-3);
+    padding: var(--fm-space-3);
   }
 }
 /* The reader shifts Markdown headings to h4–h6 below the file title; they keep heading sizes. */
 .harnesses-markdown :is(h4, h5, h6) {
-  margin: var(--scope-space-6) 0 var(--scope-space-3);
-  font-weight: var(--scope-weight-strong);
+  margin: var(--fm-space-6) 0 var(--fm-space-3);
 }
 .harnesses-markdown h4 {
-  font-size: var(--scope-text-title);
-  line-height: var(--scope-leading-title);
+  font-size: var(--fm-text-title);
+  line-height: var(--fm-leading-title);
 }
 .harnesses-markdown h5 {
-  font-size: var(--scope-text-reading);
+  font-size: var(--fm-text-reading);
 }
 .harnesses-markdown h6 {
-  font-size: var(--scope-text-reading);
+  font-size: var(--fm-text-reading);
 }
 .harnesses-markdown > :first-child {
   margin-top: 0;

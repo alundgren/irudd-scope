@@ -412,8 +412,9 @@ file in place but stops publication.
 
 Open Settings from the search panel or Command-comma. The search button and
 Command-K open workspace controls, current-tab actions, and artifact search.
-Search also finds settings such as appearance and voice generation. Appearance
-follows System unless Light or Dark is selected. Voice generation uses the
+Search also finds settings such as voice generation. Scope has one look and no
+color scheme setting; plans, pull request inboxes, retrospectives, and HTML
+artifacts that set no colors of their own get dark pages. Voice generation uses the
 shared key saved in Settings → OpenRouter. On macOS keys live in Keychain. Windows stores them with DPAPI
 encryption for the current account in `desktop.db`; Linux development keeps them in memory.
 Scope reads the key for generation, billing lookup, key changes, or when the
@@ -914,7 +915,7 @@ Electron with the built CLI. It covers library images, copied text, explicit
 Restore, reset and undo, native ZIP export, hide/restart, divider keyboard
 persistence, concurrent deletion, failed quit recovery, uncertain save retries
 with later typing, and missed-event refresh. The visual journey checks long
-synthetic text at 1366×768, 1440×900 and 1920×1080 in both appearances.
+synthetic text at 1366×768, 1440×900 and 1920×1080.
 `SCOPE_TEST_SCREENSHOTS` optionally saves screenshots and layout measurements
 outside the repository. Existing desktop fixture users explicitly hide the
 startup Prompts tab when their scenario needs an initially empty strip; the

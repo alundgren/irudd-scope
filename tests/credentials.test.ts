@@ -147,7 +147,7 @@ test(
     try {
       await store.load();
       expect(store.settings()).toMatchObject({ voiceGenerationEnabled: false, hasApiKey: null });
-      await store.saveSettings({ appearance: "dark" });
+      await store.saveSettings({ cardChatEnabled: true });
       await store.saveSettings({ voiceGenerationEnabled: true });
       expect(read).not.toHaveBeenCalled();
       expect(await store.providerSettings()).toMatchObject({ hasApiKey: true });

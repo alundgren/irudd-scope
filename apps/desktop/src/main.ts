@@ -47,7 +47,13 @@ async function main() {
   await app.whenReady();
   const hideTestWindow = !app.isPackaged && process.env.SCOPE_TEST_HIDE_WINDOW === "1";
   if (hideTestWindow) app.dock?.hide();
-  const icon = fileURLToPath(new URL("../resources/icon.png", import.meta.url));
+  // Windows scales one large picture badly for the title bar; the .ico carries drawn small sizes.
+  const icon = fileURLToPath(
+    new URL(
+      process.platform === "win32" ? "../resources/icon.ico" : "../resources/icon.png",
+      import.meta.url,
+    ),
+  );
   app.dock?.setIcon(icon);
 
   const installation =
@@ -74,7 +80,9 @@ async function main() {
   await store.load();
   const voice = new VoiceService(store);
   await voice.start();
-  nativeTheme.themeSource = store.settings().appearance;
+  // Scope has one look, so the title bar and pages that follow the system scheme are dark
+  // whatever the device prefers.
+  nativeTheme.themeSource = "dark";
   let lifecycle: DesktopLifecycle;
   let memory: MemoryService | undefined;
   let librarian: LibrarianService | undefined;
@@ -144,6 +152,8 @@ async function main() {
     minWidth: 640,
     minHeight: 480,
     title: "Scope",
+    // The bench colour of renderer/tokens.css, so the window is not white before the page paints.
+    backgroundColor: "#1e4f40",
     titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
     autoHideMenuBar: true,
     icon,

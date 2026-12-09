@@ -17,7 +17,7 @@ function FileView({ artifact }: { artifact: Artifact }) {
 export const filePlugin: TabPlugin = {
   type: "file",
   publication: { accepts: () => true, artifactId: publishedArtifactId, state: publishedTabState },
-  View: ({ artifact, theme }) =>
+  View: ({ artifact }) =>
     artifact?.kind === "file" ? (
       <FileView artifact={artifact} />
     ) : (
@@ -32,7 +32,6 @@ export const filePlugin: TabPlugin = {
               fileName: item.artifact.fileName,
               version: item.artifact.blob,
             }}
-            theme={theme}
             fallback={<FileView artifact={item.artifact} />}
           />
         )}

@@ -1,9 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
 import { boardActions } from "./board-actions.ts";
 import { BoardBar } from "./board-bar.tsx";
 import { BoardToolbar } from "./board-toolbar.tsx";
 import { boundsOf, fit, useCameraControls, zoomStep, type Bounds } from "./camera.ts";
-import { CardFrame, type Frame } from "./card-frame.tsx";
+import { CardFrame, type Corner, type Frame } from "./card-frame.tsx";
 import type { CanvasCamera, CanvasSnapshot } from "./contract.ts";
 import { byOrder } from "./order.ts";
 import { snapFrame, type Guide } from "./snap.ts";
@@ -142,13 +149,19 @@ export function Board({
     setSelection,
     focus: () => surface.current?.focus(),
   });
-  function adjust(id: string, frame: Frame, kind: "move" | "resize", free: boolean) {
+  function adjust(
+    id: string,
+    frame: Frame,
+    kind: "move" | "resize",
+    free: boolean,
+    corner: Corner,
+  ) {
     if (free) {
       setGuides([]);
       return frame;
     }
     const others = ordered.filter(([other]) => other !== id).map(([, card]) => card);
-    const snapped = snapFrame(frame, kind, others, camera.zoom);
+    const snapped = snapFrame(frame, kind, others, camera.zoom, corner);
     setGuides(snapped.guides);
     return snapped.frame;
   }
@@ -171,6 +184,14 @@ export function Board({
       <div
         ref={surface}
         className="canvas-surface"
+        // The registration crosses are printed on the board, so they follow the camera.
+        style={
+          {
+            "--board-zoom": camera.zoom,
+            "--board-x": `${-camera.x * camera.zoom}px`,
+            "--board-y": `${-camera.y * camera.zoom}px`,
+          } as CSSProperties
+        }
         tabIndex={0}
         aria-label="Canvas board"
         onPointerDown={(event) => {

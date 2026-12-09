@@ -18,12 +18,6 @@ const settingsSections = [
       "okf irudd-okf memory personal knowledge github repository sync conflicts bundle remotes",
   },
   {
-    id: "appearance",
-    title: "Appearance",
-    description: "Color scheme",
-    terms: "theme system light dark colors",
-  },
-  {
     id: "voice",
     title: "Voice generation",
     description: "Let coding agents generate narration audio",

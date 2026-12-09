@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { Check, CircleAlert, LoaderCircle, PanelRightClose, Square, Wrench, X } from "lucide-react";
+import { Check, CircleAlert, PanelRightClose, Square, Wrench, X } from "lucide-react";
 import { Button } from "../../../renderer/components/ui/button.tsx";
 import { Textarea } from "../../../renderer/components/ui/textarea.tsx";
+import { Working } from "../../../renderer/components/ui/working.tsx";
 import { Markdown } from "../../../renderer/markdown.tsx";
 import { MAX_MESSAGE, type ChatItem, type ChatState, type ScopeChatBridge } from "./contract.ts";
 
@@ -79,6 +80,12 @@ function ChatHeader({ state, run }: { state: ChatState; run: Run }) {
   );
 }
 
+const LOCAL_MACHINE = navigator.userAgent.includes("Mac")
+  ? "This Mac"
+  : navigator.userAgent.includes("Windows")
+    ? "This PC"
+    : "This computer";
+
 /** The conversation, kept scrolled to the newest item unless the person scrolled up. */
 function ChatItems({ state, run }: { state: ChatState; run: Run }) {
   const list = useRef<HTMLOListElement>(null);
@@ -100,7 +107,7 @@ function ChatItems({ state, run }: { state: ChatState; run: Run }) {
         <li className="chat-empty">
           {state.harness
             ? "Ask about this card, or ask for changes to it."
-            : "Scope can't find Claude Code or Codex on this computer."}
+            : `Scope can't find Claude Code or Codex on ${LOCAL_MACHINE}.`}
         </li>
       )}
       {state.items.map((item) => (
@@ -139,7 +146,7 @@ function ChatComposer({ state, run }: { state: ChatState; run: Run }) {
           <Square /> Stop
         </Button>
       ) : (
-        <Button type="submit" disabled={!ready || !draft.trim()}>
+        <Button type="submit" variant="primary" disabled={!ready || !draft.trim()}>
           Send
         </Button>
       )}
@@ -172,7 +179,7 @@ function ToolEntry({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
   return (
     <li className="chat-tool" data-state={item.state}>
       {item.state === "running" ? (
-        <LoaderCircle className="chat-spin" aria-label="Running" />
+        <Working label="Running" />
       ) : item.state === "done" ? (
         <Wrench aria-label="Done" />
       ) : (

@@ -27,6 +27,17 @@ function documents(directory: string): string {
     db.close();
   }
 }
+// Earlier builds saved a color scheme choice in the settings document.
+function storeRemovedAppearance(directory: string) {
+  const db = new DatabaseSync(join(directory, "desktop.db"));
+  try {
+    const row = db.prepare("SELECT document FROM preferences WHERE name = 'settings'").get();
+    const document = JSON.stringify({ ...JSON.parse(String(row?.document)), appearance: "dark" });
+    db.prepare("UPDATE preferences SET document = ? WHERE name = 'settings'").run(document);
+  } finally {
+    db.close();
+  }
+}
 
 test(
   "tab state and Sketchpad drafts survive restart, empty drafts leave no row, and other tabs reject drafts",
@@ -156,7 +167,6 @@ test(
       const view = await store.saveSettings({
         voiceGenerationEnabled: true,
         apiKey: secret,
-        appearance: "dark",
       });
       const workspace = importWorkspace({ tabs: ["architecture", "review"], selected: "review" });
       await store.saveLayout({ groups: workspace.groups, selected: workspace.selected });
@@ -168,6 +178,7 @@ test(
       expect(documents(directory)).not.toContain('"apiKey"');
       expect(await readdir(directory)).not.toContain("settings.json");
       await store.close();
+      storeRemovedAppearance(directory);
       reopened = new DesktopStore(directory, credentials);
       await reopened.load();
       expect(
@@ -184,7 +195,7 @@ test(
         ),
       ).toMatchObject({ state: "completed" });
       expect(await readFile(join(directory, "local.txt"), "utf8")).toBe("external local change");
-      expect(reopened.settings().appearance).toBe("dark");
+      expect(reopened.settings().voiceGenerationEnabled).toBe(true);
       expect(await reopened.layout()).toEqual({
         groups: workspace.groups,
         selected: workspace.selected,

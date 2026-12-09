@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { SettingsUpdate, SettingsView } from "../settings.ts";
-import type { Appearance } from "./appearance.ts";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
-import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.tsx";
 import { Switch } from "./components/ui/switch.tsx";
 import { CardChatSettings } from "./card-chat-settings.tsx";
 import { InstallationSettings } from "./installation-settings.tsx";
@@ -96,22 +94,6 @@ export function SettingsViewPanel({
             </Button>
           </div>
         )}
-        <SettingsSection id="appearance" query={query}>
-          <label className="appearance-setting">
-            <span>Color scheme</span>
-            <NativeSelect
-              aria-label="Appearance"
-              value={settings?.appearance ?? "system"}
-              disabled={busy || !settings}
-              onChange={(event) => void save({ appearance: event.target.value as Appearance })}
-            >
-              <NativeSelectOption value="system">System</NativeSelectOption>
-              <NativeSelectOption value="light">Light</NativeSelectOption>
-              <NativeSelectOption value="dark">Dark</NativeSelectOption>
-            </NativeSelect>
-          </label>
-          <p className="secondary">System follows your device's appearance.</p>
-        </SettingsSection>
         <SettingsSection id="chat" query={query}>
           {(active) => (
             <>

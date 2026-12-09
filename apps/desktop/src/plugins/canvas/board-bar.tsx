@@ -17,7 +17,7 @@ export function BoardBar({
   onArrange: () => void;
 }) {
   return (
-    <div className="canvas-bar" role="toolbar" aria-label="View">
+    <div className="canvas-bar fm-light" role="toolbar" aria-label="View">
       <Button
         size="icon-sm"
         variant="ghost"

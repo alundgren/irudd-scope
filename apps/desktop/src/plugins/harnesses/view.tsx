@@ -6,6 +6,7 @@ import {
   type HarnessScan,
 } from "@irudd-scope/protocol/harnesses";
 import { Button } from "../../renderer/components/ui/button.tsx";
+import { Working } from "../../renderer/components/ui/working.tsx";
 import { localMachineName } from "../../renderer/remote-names.ts";
 import { operationError } from "../../renderer/operation-error.ts";
 import type { HarnessesState, MachineColumn } from "./contract.ts";
@@ -152,13 +153,23 @@ export function HarnessesView() {
       return failed ? (
         <p role="alert">Could not load harnesses. Close and reopen the tab to retry.</p>
       ) : (
-        <p role="status">Loading…</p>
+        <p role="status" className="fm-working">
+          <Working label="Loading harnesses" />
+          Loading…
+        </p>
       );
     if (!scanned.length) {
       if (state.error) return null;
       return (
         <p className="harnesses-empty" role="status">
-          {state.scanning ? `Scanning ${columns[0]!.label}…` : "No scan yet. Select Rescan."}
+          {state.scanning ? (
+            <span className="fm-working">
+              <Working label={`Scanning ${columns[0]!.label}`} />
+              {`Scanning ${columns[0]!.label}…`}
+            </span>
+          ) : (
+            "No scan yet. Select Rescan."
+          )}
         </p>
       );
     }
@@ -187,8 +198,13 @@ export function HarnessesView() {
     <div className={reader ? "harnesses-view harnesses-view-reading" : "harnesses-view"}>
       <div className="harnesses-toolbar">
         <h2>Harnesses</h2>
-        <span className="harnesses-muted" role="status">
-          {state?.scanning && scanned.length > 0 ? "Scanning…" : ""}
+        <span className="harnesses-muted fm-working" role="status">
+          {state?.scanning && scanned.length > 0 && (
+            <>
+              <Working label="Scanning harnesses" />
+              Scanning…
+            </>
+          )}
         </span>
         <span className="harnesses-notice" role="status">
           {notice}

@@ -132,7 +132,7 @@ function ErrorIndicator({ errors, onClear }: { errors: string[]; onClear: () => 
         <TriangleAlert /> {count}
       </Button>
       {open && (
-        <div className="prototype-error-list" role="log" aria-label="Prototype errors">
+        <div className="prototype-error-list fm-dark" role="log" aria-label="Prototype errors">
           <ol>
             {errors.map((error, index) => (
               <li key={index}>{error}</li>

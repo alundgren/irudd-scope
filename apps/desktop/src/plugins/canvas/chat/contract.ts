@@ -130,13 +130,9 @@ export const ChatBounds = Schema.Struct({
   height: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
 });
 export type ChatBounds = typeof ChatBounds.Type;
-export const ChatTheme = Schema.Literals(["light", "dark"]);
-export type ChatTheme = typeof ChatTheme.Type;
 export const ChatLayout = Schema.Struct({
   target: ChatTarget,
   bounds: Schema.NullOr(ChatBounds),
-  /** The workspace page's colors, which follow Scope's Appearance setting. */
-  theme: ChatTheme,
   /** The card's editor closed, which stops its chat program. */
   closed: Schema.optionalKey(Schema.Boolean),
 });
@@ -206,5 +202,4 @@ export type ScopeChatBridge = {
   undoTurn: (input: typeof ChatUndoTurn.Type) => Promise<void>;
   hide: () => Promise<void>;
   onState: (listener: (state: ChatState) => void) => () => void;
-  onTheme: (listener: (theme: ChatTheme) => void) => () => void;
 };

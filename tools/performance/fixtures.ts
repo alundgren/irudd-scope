@@ -152,7 +152,7 @@ child.on('exit', (code, signal) => { let usage = null; try { usage = JSON.parse(
       files[kind],
       html.replaceAll(
         "/* SCOPE_TOKENS */",
-        await readFile("apps/desktop/src/renderer/tokens.css", "utf8"),
+        await readFile("apps/desktop/src/plugins/pull-requests/starter-tokens.css", "utf8"),
       ),
     );
   }

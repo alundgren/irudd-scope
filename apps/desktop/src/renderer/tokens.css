@@ -1,64 +1,367 @@
+/*
+ * Workshop bench tokens for Scope: a brushed aluminium strip, a putty enamel
+ * cabinet, a green cutting mat for the work, and black cast iron for whatever
+ * is selected or carries an action. One look: Scope's surfaces have no light
+ * or dark variant and do not follow the system appearance. Values live only
+ * here; style.css and the plugin stylesheets use the roles.
+ */
+
+@font-face {
+  font-family: "Big Shoulders Display";
+  font-weight: 700;
+  font-display: block;
+  src: url("./fonts/big-shoulders-display-700.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Big Shoulders Display";
+  font-weight: 900;
+  font-display: block;
+  src: url("./fonts/big-shoulders-display-900.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-weight: 400;
+  font-display: block;
+  src: url("./fonts/ibm-plex-sans-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-weight: 500;
+  font-display: block;
+  src: url("./fonts/ibm-plex-sans-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-weight: 600;
+  font-display: block;
+  src: url("./fonts/ibm-plex-sans-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400;
+  font-display: block;
+  src: url("./fonts/jetbrains-mono-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 600;
+  font-display: block;
+  src: url("./fonts/jetbrains-mono-600.woff2") format("woff2");
+}
+
 :root {
-  color-scheme: light dark;
-  --scope-canvas: light-dark(#ffffff, #121212);
-  --scope-panel: light-dark(#ffffff, #232329);
-  --scope-strip: light-dark(#f6f6f9, #1b1b1f);
-  --scope-text: light-dark(#1b1b1f, #f1f1f4);
-  --scope-muted: light-dark(#535360, #c2c2cd);
-  --scope-line: light-dark(#e6e6ed, #3d3d49);
-  --scope-outline: light-dark(#767680, #8e8d9c);
-  --scope-accent: light-dark(#6965db, #a8a5ff);
-  --scope-accent-hover: light-dark(#5854c7, #b8b5ff);
-  --scope-on-accent: light-dark(#ffffff, #121212);
-  --scope-selected: light-dark(#e3e2fe, #403e6a);
-  --scope-danger: light-dark(#b42335, #ff99a4);
-  --scope-warning: light-dark(#7a4b00, #ffd38a);
-  --scope-warning-surface: light-dark(#fff4dc, #3a2c12);
-  --scope-shadow: 0 2px 12px light-dark(#1b1b1f12, #00000045);
-  --scope-overlay: light-dark(#1b1b1f30, #00000066);
-  --scope-font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --scope-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-  --scope-text-ui: 14px;
-  --scope-leading-ui: 20px;
-  --scope-text-detail: 12px;
-  --scope-leading-detail: 18px;
-  --scope-text-reading: 16px;
-  --scope-leading-reading: 26px;
-  --scope-text-title: 24px;
-  --scope-leading-title: 32px;
-  --scope-weight-regular: 400;
-  --scope-weight-medium: 500;
-  --scope-weight-strong: 600;
-  --scope-space-1: 4px;
-  --scope-space-2: 8px;
-  --scope-space-3: 12px;
-  --scope-space-4: 16px;
-  --scope-space-6: 24px;
-  --scope-space-8: 32px;
-  --scope-radius-control: 6px;
-  --scope-radius-tab: 8px;
-  --scope-radius-dialog: 12px;
-  --scope-control: 32px;
-  --scope-switch-width: 48px;
-  --scope-switch-height: 28px;
-  --scope-switch-thumb: 20px;
-  --scope-switch-inset: 3px;
-  --scope-strip-height: 44px;
-  --scope-focus-width: 2px;
-  --scope-focus-offset: 2px;
-  --scope-motion: 180ms;
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-}
-
-:root[data-theme="dark"] {
   color-scheme: dark;
+
+  /* How strong the brushed streaks and the cap grain are. 1 is the full tile, 0 a plain plate. */
+  --fm-intensity-plate: 1;
+  --fm-intensity-cap: 0.8;
+
+  /* Aluminium: the tab strip and the small tool plates that float over the mat. */
+  --fm-alu-hi: #dfe1de;
+  --fm-alu: #c4c7c4;
+  --fm-alu-lo: #a4a8a5;
+  --fm-alu-line: #7d817e;
+  --fm-alu-wall: #6f7370;
+  --fm-alu-cap-hi: #f1f2f0;
+  --fm-alu-cap: #dcdedb;
+  --fm-alu-cap-lo: #c6c9c6;
+
+  /* Putty enamel: the drawer cabinet, dialog heads and the rows of Settings. */
+  --fm-putty-hi: #e4dcc5;
+  --fm-putty: #d5cbb0;
+  --fm-putty-lo: #bdb294;
+  --fm-putty-line: #a89d7f;
+  --fm-putty-wall: #7d7458;
+  /* The well a person types into on putty: lighter than the cabinet, well short of white. */
+  --fm-parchment: #e8e0c9;
+  --fm-parchment-hi: #eee7d2;
+
+  /*
+   * Cast iron: structure on the dark side. Rails, dialog bodies, cards, wells,
+   * and the plate under whatever is selected. Never carries meaning.
+   */
+  --fm-steel-950: #0c0d0d;
+  --fm-steel-900: #131516;
+  --fm-steel-850: #17191a; /* the foot of a selected plate */
+  --fm-steel-800: #1f2224;
+  --fm-steel-700: #2c3033; /* the head of a selected plate */
+  --fm-steel-600: #3a3e42;
+  --fm-steel-550: #454a4e;
+  --fm-steel-500: #53585c;
+  --fm-steel-400: #6b7074;
+  --fm-steel-300: #969a9c;
+  --fm-steel-200: #c0c3c2;
+  --fm-tape: #0e0f10; /* label tape, and the dark half of a hazard stripe */
+  --fm-tape-edge: rgb(255 255 255 / 0.34); /* the light rim that holds a tape's outline on iron */
+
+  /*
+   * Bone: text on iron and on the mat. Bone reaches 4.5:1 on iron, the bench
+   * and the mat; bone-dim reaches 4.5:1 on iron and the bench. Quiet and sub
+   * go on iron only, never on the mat.
+   */
+  --fm-bone: #f0e9d6;
+  --fm-bone-dim: #c9c2af;
+  --fm-bone-quiet: #b0a997;
+  --fm-bone-sub: #9e9887;
+  /* A selected canvas card's title plate and frame: bone held back toward putty. */
+  --fm-bone-plate: #e0d8c1;
+
+  /* Ink: text on putty, aluminium and paper. Both reach 4.5:1 on all three. */
+  --fm-ink: #1b1a16;
+  --fm-ink-dim: #3e392d;
+  --fm-ink-link: #6b4300;
+
+  /*
+   * Cutting mat: the green the work lies on. The canvas board is the lightest
+   * and carries the grid; tool views lie on the deeper bench, which has none.
+   */
+  --fm-board: #2a6652;
+  --fm-board-deep: #1c4c3c;
+  --fm-bench: #1e4f40;
+  --fm-bench-raised: #235847;
+  --fm-bench-selected: #1d2022; /* a black-iron plate, like every other selection */
+  --fm-bench-line: #2f6b57;
+  --fm-bench-well: #123328;
+  --fm-sketch-mat: #17382e; /* under Sketchpad strokes, which need the darkest green */
+
+  /* Paper: prose Scope renders. Warmer and lighter than putty, so a document is not the drawer. */
+  --fm-paper: #f3eee0;
+  --fm-paper-shade: #e6dfcc;
+  --fm-paper-line: #cfc6ad;
+
+  /* Kind enamels: the tile that leads a drawer row, with its label on putty and on iron. */
+  --fm-kind-canvas: #1f7a5c;
+  --fm-kind-canvas-ink: #0f4c36;
+  --fm-kind-canvas-light: #7fd6b4;
+  --fm-kind-plan: #1f3f7a;
+  --fm-kind-plan-ink: #1f3f7a;
+  --fm-kind-plan-light: #a3bdf2;
+  --fm-kind-retro: #b8476f;
+  --fm-kind-retro-ink: #7a1f45;
+  --fm-kind-retro-light: #f2a9c2;
+  --fm-kind-folder: #c08a2e;
+  --fm-kind-folder-ink: #5c3e06;
+  --fm-kind-folder-light: #e8c377;
+  --fm-kind-folder-glyph: #231800;
+  --fm-kind-document: #1f7f8c;
+  --fm-kind-document-ink: #0d4c55;
+  --fm-kind-document-light: #86d6e0;
+  --fm-kind-pulls: #5b4b9a;
+  --fm-kind-pulls-ink: #43357a;
+  --fm-kind-pulls-light: #c0b5f0;
+  --fm-kind-tool: #3a3e42;
+  --fm-kind-tool-ink: #3e392d;
+  --fm-kind-tool-light: #c9c2af;
+
+  /* Yellow enamel: the cap of the one primary action. It sits on iron, never on putty or aluminium. */
+  --fm-primary: #f6c915;
+  --fm-primary-hi: #ffe166;
+  --fm-primary-lo: #b38a00;
+  --fm-primary-wall: #6b5200;
+  --fm-on-primary: #1c1700;
+
+  /* Brass: the part a hand grips. Scroll thumbs, lever knobs, sliders, dividers, resize grips. */
+  --fm-brass: #c0aa6e;
+  --fm-brass-hi: #e9dbb0;
+  --fm-brass-lo: #74622f;
+  --fm-brass-wall: #40340f;
+
+  /* Outcomes and unread. Each colour has one meaning. */
+  --fm-success: #62ddb0;
+  --fm-failure: #e8344e;
+  --fm-failure-ink: #8c0c1f; /* failure as lettering or a glyph on putty */
+  --fm-warning: #f48204;
+  --fm-working: #447ab6;
+  --fm-working-lo: #2f5b8c;
+  --fm-unread: #1a7cf2;
+  --fm-unread-ring: #fff; /* keeps the dot round on aluminium, putty and iron alike */
+  --fm-red-enamel: #c43628;
+  --fm-red-enamel-hi: #d04534;
+  --fm-red-enamel-lo: #8a2216;
+  --fm-red-wall: #4f1009;
+  --fm-danger-text: #ffafa0;
+
+  /* Oxides: categories in charts, token bars and code. */
+  --fm-oxide-1: #58a696;
+  --fm-oxide-2: #6b8fb3;
+  --fm-oxide-3: #c0aa6e;
+  --fm-oxide-4: #b5533c;
+  --fm-oxide-5: #d8d0bb;
+
+  /* Source code in a dark well. code-colors.ts names these through Shiki's CSS variable theme. */
+  --fm-code-foreground: var(--fm-bone);
+  --fm-code-background: var(--fm-steel-950);
+  --fm-code-token-constant: var(--fm-oxide-3);
+  --fm-code-token-string: var(--fm-oxide-1);
+  --fm-code-token-string-expression: var(--fm-oxide-1);
+  --fm-code-token-comment: var(--fm-bone-sub);
+  --fm-code-token-keyword: var(--fm-oxide-2);
+  --fm-code-token-parameter: var(--fm-bone-dim);
+  --fm-code-token-function: var(--fm-oxide-5);
+  --fm-code-token-punctuation: var(--fm-steel-200);
+  --fm-code-token-link: var(--fm-oxide-2);
+
+  /* Type */
+  --fm-font-display: "Big Shoulders Display", "IBM Plex Sans", sans-serif;
+  --fm-font-ui: "IBM Plex Sans", sans-serif;
+  --fm-font-mono: "JetBrains Mono", monospace;
+  --fm-text-ui: 15px;
+  --fm-leading-ui: 20px;
+  --fm-text-detail: 13px;
+  --fm-leading-detail: 18px;
+  --fm-text-reading: 17px;
+  --fm-leading-reading: 28px;
+  --fm-text-title: 30px;
+  --fm-leading-title: 32px;
+  --fm-text-hero: 40px;
+  --fm-text-mono: 13px;
+  --fm-leading-mono: 21px;
+  --fm-text-strip: 13px;
+  --fm-text-small: 12px;
+  --fm-text-tape: 9.5px;
+  --fm-weight-regular: 400;
+  --fm-weight-medium: 500;
+  --fm-weight-strong: 600;
+
+  /* Space, corners and size */
+  --fm-space-1: 4px;
+  --fm-space-2: 8px;
+  --fm-space-3: 12px;
+  --fm-space-4: 16px;
+  --fm-space-6: 24px;
+  --fm-space-8: 32px;
+  --fm-radius-well: 2px;
+  --fm-radius-plate: 3px;
+  --fm-radius-control: 4px;
+  --fm-control: 36px;
+  --fm-control-compact: 28px;
+  --fm-control-small: 24px;
+  --fm-row: 44px;
+  /* The strip: 4 px of aluminium over tabs that stand on the 2 px line above the work. */
+  --fm-strip-lead: 4px;
+  --fm-strip-line: 2px;
+  --fm-tab-height: 28px;
+  --fm-tab-width: 220px;
+  --fm-tab-min-width: 136px;
+  --fm-bar: 3px; /* the bone bar on the edge of a selection that has no plate of its own */
+  --fm-drawer-width: 380px;
+  --fm-travel: 3px; /* how far a pushbutton depresses; also its visible wall */
+  --fm-reading-width: 760px;
+
+  /* Light comes from the top. Shadows are short and hard; nothing glows. */
+  --fm-edge-hi: inset 0 1px 0 rgb(255 255 255 / 0.16);
+  --fm-edge-lo: inset 0 -1px 0 rgb(0 0 0 / 0.55);
+  --fm-raise-1: var(--fm-edge-hi), var(--fm-edge-lo), 0 1px 0 rgb(0 0 0 / 0.6);
+  --fm-raise-3:
+    var(--fm-edge-hi), var(--fm-edge-lo), 0 2px 0 var(--fm-steel-950), 0 12px 18px rgb(0 0 0 / 0.6);
+  --fm-inset-1: inset 0 2px 3px rgb(0 0 0 / 0.75), 0 1px 0 rgb(255 255 255 / 0.1);
+  --fm-inset-2:
+    inset 0 3px 6px rgb(0 0 0 / 0.85), inset 0 0 0 1px rgb(0 0 0 / 0.6),
+    0 1px 0 rgb(255 255 255 / 0.12);
+  /* A well cut into putty: a warm shadow under its upper lip, light on the lower. */
+  --fm-inset-putty: inset 0 2px 3px rgb(60 50 20 / 0.34), 0 1px 0 rgb(255 255 255 / 0.55);
+  /* The plate under whatever is selected: black iron, lit along its top edge. */
+  --fm-mat-selected: linear-gradient(180deg, var(--fm-steel-700), var(--fm-steel-850));
+  --fm-selected-edge: inset 0 1px 0 rgb(255 255 255 / 0.22), inset 0 0 0 1px #000;
+  --fm-overlay: rgb(6 7 8 / 0.62);
+  /* A scribed line parts two iron plates: one dark pixel over one light pixel. */
+  --fm-scribe-dark: #000;
+  --fm-scribe-light: rgb(255 255 255 / 0.12);
+  /* Sections stacked on one iron plate differ in lightness by a flat tint. */
+  --fm-tint-raised: rgb(255 255 255 / 0.04);
+  --fm-tint-sunk: rgb(0 0 0 / 0.3);
+
+  /* Motion. Mass picks the curve: light parts spring, heavy plates land with one short rebound. */
+  --fm-dur-press: 70ms;
+  --fm-dur-release: 260ms;
+  --fm-dur-throw: 340ms;
+  --fm-dur-drop: 380ms;
+  --fm-dur-mark: 140ms;
+  --fm-dur-slide: 180ms;
+  --fm-dur-gear: 2600ms;
+  --fm-ease-press: cubic-bezier(0.3, 0, 0.7, 0.4);
+  --fm-ease-out: cubic-bezier(0.2, 0.8, 0.3, 1);
+  --fm-spring-light: linear(0, 0.42 12%, 0.88 25%, 1.09 38%, 1.04 50%, 0.985 66%, 1.004 82%, 1);
+  --fm-spring-throw: linear(
+    0,
+    0.16 8%,
+    0.7 22%,
+    1.14 36%,
+    1.06 46%,
+    0.96 58%,
+    1.015 74%,
+    0.997 88%,
+    1
+  );
+  --fm-thud: linear(0, 0.05 14%, 0.22 34%, 0.58 56%, 1 76%, 0.982 84%, 1 92%, 1);
+
+  /* Texture tiles, drawn once ahead of time. Nothing computes noise while Scope runs. */
+  --fm-tex-brush: url("./textures/brush.png");
+  --fm-tex-grain: url("./textures/grain.png");
+  /*
+   * The cutting mat's grid, one tile per 80 px of board: a line every 16 px and
+   * a stronger one every 80. Strokes keep one pixel at any zoom.
+   */
+  --fm-tex-grid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80' width='80' height='80' fill='none' stroke='%23e2f4ce' shape-rendering='crispEdges'%3E%3Cpath vector-effect='non-scaling-stroke' stroke-opacity='0.075' d='M16.5 0v80M32.5 0v80M48.5 0v80M64.5 0v80M0 16.5h80M0 32.5h80M0 48.5h80M0 64.5h80'/%3E%3Cpath vector-effect='non-scaling-stroke' stroke-opacity='0.2' d='M0.5 0v80M0 0.5h80'/%3E%3C/svg%3E");
+
+  /* Outcome glyphs, each already in its colour: information, success, warning, failure. */
+  --fm-glyph-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f0e9d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 11v6M12 7.3v.2'/%3E%3C/svg%3E");
+  --fm-glyph-success: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2362ddb0' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 12.5l5 5 10-11'/%3E%3C/svg%3E");
+  --fm-glyph-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f48204' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5l9.5 16.5h-19z'/%3E%3Cpath d='M12 10v4.5M12 17.2v.2'/%3E%3C/svg%3E");
+  --fm-glyph-failure: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffafa0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2.5h8L21.5 8v8L16 21.5H8L2.5 16V8z'/%3E%3Cpath d='M12 7.5v5.5M12 16.5v.2'/%3E%3C/svg%3E");
+  --fm-glyph-chevron-bone: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f0e9d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --fm-glyph-chevron-ink: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231b1a16' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+
+  /* Materials. Aluminium is the brush tile under a veil of its own colour, so intensity scales it exactly. */
+  --fm-veil-plate: calc((1 - var(--fm-intensity-plate)) * 100%);
+  --fm-veil-cap: calc((1 - var(--fm-intensity-cap)) * 100%);
+  --fm-mat-alu:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--fm-alu-hi) var(--fm-veil-plate), transparent),
+      color-mix(in srgb, var(--fm-alu) var(--fm-veil-plate), transparent) 45%,
+      color-mix(in srgb, var(--fm-alu-lo) var(--fm-veil-plate), transparent)
+    ),
+    var(--fm-tex-brush),
+    linear-gradient(180deg, var(--fm-alu-hi), var(--fm-alu) 45%, var(--fm-alu-lo));
+  /* Putty is paint: no texture, lit from the left edge of the cabinet. */
+  --fm-mat-putty: linear-gradient(
+    90deg,
+    var(--fm-putty-hi),
+    var(--fm-putty) 14%,
+    var(--fm-putty) 90%,
+    var(--fm-putty-lo)
+  );
+  /* Cast iron: a rail, a dialog body, a floating panel. */
+  --fm-mat-iron: linear-gradient(180deg, #26292c, #1b1d1f 55%, var(--fm-steel-850));
+  --fm-mat-brass: linear-gradient(
+    180deg,
+    var(--fm-brass-hi),
+    var(--fm-brass) 45%,
+    var(--fm-brass-lo)
+  );
+  --fm-mat-brass-across: linear-gradient(
+    90deg,
+    var(--fm-brass-hi),
+    var(--fm-brass) 55%,
+    var(--fm-brass-lo)
+  );
+
+  /*
+   * Content that brings no colours of its own: plain HTML artifacts and the
+   * plan, pull request and prototype documents. It reads as a dark page.
+   */
+  --fm-content-scheme: dark;
+  --fm-content-page: #121416;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --scope-motion: 0ms;
+    --fm-dur-press: 0ms;
+    --fm-dur-release: 0ms;
+    --fm-dur-throw: 0ms;
+    --fm-dur-drop: 0ms;
+    --fm-dur-mark: 0ms;
+    --fm-dur-slide: 0ms;
   }
 }

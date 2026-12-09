@@ -26,6 +26,5 @@ contracts; `use-tab-retention.ts` reports visibility and requests cleanup after
 saves. Permanent deletion removes tab content atomically. Late saves only update existing tabs. Preserve open
 IDs, order, selection, groups, and unavailable plugin records in migrations.
 
-Read the [UX skill](../../../../.agents/skills/ux-guidance/SKILL.md) for UI
-changes. Test workspace behavior through real Electron, including keyboard
-navigation, both appearances, and close/restart with drafts.
+Test workspace behavior through real Electron, including keyboard
+navigation and close/restart with drafts.

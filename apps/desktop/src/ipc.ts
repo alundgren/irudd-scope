@@ -1,4 +1,4 @@
-import { clipboard, dialog, ipcMain, nativeTheme, type BrowserWindow } from "electron";
+import { clipboard, dialog, ipcMain, type BrowserWindow } from "electron";
 import { writeFile } from "node:fs/promises";
 import { Schema } from "effect";
 import { ArtifactId, Revision, decode } from "@irudd-scope/protocol";
@@ -231,11 +231,7 @@ export function registerDesktopIpc({
   handle("scope:workspace", () => lifecycle.workspace());
   handle("scope:save-workspace", (input) => lifecycle.saveWorkspace(input));
   handle("scope:close-ready", (input) => onCloseReady(decode(Schema.Boolean, input)));
-  handle("scope:save-settings", async (input) => {
-    const result = await store.saveSettings(decodeSettingsUpdate(input));
-    nativeTheme.themeSource = result.appearance;
-    return result;
-  });
+  handle("scope:save-settings", (input) => store.saveSettings(decodeSettingsUpdate(input)));
   handle("scope:artifact-library", () => library.snapshot());
   const ContentRequest = Schema.Struct({ id: ArtifactId, revision: Revision });
   async function content(input: unknown) {
