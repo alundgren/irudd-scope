@@ -15,26 +15,20 @@ look further.
 
 - **A retro starts when the person asks an existing coding agent.** Scope shows the
   agent-authored HTML report with a scoped interactive SDK. The report is a borrowed surface.
-  _2026-12-06_
 - **Accept, edit and reject record review decisions only.** They run no commands and write no
   destination files. Comments and investigation requests go to the agent through a listener or
-  Copy agent request. _2026-12-06_
+  Copy agent request.
 - **There is no Finish button.** Finishing is an instruction to the agent in the conversation.
-  _Why:_ the agent applies the outcome, so the agent ends it. _2026-12-06_
+  _Why:_ the agent applies the outcome, so the agent ends it.
 - **Reports start directly with findings.** Each says what happened, its effect and the
   proposed correction; counts, methods and coverage limits sit in a collapsed Evidence
-  section. _2026-12-06_
+  section.
 - **Retro tabs start permanent.** Completed reports stay in a history list and reopen
-  read-only, without starting or resuming a session. _2026-12-06_
+  read-only, without starting or resuming a session.
 - **Destination previews show the exact content, source host and personal or project scope.**
   Unavailable destinations are omitted. OKF destinations appear only while Memory is on with a
   repository or a local folder.
-  _2026-12-06_
-- **Neither Scope's memory lever nor a retro changes a harness's own memory setting.**
-  _2026-12-06_
-
-## Left out
-
+- **Neither Scope's memory lever nor a retro changes a harness's own memory setting.**## Left out
 - **Introductory summaries, setup status, source inventories, standalone metrics tables and
   session lists.** The Steering persona came for findings.
 - **Editing a finished report.** History is a record.

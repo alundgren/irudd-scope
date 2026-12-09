@@ -253,7 +253,7 @@ Settled. Reviewers don't raise these as gaps.
   Scrollbars are Scope's.
 - **Windows and sizes:** One main window, used full screen on a laptop or a large monitor.
   Designed at 1920×1080 and correct at 1440×900. New work is not designed below 1280 px wide:
-  no stacked, narrow or mobile layouts. A few tool views still carry narrow breakpoints. Open tabs, order, selection and positions are restored
+  no stacked, narrow or mobile layouts. A few tool views have narrow breakpoints. Open tabs, order, selection and positions are restored
   on relaunch.
 - **Appearances:** One look, because the identity is a set of materials, not a palette. No
   theme switch, no `prefers-color-scheme`, no native appearance support.
@@ -271,7 +271,7 @@ Tools check these. Reviewers read the output instead of checking by hand.
 | Rule                                                                                                                                                                     | Checked by            |
 | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------- |
 | Formatting, lint and plugin import boundaries                                                                                                                            | `vp run check`        |
-| Docs name real tokens, classes, components and links, and declared token contrast pairs meet the floors                                                                  | `vp run design:check` |
+| Docs name real tokens, classes, components and links, carry no dates or placeholders, and declared token contrast pairs meet the floors                                  | `vp run design:check` |
 | Rendered layout: no horizontal scroll, clipping, covered/unreachable controls, overlap, double primary, drag-region controls or console errors at 1920×1080 and 1440×900 | `vp run ui:inspect`   |
 
 ## Judgment rules

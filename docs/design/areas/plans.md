@@ -14,25 +14,23 @@ to the agent.
 ## Decisions
 
 - **Agents create plans; Scope offers no manual creation.** Plans have an immutable unique
-  name and start permanent. Later updates respect the person's permanence choice. _2026-12-06_
+  name and start permanent. Later updates respect the person's permanence choice.
 - **Overview and Work items are two buttons on a compact toolbar.** Overview gives
-  the authored HTML the rest of the well. _2026-12-06_
+  the authored HTML the rest of the well.
 - **The overview document is a borrowed surface.** Authored plans use a dark neutral
   presentation with strong scenario boundaries; trusted scripts and external resources run.
-  _2026-12-06_
 - **Work items is a table on the bench in plan order:** Done, Work item, Outcome, Depends on.
   Done shows a check mark; others show nothing. Items whose dependencies are not done are
-  dimmed. _2026-12-06_
+  dimmed.
 - **Selecting a title expands one row at a time** with context, constraints and full checks,
   each labelled Passed, Failed, Blocked, Stale or No evidence on an outlined label: green for Passed, red for
   Failed, an amber outline with bone words for Blocked and Stale, muted for No evidence.
-  _2026-12-06_
 - **Agents record progress; the table has no status controls.** _Why:_ the plan is evidence,
-  not a to-do list the person maintains. _2026-12-06_
+  not a to-do list the person maintains.
 - **Copy work item and Copy next-item instruction copy a short instruction** naming the plan
-  commands, not the item data. _2026-12-06_
+  commands, not the item data.
 - **Reading position, selected view and selected item survive** tab switches, hiding, updates
-  where content permits, and restart. _2026-12-06_
+  where content permits, and restart.
 
 ## Left out
 

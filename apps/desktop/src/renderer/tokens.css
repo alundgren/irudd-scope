@@ -3,8 +3,7 @@
  * cabinet, a green cutting mat for the work, and black cast iron for whatever
  * is selected or carries an action. One look: Scope's surfaces have no light
  * or dark variant and do not follow the system appearance. Values live only
- * here; style.css and the plugin stylesheets use the roles. The fm prefix is
- * kept from the factory metal tokens these replaced, so class names stay put.
+ * here; style.css and the plugin stylesheets use the roles.
  */
 
 @font-face {

@@ -261,9 +261,14 @@ export async function runDesignCheck() {
 
     lines.forEach((line, index) => {
       const lineNo = index + 1;
-      // 1. Placeholders like {placeholder}
+      // 1. Placeholders like {placeholder} and historical date stamps (YYYY-MM-DD)
       for (const match of line.matchAll(/\{[a-z][a-z0-9 _-]*\}/gi)) {
         failures.push(`${rel}:${lineNo}: leftover placeholder ${match[0]}`);
+      }
+      for (const match of line.matchAll(/\b20\d\d-\d\d-\d\d\b/g)) {
+        failures.push(
+          `${rel}:${lineNo}: date stamp ${match[0]} (keep current state only; git tracks history)`,
+        );
       }
       // 2. Markdown links
       for (const match of line.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
