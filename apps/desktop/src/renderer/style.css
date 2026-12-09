@@ -1000,14 +1000,20 @@ input[type="checkbox"]:not(.excalidraw *):disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   color: var(--fm-text);
+  transform: scale(1);
+  transition: transform var(--fm-dur-quick) var(--fm-spring-light);
+}
+.fm-checkbox-indicator[data-starting-style],
+.fm-checkbox-indicator[data-ending-style] {
+  transform: scale(0.4);
 }
 .fm-checkbox-indicator svg {
-  width: 12px;
-  height: 12px;
-  stroke-width: 2.4;
+  width: 10px;
+  height: 10px;
+  stroke-width: 2.6;
 }
 
 .fm-slider {
@@ -2745,6 +2751,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   border-radius: var(--fm-radius-control);
 }
 .settings-sections {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;

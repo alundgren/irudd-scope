@@ -142,10 +142,18 @@
   color: var(--s-ink2);
   font-size: var(--fm-text-detail);
 }
-.sessions-check {
+.sessions-check,
+.sessions-check.fm-field {
   display: inline-flex;
+  flex-direction: row;
   gap: 6px;
   align-items: center;
+}
+.sessions-check .fm-field-label {
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  cursor: pointer;
 }
 .sessions-chip-filter {
   display: inline-flex;

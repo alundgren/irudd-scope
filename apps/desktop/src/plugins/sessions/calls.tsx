@@ -1,6 +1,8 @@
 import { Fragment, useId, useMemo, useState } from "react";
 import type { SessionCall } from "@irudd-scope/sessions/contract";
 import { failed } from "@irudd-scope/sessions/groups";
+import { Checkbox } from "../../renderer/components/ui/checkbox.tsx";
+import { Field, FieldLabel } from "../../renderer/components/ui/field.tsx";
 import { Causes } from "./causes.tsx";
 import { count, duration, modelName } from "./model.ts";
 import { Choice, ExpandRow, useOpen } from "./parts.tsx";
@@ -103,14 +105,13 @@ function Flat({ calls, title }: { calls: SessionCall[]; title?: (call: SessionCa
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
-        <label className="sessions-check">
-          <input
-            type="checkbox"
+        <Field className="sessions-check">
+          <Checkbox
             checked={onlyFailed}
-            onChange={(event) => setOnlyFailed(event.target.checked)}
+            onCheckedChange={(checked) => setOnlyFailed(checked === true)}
           />
-          Failed only
-        </label>
+          <FieldLabel>Failed only</FieldLabel>
+        </Field>
         <span className="sessions-muted">
           {shown.length > SHOWN
             ? `Slowest ${SHOWN} of ${count(shown.length)}`
