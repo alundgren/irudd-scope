@@ -55,7 +55,7 @@ test("Remotes shows update failures, details, retry progress, and the upgrade ne
       });
     });
     await page.getByRole("button", { name: "Search and controls" }).click();
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("option", { name: "Settings", exact: true }).click();
     for (const width of [1280, 640]) {
       await page.getByLabel("Search settings").fill("remote update");
       await page.getByText("The remote update failed. Retry the update.").waitFor();

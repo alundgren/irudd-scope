@@ -16,7 +16,7 @@ test(
       const page = await application.firstWindow();
       await page.keyboard.press("ControlOrMeta+k");
       await page.getByLabel("Search artifacts", { exact: true }).fill("tool calls");
-      await page.getByRole("button", { name: "Agent sessions", exact: true }).click();
+      await page.getByRole("option", { name: "Agent sessions", exact: true }).click();
       await page.getByRole("tab", { name: "Agent sessions", selected: true }).waitFor();
       const view = page.locator(".sessions-view");
 

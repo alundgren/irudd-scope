@@ -55,6 +55,7 @@ export function MemorySettings({ query }: { query: string }) {
       <p className="secondary">Choose your memory folder. Git sync is optional.</p>
       {navigation && (
         <Button
+          type="button"
           variant="secondary"
           onClick={() =>
             void navigation
@@ -66,6 +67,7 @@ export function MemorySettings({ query }: { query: string }) {
         </Button>
       )}
       <Button
+        type="button"
         variant="secondary"
         disabled={busy}
         onClick={() => run(() => window.scope.chooseMemoryFolder())}
@@ -201,6 +203,7 @@ export function MemoryNotice() {
       <div className="memory-notice" role="status">
         <span>Time to dream? Ask your coding agent when you are ready.</span>
         <Button
+          type="button"
           size="sm"
           variant="ghost"
           onClick={() => {
@@ -228,6 +231,7 @@ export function MemoryNotice() {
           `Memory has ${conflicts} sync conflict${conflicts === 1 ? "" : "s"}. Ask your agent to resolve ${conflicts === 1 ? "it" : "them"}.`}
       </span>
       <Button
+        type="button"
         size="sm"
         variant="secondary"
         onClick={() =>

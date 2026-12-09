@@ -35,7 +35,7 @@ test(
       expect((await stat(connectionFile)).mode & 0o777).toBe(0o600);
       await page.getByRole("heading", { name: "Actual report" }).waitFor();
       await page.getByRole("button", { name: "Search and controls" }).click();
-      await page.getByRole("button", { name: "Fullscreen", exact: true }).click();
+      await page.getByRole("option", { name: "Fullscreen", exact: true }).click();
       expect(await page.getByRole("navigation", { name: "Open artifacts" }).count()).toBe(0);
       await page.keyboard.press("Escape");
       expect(await page.getByRole("heading", { name: "Actual report" }).isVisible()).toBe(true);
@@ -55,7 +55,7 @@ test(
       expect(await page.getByRole("heading", { name: "Actual report" }).isVisible()).toBe(true);
       await page.getByRole("button", { name: "Search and controls" }).click();
       await page.getByLabel("Search artifacts", { exact: true }).fill("Interactive preview");
-      await page.getByRole("button", { name: "Interactive preview html" }).click();
+      await page.getByRole("option", { name: "Interactive preview html" }).click();
       const preview = page.frameLocator('iframe[title="Interactive preview"]');
       await preview.getByRole("heading", { name: "Interactive preview" }).waitFor();
       expect(await preview.locator("body").getAttribute("data-executed")).toBe("yes");
@@ -78,7 +78,7 @@ test(
         }),
       ).toBe(true);
       await page.getByRole("button", { name: "Search and controls" }).click();
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("option", { name: "Settings", exact: true }).click();
       expect(await page.getByText("Hub connection", { exact: true }).count()).toBe(0);
       expect(await page.getByLabel("Hub token").count()).toBe(0);
       await page.getByRole("button", { name: "Voice generation", exact: true }).click();

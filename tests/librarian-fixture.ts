@@ -42,7 +42,7 @@ export async function librarianFixture(
     // The shortcut is handled once the workspace has rendered; a just-launched window may not have.
     await page.getByRole("button", { name: "Search and controls" }).waitFor();
     await page.keyboard.press("ControlOrMeta+k");
-    await page.getByRole("button", { name: "Librarian", exact: true }).click();
+    await page.getByRole("option", { name: "Librarian", exact: true }).click();
   };
   return {
     memory,

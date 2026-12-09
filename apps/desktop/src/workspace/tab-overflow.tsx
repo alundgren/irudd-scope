@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { Popover } from "@base-ui/react/popover";
+import { cn } from "cn";
 import {
   ArrowLeft,
   CircleAlert,
@@ -18,8 +18,25 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Artifact } from "@irudd-scope/protocol";
-import { Button } from "../renderer/components/ui/button.tsx";
+import { Button, buttonVariants } from "../renderer/components/ui/button.tsx";
 import { Input } from "../renderer/components/ui/input.tsx";
+import {
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "../renderer/components/ui/popover.tsx";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "../renderer/components/ui/segmented-control.tsx";
+import {
+  TabDockDrawer,
+  TabDockDrawerTrigger,
+  TabDockRow,
+  TabDockTrash,
+} from "../renderer/primitives/tab-dock-react.tsx";
 import { findPlugin, tabArtifactId, tabLabel } from "../plugins/registry.renderer.ts";
 import type { TabLabelContext } from "../plugins/api.ts";
 import { isBuiltinTab } from "../plugins/registry.ts";
@@ -27,15 +44,10 @@ import type { Tab } from "./contract.ts";
 import { TRASH_RETENTION_MS, type RetainedTab } from "./retention.ts";
 import { TabPermanence } from "./tab-permanence.tsx";
 import { EmptyTrash } from "./empty-trash.tsx";
-import type { TabDrag } from "./use-tab-drag.ts";
 
-// The drawer hangs under the strip, flush with the window's left edge: past the 3 px between
-// the count plate and the strip's foot and the 2 px line below it, and back over the strip's
-// 6 px side padding.
 const STRIP_TO_DRAWER = 5;
 const STRIP_INSET = 6;
 
-// Search's Workspace controls open these tabs, so the drawer leaves them out.
 const WORKSPACE_CONTROL_TAB_TYPES = new Set([
   "memory",
   "prompts",
@@ -44,7 +56,6 @@ const WORKSPACE_CONTROL_TAB_TYPES = new Set([
   "sessions",
 ]);
 
-// The lead icon of a drawer row when the tab's plugin names none.
 const TAB_TYPE_ICONS: Record<string, LucideIcon> = {
   plan: ListChecks,
   retro: History,
@@ -57,7 +68,6 @@ const ARTIFACT_KIND_ICONS: Record<string, LucideIcon> = {
   text: FileText,
   image: Image,
 };
-// The enamel colour of a drawer row's kind tile and kind name. Other tabs get the plain tile.
 const TAB_TYPE_KINDS: Record<string, string> = {
   canvas: "canvas",
   plan: "plan",
@@ -79,7 +89,6 @@ type DrawerTabs = {
   onSelect: (id: string) => void;
   onPermanent: (id: string, permanent: boolean) => Promise<void>;
   onRestore: (id: string) => Promise<void>;
-  drag: TabDrag;
   onOpenChange: (open: boolean) => void;
 };
 type RetentionFilter = "all" | "permanent" | "temporary";
@@ -92,79 +101,80 @@ export function TabOverflow({
   tabButtons,
   open,
   restoreFocus,
+  dragging = false,
+  suppressOutsideDismiss,
   ...drawer
 }: DrawerTabs & {
   hiddenIds: ReadonlySet<string>;
   tabButtons: RefObject<Map<string, HTMLButtonElement>>;
   open: boolean;
   restoreFocus: boolean;
+  dragging?: boolean;
+  suppressOutsideDismiss?: () => boolean;
 }) {
-  const { unread, unreadTabs, drag, onOpenChange } = drawer;
+  const { unread, unreadTabs, onOpenChange } = drawer;
   const tabs = drawerTabs(drawer.tabs);
   const [filter, setFilter] = useState<RetentionFilter>("all");
   const input = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const chosen = useRef<string | null>(null);
+  useEffect(() => {
+    if (open) chosen.current = null;
+  }, [open]);
   const hasUnread = tabs.some(
     (tab) =>
       hiddenIds.has(tab.id) && (unread.has(tabArtifactId(tab) ?? "") || unreadTabs.has(tab.id)),
   );
   const drawerLabel = `Tabs and Trashcan, ${tabs.length} active ${tabs.length === 1 ? "tab" : "tabs"}`;
 
-  function changeOpen(value: boolean) {
+  function handleOpenChange(value: boolean, details: { reason: string; cancel: () => void }) {
+    if (
+      !value &&
+      suppressOutsideDismiss?.() &&
+      (details.reason === "outside-press" || details.reason === "focus-out")
+    ) {
+      details.cancel();
+      return;
+    }
     onOpenChange(value);
     if (value) chosen.current = null;
   }
 
   return (
-    <Popover.Root open={open} modal="trap-focus" onOpenChange={changeOpen}>
-      <Popover.Trigger
-        render={<Button variant="ghost" className="tab-overflow-trigger" />}
-        aria-label={drawerLabel}
-        title={drawerLabel}
-        {...drag.drawerTrigger(() => changeOpen(true))}
-      >
-        <PanelLeft aria-hidden="true" />
-        <span>{tabs.length}</span>
-        {hasUnread && <span className="unread-dot" role="img" aria-label="Updated artifact" />}
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner
-          side="bottom"
-          align="start"
-          sideOffset={STRIP_TO_DRAWER}
-          alignOffset={-STRIP_INSET}
-          collisionPadding={0}
-          // Fixed, so a drawer one subpixel taller than the window never makes the page scroll.
-          positionMethod="fixed"
-          collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }}
-          className="tab-overflow-positioner"
+    <Popover open={open} modal="trap-focus" onOpenChange={handleOpenChange}>
+      <TabDockDrawerTrigger className="contents">
+        <PopoverTrigger
+          ref={trigger}
+          className={cn(buttonVariants({ variant: "ghost" }), "tab-overflow-trigger")}
+          aria-label={drawerLabel}
+          title={drawerLabel}
         >
-          <Popover.Popup
-            className="tab-overflow-popup"
-            initialFocus={drag.draggingId ? false : input}
-            finalFocus={() =>
-              restoreFocus &&
-              (chosen.current ? (tabButtons.current.get(chosen.current) ?? false) : true)
-            }
-          >
-            <TabDrawer
-              {...drawer}
-              filter={filter}
-              onFilter={setFilter}
-              input={input}
-              chosen={chosen}
-            />
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+          <PanelLeft aria-hidden="true" />
+          <span>{tabs.length}</span>
+          {hasUnread && <span className="unread-dot" role="img" aria-label="Updated artifact" />}
+        </PopoverTrigger>
+      </TabDockDrawerTrigger>
+      <PopoverContent
+        side="bottom"
+        align="start"
+        sideOffset={STRIP_TO_DRAWER}
+        alignOffset={-STRIP_INSET}
+        collisionPadding={0}
+        className="tab-overflow-popup"
+        initialFocus={dragging ? "none" : () => input.current}
+        finalFocus={
+          restoreFocus
+            ? () =>
+                chosen.current ? (tabButtons.current.get(chosen.current) ?? null) : trigger.current
+            : "none"
+        }
+      >
+        <TabDrawer {...drawer} filter={filter} onFilter={setFilter} input={input} chosen={chosen} />
+      </PopoverContent>
+    </Popover>
   );
 }
 
-/**
- * What the drawer holds: search, the retention keys, the tab rows and the Trashcan. It mounts
- * when the drawer opens, so each opening starts on the active tabs with an empty search.
- */
 function TabDrawer({
   tabs: allTabs,
   retainedTabs,
@@ -176,7 +186,6 @@ function TabDrawer({
   onSelect,
   onPermanent,
   onRestore,
-  drag,
   onOpenChange,
   filter,
   onFilter,
@@ -186,7 +195,6 @@ function TabDrawer({
   filter: RetentionFilter;
   onFilter: (filter: RetentionFilter) => void;
   input: RefObject<HTMLInputElement | null>;
-  /** The tab picked from the drawer, which takes focus when the drawer closes. */
   chosen: RefObject<string | null>;
 }) {
   const tabs = drawerTabs(allTabs);
@@ -278,20 +286,21 @@ function TabDrawer({
   return (
     <div className="contents" onKeyDown={navigate}>
       {section === "active" ? (
-        <Popover.Title className="sr-only">Active tabs</Popover.Title>
+        <PopoverTitle className="sr-only">Active tabs</PopoverTitle>
       ) : (
         <div className="tab-overflow-heading">
-          <Popover.Title>Trashcan</Popover.Title>
+          <PopoverTitle>Trashcan</PopoverTitle>
           <span>
             <Button variant="ghost" size="sm" onClick={() => setSection("active")}>
               <ArrowLeft /> Active
             </Button>
           </span>
-          <Popover.Close
-            render={<Button variant="ghost" size="icon-xs" aria-label="Close tab picker" />}
+          <PopoverClose
+            className={buttonVariants({ variant: "ghost", size: "icon-xs" })}
+            aria-label="Close tab picker"
           >
             <X />
-          </Popover.Close>
+          </PopoverClose>
         </div>
       )}
       <div className="workspace-search-field">
@@ -301,7 +310,7 @@ function TabDrawer({
           aria-label="Search tabs"
           placeholder="Search titles, names, and kinds…"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onValueChange={setQuery}
         />
         {query && (
           <Button
@@ -318,23 +327,22 @@ function TabDrawer({
         )}
       </div>
       {section === "active" ? (
-        <div className="tab-retention-filters fm-seg" aria-label="Filter active tabs">
-          {(["all", "permanent", "temporary"] as const).map((value) => (
-            <Button
-              key={value}
-              variant="ghost"
-              size="sm"
-              aria-pressed={filter === value}
-              onClick={() => onFilter(value)}
-            >
-              {value === "all" ? "All" : value === "permanent" ? "Permanent" : "Temporary"}
-            </Button>
-          ))}
-        </div>
+        <SegmentedControl
+          aria-label="Filter active tabs"
+          className="tab-retention-filters"
+          value={filter}
+          onValueChange={(next) => {
+            if (next) onFilter(next);
+          }}
+        >
+          <SegmentedControlItem value="all">All</SegmentedControlItem>
+          <SegmentedControlItem value="permanent">Permanent</SegmentedControlItem>
+          <SegmentedControlItem value="temporary">Temporary</SegmentedControlItem>
+        </SegmentedControl>
       ) : (
         <p className="retention-note">Tabs stay here for 7 days. Restore one to use it again.</p>
       )}
-      <div className="tab-overflow-results" ref={results}>
+      <TabDockDrawer className="tab-overflow-results" ref={results}>
         {entries.map((entry) => {
           const { tab, title, kind, name, machine, Icon, permanent, unavailable, trashedAt } =
             entry;
@@ -360,11 +368,11 @@ function TabDrawer({
               </small>
             </button>
           ) : (
-            <div
+            <TabDockRow
+              value={tab.id}
               className={`tab-drawer-row${tab.id === selectedId ? " selected" : ""}`}
               key={tab.id}
               data-kind={TAB_TYPE_KINDS[tab.type] ?? "tool"}
-              {...drag.row(tab.id, "vertical")}
             >
               <span className="tab-kind">
                 <Icon aria-hidden="true" />
@@ -386,14 +394,6 @@ function TabDrawer({
                         : "Drag to reorder or drop onto Trashcan. Alt and arrow keys reorder; Delete moves to Trashcan."
                     }
                     title={title}
-                    onKeyDown={(event) =>
-                      drag.keyboard(
-                        event,
-                        tab.id,
-                        entries.map((other) => other.tab.id),
-                        "vertical",
-                      )
-                    }
                     onClick={() => {
                       chosen.current = tab.id;
                       onSelect(tab.id);
@@ -417,7 +417,7 @@ function TabDrawer({
                 permanent={permanent}
                 onPermanent={onPermanent}
               />
-            </div>
+            </TabDockRow>
           );
         })}
         {!entries.length && (
@@ -431,12 +431,14 @@ function TabDrawer({
                   : `No ${filter} tabs.`}
           </p>
         )}
-      </div>
+      </TabDockDrawer>
       {section === "active" ? (
         <div className="tab-drawer-footer">
-          <Button variant="ghost" size="sm" onClick={() => setSection("trash")} {...drag.trash}>
-            <Trash2 /> Trashcan
-          </Button>
+          <TabDockTrash className="contents">
+            <Button variant="ghost" size="sm" onClick={() => setSection("trash")}>
+              <Trash2 /> Trashcan
+            </Button>
+          </TabDockTrash>
         </div>
       ) : (
         <EmptyTrash key={JSON.stringify(trashEntries)} entries={trashEntries} />

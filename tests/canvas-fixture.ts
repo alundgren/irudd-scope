@@ -9,7 +9,7 @@ export type Camera = { x: number; y: number; zoom: number };
 export async function newCanvas(page: Page, name: string) {
   await page.keyboard.press("ControlOrMeta+k");
   await page.getByLabel("Search artifacts", { exact: true }).fill("canvas");
-  await page.getByRole("button", { name: "New canvas", exact: true }).click();
+  await page.getByRole("option", { name: "New canvas", exact: true }).click();
   await page.getByRole("tab", { name: "Untitled canvas", selected: true }).waitFor();
   const field = pane(page).getByLabel("Canvas name", { exact: true });
   await field.fill(name);

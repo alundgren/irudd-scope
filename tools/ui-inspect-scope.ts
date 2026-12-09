@@ -196,7 +196,7 @@ function scopeStates(): Record<string, StateStep> {
     settings: async ({ page }) => {
       await closeOverlays(page);
       await page.getByRole("button", { name: "Search and controls" }).click();
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("option", { name: "Settings", exact: true }).click();
       await page.getByRole("dialog", { name: "Settings", exact: true }).waitFor({
         state: "visible",
       });
@@ -206,19 +206,19 @@ function scopeStates(): Record<string, StateStep> {
     prompts: async ({ page }) => {
       await closeOverlays(page);
       await page.getByRole("button", { name: "Search and controls" }).click();
-      await page.getByRole("button", { name: "Prompts", exact: true }).click();
+      await page.getByRole("option", { name: "Prompts", exact: true }).click();
       await page.locator(".prompts-view").waitFor({ state: "visible" });
     },
     harnesses: async ({ page }) => {
       await closeOverlays(page);
       await page.getByRole("button", { name: "Search and controls" }).click();
-      await page.getByRole("button", { name: "Harnesses", exact: true }).click();
+      await page.getByRole("option", { name: "Harnesses", exact: true }).click();
       await page.locator(".harnesses-matrix").waitFor({ state: "visible", timeout: 10_000 });
     },
     sessions: async ({ page }) => {
       await closeOverlays(page);
       await page.getByRole("button", { name: "Search and controls" }).click();
-      await page.getByRole("button", { name: "Agent sessions", exact: true }).click();
+      await page.getByRole("option", { name: "Agent sessions", exact: true }).click();
       await page.locator(".sessions-threads").waitFor({ state: "visible", timeout: 10_000 });
     },
   };

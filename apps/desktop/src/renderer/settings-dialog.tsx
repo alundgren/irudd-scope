@@ -1,22 +1,24 @@
-import {
-  useEffect,
-  useState,
-  type ComponentProps,
-  type KeyboardEvent,
-  type PointerEvent,
-} from "react";
+import { useEffect, useMemo, useState, type ComponentProps } from "react";
+import { cn } from "cn";
 import { GripHorizontal, MoveDiagonal2 } from "lucide-react";
-import { Button } from "./components/ui/button.tsx";
-import { DialogContent, DialogHeader, DialogTitle } from "./components/ui/dialog.tsx";
-import { usePointerDrag } from "./components/ui/pointer-drag.ts";
+import { buttonVariants } from "./components/ui/button.tsx";
+import { DialogContent, DialogTitle } from "./components/ui/dialog.tsx";
+import {
+  FloatingWindow,
+  FloatingWindowMoveHandle,
+  FloatingWindowResizeHandle,
+  FloatingWindowTitlebar,
+  type FloatingBox,
+  type FloatingResizeEdge,
+} from "./primitives/floating-window-react.tsx";
 
-type Bounds = { left: number; top: number; width: number; height: number };
 type Viewport = { width: number; height: number };
-type Adjustment = "move" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
-const margin = 16;
-const minimumWidth = 480;
-const minimumHeight = 360;
-const resizeEdges = ["n", "ne", "e", "s", "sw", "w", "nw"] as const;
+
+const MARGIN = 16;
+const MIN_WIDTH = 480;
+const MIN_HEIGHT = 360;
+const ALL_EDGES: readonly FloatingResizeEdge[] = ["n", "ne", "e", "se", "s", "sw", "w", "nw"];
+const STRIP_EDGES: readonly FloatingResizeEdge[] = ["n", "ne", "e", "s", "sw", "w", "nw"];
 
 function viewportSize(): Viewport {
   return { width: window.innerWidth, height: window.innerHeight };
@@ -26,46 +28,28 @@ function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(Math.max(value, minimum), maximum);
 }
 
-function fitBounds(bounds: Bounds, viewport: Viewport): Bounds {
-  const availableWidth = Math.max(1, viewport.width - margin * 2);
-  const availableHeight = Math.max(1, viewport.height - margin * 2);
-  const width = clamp(bounds.width, Math.min(minimumWidth, availableWidth), availableWidth);
-  const height = clamp(bounds.height, Math.min(minimumHeight, availableHeight), availableHeight);
+function fitBox(box: FloatingBox, viewport: Viewport): FloatingBox {
+  const availableWidth = Math.max(1, viewport.width - MARGIN * 2);
+  const availableHeight = Math.max(1, viewport.height - MARGIN * 2);
+  const width = clamp(box.width, Math.min(MIN_WIDTH, availableWidth), availableWidth);
+  const height = clamp(box.height, Math.min(MIN_HEIGHT, availableHeight), availableHeight);
   return {
-    left: clamp(bounds.left, margin, viewport.width - margin - width),
-    top: clamp(bounds.top, margin, viewport.height - margin - height),
+    x: clamp(box.x, MARGIN, Math.max(MARGIN, viewport.width - MARGIN - width)),
+    y: clamp(box.y, MARGIN, Math.max(MARGIN, viewport.height - MARGIN - height)),
     width,
     height,
   };
 }
 
-function defaultBounds(viewport: Viewport): Bounds {
-  const width = Math.min(1100, Math.max(640, viewport.width * 0.85));
-  const height = Math.max(620, viewport.height * 0.85);
-  return { left: (viewport.width - width) / 2, top: (viewport.height - height) / 2, width, height };
-}
-
-function adjustBounds(
-  bounds: Bounds,
-  adjustment: Adjustment,
-  x: number,
-  y: number,
-  viewport: Viewport,
-): Bounds {
-  if (adjustment === "move") {
-    return fitBounds({ ...bounds, left: bounds.left + x, top: bounds.top + y }, viewport);
-  }
-  const minWidth = Math.min(minimumWidth, viewport.width - margin * 2);
-  const minHeight = Math.min(minimumHeight, viewport.height - margin * 2);
-  let { left, top } = bounds;
-  let right = left + bounds.width;
-  let bottom = top + bounds.height;
-  if (adjustment.includes("w")) left = clamp(left + x, margin, right - minWidth);
-  if (adjustment.includes("e")) right = clamp(right + x, left + minWidth, viewport.width - margin);
-  if (adjustment.includes("n")) top = clamp(top + y, margin, bottom - minHeight);
-  if (adjustment.includes("s"))
-    bottom = clamp(bottom + y, top + minHeight, viewport.height - margin);
-  return { left, top, width: right - left, height: bottom - top };
+function defaultBox(viewport: Viewport): FloatingBox {
+  const width = Math.round(Math.min(1100, Math.max(640, viewport.width * 0.85)));
+  const height = Math.round(Math.max(620, viewport.height * 0.85));
+  return {
+    x: Math.round((viewport.width - width) / 2),
+    y: Math.round((viewport.height - height) / 2),
+    width,
+    height,
+  };
 }
 
 export function SettingsDialog({
@@ -73,97 +57,79 @@ export function SettingsDialog({
   finalFocus,
 }: Pick<ComponentProps<typeof DialogContent>, "children" | "finalFocus">) {
   const [viewport, setViewport] = useState(viewportSize);
-  const [customBounds, setCustomBounds] = useState<Bounds | null>(null);
-  const bounds = fitBounds(customBounds ?? defaultBounds(viewport), viewport);
-  const drag = usePointerDrag();
+  const [customBox, setCustomBox] = useState<FloatingBox | null>(null);
+  const box = useMemo(
+    () => fitBox(customBox ?? defaultBox(viewport), viewport),
+    [customBox, viewport],
+  );
 
   useEffect(() => {
-    function resize() {
-      drag.cancel();
+    function handleResize() {
       setViewport(viewportSize());
     }
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, [drag]);
-
-  function start(event: PointerEvent<HTMLElement>, adjustment: Adjustment) {
-    const originX = event.clientX;
-    const originY = event.clientY;
-    const startBounds = bounds;
-    const apply = (point: { clientX: number; clientY: number }) =>
-      setCustomBounds(
-        adjustBounds(
-          startBounds,
-          adjustment,
-          point.clientX - originX,
-          point.clientY - originY,
-          viewport,
-        ),
-      );
-    drag.start(event.currentTarget, event, {
-      onStart() {
-        event.preventDefault();
-      },
-      onMove: apply,
-      onEnd: apply,
-    });
-  }
-
-  function keyboard(event: KeyboardEvent, adjustment: Adjustment) {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const direction = {
-      ArrowLeft: [-1, 0],
-      ArrowRight: [1, 0],
-      ArrowUp: [0, -1],
-      ArrowDown: [0, 1],
-    }[event.key];
-    if (!direction) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const step = event.shiftKey ? 40 : 10;
-    setCustomBounds(
-      adjustBounds(bounds, adjustment, direction[0]! * step, direction[1]! * step, viewport),
-    );
-  }
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
 
   return (
-    <DialogContent className="settings-dialog" finalFocus={finalFocus} style={bounds}>
-      <DialogHeader onPointerDown={(event) => start(event, "move")}>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="settings-dialog-move"
+    <DialogContent
+      className="settings-dialog"
+      finalFocus={finalFocus}
+      render={
+        <FloatingWindow
+          box={box}
+          onBoxChange={(next) => setCustomBox(next)}
+          bounds="viewport"
+          margin={MARGIN}
+          min={{ width: MIN_WIDTH, height: MIN_HEIGHT }}
+          resizable={ALL_EDGES}
+          maximizable={false}
+          keyStep={10}
+          keyLargeStep={40}
+          label="Settings"
+        />
+      }
+    >
+      <FloatingWindowTitlebar className="fm-dialog-head">
+        <FloatingWindowMoveHandle
+          className={cn(
+            buttonVariants({ variant: "ghost", size: "icon-sm" }),
+            "settings-dialog-move",
+          )}
           aria-label="Move Settings"
           title="Drag to move. Arrow keys move when focused; Shift moves farther."
-          onKeyDown={(event) => keyboard(event, "move")}
         >
-          <GripHorizontal />
-        </Button>
+          <GripHorizontal aria-hidden="true" />
+        </FloatingWindowMoveHandle>
         <DialogTitle>Settings</DialogTitle>
-      </DialogHeader>
+      </FloatingWindowTitlebar>
       {children}
       <div className="settings-dialog-footer" />
-      {resizeEdges.map((edge) => (
-        <div
+      {STRIP_EDGES.map((edge) => (
+        <FloatingWindowResizeHandle
           key={edge}
+          id={edge}
+          edge={edge}
           className="settings-dialog-resize"
           data-edge={edge}
-          aria-hidden="true"
-          onPointerDown={(event) => start(event, edge)}
+          render={({ type: _type, ...props }) => (
+            <div {...props} aria-hidden="true" tabIndex={-1} />
+          )}
         />
       ))}
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className="settings-dialog-resize"
+      <FloatingWindowResizeHandle
+        id="se"
+        edge="se"
+        className={cn(
+          buttonVariants({ variant: "ghost", size: "icon-sm" }),
+          "settings-dialog-resize",
+        )}
         data-edge="se"
         aria-label="Resize Settings"
         title="Drag to resize. Arrow keys resize when focused; Shift resizes farther."
-        onPointerDown={(event) => start(event, "se")}
-        onKeyDown={(event) => keyboard(event, "se")}
       >
-        <MoveDiagonal2 />
-      </Button>
+        <MoveDiagonal2 aria-hidden="true" />
+      </FloatingWindowResizeHandle>
     </DialogContent>
   );
 }

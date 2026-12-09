@@ -1618,7 +1618,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 :root[data-platform="darwin"] .workspace-bar {
   app-region: drag;
 }
-:root[data-platform="darwin"] .workspace-bar :is(button, [draggable="true"]) {
+:root[data-platform="darwin"] .workspace-bar :is(button, [data-drop-item]) {
   app-region: no-drag;
 }
 .tabs {
@@ -1714,7 +1714,8 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .artifact-tab[data-drop-edge="after"]::after {
   right: -2px;
 }
-[data-dragging="true"] {
+.artifact-tab[data-dragging],
+.tab-drawer-row[data-dragging] {
   opacity: 0.5;
 }
 .tab-title {
@@ -1815,7 +1816,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .fm-btn.tab-overflow-trigger:focus-visible {
   background: #fff;
 }
-.fm-btn.tab-overflow-trigger:is(:active, [data-popup-open]) {
+.fm-btn.tab-overflow-trigger:is(:active, [data-open]) {
   background: linear-gradient(180deg, var(--fm-alu-lo), var(--fm-alu));
   box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.4);
   transform: translateY(2px);
@@ -1853,18 +1854,18 @@ progress:not(.excalidraw *)::-webkit-progress-value {
  * A putty enamel cabinet, the full height of the work. Its width is fixed, so
  * its open edge is a hard dark line and carries no brass.
  */
-.tab-overflow-positioner {
-  z-index: 50;
-}
 .tab-overflow-popup {
-  position: relative;
   display: flex;
   flex-direction: column;
   width: min(var(--fm-drawer-width), calc(100vw - 32px));
   height: var(--available-height);
   overflow: hidden;
+  padding: 0;
+  border: 0;
   border-right: 2px solid var(--fm-steel-950);
+  border-radius: 0;
   background: var(--fm-mat-putty);
+  color: var(--fm-text);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.6),
     6px 0 14px rgb(5 28 20 / 0.5);
@@ -1901,7 +1902,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .tab-retention-filters > .fm-btn {
   flex: 1;
 }
-.tab-retention-filters > .fm-btn:not([aria-pressed="true"]) {
+.tab-retention-filters > .fm-btn:not([aria-pressed="true"], [aria-checked="true"]) {
   color: var(--fm-ink-dim);
   font-weight: var(--fm-weight-strong);
 }
@@ -2152,10 +2153,10 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   border-top: 1px solid var(--fm-putty-line);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
 }
-.tab-drawer-footer > .fm-btn {
+.tab-drawer-footer .fm-btn {
   font-weight: var(--fm-weight-strong);
 }
-.tab-drawer-footer > button[data-drop-target="true"] {
+.tab-drawer-footer [data-drop-target] .fm-btn {
   background: var(--fm-steel-850);
   box-shadow: inset 0 0 0 2px var(--fm-failure);
   color: var(--fm-danger-text);
@@ -2362,6 +2363,13 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   overflow: hidden;
   background: var(--fm-mat-putty);
 }
+.search-command {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+}
 .search-header {
   display: grid;
   flex: none;
@@ -2424,8 +2432,10 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   padding: var(--fm-space-4) 30px 30px;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
 }
-.search-body h2 {
+.search-body h2,
+.search-body .fm-command-group-label {
   margin-bottom: var(--fm-space-2);
+  padding: 0;
   color: var(--fm-text-dim);
   font-size: var(--fm-text-detail);
   line-height: var(--fm-leading-detail);
@@ -2436,10 +2446,10 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   grid-template-columns: 1fr 1fr;
   gap: var(--fm-space-6);
 }
-.workspace-controls > section {
+.workspace-controls > :is(section, [data-slot="command-group"]) {
   min-width: 0;
 }
-.workspace-controls > section:only-child {
+.workspace-controls > :is(section, [data-slot="command-group"]):only-child {
   grid-column: 1 / -1;
 }
 .control-grid {
@@ -2487,14 +2497,14 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .fm-btn.control-action:hover {
   --sheen: 0 0 0 80px var(--fm-sheen-hover);
 }
-.fm-btn.control-action:focus-visible {
+.fm-btn.control-action:is(:focus-visible, [data-highlighted]) {
   --sheen: 0 0 0 80px var(--fm-sheen-focus);
 }
 .fm-btn.control-action:active {
   background: var(--fm-alu);
   box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.4);
 }
-.fm-btn.control-action[aria-pressed="true"] {
+.fm-btn.control-action:is([aria-pressed="true"], [data-pressed]) {
   transform: translateY(var(--fm-travel));
   background: var(--fm-held);
   box-shadow: var(--fm-held-edge);
@@ -2540,26 +2550,35 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   overflow: visible;
   border-top: 1px solid var(--fm-putty-line);
 }
-.search-section .artifact-list > button {
+.search-section .artifact-list > :is(button, .search-result-row) {
+  display: flex;
+  align-items: center;
   justify-content: start;
   gap: var(--fm-space-3);
+  width: 100%;
+  min-height: var(--fm-row);
+  padding: var(--fm-space-2) var(--fm-space-3);
+  border-radius: 0;
   border-bottom: 1px solid var(--fm-putty-line);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
   font-weight: var(--fm-weight-strong);
+  text-align: left;
 }
-.search-section .artifact-list > button:hover {
+.search-section .artifact-list > :is(button, .search-result-row):hover {
   background: rgb(255 255 255 / 0.28);
 }
-.search-section .artifact-list > button:focus-visible {
+.search-section
+  .artifact-list
+  > :is(button, .search-result-row):is(:focus-visible, [data-highlighted]) {
   background: rgb(255 255 255 / 0.55);
 }
-.search-section .artifact-list > button > svg {
+.search-section .artifact-list > :is(button, .search-result-row) > svg {
   flex: 0 0 16px;
   width: 16px;
   height: 16px;
   color: var(--fm-text-dim);
 }
-.search-section .artifact-list > button > span {
+.search-section .artifact-list > :is(button, .search-result-row) > span {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;

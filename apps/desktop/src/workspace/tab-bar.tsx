@@ -9,6 +9,7 @@ import {
 import type { Artifact } from "@irudd-scope/protocol";
 import { Search, X } from "lucide-react";
 import { Button } from "../renderer/components/ui/button.tsx";
+import { TabDock, TabDockStrip, TabDockTab } from "../renderer/primitives/tab-dock-react.tsx";
 import { primaryShortcut } from "../renderer/shortcuts.ts";
 import { tabArtifactId, tabLabel } from "../plugins/registry.renderer.ts";
 import type { TabLabelContext } from "../plugins/api.ts";
@@ -17,7 +18,7 @@ import type { Tab } from "./contract.ts";
 import type { RetainedTab } from "./retention.ts";
 import { TabPermanence } from "./tab-permanence.tsx";
 import { TabOverflow } from "./tab-overflow.tsx";
-import { useTabDrag, type ReorderTab } from "./use-tab-drag.ts";
+import type { ReorderTab } from "./use-tab-drag.ts";
 
 export function TabBar({
   tabs,
@@ -65,8 +66,33 @@ export function TabBar({
   onSearch: () => void;
 }) {
   const navigation = useRef<HTMLElement>(null);
-  const drag = useTabDrag(onReorder, onTrash);
+  const [dragging, setDragging] = useState(false);
+  const draggingRef = useRef(false);
+  const justDroppedRef = useRef(false);
+  const dropResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [capacity, setCapacity] = useState(1);
+
+  useEffect(
+    () => () => {
+      if (dropResetTimer.current !== null) clearTimeout(dropResetTimer.current);
+    },
+    [],
+  );
+
+  function handleDragChange(next: boolean) {
+    draggingRef.current = next;
+    setDragging(next);
+    if (!next) {
+      // Keep the popover open through the release tick so drops inside the drawer commit first.
+      justDroppedRef.current = true;
+      if (dropResetTimer.current !== null) clearTimeout(dropResetTimer.current);
+      dropResetTimer.current = setTimeout(() => {
+        justDroppedRef.current = false;
+        dropResetTimer.current = null;
+      }, 0);
+    }
+  }
+
   useLayoutEffect(() => {
     const element = navigation.current;
     if (!element) return;
@@ -117,103 +143,110 @@ export function TabBar({
   }
   return (
     <header className="workspace-bar">
-      <nav className="tabs" aria-label="Open artifacts" ref={navigation}>
-        <TabOverflow
-          tabs={tabs}
-          retainedTabs={retainedTabs}
-          onPermanent={onPermanent}
-          onRestore={onRestore}
-          drag={drag}
-          hiddenIds={hiddenIds}
-          selectedId={selectedId}
-          artifacts={artifacts}
-          unread={unread}
-          unreadTabs={unreadTabs}
-          labels={labels}
-          tabButtons={tabButtons}
-          onSelect={(id) => onSelect(id, true)}
-          open={overflowOpen}
-          onOpenChange={onOverflowChange}
-          restoreFocus={restoreOverflowFocus}
-        />
-        <div className="contents" role="tablist" aria-label="Artifacts" onKeyDown={navigateTabs}>
-          {visibleTabs.map((tab) => {
-            const { id } = tab;
-            const artifactId = tabArtifactId(tab);
-            const artifact = artifacts.get(artifactId ?? "");
-            const label = tabLabel(tab, labels);
-            const title = artifact?.title ?? tab.title;
-            const builtin = isBuiltinTab(tab);
-            const permanent =
-              builtin || (retainedTabs.find((entry) => entry.tab.id === id)?.permanent ?? false);
-            const isSelected = id === selectedId;
-            return (
-              <div
-                className={`artifact-tab${isSelected ? " selected" : ""}`}
-                key={id}
-                {...drag.row(id, "horizontal")}
-              >
-                <button
-                  ref={(element) => {
-                    if (element) tabButtons.current.set(id, element);
-                    else tabButtons.current.delete(id);
-                  }}
-                  className="tab-title"
-                  id={`tab-${id}`}
-                  role="tab"
-                  aria-selected={isSelected}
-                  aria-controls={`pane-${id}`}
-                  tabIndex={id === selectedId ? 0 : -1}
-                  title={label?.tooltip ?? title}
-                  aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Delete"
-                  aria-description={
-                    builtin
-                      ? "Drag or Alt and arrow keys to reorder. Delete closes this built-in tab."
-                      : "Drag to reorder. Hold over Tabs and Trashcan to open the drawer and drop onto Trashcan. Alt and arrow keys reorder; Delete moves to Trashcan."
-                  }
-                  onKeyDown={(event) =>
-                    drag.keyboard(
-                      event,
-                      id,
-                      availableTabs.map((entry) => entry.id),
-                      "horizontal",
-                    )
-                  }
-                  onClick={() => onSelect(id)}
+      <TabDock
+        className="contents"
+        items={availableTabs.map((tab) => tab.id)}
+        onReorder={(id, targetId, edge) => onReorder(id, targetId, edge)}
+        onClose={(id) => void onTrash(id)}
+        onOpenRequest={() => onOverflowChange(true)}
+        onDragChange={handleDragChange}
+      >
+        <nav className="tabs" aria-label="Open artifacts" ref={navigation}>
+          <TabOverflow
+            tabs={tabs}
+            retainedTabs={retainedTabs}
+            onPermanent={onPermanent}
+            onRestore={onRestore}
+            dragging={dragging}
+            suppressOutsideDismiss={() => draggingRef.current || justDroppedRef.current}
+            hiddenIds={hiddenIds}
+            selectedId={selectedId}
+            artifacts={artifacts}
+            unread={unread}
+            unreadTabs={unreadTabs}
+            labels={labels}
+            tabButtons={tabButtons}
+            onSelect={(id) => onSelect(id, true)}
+            open={overflowOpen}
+            onOpenChange={onOverflowChange}
+            restoreFocus={restoreOverflowFocus}
+          />
+          <TabDockStrip
+            className="contents"
+            role="tablist"
+            aria-label="Artifacts"
+            onKeyDown={navigateTabs}
+          >
+            {visibleTabs.map((tab) => {
+              const { id } = tab;
+              const artifactId = tabArtifactId(tab);
+              const artifact = artifacts.get(artifactId ?? "");
+              const label = tabLabel(tab, labels);
+              const title = artifact?.title ?? tab.title;
+              const builtin = isBuiltinTab(tab);
+              const permanent =
+                builtin || (retainedTabs.find((entry) => entry.tab.id === id)?.permanent ?? false);
+              const isSelected = id === selectedId;
+              return (
+                <TabDockTab
+                  value={id}
+                  className={`artifact-tab${isSelected ? " selected" : ""}`}
+                  key={id}
                 >
-                  <span className="tab-name">{title}</span>
-                  {label?.machine && <span className="fm-dymo">{label.machine}</span>}
-                </button>
-                {((artifactId && unread.has(artifactId)) || unreadTabs.has(id)) && (
-                  <span
-                    className="unread-dot"
-                    role="img"
-                    aria-label="Updated artifact"
-                    title="Artifact updated"
+                  <button
+                    ref={(element) => {
+                      if (element) tabButtons.current.set(id, element);
+                      else tabButtons.current.delete(id);
+                    }}
+                    className="tab-title"
+                    id={`tab-${id}`}
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-controls={`pane-${id}`}
+                    tabIndex={id === selectedId ? 0 : -1}
+                    title={label?.tooltip ?? title}
+                    aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Delete"
+                    aria-description={
+                      builtin
+                        ? "Drag or Alt and arrow keys to reorder. Delete closes this built-in tab."
+                        : "Drag to reorder. Hold over Tabs and Trashcan to open the drawer and drop onto Trashcan. Alt and arrow keys reorder; Delete moves to Trashcan."
+                    }
+                    onClick={() => onSelect(id)}
+                  >
+                    <span className="tab-name">{title}</span>
+                    {label?.machine && <span className="fm-dymo">{label.machine}</span>}
+                  </button>
+                  {((artifactId && unread.has(artifactId)) || unreadTabs.has(id)) && (
+                    <span
+                      className="unread-dot"
+                      role="img"
+                      aria-label="Updated artifact"
+                      title="Artifact updated"
+                    />
+                  )}
+                  <TabPermanence
+                    tab={tab}
+                    title={title}
+                    permanent={permanent}
+                    onPermanent={onPermanent}
                   />
-                )}
-                <TabPermanence
-                  tab={tab}
-                  title={title}
-                  permanent={permanent}
-                  onPermanent={onPermanent}
-                />
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  className="tab-close"
-                  data-tab-drag-ignore
-                  aria-label={`Close ${title}`}
-                  title={permanent ? "Close tab · Reopen from drawer" : "Move to Trashcan"}
-                  onClick={() => onClose(id)}
-                >
-                  <X />
-                </Button>
-              </div>
-            );
-          })}
-        </div>
-      </nav>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="tab-close"
+                    data-tab-drag-ignore
+                    aria-label={`Close ${title}`}
+                    title={permanent ? "Close tab · Reopen from drawer" : "Move to Trashcan"}
+                    onClick={() => onClose(id)}
+                  >
+                    <X />
+                  </Button>
+                </TabDockTab>
+              );
+            })}
+          </TabDockStrip>
+        </nav>
+      </TabDock>
       <Button
         variant="ghost"
         size="icon-sm"

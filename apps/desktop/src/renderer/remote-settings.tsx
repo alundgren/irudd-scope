@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RemoteStatus } from "../remote-contract.ts";
+import { Field, FieldLabel } from "./components/ui/field.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { Working } from "./components/ui/working.tsx";
@@ -39,8 +40,8 @@ export function RemoteSettings({ query }: { query: string }) {
       <p className="secondary">
         Run <code>irudd-scope setup</code> on the remote, then paste its pairing URL here.
       </p>
-      <label>
-        Pairing URL
+      <Field>
+        <FieldLabel>Pairing URL</FieldLabel>
         <Input
           type="password"
           autoComplete="off"
@@ -48,7 +49,7 @@ export function RemoteSettings({ query }: { query: string }) {
           value={url}
           disabled={busy}
           placeholder="irudd-scope://pair…"
-          onChange={(event) => setUrl(event.target.value)}
+          onValueChange={setUrl}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
@@ -60,7 +61,7 @@ export function RemoteSettings({ query }: { query: string }) {
             }
           }}
         />
-      </label>
+      </Field>
       {endpoint && <p className="secondary installation-path">Pair with {endpoint}</p>}
       <div className="installation-actions">
         <Button
@@ -123,6 +124,7 @@ export function RemoteSettings({ query }: { query: string }) {
               type="button"
               variant="destructive"
               disabled={busy}
+              data-agent-confirm={`Removes remote ${remote.name} and revokes its access`}
               onClick={() => run(() => window.scope.removeRemote(remote.id))}
             >
               Remove remote

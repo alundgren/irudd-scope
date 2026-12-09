@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { UpdateStatus } from "../installation-contract.ts";
 import { Button } from "./components/ui/button.tsx";
+import { Field, FieldLabel } from "./components/ui/field.tsx";
 import { Input } from "./components/ui/input.tsx";
 
 export function SigningSettings({
@@ -103,12 +104,12 @@ export function SigningSettings({
           Open Keychain Access
         </Button>
       </details>
-      <label>
-        Certificate name or fingerprint
+      <Field>
+        <FieldLabel>Certificate name or fingerprint</FieldLabel>
         <Input
           value={reference}
-          onChange={(event) => {
-            setReference(event.target.value);
+          onValueChange={(next) => {
+            setReference(next);
             setError("");
           }}
           onKeyDown={(event) => {
@@ -124,7 +125,7 @@ export function SigningSettings({
           maxLength={512}
           disabled={disabled || !available}
         />
-      </label>
+      </Field>
       {disabled && !changing && (
         <p className="secondary">
           Finish or cancel the current app update or tool installation before changing the
@@ -158,6 +159,7 @@ export function SigningSettings({
             type="button"
             variant="ghost"
             disabled={disabled}
+            data-agent-confirm="Disconnects the signing certificate and rebuilds Scope with default signing"
             onClick={() => run(() => window.scope.disconnectSigningCertificate())}
           >
             Disconnect certificate

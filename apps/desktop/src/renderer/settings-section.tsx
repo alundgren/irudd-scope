@@ -1,6 +1,8 @@
 import { useId, useState, type ReactNode } from "react";
+import { cn } from "cn";
 import { ChevronDown } from "lucide-react";
-import { Button } from "./components/ui/button.tsx";
+import { buttonVariants } from "./components/ui/button.tsx";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 
 const settingsSections = [
   {
@@ -90,16 +92,17 @@ export function SettingsSection({
   const section = settingsSections.find((entry) => entry.id === id)!;
   const visible = matchingSettings(query).some((entry) => entry.id === id);
   return (
-    <section className="settings-section" hidden={!visible}>
+    <Collapsible
+      render={<section />}
+      className="settings-section"
+      hidden={!visible}
+      open={disclosure.expanded}
+      onOpenChange={(expanded) => setDisclosure({ query, expanded })}
+    >
       <h2>
-        <Button
-          type="button"
-          variant="ghost"
-          className="settings-section-toggle"
+        <CollapsibleTrigger
+          className={cn(buttonVariants({ variant: "ghost" }), "settings-section-toggle")}
           aria-describedby={`${labelId}-description`}
-          aria-expanded={disclosure.expanded}
-          aria-controls={`${labelId}-content`}
-          onClick={() => setDisclosure({ query, expanded: !disclosure.expanded })}
         >
           <span className="settings-section-heading">
             <span>{section.title}</span>
@@ -108,15 +111,11 @@ export function SettingsSection({
             </span>
           </span>
           <ChevronDown aria-hidden="true" />
-        </Button>
+        </CollapsibleTrigger>
       </h2>
-      <div
-        id={`${labelId}-content`}
-        className="settings-section-content settings-form"
-        hidden={!disclosure.expanded}
-      >
+      <CollapsiblePanel keepMounted className="settings-section-content settings-form">
         {typeof children === "function" ? children(visible && disclosure.expanded) : children}
-      </div>
-    </section>
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }

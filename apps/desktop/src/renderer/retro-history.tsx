@@ -62,7 +62,7 @@ export function RetroHistory({
         {error && (
           <div role="alert">
             <p>{error}</p>
-            <Button variant="secondary" disabled={busy} onClick={() => void load()}>
+            <Button type="button" variant="secondary" disabled={busy} onClick={() => void load()}>
               Retry
             </Button>
           </div>
@@ -84,7 +84,12 @@ export function RetroHistory({
                 </p>
                 <p>{entry.summary}</p>
               </div>
-              <Button variant="secondary" disabled={busy} onClick={() => void reopen(entry.tabId)}>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void reopen(entry.tabId)}
+              >
                 Open report
               </Button>
             </div>
@@ -92,6 +97,7 @@ export function RetroHistory({
         </div>
         {history?.next && (
           <Button
+            type="button"
             variant="secondary"
             disabled={busy}
             onClick={() => void load(history.next ?? undefined)}

@@ -379,17 +379,21 @@ export async function sketchpad(s: Session) {
   });
   await s.run("present-and-return", "interaction", async () => {
     await s.page.getByRole("button", { name: "Search and controls" }).click();
-    await s.page.getByRole("button", { name: "Fullscreen", exact: true }).click();
+    await s.page.getByRole("option", { name: "Fullscreen", exact: true }).click();
     const mode = s.page.getByRole("combobox", { name: "Fullscreen Sketchpad mode" });
-    await mode.selectOption("view");
-    await mode.selectOption("present");
+    const pickMode = async (label: string) => {
+      await mode.click();
+      await s.page.getByRole("option", { name: label, exact: true }).click();
+    };
+    await pickMode("View");
+    await pickMode("Present");
     await s.page.mouse.move(250, 250, { steps: 5 });
     await until(
       () => s.page.locator(".presentation-pointer").evaluate((element) => element.style.opacity),
       (value) => value === "1",
     );
     await s.page.keyboard.press("Escape");
-    await mode.selectOption("tabs");
+    await pickMode("Show tabs");
   });
   s.status(
     s.feature,

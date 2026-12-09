@@ -54,10 +54,10 @@ test(
       await expect(cli("update", "second", second)).rejects.toThrow("Trashcan");
       await page.getByRole("button", { name: "Search and controls" }).click();
       expect(
-        await page.getByRole("button", { name: "Reopen closed tab", exact: true }).count(),
+        await page.getByRole("option", { name: "Reopen closed tab", exact: true }).count(),
       ).toBe(0);
       await page.getByLabel("Search artifacts", { exact: true }).fill(title);
-      expect(await page.getByRole("button", { name: `${title} text`, exact: true }).count()).toBe(
+      expect(await page.getByRole("option", { name: `${title} text`, exact: true }).count()).toBe(
         0,
       );
       await page.keyboard.press("Escape");

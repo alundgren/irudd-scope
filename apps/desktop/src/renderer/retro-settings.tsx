@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { RetroConfiguration, RetroRuntime } from "@irudd-scope/protocol/retro";
 import { Button } from "./components/ui/button.tsx";
+import { Checkbox } from "./components/ui/checkbox.tsx";
+import { Field, FieldLabel } from "./components/ui/field.tsx";
 import { Input } from "./components/ui/input.tsx";
 import {
   Select,
@@ -195,25 +197,32 @@ export function RetroSettings({ query }: { query: string }) {
                     : source.name}
               </p>
               <label className="retro-option">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={source.included}
-                  onChange={(event) => updateSource(source.id, { included: event.target.checked })}
+                  disabled={busy}
+                  onCheckedChange={(included) =>
+                    updateSource(source.id, { included: included === true })
+                  }
                 />
                 <span>Include {source.name}</span>
               </label>
               <div className="retro-runtime-choices">
                 {(["codex", "claude"] as const).map((runtime) => (
                   <label className="retro-option" key={runtime}>
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={source.runtimes.includes(runtime)}
-                      onChange={(event) => {
-                        const checked = event.target.checked;
+                      disabled={busy}
+                      aria-label={
+                        configuration.sources.length > 1
+                          ? `${runtime === "codex" ? "Codex" : "Claude"} sessions on ${source.name}`
+                          : undefined
+                      }
+                      onCheckedChange={(checked) => {
                         updateSource(source.id, {
-                          runtimes: checked
-                            ? [...source.runtimes, runtime]
-                            : source.runtimes.filter((value: RetroRuntime) => value !== runtime),
+                          runtimes:
+                            checked === true
+                              ? [...source.runtimes, runtime]
+                              : source.runtimes.filter((value: RetroRuntime) => value !== runtime),
                         });
                       }}
                     />
@@ -227,22 +236,27 @@ export function RetroSettings({ query }: { query: string }) {
                   Leave blank for the runtime's usual directory on this machine.
                 </p>
                 {(["codex", "claude"] as const).map((runtime) => (
-                  <label key={runtime}>
-                    {runtime === "codex" ? "Codex root" : "Claude root"}
+                  <Field key={runtime}>
+                    <FieldLabel>{runtime === "codex" ? "Codex root" : "Claude root"}</FieldLabel>
                     <Input
                       value={source.runtimeRoots[runtime] ?? ""}
+                      aria-label={
+                        configuration.sources.length > 1
+                          ? `${runtime === "codex" ? "Codex" : "Claude"} root on ${source.name}`
+                          : undefined
+                      }
                       spellCheck={false}
                       placeholder={runtime === "codex" ? "~/.codex" : "~/.claude"}
-                      onChange={(event) =>
+                      onValueChange={(value) =>
                         updateSource(source.id, {
                           runtimeRoots: {
                             ...source.runtimeRoots,
-                            [runtime]: event.target.value || null,
+                            [runtime]: value || null,
                           },
                         })
                       }
                     />
-                  </label>
+                  </Field>
                 ))}
               </details>
             </fieldset>
@@ -293,14 +307,13 @@ export function RetroSettings({ query }: { query: string }) {
           ))}
           <h3>Optional memory</h3>
           <label className="retro-option">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={configuration.memory.enabled}
               disabled={busy}
-              onChange={(event) =>
+              onCheckedChange={(enabled) =>
                 change({
                   ...configuration,
-                  memory: { ...configuration.memory, enabled: event.target.checked },
+                  memory: { ...configuration.memory, enabled: enabled === true },
                 })
               }
             />
@@ -342,6 +355,7 @@ export function RetroSettings({ query }: { query: string }) {
                         type="button"
                         variant="ghost"
                         disabled={busy}
+                        data-agent-confirm={`Removes memory destination ${destination.path} from retrospective settings`}
                         onClick={() =>
                           change({
                             ...configuration,

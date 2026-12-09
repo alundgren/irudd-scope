@@ -74,8 +74,11 @@ const boundsModeOf = (bounds: FloatingBounds | undefined): FloatingBoundsMode =>
   typeof bounds === "function" ? "custom" : bounds === "viewport" ? "viewport" : "parent";
 const isEdgeResizable = (resizable: false | readonly ResizeHandle[], edge: ResizeHandle) =>
   edge === "move" || (resizable !== false && resizable.includes(edge));
-const isInteractive = (target: EventTarget | null, selector: string) =>
-  target instanceof Element && Boolean(target.closest(selector));
+const isInteractive = (target: EventTarget | null, boundary: Element, selector: string) => {
+  if (!(target instanceof Element)) return false;
+  const match = target.closest(selector);
+  return match !== null && match !== boundary && boundary.contains(match);
+};
 const sameRect = (a: FloatingRect, b: FloatingRect) =>
   a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom;
 const sameMeasurement = (a: FloatingMeasurement | null, b: FloatingMeasurement | null) =>
@@ -368,7 +371,7 @@ export const floatingWindow = definePrimitive({
       el: HTMLElement | undefined,
       exclude?: string,
     ) {
-      if (!el || event.defaultPrevented || (exclude && isInteractive(event.target, exclude)))
+      if (!el || event.defaultPrevented || (exclude && isInteractive(event.target, el, exclude)))
         return;
       event.stopPropagation();
       context.options().onActivate?.();
@@ -450,7 +453,7 @@ export const floatingWindow = definePrimitive({
         pointerdown: (event, { el, api, store }) => {
           api.activate();
           if (!el || event.defaultPrevented || !store.get().dragFromFrame) return;
-          if (!isInteractive(event.target, FRAME_EXCLUDE)) api.startDrag(event, "move", el);
+          if (!isInteractive(event.target, el, FRAME_EXCLUDE)) api.startDrag(event, "move", el);
         },
         keydown: (event, { el, api }) => {
           if (el && event.target === el) api.handleKeyDown(event, "move");
@@ -466,8 +469,8 @@ export const floatingWindow = definePrimitive({
       on: {
         pointerdown: (event, { el, api }) =>
           api.startHandleDrag(event, "move", el, TITLEBAR_EXCLUDE),
-        dblclick: (event, { api }) => {
-          if (!event.defaultPrevented && !isInteractive(event.target, TITLEBAR_EXCLUDE)) {
+        dblclick: (event, { el, api }) => {
+          if (el && !event.defaultPrevented && !isInteractive(event.target, el, TITLEBAR_EXCLUDE)) {
             api.toggleMaximized(event);
           }
         },
