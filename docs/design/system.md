@@ -132,7 +132,7 @@ the principle.
    new material for one screen.
 2. **The frame is light and still; the work is dark and central.** _Why:_ the artifact is the
    reason the window is open, and the drawer has to be readable at a glance. Say no to texture
-   on the mat, bench or paper, and to chrome that restyles authored content.
+   on the bench or paper, to anything on the mat but its grid, and to chrome that restyles authored content.
 3. **Motion has a cause and a mass.** Something moves because a hand or a finished job moved
    it, on the curve its weight implies. _Why:_ that is what makes a control feel pressed rather
    than repainted. Say no to fades, decorative loops and identical easing on everything.
@@ -162,29 +162,29 @@ Values live in [tokens.css](../../apps/desktop/src/renderer/tokens.css).
 [style.css](../../apps/desktop/src/renderer/style.css) maps them to the roles a control reads
 from its surface. Use these roles; don't copy values.
 
-| Role                               | Token                                                                                                                    |
-| :--------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
-| The strip and floating tool plates | `--fm-alu`, `--fm-alu-hi`, `--fm-alu-lo`, `--fm-alu-line`, `--fm-mat-alu`                                                |
-| The cabinet                        | `--fm-putty`, `--fm-putty-hi`, `--fm-putty-lo`, `--fm-putty-line`, `--fm-mat-putty`; `--fm-parchment` for its wells      |
-| Iron: structure on the dark side   | `--fm-steel-950` to `--fm-steel-200`, `--fm-mat-iron`                                                                    |
-| The plate under a selection        | `--fm-mat-selected`, `--fm-selected-edge`; `--fm-bar` where a selection has no plate                                     |
-| Text on iron and the mat           | `--fm-bone`, `--fm-bone-dim`; `--fm-bone-quiet` and `--fm-bone-sub` on iron only                                         |
-| Text on putty, aluminium and paper | `--fm-ink`, `--fm-ink-dim`, `--fm-ink-link`                                                                              |
-| The work                           | `--fm-board` with `--fm-tex-grid` for a canvas; `--fm-bench`, `--fm-bench-raised`, `--fm-bench-line` for tool views      |
-| Reading surface                    | `--fm-paper`, `--fm-paper-shade`, `--fm-paper-line`                                                                      |
-| Primary action                     | `--fm-primary`, `--fm-primary-hi`, `--fm-primary-lo`, `--fm-primary-wall`, `--fm-on-primary`                             |
-| Outcomes, work in progress, unread | `--fm-success`, `--fm-failure`, `--fm-failure-ink`, `--fm-warning`, `--fm-working`, `--fm-unread`                        |
-| Kinds of artifact                  | `--fm-kind-*`: the tile, its ink on putty and its light cut on iron                                                      |
-| Grips                              | `--fm-brass`, `--fm-brass-hi`, `--fm-brass-lo`, `--fm-brass-wall`, `--fm-mat-brass`                                      |
-| Destructive                        | `--fm-danger-text`, `--fm-red-enamel`, `--fm-red-enamel-hi`, `--fm-red-enamel-lo`, `--fm-red-wall`                       |
-| Chart and code categories          | `--fm-oxide-1` to `--fm-oxide-5`, `--fm-code-*`                                                                          |
-| Strength of texture                | `--fm-intensity-plate`, `--fm-intensity-cap`                                                                             |
-| Texture tiles                      | `--fm-tex-brush`, `--fm-tex-grain`: PNG files in `apps/desktop/src/renderer/textures/`                                   |
-| Type                               | `--fm-font-display`, `--fm-font-ui`, `--fm-font-mono`, `--fm-text-*`, `--fm-leading-*`, `--fm-weight-*`                  |
-| Space, corners and size            | `--fm-space-*`, `--fm-radius-*`, `--fm-control`, `--fm-control-compact`, `--fm-row`, `--fm-tab-height`, `--fm-tab-width` |
-| Depth                              | `--fm-raise-1`, `--fm-raise-3`, `--fm-inset-1`, `--fm-inset-2`, `--fm-inset-putty`, `--fm-edge-hi`, `--fm-edge-lo`       |
-| Motion: durations                  | `--fm-dur-press`, `--fm-dur-release`, `--fm-dur-throw`, `--fm-dur-slide`, `--fm-dur-drop`, `--fm-dur-mark`               |
-| Motion: curves by mass             | `--fm-ease-press`, `--fm-ease-out`, `--fm-spring-light`, `--fm-spring-throw`, `--fm-thud`                                |
+| Role                                | Token                                                                                                                    |
+| :---------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
+| The strip and floating tool plates  | `--fm-alu`, `--fm-alu-hi`, `--fm-alu-lo`, `--fm-alu-line`, `--fm-mat-alu`                                                |
+| The cabinet                         | `--fm-putty`, `--fm-putty-hi`, `--fm-putty-lo`, `--fm-putty-line`, `--fm-mat-putty`; `--fm-parchment` for its wells      |
+| Iron: structure on the dark side    | `--fm-steel-950` to `--fm-steel-200`, `--fm-mat-iron`                                                                    |
+| The plate under a selection         | `--fm-mat-selected`, `--fm-selected-edge`; `--fm-bar` where a selection has no plate                                     |
+| Text on iron, the bench and the mat | `--fm-bone`; `--fm-bone-dim` on iron and the bench; `--fm-bone-quiet` and `--fm-bone-sub` on iron only                   |
+| Text on putty, aluminium and paper  | `--fm-ink`, `--fm-ink-dim`, `--fm-ink-link`                                                                              |
+| The work                            | `--fm-board` with `--fm-tex-grid` for a canvas; `--fm-bench`, `--fm-bench-raised`, `--fm-bench-line` for tool views      |
+| Reading surface                     | `--fm-paper`, `--fm-paper-shade`, `--fm-paper-line`                                                                      |
+| Primary action                      | `--fm-primary`, `--fm-primary-hi`, `--fm-primary-lo`, `--fm-primary-wall`, `--fm-on-primary`                             |
+| Outcomes, work in progress, unread  | `--fm-success`, `--fm-failure`, `--fm-failure-ink`, `--fm-warning`, `--fm-working`, `--fm-unread`                        |
+| Kinds of artifact                   | `--fm-kind-*`: the tile, its ink on putty and its light cut on iron                                                      |
+| Grips                               | `--fm-brass`, `--fm-brass-hi`, `--fm-brass-lo`, `--fm-brass-wall`, `--fm-mat-brass`                                      |
+| Destructive                         | `--fm-danger-text`, `--fm-red-enamel`, `--fm-red-enamel-hi`, `--fm-red-enamel-lo`, `--fm-red-wall`                       |
+| Chart and code categories           | `--fm-oxide-1` to `--fm-oxide-5`, `--fm-code-*`                                                                          |
+| Strength of texture                 | `--fm-intensity-plate`, `--fm-intensity-cap`                                                                             |
+| Texture tiles                       | `--fm-tex-brush`, `--fm-tex-grain`: PNG files in `apps/desktop/src/renderer/textures/`                                   |
+| Type                                | `--fm-font-display`, `--fm-font-ui`, `--fm-font-mono`, `--fm-text-*`, `--fm-leading-*`, `--fm-weight-*`                  |
+| Space, corners and size             | `--fm-space-*`, `--fm-radius-*`, `--fm-control`, `--fm-control-compact`, `--fm-row`, `--fm-tab-height`, `--fm-tab-width` |
+| Depth                               | `--fm-raise-1`, `--fm-raise-3`, `--fm-inset-1`, `--fm-inset-2`, `--fm-inset-putty`, `--fm-edge-hi`, `--fm-edge-lo`       |
+| Motion: durations                   | `--fm-dur-press`, `--fm-dur-release`, `--fm-dur-throw`, `--fm-dur-slide`, `--fm-dur-drop`, `--fm-dur-mark`               |
+| Motion: curves by mass              | `--fm-ease-press`, `--fm-ease-out`, `--fm-spring-light`, `--fm-spring-throw`, `--fm-thud`                                |
 
 Shared controls are in [components/ui](../../apps/desktop/src/renderer/components/ui).
 
@@ -252,8 +252,8 @@ Settled. Reviewers don't raise these as gaps.
   Shortcuts use Ctrl on Windows and Command on macOS. Menus and file dialogs are native.
   Scrollbars are Scope's.
 - **Windows and sizes:** One main window, used full screen on a laptop or a large monitor.
-  Designed at 1920×1080 and correct at 1440×900. Nothing is designed below 1280 px wide:
-  no stacked, narrow or mobile layouts. Open tabs, order, selection and positions are restored
+  Designed at 1920×1080 and correct at 1440×900. New work is not designed below 1280 px wide:
+  no stacked, narrow or mobile layouts. A few tool views still carry narrow breakpoints. Open tabs, order, selection and positions are restored
   on relaunch.
 - **Appearances:** One look, because the identity is a set of materials, not a palette. No
   theme switch, no `prefers-color-scheme`, no native appearance support.
@@ -290,8 +290,8 @@ No tool checks these well. Review judges them, so build to them.
   and a fixed value is never drawn in a well.
 - **One meaning per signal.** A state is shown the way the [signal table](#signals) gives and
   nowhere differently; no colour, form or position from the table is used for anything else.
-- **A mark reports a state that can change.** The unread dot and an outcome glyph each sit
-  beside words. Nothing else marks something that is always true; the lock on a built-in tab stands where
+- **A mark reports a state that can change.** An outcome glyph sits beside words, and the unread dot sits
+  beside a title or on a button whose tooltip names it. Nothing else marks something that is always true; the lock on a built-in tab stands where
   the bolt would be.
 - **Decoration stays rationed.** Corner bolts on dialogs, gears while working, a hazard edge
   on a warning, a failure and the Trashcan interlock, tape for a remote's name, and nothing else.

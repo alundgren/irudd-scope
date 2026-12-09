@@ -28,7 +28,7 @@
   person leaves the tab or quits, the stored drawing is removed. _2026-12-06_
 - **Edit, View and Present in fullscreen.** View shows only the drawing with zoom and pan;
   Present adds the audience pointer. Switching modes keeps canvas, zoom and draft. _2026-12-06_
-- **The left menu holds Open, Save to, Export, Export image, Fit to canvas, Command palette,
+- **The left menu holds Open, Save to current file while one is open, Save to…, Export image…, Fit to canvas, Command palette,
   Find on canvas, Library, Help, Reset canvas and the canvas background.** The editor's own help button and sidebar trigger are hidden.
   The library lasts for the session. _2026-12-06_
 - **Drawing and view position survive** hiding the tab, fullscreen, navigation and restart.

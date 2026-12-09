@@ -19,8 +19,8 @@
 - **The board and card contents are borrowed surfaces.** The board is the gridded green mat; toolbars
   and the zoom bar are Scope's compact tool controls. _Why:_ drawings are the person's
   content. _2026-12-06_
-- **The toolbar holds name, Add card, Undo, Redo and, for a selection, Bring to front, Send to
-  back and Delete card.** A new card appears in the middle of the view, selected. _2026-12-06_
+- **The toolbar holds name, Add card, Undo, Redo and, for a selection, Open card when it is one card, Bring to
+  front, Send to back and Delete card.** A new card appears in the middle of the view, selected. _2026-12-06_
 - **Navigation works like a design tool:** two-finger scroll pans, wheel scrolls, Shift+wheel
   goes sideways, pinch or Ctrl/Command+scroll zooms at the pointer, Space+drag and middle
   button pan. Zoom stays between 5% and 400%. The camera is saved with the tab and never enters

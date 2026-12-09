@@ -27,7 +27,8 @@ look further.
 - **Retro tabs start permanent.** Completed reports stay in a history list and reopen
   read-only, without starting or resuming a session. _2026-12-06_
 - **Destination previews show the exact content, source host and personal or project scope.**
-  Unavailable destinations are omitted. OKF destinations appear only while memory sync is on.
+  Unavailable destinations are omitted. OKF destinations appear only while Memory is on with a
+  repository or a local folder.
   _2026-12-06_
 - **Neither Scope's memory lever nor a retro changes a harness's own memory setting.**
   _2026-12-06_

@@ -24,7 +24,8 @@ to the agent.
   Done shows a check mark; others show nothing. Items whose dependencies are not done are
   dimmed. _2026-12-06_
 - **Selecting a title expands one row at a time** with context, constraints and full checks,
-  each labelled Passed, Failed, Blocked, Stale or No evidence in words of the outcome's colour.
+  each labelled Passed, Failed, Blocked, Stale or No evidence on an outlined label: green for Passed, red for
+  Failed, an amber outline with bone words for Blocked and Stale, muted for No evidence.
   _2026-12-06_
 - **Agents record progress; the table has no status controls.** _Why:_ the plan is evidence,
   not a to-do list the person maintains. _2026-12-06_

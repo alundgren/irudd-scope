@@ -26,8 +26,8 @@ notes and snoozes.
   retries; its tooltip explains, and authentication failures name `gh auth login`. Rate-limit
   waits apply to Sync too. _2026-12-06_
 - **Unknown stays Unknown.** First load shows the full list before computed facts finish;
-  checks, mergeability and conversation state say Unknown until read. Only complete membership
-  reads remove PRs. _2026-12-06_
+  checks, mergeability and conversation state say Unknown until read. A PR is removed only by a
+  complete membership read, or when a refresh of the inspected PR finds it closed or merged. _2026-12-06_
 - **Opening a PR captures its review queue and displayed commit.** Background refreshes never
   move the person or change the displayed code. A newer head offers Load latest commit; a
   changed base offers Load latest comparison. _2026-12-06_

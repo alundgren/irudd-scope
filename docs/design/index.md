@@ -20,8 +20,9 @@ and [components/ui](../../apps/desktop/src/renderer/components/ui) holds the sha
 
 ## The decision rule
 
-A decision is anything in `journeys.md`, `areas/*.md`, `review.md` or `system.md` except its
-Enforced rules table, the value of a token the identity names, and a check's threshold. A
+A decision is anything in `journeys.md`, `areas/*.md`, `review.md` or `system.md` other than
+its Enforced rules table. The value of a token the identity names and a check's threshold are
+decisions too. A
 change may not add or edit a decision in the same change as the code it covers unless the
 owner explicitly approves it in that change. When the code needs a decision changed, leave the
 decision and flag the conflict: which decision, what the code needs and why. Typos, broken

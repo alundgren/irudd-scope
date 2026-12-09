@@ -78,8 +78,8 @@ row:
   and do a progress bar and the gears carry words naming the work?
 - Does it need a meaning the table lacks? Then the table changes first, with the owner's
   approval.
-- Does a dot, badge or chip mark something that is always true? Does any dot or glyph lack a
-  word?
+- Does a dot, badge or chip mark something that is always true? Does any outcome glyph lack a
+  word, or an unread dot sit anywhere but beside a title or on the drawer button or Search?
 
 Any yes to the second or fifth question, or a no to the third, is a blocker.
 
