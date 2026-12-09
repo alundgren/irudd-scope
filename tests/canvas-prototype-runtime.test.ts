@@ -175,6 +175,86 @@ async function idOf(page: Page, tabId: string, cardId: string, name: string) {
   )?.[0];
 }
 
+async function verifyResizerRecovery(
+  page: Page,
+  editor: ReturnType<Page["locator"]>,
+  chat: Page,
+  tools: ReturnType<Page["locator"]>,
+) {
+  const cardEditor = editor.locator(".canvas-card-editor");
+  const resizer = editor.getByRole("separator", { name: "Resize chat panel" });
+  const slot = editor.locator(".canvas-chat-slot");
+  const center = async () => {
+    const box = (await resizer.boundingBox())!;
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+
+  // Secondary button never enters resizing state.
+  const start = await center();
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down({ button: "right" });
+  expect(await cardEditor.getAttribute("data-resizing")).toBeNull();
+  await page.mouse.up({ button: "right" });
+
+  // Lost pointer capture clears resizing without waiting for pointerup.
+  const baseWidth = (await slot.boundingBox())!.width;
+  await resizer.evaluate((el: HTMLElement) => {
+    const capture = (event: PointerEvent) => {
+      Object.assign(globalThis, { __lastDragPointerId: event.pointerId });
+      el.removeEventListener("pointerdown", capture, true);
+    };
+    el.addEventListener("pointerdown", capture, true);
+  });
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x - 24, start.y);
+  expect(await cardEditor.getAttribute("data-resizing")).toBe("true");
+  const hadCapture = await resizer.evaluate((el) => {
+    const id = (globalThis as { __lastDragPointerId?: number }).__lastDragPointerId;
+    if (typeof id !== "number" || !el.hasPointerCapture(id)) return false;
+    el.releasePointerCapture(id);
+    return true;
+  });
+  expect(hadCapture).toBe(true);
+  // Chromium delivers lostpointercapture on the next pointer event after releasePointerCapture.
+  await page.mouse.move(start.x - 28, start.y);
+  await expect.poll(() => cardEditor.getAttribute("data-resizing")).toBeNull();
+  await page.mouse.up();
+  expect((await slot.boundingBox())!.width).toBeCloseTo(baseWidth, 0);
+
+  // Window blur during a drag clears resizing and restores card interaction.
+  const blurStart = await center();
+  await page.mouse.move(blurStart.x, blurStart.y);
+  await page.mouse.down();
+  await page.mouse.move(blurStart.x - 24, blurStart.y);
+  expect(await cardEditor.getAttribute("data-resizing")).toBe("true");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect.poll(() => cardEditor.getAttribute("data-resizing")).toBeNull();
+  await page.mouse.up();
+
+  // Unmounting the resizer mid-drag (hiding chat) clears resizing so toolbar controls still work.
+  const hideStart = await center();
+  await page.mouse.move(hideStart.x, hideStart.y);
+  await page.mouse.down();
+  await page.mouse.move(hideStart.x - 24, hideStart.y);
+  expect(await cardEditor.getAttribute("data-resizing")).toBe("true");
+  await chat.getByRole("button", { name: "Hide chat" }).click();
+  await expect.poll(() => cardEditor.getAttribute("data-resizing")).toBeNull();
+  await page.mouse.up();
+  await tools.getByRole("button", { name: "Show chat" }).click();
+  await resizer.waitFor();
+
+  // Normal pointer drag commits the updated width and leaves resizing cleared.
+  const dragStart = await center();
+  await page.mouse.move(dragStart.x, dragStart.y);
+  await page.mouse.down();
+  await page.mouse.move(dragStart.x - 40, dragStart.y);
+  expect(await cardEditor.getAttribute("data-resizing")).toBe("true");
+  await page.mouse.up();
+  await expect.poll(() => cardEditor.getAttribute("data-resizing")).toBeNull();
+  await expect.poll(async () => (await slot.boundingBox())!.width).toBeGreaterThan(baseWidth + 30);
+}
+
 test(
   "a UI prototype card runs live in a sandboxed frame, card chat inspects it offscreen, and the board shows its thumbnail",
   { tags: ["no-lost-updates"], timeout: 180_000 },
@@ -535,6 +615,8 @@ test(
         resizedChatWidth,
         0,
       );
+      await verifyResizerRecovery(page, editor, chat, tools);
+      await shows({ frame: true, chat: true });
 
       await fixed.getByRole("button", { name: "Undo turn" }).click();
       await fixed.getByText("Undone", { exact: true }).waitFor();

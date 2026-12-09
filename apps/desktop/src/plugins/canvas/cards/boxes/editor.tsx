@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
+import { usePointerDrag } from "../../../../renderer/components/ui/pointer-drag.ts";
 import { useCameraControls } from "../../camera.ts";
 import type { CardEditorProps } from "../views.ts";
 import { stripAnchor, type NodeEvents } from "./box-node.tsx";
@@ -92,12 +93,25 @@ export function BoxesEditor({
     setTyping(undefined);
     setLabeling(undefined);
   }
+  const drag = usePointerDrag();
   function begin(event: PointerEvent, next: Gesture) {
-    event.stopPropagation();
-    finishTyping();
-    surface.current?.focus({ preventScroll: true });
-    surface.current?.setPointerCapture(event.pointerId);
-    setGesture(next);
+    drag.start(surface.current, event, {
+      onStart() {
+        event.stopPropagation();
+        finishTyping();
+        surface.current?.focus({ preventScroll: true });
+        setGesture(next);
+      },
+      onMove(moveEvent) {
+        updateGesture(moveEvent);
+      },
+      onEnd() {
+        finish();
+      },
+      onCancel() {
+        cancel();
+      },
+    });
   }
   function cancel() {
     setGesture(undefined);
@@ -301,17 +315,18 @@ export function BoxesEditor({
     setSelected(id);
     begin(event, { kind: "draw", id, start, record });
   }
-  function surfaceMove(event: PointerEvent) {
+  function updateGesture(event: { clientX: number; clientY: number }) {
     const g = gestureRef.current;
     if (!g) return;
-    const next = dragTo(g, toContent(event), latest.current.content, camera.zoom);
+    const next = dragTo(g, toContent(event), latest.current.content, latest.current.camera.zoom);
     setGesture(next.gesture);
     setDraft(next.draft);
     setGuides(next.guides);
   }
-  // A connect drag that ends where it started waits for a second click instead of finishing.
-  function surfaceUp() {
-    finish();
+  function surfaceMove(event: PointerEvent) {
+    const g = gestureRef.current;
+    // Captured drags move via usePointerDrag; only click-to-connect previews hover moves here.
+    if (g?.kind === "connect" && g.waiting) updateGesture(event);
   }
 
   function remove() {
@@ -389,8 +404,6 @@ export function BoxesEditor({
         }}
         onPointerDown={surfaceDown}
         onPointerMove={surfaceMove}
-        onPointerUp={surfaceUp}
-        onPointerCancel={cancel}
         onKeyDown={(event) =>
           editorKey(event, {
             editable,

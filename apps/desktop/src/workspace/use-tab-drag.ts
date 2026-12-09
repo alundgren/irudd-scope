@@ -30,10 +30,12 @@ export function useTabDrag(onReorder: ReorderTab, onClose: (id: string) => Promi
   useEffect(() => {
     window.addEventListener("dragend", finish);
     window.addEventListener("drop", finish);
+    window.addEventListener("blur", finish);
     return () => {
       cancelOpen();
       window.removeEventListener("dragend", finish);
       window.removeEventListener("drop", finish);
+      window.removeEventListener("blur", finish);
     };
   }, []);
 

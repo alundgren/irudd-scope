@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useRef,
   useState,
   type ComponentProps,
   type KeyboardEvent,
@@ -9,6 +8,7 @@ import {
 import { GripHorizontal, MoveDiagonal2 } from "lucide-react";
 import { Button } from "./components/ui/button.tsx";
 import { DialogContent, DialogHeader, DialogTitle } from "./components/ui/dialog.tsx";
+import { usePointerDrag } from "./components/ui/pointer-drag.ts";
 
 type Bounds = { left: number; top: number; width: number; height: number };
 type Viewport = { width: number; height: number };
@@ -75,52 +75,38 @@ export function SettingsDialog({
   const [viewport, setViewport] = useState(viewportSize);
   const [customBounds, setCustomBounds] = useState<Bounds | null>(null);
   const bounds = fitBounds(customBounds ?? defaultBounds(viewport), viewport);
-  const interaction = useRef<{
-    pointerId: number;
-    adjustment: Adjustment;
-    x: number;
-    y: number;
-    bounds: Bounds;
-  } | null>(null);
+  const drag = usePointerDrag();
 
   useEffect(() => {
     function resize() {
-      interaction.current = null;
+      drag.cancel();
       setViewport(viewportSize());
     }
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
-  }, []);
+  }, [drag]);
 
   function start(event: PointerEvent<HTMLElement>, adjustment: Adjustment) {
-    if (event.button !== 0 || !event.isPrimary) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    interaction.current = {
-      pointerId: event.pointerId,
-      adjustment,
-      x: event.clientX,
-      y: event.clientY,
-      bounds,
-    };
-  }
-
-  function move(event: PointerEvent) {
-    const current = interaction.current;
-    if (!current || current.pointerId !== event.pointerId) return;
-    setCustomBounds(
-      adjustBounds(
-        current.bounds,
-        current.adjustment,
-        event.clientX - current.x,
-        event.clientY - current.y,
-        viewport,
-      ),
-    );
-  }
-
-  function finish(event: PointerEvent) {
-    if (interaction.current?.pointerId === event.pointerId) interaction.current = null;
+    const originX = event.clientX;
+    const originY = event.clientY;
+    const startBounds = bounds;
+    const apply = (point: { clientX: number; clientY: number }) =>
+      setCustomBounds(
+        adjustBounds(
+          startBounds,
+          adjustment,
+          point.clientX - originX,
+          point.clientY - originY,
+          viewport,
+        ),
+      );
+    drag.start(event.currentTarget, event, {
+      onStart() {
+        event.preventDefault();
+      },
+      onMove: apply,
+      onEnd: apply,
+    });
   }
 
   function keyboard(event: KeyboardEvent, adjustment: Adjustment) {
@@ -141,18 +127,7 @@ export function SettingsDialog({
   }
 
   return (
-    <DialogContent
-      className="settings-dialog"
-      finalFocus={finalFocus}
-      style={bounds}
-      onPointerMove={move}
-      onPointerUp={(event) => {
-        move(event);
-        finish(event);
-      }}
-      onPointerCancel={finish}
-      onLostPointerCapture={finish}
-    >
+    <DialogContent className="settings-dialog" finalFocus={finalFocus} style={bounds}>
       <DialogHeader onPointerDown={(event) => start(event, "move")}>
         <Button
           variant="ghost"
