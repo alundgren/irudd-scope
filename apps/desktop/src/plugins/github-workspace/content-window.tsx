@@ -3,6 +3,7 @@ import { ArrowDownRight, Maximize2, Minimize2, X } from "lucide-react";
 import type { OverlayPosition } from "../../workspace/contract.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { FloatingOverlay } from "../../renderer/components/ui/floating-overlay.tsx";
+import { usePointerDrag } from "../../renderer/components/ui/pointer-drag.ts";
 import { githubWorkspaceDocument } from "./frame-sdk.ts";
 import type { ContentWindow } from "./window-content.ts";
 import type { WorkspaceFrameHost } from "./frame-host.ts";
@@ -99,24 +100,13 @@ export function WorkspaceContentWindow({
 }
 
 function ResizeGrip({ onSize }: { onSize: (size: { width: number; height: number }) => void }) {
-  const resize = useRef<{
-    pointer: number;
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    maxWidth: number;
-    maxHeight: number;
-  } | null>(null);
+  const drag = usePointerDrag();
   function startResize(event: PointerEvent<HTMLButtonElement>) {
-    if (event.button !== 0 || !event.isPrimary) return;
-    const panel = event.currentTarget.closest(".scope-github-workspace-window")!;
+    const button = event.currentTarget;
+    const panel = button.closest(".scope-github-workspace-window")!;
     const rectangle = panel.getBoundingClientRect();
     const bounds = panel.parentElement!.getBoundingClientRect();
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    resize.current = {
-      pointer: event.pointerId,
+    const origin = {
       x: event.clientX,
       y: event.clientY,
       width: rectangle.width,
@@ -124,16 +114,22 @@ function ResizeGrip({ onSize }: { onSize: (size: { width: number; height: number
       maxWidth: bounds.right - rectangle.left,
       maxHeight: bounds.bottom - rectangle.top,
     };
-  }
-  function resizeTo(event: PointerEvent<HTMLButtonElement>) {
-    const current = resize.current;
-    if (!current || current.pointer !== event.pointerId) return;
-    onSize({
-      width: Math.min(current.maxWidth, Math.max(360, current.width + event.clientX - current.x)),
-      height: Math.min(
-        current.maxHeight,
-        Math.max(240, current.height + event.clientY - current.y),
-      ),
+    drag.start(button, event, {
+      onStart() {
+        event.preventDefault();
+      },
+      onMove(moveEvent) {
+        onSize({
+          width: Math.min(
+            origin.maxWidth,
+            Math.max(360, origin.width + moveEvent.clientX - origin.x),
+          ),
+          height: Math.min(
+            origin.maxHeight,
+            Math.max(240, origin.height + moveEvent.clientY - origin.y),
+          ),
+        });
+      },
     });
   }
   return (
@@ -143,16 +139,6 @@ function ResizeGrip({ onSize }: { onSize: (size: { width: number; height: number
       className="scope-github-workspace-resize"
       aria-label="Resize window"
       onPointerDown={startResize}
-      onPointerMove={resizeTo}
-      onPointerUp={() => {
-        resize.current = null;
-      }}
-      onPointerCancel={() => {
-        resize.current = null;
-      }}
-      onLostPointerCapture={() => {
-        resize.current = null;
-      }}
     >
       <ArrowDownRight />
     </Button>

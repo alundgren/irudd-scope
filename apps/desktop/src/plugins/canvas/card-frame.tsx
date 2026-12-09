@@ -1,4 +1,5 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useState, type PointerEvent as ReactPointerEvent } from "react";
+import { usePointerDrag } from "../../renderer/components/ui/pointer-drag.ts";
 import { findCardType } from "./cards/registry.ts";
 import { findCardView } from "./cards/views.ts";
 import { CARD_SIZE, type BoardCard, type CanvasCardRow } from "./contract.ts";
@@ -13,7 +14,6 @@ type Gesture = {
   startX: number;
   startY: number;
   frame: Frame;
-  dragging: boolean;
 };
 
 const cardSize = (value: number) => Math.min(CARD_SIZE.max, Math.max(CARD_SIZE.min, value));
@@ -140,58 +140,56 @@ export function CardFrame({
 }) {
   const [moving, setMoving] = useState<Frame>();
   const [renaming, setRenaming] = useState(false);
-  const gesture = useRef<Gesture>(undefined);
+  const drag = usePointerDrag();
   const frame = moving ?? card;
 
   function start(kind: Gesture["kind"], event: ReactPointerEvent, corner: Corner = "se") {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !event.isPrimary) return;
     event.stopPropagation();
     // Grips exist only on a selected card, so Shift on one must not toggle the card off.
     onSelect(id, kind === "move" && event.shiftKey);
     if (!editable) return;
-    gesture.current = {
+    const current: Gesture = {
       kind,
       corner,
       startX: event.clientX,
       startY: event.clientY,
       // Copy only the frame, so a drag never sends back an old title or stacking key.
       frame: { x: card.x, y: card.y, w: card.w, h: card.h },
-      dragging: kind === "resize",
     };
-    // A grip is small, so it holds the pointer from the press; a fast drag would leave it first.
-    if (kind === "resize") event.currentTarget.setPointerCapture(event.pointerId);
-  }
-  function move(event: ReactPointerEvent) {
-    const current = gesture.current;
-    if (!current) return;
-    // Capture only once the pointer really moves, so clicks and double-clicks still reach the title.
-    if (!current.dragging) {
-      if (Math.hypot(event.clientX - current.startX, event.clientY - current.startY) < 3) return;
-      current.dragging = true;
-      event.currentTarget.setPointerCapture(event.pointerId);
-    }
-    const dx = Math.round((event.clientX - current.startX) / zoom);
-    const dy = Math.round((event.clientY - current.startY) / zoom);
-    const start = current.frame;
-    const raw =
-      current.kind === "move"
-        ? { ...start, x: start.x + dx, y: start.y + dy }
-        : resized(start, current.corner, dx, dy);
-    setMoving(adjust(id, raw, current.kind, event.ctrlKey || event.metaKey, current.corner));
-  }
-  function end() {
-    const current = gesture.current;
-    gesture.current = undefined;
-    onGestureEnd();
-    if (!current || !moving) return setMoving(undefined);
-    const fields = changedFields(current, moving);
-    if (fields) onFrame(id, fields, `${current.kind === "move" ? "Move" : "Resize"} ${card.title}`);
-    setMoving(undefined);
-  }
-  function cancel() {
-    gesture.current = undefined;
-    onGestureEnd();
-    setMoving(undefined);
+    let latest: Frame | undefined;
+    // A grip is small, so it holds the pointer from the press; moves wait 3px so clicks reach the title.
+    drag.start(event.currentTarget, event, {
+      threshold: kind === "resize" ? 0 : 3,
+      onMove(moveEvent) {
+        const dx = Math.round((moveEvent.clientX - current.startX) / zoom);
+        const dy = Math.round((moveEvent.clientY - current.startY) / zoom);
+        const raw =
+          current.kind === "move"
+            ? { ...current.frame, x: current.frame.x + dx, y: current.frame.y + dy }
+            : resized(current.frame, current.corner, dx, dy);
+        latest = adjust(
+          id,
+          raw,
+          current.kind,
+          moveEvent.ctrlKey || moveEvent.metaKey,
+          current.corner,
+        );
+        setMoving(latest);
+      },
+      onEnd() {
+        onGestureEnd();
+        setMoving(undefined);
+        if (!latest) return;
+        const fields = changedFields(current, latest);
+        if (fields)
+          onFrame(id, fields, `${current.kind === "move" ? "Move" : "Resize"} ${card.title}`);
+      },
+      onCancel() {
+        onGestureEnd();
+        setMoving(undefined);
+      },
+    });
   }
 
   return (
@@ -203,15 +201,8 @@ export function CardFrame({
       className={`canvas-card${selected ? " canvas-card-selected" : ""}`}
       style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }}
       onPointerDown={(event) => start("move", event)}
-      onPointerMove={move}
-      onPointerUp={end}
-      onPointerCancel={cancel}
       onFocus={(event) => event.target === event.currentTarget && onSelect(id, false)}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && gesture.current) {
-          event.stopPropagation();
-          cancel();
-        }
         if (event.key === "F2" && editable) setRenaming(true);
       }}
     >

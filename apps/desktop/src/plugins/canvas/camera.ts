@@ -1,4 +1,8 @@
 import { useEffect, useRef, type RefObject } from "react";
+import {
+  startPointerDrag,
+  type PointerDragHandle,
+} from "../../renderer/components/ui/pointer-drag.ts";
 import type { CanvasCamera } from "./contract.ts";
 
 export const MIN_ZOOM = 0.05;
@@ -98,6 +102,7 @@ export function useCameraControls(
     // A drag with Ctrl held turns card snapping off, so it keeps its own cursor.
     let pressed = false;
     let pan: { x: number; y: number; camera: CanvasCamera } | undefined;
+    let panDrag: PointerDragHandle | null = null;
     const show = () => {
       const mode = pan ? "panning" : space ? "pan" : zoom && !pressed ? "zoom" : undefined;
       if (mode === element.dataset.camera) return;
@@ -130,10 +135,19 @@ export function useCameraControls(
       if (event.key === " ") space = false;
       show();
     };
+    const endPan = () => {
+      pan = undefined;
+      panDrag = null;
+      pressed = false;
+      show();
+    };
     const reset = () => {
       space = false;
       zoom = false;
       pressed = false;
+      const activePan = panDrag;
+      panDrag = null;
+      activePan?.cancel();
       pan = undefined;
       show();
     };
@@ -142,24 +156,35 @@ export function useCameraControls(
       if (event.button !== 1 && !(event.button === 0 && space)) return show();
       event.preventDefault();
       event.stopPropagation();
-      element.setPointerCapture(event.pointerId);
-      pan = { x: event.clientX, y: event.clientY, camera: latest.current.camera };
-      show();
+      const start = { x: event.clientX, y: event.clientY, camera: latest.current.camera };
+      panDrag?.cancel();
+      panDrag = startPointerDrag(element, event, {
+        buttons: [0, 1],
+        onStart() {
+          pan = start;
+          show();
+        },
+        onMove(moveEvent) {
+          modifiers(moveEvent);
+          pressed = moveEvent.buttons !== 0;
+          const { zoom } = start.camera;
+          latest.current.onCamera({
+            zoom,
+            x: start.camera.x - (moveEvent.clientX - start.x) / zoom,
+            y: start.camera.y - (moveEvent.clientY - start.y) / zoom,
+          });
+          show();
+        },
+        onEnd: endPan,
+        onCancel: endPan,
+      });
     };
     const pointerMove = (event: PointerEvent) => {
       modifiers(event);
       pressed = event.buttons !== 0;
       show();
-      if (!pan) return;
-      const { zoom } = pan.camera;
-      latest.current.onCamera({
-        zoom,
-        x: pan.camera.x - (event.clientX - pan.x) / zoom,
-        y: pan.camera.y - (event.clientY - pan.y) / zoom,
-      });
     };
     const pointerUp = () => {
-      pan = undefined;
       pressed = false;
       show();
     };

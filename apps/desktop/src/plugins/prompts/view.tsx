@@ -12,6 +12,7 @@ import {
 } from "@irudd-scope/protocol/prompts";
 import type { TabProps } from "../api.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
+import { usePointerDrag } from "../../renderer/components/ui/pointer-drag.ts";
 import { Textarea } from "../../renderer/components/ui/textarea.tsx";
 import { PromptsTabState } from "./contract.ts";
 import { readPromptItem, sanitizePrompt, usePromptEditor } from "./editor.ts";
@@ -22,6 +23,7 @@ export function PromptsView({ context, tab, active }: TabProps) {
   const { document, status, message, libraryEpoch, editor } = usePromptEditor(context);
   const saved = decode(PromptsTabState, tab.state);
   const [divider, setDivider] = useState(saved.data.divider ?? 0.67);
+  const dividerDrag = usePointerDrag();
   const [picker, setPicker] = useState<PromptField>();
   const [focused, setFocused] = useState<PromptField>();
   const [hovered, setHovered] = useState<PromptField>();
@@ -434,17 +436,18 @@ export function PromptsView({ context, tab, active }: TabProps) {
             aria-valuenow={Math.round(divider * 100)}
             tabIndex={0}
             onPointerDown={(event) => {
-              event.currentTarget.setPointerCapture(event.pointerId);
-              event.currentTarget.focus();
-            }}
-            onPointerMove={(event) => {
-              if (!event.currentTarget.hasPointerCapture(event.pointerId) || !split.current) return;
-              const rect = split.current.getBoundingClientRect();
-              adjust((event.clientY - rect.top) / rect.height);
-            }}
-            onPointerUp={(event) => {
-              if (event.currentTarget.hasPointerCapture(event.pointerId))
-                event.currentTarget.releasePointerCapture(event.pointerId);
+              const target = event.currentTarget;
+              dividerDrag.start(target, event, {
+                onStart() {
+                  event.preventDefault();
+                  target.focus();
+                },
+                onMove(moveEvent) {
+                  if (!split.current) return;
+                  const rect = split.current.getBoundingClientRect();
+                  adjust((moveEvent.clientY - rect.top) / rect.height);
+                },
+              });
             }}
             onKeyDown={(event) => {
               const step = event.shiftKey ? 0.1 : 0.02;

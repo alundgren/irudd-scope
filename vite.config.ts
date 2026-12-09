@@ -17,34 +17,48 @@ export default defineConfig({
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     rules: {
       "vite-plus/prefer-vite-plus-imports": "error",
+      "no-restricted-properties": [
+        "error",
+        {
+          property: "setPointerCapture",
+          message:
+            "Use startPointerDrag or usePointerDrag from renderer/components/ui/pointer-drag.ts so lost capture, blur, and unmount always clean up.",
+        },
+      ],
       complexity: ["warn", { max: 10 }],
       "max-lines": ["warn", { max: 500, skipBlankLines: true, skipComments: true }],
       "max-lines-per-function": ["warn", { max: 150, skipBlankLines: true, skipComments: true }],
     },
     options: { typeAware: true, typeCheck: true, denyWarnings: false },
-    overrides: plugins.map((plugin) => ({
-      files: [`apps/desktop/src/plugins/${plugin}/**`],
-      rules: {
-        "no-restricted-imports": [
-          "error",
-          {
-            patterns: [
-              {
-                group: [
-                  "../registry*",
-                  "**/plugins/registry*",
-                  ...plugins
-                    .filter((other) => other !== plugin)
-                    .flatMap((other) => [`../${other}/**`, `**/plugins/${other}/**`]),
-                ],
-                message:
-                  "Use the shared plugin API or an event contract; plugin implementations are independent.",
-              },
-            ],
-          },
-        ],
+    overrides: [
+      {
+        files: ["apps/desktop/src/renderer/components/ui/pointer-drag.ts"],
+        rules: { "no-restricted-properties": "off" },
       },
-    })),
+      ...plugins.map((plugin) => ({
+        files: [`apps/desktop/src/plugins/${plugin}/**`],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: [
+                    "../registry*",
+                    "**/plugins/registry*",
+                    ...plugins
+                      .filter((other) => other !== plugin)
+                      .flatMap((other) => [`../${other}/**`, `**/plugins/${other}/**`]),
+                  ],
+                  message:
+                    "Use the shared plugin API or an event contract; plugin implementations are independent.",
+                },
+              ],
+            },
+          ] as ["error", { patterns: { group: string[]; message: string }[] }],
+        },
+      })),
+    ],
   },
   test: {
     maxWorkers: Math.min(4, Math.max(2, availableParallelism())),

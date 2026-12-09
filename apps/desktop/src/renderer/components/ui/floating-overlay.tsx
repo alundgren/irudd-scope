@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import type { OverlayPosition } from "../../../workspace/contract.ts";
+import { usePointerDrag } from "./pointer-drag.ts";
 
 export function FloatingOverlay({
   as: Element = "div",
@@ -39,13 +40,7 @@ export function FloatingOverlay({
   const current = useRef(position);
   const commit = useRef(onPosition);
   commit.current = onPosition;
-  const drag = useRef<{
-    pointerId: number;
-    x: number;
-    y: number;
-    start: OverlayPosition;
-    previous: OverlayPosition | undefined;
-  } | null>(null);
+  const drag = usePointerDrag();
 
   function measure() {
     const overlay = element.current;
@@ -74,15 +69,15 @@ export function FloatingOverlay({
     };
   }
   useLayoutEffect(() => {
-    if (!drag.current) place(position);
-  }, [position?.x, position?.y]);
+    if (!drag.isActive()) place(position);
+  }, [position?.x, position?.y, drag]);
   useLayoutEffect(() => {
     const overlay = element.current;
     const container = overlay?.parentElement;
     if (!overlay || !container) return;
     const observer = new ResizeObserver(() => {
       const bounds = measure();
-      if (!bounds || drag.current) return;
+      if (!bounds || drag.isActive()) return;
       const previous = current.current ?? bounds;
       const next = fit(previous);
       if (next.x === previous.x && next.y === previous.y) return;
@@ -97,11 +92,10 @@ export function FloatingOverlay({
   function start(event: PointerEvent<HTMLElement>) {
     onActivate?.();
     const target = event.target as HTMLElement;
+    const container = event.currentTarget;
     if (
       disabled ||
       event.defaultPrevented ||
-      event.button !== 0 ||
-      !event.isPrimary ||
       target.closest(
         '[data-floating-overlay-content], button, a, input, textarea, select, label, [contenteditable], [role="button"], [role="textbox"], [role="combobox"]',
       )
@@ -109,39 +103,32 @@ export function FloatingOverlay({
       return;
     const bounds = measure();
     if (!bounds) return;
-    event.preventDefault();
-    event.currentTarget.focus();
+    const originX = event.clientX;
+    const originY = event.clientY;
+    const previous = current.current;
+    const moveTo = (point: { clientX: number; clientY: number }) =>
+      place(
+        fit({
+          x: bounds.x + point.clientX - originX,
+          y: bounds.y + point.clientY - originY,
+        }),
+      );
     // Keep title clicks on their original element so double-click still maximizes the window.
-    target.setPointerCapture(event.pointerId);
-    drag.current = {
-      pointerId: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      start: bounds,
-      previous: current.current,
-    };
-  }
-  function move(event: PointerEvent<HTMLElement>) {
-    const interaction = drag.current;
-    if (!interaction || interaction.pointerId !== event.pointerId) return;
-    place(
-      fit({
-        x: interaction.start.x + event.clientX - interaction.x,
-        y: interaction.start.y + event.clientY - interaction.y,
-      }),
-    );
-  }
-  function finish(event: PointerEvent<HTMLElement>) {
-    if (drag.current?.pointerId !== event.pointerId) return;
-    move(event);
-    drag.current = null;
-    commit.current(current.current);
-  }
-  function cancel() {
-    const interaction = drag.current;
-    if (!interaction) return;
-    drag.current = null;
-    place(interaction.previous ? fit(interaction.previous) : undefined);
+    drag.start(container, event, {
+      captureTarget: target,
+      onStart() {
+        event.preventDefault();
+        container.focus();
+      },
+      onMove: moveTo,
+      onEnd(endEvent) {
+        moveTo(endEvent);
+        commit.current(current.current);
+      },
+      onCancel() {
+        place(previous ? fit(previous) : undefined);
+      },
+    });
   }
   function keyboard(event: KeyboardEvent<HTMLElement>) {
     if (
@@ -152,16 +139,10 @@ export function FloatingOverlay({
       event.metaKey
     )
       return;
-    if (event.key === "Escape" && drag.current) {
-      event.preventDefault();
-      event.stopPropagation();
-      cancel();
-      return;
-    }
     if (event.key === "Home") {
       event.preventDefault();
       event.stopPropagation();
-      cancel();
+      drag.cancel();
       place(undefined);
       commit.current(undefined);
       return;
@@ -173,7 +154,7 @@ export function FloatingOverlay({
       ArrowDown: [0, 1],
     }[event.key];
     const bounds = measure();
-    if (!direction || !bounds || drag.current) return;
+    if (!direction || !bounds || drag.isActive()) return;
     event.preventDefault();
     event.stopPropagation();
     const step = event.shiftKey ? 40 : 10;
@@ -196,10 +177,6 @@ export function FloatingOverlay({
       className={`${className} ${disabled ? "" : "floating-overlay"}`}
       onFocus={onActivate}
       onPointerDown={start}
-      onPointerMove={move}
-      onPointerUp={finish}
-      onPointerCancel={cancel}
-      onLostPointerCapture={cancel}
       onKeyDown={(event) => {
         keyboard(event);
         if (!event.defaultPrevented) onKeyDown?.(event);

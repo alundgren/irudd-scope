@@ -10,6 +10,7 @@ import {
 import { ArrowLeft, GripVertical, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { FloatingOverlay } from "../../renderer/components/ui/floating-overlay.tsx";
+import { usePointerDrag } from "../../renderer/components/ui/pointer-drag.ts";
 import { SettingsContext } from "../../renderer/settings-context.tsx";
 import { HistoryButtons } from "./board-toolbar.tsx";
 import {
@@ -79,6 +80,7 @@ function ChatResizer({
   onDrag: (width: number | null) => void;
   onCommit: (width: number) => void;
 }) {
+  const drag = usePointerDrag();
   const clamp = (next: number) =>
     clampChatWidth(next, editorRef.current?.getBoundingClientRect().width ?? 1200);
   const onKeyDown = (event: KeyboardEvent) => {
@@ -106,28 +108,28 @@ function ChatResizer({
       aria-valuenow={dragWidth ?? width}
       tabIndex={0}
       onPointerDown={(event) => {
-        event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
-        event.currentTarget.focus();
-        onDrag(width);
-      }}
-      onPointerMove={(event) => {
-        if (!event.currentTarget.hasPointerCapture(event.pointerId) || !editorRef.current) return;
-        const rect = editorRef.current.getBoundingClientRect();
-        onDrag(clampChatWidth(rect.right - event.clientX, rect.width));
-      }}
-      onPointerUp={(event) => {
-        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-        event.currentTarget.releasePointerCapture(event.pointerId);
-        if (dragWidth !== null) {
-          onCommit(dragWidth);
-          onDrag(null);
-        }
-      }}
-      onPointerCancel={(event) => {
-        if (event.currentTarget.hasPointerCapture(event.pointerId))
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        onDrag(null);
+        let latest = width;
+        const target = event.currentTarget;
+        drag.start(target, event, {
+          onStart() {
+            event.preventDefault();
+            target.focus();
+            onDrag(width);
+          },
+          onMove(moveEvent) {
+            if (!editorRef.current) return;
+            const rect = editorRef.current.getBoundingClientRect();
+            latest = clampChatWidth(rect.right - moveEvent.clientX, rect.width);
+            onDrag(latest);
+          },
+          onEnd() {
+            onCommit(latest);
+            onDrag(null);
+          },
+          onCancel() {
+            onDrag(null);
+          },
+        });
       }}
       onKeyDown={onKeyDown}
     />
