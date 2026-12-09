@@ -4,6 +4,7 @@ import type { LibrarianHumanCommand, LibrarianProposal } from "@irudd-scope/prot
 import type { TabPlugin, TabProps } from "../api.ts";
 import type { TabState } from "../../workspace/contract.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "../../renderer/components/ui/tabs.tsx";
 import { SettingsContext } from "../../renderer/settings-context.tsx";
 import { useLibrarian } from "../../renderer/librarian-state.ts";
 import { MemoryTabState, memoryFields } from "./contract.ts";
@@ -315,91 +316,76 @@ function MemoryView({ tab, active, context }: TabProps) {
         </div>
       )}
       {section && (
-        <div className="librarian-header">
-          <p className="librarian-note">
-            Personal library on this desktop
-            {busy && <span role="status"> · Reading…</span>}
-            {notice && <span role="status"> · {notice}</span>}
-          </p>
-          {SECTIONS.length > 1 && (
-            <div
-              role="tablist"
-              aria-label="Librarian views"
-              className="librarian-tabs fm-tabs"
-              onKeyDown={(event) => {
-                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-                event.preventDefault();
-                const index = SECTIONS.findIndex((entry) => entry.view === section);
-                const next =
-                  event.key === "Home"
-                    ? 0
-                    : event.key === "End"
-                      ? SECTIONS.length - 1
-                      : (index + (event.key === "ArrowRight" ? 1 : -1) + SECTIONS.length) %
-                        SECTIONS.length;
-                const tabs = event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]");
-                tabs[next]?.focus();
-                void open(SECTIONS[next]!.view);
-              }}
-            >
-              {SECTIONS.map((entry) => (
-                <button
-                  key={entry.view}
-                  role="tab"
-                  aria-selected={entry.view === section}
-                  tabIndex={entry.view === section ? 0 : -1}
-                  disabled={busy && entry.view !== section}
-                  onClick={() => void open(entry.view)}
+        <Tabs
+          value={section}
+          onValueChange={(next) => {
+            if (next) void open(next as Section);
+          }}
+        >
+          <div className="librarian-header">
+            <p className="librarian-note">
+              Personal library on this desktop
+              {busy && <span role="status"> · Reading…</span>}
+              {notice && <span role="status"> · {notice}</span>}
+            </p>
+            {SECTIONS.length > 1 && (
+              <TabsList aria-label="Librarian views" className="librarian-tabs">
+                {SECTIONS.map((entry) => (
+                  <TabsTab
+                    key={entry.view}
+                    value={entry.view}
+                    disabled={busy && entry.view !== section}
+                  >
+                    {entry.label}
+                  </TabsTab>
+                ))}
+              </TabsList>
+            )}
+            <div className="memory-note-actions">
+              {state.run && (
+                <Button
+                  variant="ghost"
+                  onClick={() =>
+                    void navigate({
+                      view: state.run?.status === "completed" ? "overview" : "decision",
+                    })
+                  }
                 >
-                  {entry.label}
-                </button>
-              ))}
+                  {state.run.status === "completed" ? "Completed dreaming" : "Dreaming"}
+                </Button>
+              )}
+              {legacy.draft && (
+                <Button variant="ghost" onClick={() => void navigate({ view: "recovery" })}>
+                  Recovered draft
+                </Button>
+              )}
             </div>
-          )}
-          <div className="memory-note-actions">
-            {state.run && (
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  void navigate({
-                    view: state.run?.status === "completed" ? "overview" : "decision",
-                  })
-                }
-              >
-                {state.run.status === "completed" ? "Completed dreaming" : "Dreaming"}
-              </Button>
-            )}
-            {legacy.draft && (
-              <Button variant="ghost" onClick={() => void navigate({ view: "recovery" })}>
-                Recovered draft
-              </Button>
-            )}
           </div>
-        </div>
-      )}
-      {(state.view === "browse" || state.view === "memory") && (
-        <BrowseView
-          state={state}
-          busy={busy}
-          navigate={(n) => void navigate(n)}
-          onError={setError}
-        />
-      )}
-      {state.view === "connections" && (
-        <ConnectionsView state={state} navigate={(n) => void navigate(n)} />
-      )}
-      {state.view === "stages" && (
-        <StagesView
-          state={state}
-          navigate={(n) => void navigate(n)}
-          onChange={(id) => void navigate(openChange(state, id))}
-        />
-      )}
-      {state.view === "activity" && (
-        <ActivityView state={state} busy={busy} navigate={(n) => void navigate(n)} />
-      )}
-      {state.view === "machines" && (
-        <MachinesView onSettings={() => settings?.openSettings("memory")} />
+          <TabsPanel value="browse">
+            <BrowseView
+              state={state}
+              busy={busy}
+              navigate={(n) => void navigate(n)}
+              onError={setError}
+            />
+          </TabsPanel>
+          <TabsPanel value="connections">
+            <ConnectionsView state={state} navigate={(n) => void navigate(n)} />
+          </TabsPanel>
+          <TabsPanel value="stages">
+            <StagesView
+              state={state}
+              navigate={(n) => void navigate(n)}
+              onChange={(id) => void navigate(openChange(state, id))}
+            />
+          </TabsPanel>
+          <TabsPanel value="activity">
+            <ActivityView state={state} busy={busy} navigate={(n) => void navigate(n)} />
+          </TabsPanel>
+          <TabsPanel value="machines">
+            <MachinesView onSettings={() => settings?.openSettings("memory")} />
+          </TabsPanel>
+        </Tabs>
       )}
       {state.view === "decision" && (
         <>

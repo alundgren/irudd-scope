@@ -3499,7 +3499,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .folder-tree {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .folder-row {
   position: absolute;
@@ -3529,12 +3531,13 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   font-weight: var(--fm-weight-strong);
 }
 /* The keyboard's place in the tree is a scribed bone line around the row. */
-.folder-tree:focus-visible .folder-row[data-focused] {
+.folder-row:focus-visible {
   background: var(--fm-bench-raised);
   box-shadow: inset 0 0 0 1px var(--fm-bone-dim);
   color: var(--fm-bone);
+  outline: none;
 }
-.folder-tree:focus-visible .folder-row[data-focused][aria-selected="true"] {
+.folder-row:focus-visible[aria-selected="true"] {
   background: var(--fm-bench-selected);
   box-shadow:
     inset var(--fm-bar) 0 0 var(--fm-bone),
@@ -3673,20 +3676,24 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   min-height: 0;
   overflow: auto;
 }
-.folder-search-results button {
+.folder-search-results .folder-search-result {
   display: grid;
+  justify-items: start;
   width: 100%;
+  height: auto;
+  min-height: 0;
   padding: var(--fm-space-1) var(--fm-space-3);
+  border-radius: 0;
   color: var(--fm-bone);
   text-align: left;
 }
-.folder-search-results button:is(:hover, :focus-visible) {
+.folder-search-results .folder-search-result:is(:hover, :focus-visible) {
   background: var(--fm-bench-raised);
 }
-.folder-search-results button:focus-visible {
+.folder-search-results .folder-search-result:focus-visible {
   box-shadow: inset 0 0 0 1px var(--fm-bone-dim);
 }
-.folder-search-results button[aria-current] {
+.folder-search-results .folder-search-result[aria-current] {
   background: var(--fm-bench-selected);
   box-shadow: inset var(--fm-bar) 0 0 var(--fm-bone);
 }

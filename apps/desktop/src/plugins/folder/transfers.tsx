@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "../../renderer/components/ui/button.tsx";
+import { Checkbox } from "../../renderer/components/ui/checkbox.tsx";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
 } from "../../renderer/components/ui/dialog.tsx";
+import { Field, FieldLabel } from "../../renderer/components/ui/field.tsx";
+import { Progress } from "../../renderer/components/ui/progress.tsx";
+import { Working } from "../../renderer/components/ui/working.tsx";
 import type { FolderDropChoice, FolderDropClash, FolderTransfer } from "./contract.ts";
 
 export function formatSize(size: number) {
@@ -151,14 +155,10 @@ export function ClashQuestion({ question: current }: { question: Question | unde
           Replace it with the dropped file, keep both with a new name, or cancel the drop.
         </DialogDescription>
         {question && question.remaining > 0 && (
-          <label className="folder-clash-all">
-            <input
-              type="checkbox"
-              checked={all}
-              onChange={(event) => setAll(event.target.checked)}
-            />
-            Apply to all {question.remaining + 1} files with existing names
-          </label>
+          <Field className="folder-clash-all">
+            <Checkbox checked={all} onCheckedChange={(checked) => setAll(checked === true)} />
+            <FieldLabel>Apply to all {question.remaining + 1} files with existing names</FieldLabel>
+          </Field>
         )}
         <div className="folder-clash-actions">
           <Button variant="ghost" onClick={() => current?.answer("cancel", false)}>
@@ -224,11 +224,15 @@ export function FolderTransfers({
               {label}… {formatSize(transfer.done)}
               {transfer.total > 0 && ` of ${formatSize(transfer.total)}`}
             </span>
-            <progress
-              aria-label={label}
-              max={transfer.total || 1}
-              value={transfer.total ? Math.min(transfer.done, transfer.total) : undefined}
-            />
+            {transfer.total > 0 ? (
+              <Progress
+                aria-label={label}
+                max={transfer.total}
+                value={Math.min(transfer.done, transfer.total)}
+              />
+            ) : (
+              <Working label={label} />
+            )}
             <Button
               variant="ghost"
               size="sm"

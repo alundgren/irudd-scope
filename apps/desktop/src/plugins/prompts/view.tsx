@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Copy, MoreHorizontal, RotateCcw, X } from "lucide-react";
 import { decode } from "@irudd-scope/protocol";
 import {
@@ -11,8 +11,14 @@ import {
   type PromptItem,
 } from "@irudd-scope/protocol/prompts";
 import type { TabProps } from "../api.ts";
-import { Button } from "../../renderer/components/ui/button.tsx";
-import { usePointerDrag } from "../../renderer/components/ui/pointer-drag.ts";
+import { Button, buttonVariants } from "../../renderer/components/ui/button.tsx";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../../renderer/components/ui/menu.tsx";
+import {
+  createResizableController,
+  Resizable,
+  ResizableHandle,
+  ResizablePanel,
+} from "../../renderer/components/ui/resizable.tsx";
 import { Textarea } from "../../renderer/components/ui/textarea.tsx";
 import { PromptsTabState } from "./contract.ts";
 import { readPromptItem, sanitizePrompt, usePromptEditor } from "./editor.ts";
@@ -22,8 +28,8 @@ import "./style.css";
 export function PromptsView({ context, tab, active }: TabProps) {
   const { document, status, message, libraryEpoch, editor } = usePromptEditor(context);
   const saved = decode(PromptsTabState, tab.state);
-  const [divider, setDivider] = useState(saved.data.divider ?? 0.67);
-  const dividerDrag = usePointerDrag();
+  const initialDivider = Math.min(0.85, Math.max(0.4, saved.data.divider ?? 0.67)) * 100;
+  const [resizable] = useState(createResizableController);
   const [picker, setPicker] = useState<PromptField>();
   const [focused, setFocused] = useState<PromptField>();
   const [hovered, setHovered] = useState<PromptField>();
@@ -52,7 +58,6 @@ export function PromptsView({ context, tab, active }: TabProps) {
   const [notice, setNotice] = useState("");
   const [menu, setMenu] = useState(false);
   const [busy, setBusy] = useState(false);
-  const split = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<{ element: HTMLElement; start?: number; end?: number }>(undefined);
   const documentRef = useRef(document);
   documentRef.current = document;
@@ -90,9 +95,10 @@ export function PromptsView({ context, tab, active }: TabProps) {
       setMenu(false);
     }
   }, [active]);
-  function adjust(value: number) {
-    const next = Math.min(0.85, Math.max(0.4, value));
-    setDivider(next);
+  function persistDivider(layout: number[]) {
+    const top = layout[0];
+    if (top === undefined) return;
+    const next = Math.min(0.85, Math.max(0.4, Math.round(top * 100) / 10000));
     context.updateState({ version: 1, data: { divider: next } });
   }
   function openPicker(field: PromptField) {
@@ -184,6 +190,7 @@ export function PromptsView({ context, tab, active }: TabProps) {
           <div className="prompts-toolbar-actions">
             <Button
               variant="outline"
+              data-agent-confirm="Clears all fields in the current prompt"
               disabled={
                 !document ||
                 busy ||
@@ -195,31 +202,19 @@ export function PromptsView({ context, tab, active }: TabProps) {
             >
               Reset
             </Button>
-            <div className="prompt-menu-anchor">
-              <Button
-                variant="ghost"
-                size="icon"
+            <Menu open={menu} onOpenChange={setMenu}>
+              <MenuTrigger
+                className={buttonVariants({ variant: "ghost", size: "icon" })}
                 aria-label="Prompt actions"
-                aria-expanded={menu}
-                onClick={() => setMenu(!menu)}
               >
-                <MoreHorizontal />
-              </Button>
-              {menu && (
-                <div
-                  className="prompt-menu"
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      event.stopPropagation();
-                      setMenu(false);
-                    }
-                  }}
-                >
-                  <Button
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={async () => {
-                      setMenu(false);
+                <MoreHorizontal aria-hidden="true" />
+              </MenuTrigger>
+              <MenuContent align="end">
+                <MenuItem
+                  value="export"
+                  disabled={busy}
+                  onSelect={() => {
+                    void (async () => {
                       setBusy(true);
                       try {
                         if (await window.scope.exportPromptLibrary())
@@ -233,13 +228,13 @@ export function PromptsView({ context, tab, active }: TabProps) {
                       } finally {
                         setBusy(false);
                       }
-                    }}
-                  >
-                    Export library ZIP
-                  </Button>
-                </div>
-              )}
-            </div>
+                    })();
+                  }}
+                >
+                  Export library ZIP
+                </MenuItem>
+              </MenuContent>
+            </Menu>
           </div>
         </header>
         {(status === "error" || status === "conflict") && (
@@ -326,7 +321,7 @@ export function PromptsView({ context, tab, active }: TabProps) {
                 setNotice("");
               }}
             >
-              <X />
+              <X aria-hidden="true" />
             </Button>
           </div>
         )}
@@ -338,183 +333,182 @@ export function PromptsView({ context, tab, active }: TabProps) {
             </Button>
           </div>
         )}
-        <div
-          ref={split}
+        <Resizable
+          controller={resizable}
+          orientation="vertical"
+          aria-label="Prompt editor layout"
           className="prompt-split"
-          style={{ "--prompt-divider": `${divider * 100}%` } as CSSProperties}
+          defaultLayout={[initialDivider, 100 - initialDivider]}
+          step={2}
+          largeStep={10}
+          onLayoutChange={(next, details) => {
+            if (details.reason === "imperative") persistDivider(next);
+          }}
+          onLayoutCommit={persistDivider}
         >
-          <div className="prompt-fields">
-            {PROMPT_STRUCTURE.fields.map((field) => {
-              const part = document?.parts[field.id];
-              const item = items[field.id];
-              const edited = !!item && part?.text !== item.fragment;
-              return (
-                <section
-                  className={`prompt-field prompt-field-${field.id}`}
-                  key={field.id}
-                  onMouseEnter={() => setHovered(field.id)}
-                  onMouseLeave={() => setHovered(undefined)}
-                  onFocus={() => setFocused(field.id)}
-                  onBlur={(event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined);
-                  }}
-                >
-                  <div className="prompt-field-heading">
-                    <Button
-                      variant="outline"
-                      aria-label={`Choose ${field.name}`}
-                      disabled={!document}
-                      onClick={() => openPicker(field.id)}
-                    >
-                      {field.name}
-                      <ChevronDown size={14} />
-                    </Button>
-                    <div className="prompt-field-actions">
-                      {part?.itemId && (
+          <ResizablePanel
+            id="prompt-fields"
+            className="prompt-fields-panel"
+            minSize="350px"
+            maxSize={85}
+          >
+            <div className="prompt-fields">
+              {PROMPT_STRUCTURE.fields.map((field) => {
+                const part = document?.parts[field.id];
+                const item = items[field.id];
+                const edited = !!item && part?.text !== item.fragment;
+                return (
+                  <section
+                    className={`prompt-field prompt-field-${field.id}`}
+                    key={field.id}
+                    onMouseEnter={() => setHovered(field.id)}
+                    onMouseLeave={() => setHovered(undefined)}
+                    onFocus={() => setFocused(field.id)}
+                    onBlur={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined);
+                    }}
+                  >
+                    <div className="prompt-field-heading">
+                      <Button
+                        variant="outline"
+                        aria-label={`Choose ${field.name}`}
+                        disabled={!document}
+                        onClick={() => openPicker(field.id)}
+                      >
+                        {field.name}
+                        <ChevronDown size={14} aria-hidden="true" />
+                      </Button>
+                      <div className="prompt-field-actions">
+                        {part?.itemId && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title="Restore current library text"
+                            aria-label={`Restore ${field.name}`}
+                            disabled={busy}
+                            onClick={() => void restore(field.id)}
+                          >
+                            <RotateCcw aria-hidden="true" />
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="icon"
-                          title="Restore current library text"
-                          aria-label={`Restore ${field.name}`}
-                          disabled={busy}
-                          onClick={() => void restore(field.id)}
+                          aria-label={`Clear ${field.name}`}
+                          disabled={!part || (!part.text && !part.itemId)}
+                          onClick={() =>
+                            document &&
+                            replace(
+                              {
+                                ...document,
+                                parts: {
+                                  ...document.parts,
+                                  [field.id]: { text: "", itemId: null },
+                                },
+                              },
+                              `${field.name} cleared.`,
+                            )
+                          }
                         >
-                          <RotateCcw />
+                          <X aria-hidden="true" />
                         </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Clear ${field.name}`}
-                        disabled={!part || (!part.text && !part.itemId)}
-                        onClick={() =>
-                          document &&
-                          replace(
-                            {
-                              ...document,
-                              parts: { ...document.parts, [field.id]: { text: "", itemId: null } },
-                            },
-                            `${field.name} cleared.`,
-                          )
-                        }
-                      >
-                        <X />
-                      </Button>
+                      </div>
                     </div>
-                  </div>
-                  <div className="prompt-field-selection" title={item?.name}>
-                    {item ? (
-                      <>
-                        {item.name}
-                        {edited && <span> · Edited</span>}
-                      </>
-                    ) : part?.itemId ? (
-                      "Library item unavailable"
-                    ) : (
-                      ""
-                    )}
-                  </div>
-                  <Textarea
-                    aria-label={field.name}
-                    value={part?.text ?? ""}
-                    disabled={!document}
-                    maxLength={8192}
-                    spellCheck
-                    onChange={(event) => editor.editField(field.id, event.target.value)}
-                  />
-                </section>
-              );
-            })}
-          </div>
-          <div
-            className="prompt-divider"
-            role="separator"
+                    <div className="prompt-field-selection" title={item?.name}>
+                      {item ? (
+                        <>
+                          {item.name}
+                          {edited && <span> · Edited</span>}
+                        </>
+                      ) : part?.itemId ? (
+                        "Library item unavailable"
+                      ) : (
+                        ""
+                      )}
+                    </div>
+                    <Textarea
+                      aria-label={field.name}
+                      value={part?.text ?? ""}
+                      disabled={!document}
+                      maxLength={8192}
+                      spellCheck
+                      onChange={(event) => editor.editField(field.id, event.target.value)}
+                    />
+                  </section>
+                );
+              })}
+            </div>
+          </ResizablePanel>
+          <ResizableHandle
             aria-label="Editor and combined prompt divider"
-            aria-orientation="horizontal"
-            aria-valuemin={40}
-            aria-valuemax={85}
-            aria-valuenow={Math.round(divider * 100)}
-            tabIndex={0}
-            onPointerDown={(event) => {
-              const target = event.currentTarget;
-              dividerDrag.start(target, event, {
-                onStart() {
-                  event.preventDefault();
-                  target.focus();
-                },
-                onMove(moveEvent) {
-                  if (!split.current) return;
-                  const rect = split.current.getBoundingClientRect();
-                  adjust((moveEvent.clientY - rect.top) / rect.height);
-                },
-              });
-            }}
             onKeyDown={(event) => {
-              const step = event.shiftKey ? 0.1 : 0.02;
-              const next =
-                event.key === "ArrowUp"
-                  ? divider - step
-                  : event.key === "ArrowDown"
-                    ? divider + step
-                    : event.key === "Home"
-                      ? 0.67
-                      : event.key === "End"
-                        ? 0.85
-                        : undefined;
-              if (next !== undefined) {
+              if (
+                event.key === "Home" &&
+                !event.altKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.shiftKey
+              ) {
                 event.preventDefault();
-                adjust(next);
+                event.stopPropagation();
+                resizable.setLayout([67, 33]);
+                persistDivider([67, 33]);
               }
             }}
+          />
+          <ResizablePanel
+            id="prompt-output"
+            className="prompt-output-panel"
+            minSize="130px"
+            maxSize={60}
           >
-            <span />
-          </div>
-          <section className="prompt-output" aria-label="Combined prompt">
-            <header>
-              <span>
-                Prompt{" "}
-                <small>
-                  {words} {words === 1 ? "word" : "words"}
-                </small>
-              </span>
-              <Button
-                variant="primary"
-                disabled={!rendered}
-                onClick={async () => {
-                  try {
-                    await window.scope.copyPrompt(rendered);
-                    setNotice("Prompt copied.");
-                  } catch {
-                    setNotice("Could not copy the prompt. Retry.");
-                  }
-                }}
-              >
-                <Copy />
-                Copy prompt
-              </Button>
-            </header>
-            <div className="prompt-output-text" tabIndex={0} aria-label="Assembled prompt">
-              {document &&
-                PROMPT_FIELDS.map((field) => {
-                  const empty = emptyPromptDocument();
-                  const single = {
-                    ...empty,
-                    parts: { ...empty.parts, [field]: document.parts[field] },
-                  };
-                  const sentence = assemblePrompt(single);
-                  return sentence ? (
-                    <span
-                      key={field}
-                      data-field={field}
-                      data-highlighted={highlight === field || undefined}
-                    >
-                      {sentence}{" "}
-                    </span>
-                  ) : null;
-                })}
-            </div>
-          </section>
-        </div>
+            <section className="prompt-output" aria-label="Combined prompt">
+              <header>
+                <span>
+                  Prompt{" "}
+                  <small>
+                    {words} {words === 1 ? "word" : "words"}
+                  </small>
+                </span>
+                <Button
+                  variant="primary"
+                  disabled={!rendered}
+                  onClick={async () => {
+                    try {
+                      await window.scope.copyPrompt(rendered);
+                      setNotice("Prompt copied.");
+                    } catch {
+                      setNotice("Could not copy the prompt. Retry.");
+                    }
+                  }}
+                >
+                  <Copy aria-hidden="true" />
+                  Copy prompt
+                </Button>
+              </header>
+              <div className="prompt-output-text" tabIndex={0} aria-label="Assembled prompt">
+                {document &&
+                  PROMPT_FIELDS.map((field) => {
+                    const empty = emptyPromptDocument();
+                    const single = {
+                      ...empty,
+                      parts: { ...empty.parts, [field]: document.parts[field] },
+                    };
+                    const sentence = assemblePrompt(single);
+                    return sentence ? (
+                      <span
+                        key={field}
+                        data-field={field}
+                        data-highlighted={highlight === field || undefined}
+                      >
+                        {sentence}{" "}
+                      </span>
+                    ) : null;
+                  })}
+              </div>
+            </section>
+          </ResizablePanel>
+        </Resizable>
       </div>
       {active && picker && document && (
         <PromptPicker

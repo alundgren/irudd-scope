@@ -273,7 +273,7 @@ export function BrowseView({
             aria-label="Search memory"
             disabled={busy}
           >
-            <Search />
+            <Search aria-hidden="true" />
           </Button>
         </form>
         <Filters

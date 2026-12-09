@@ -1,0 +1,21 @@
+.folder-tree-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.folder-ignored.fm-field,
+.folder-clash-all.fm-field {
+  flex-direction: row;
+  align-items: center;
+}
+.folder-ignored .fm-field-label,
+.folder-clash-all .fm-field-label {
+  font-weight: inherit;
+  cursor: pointer;
+}
+.folder-find-input.fm-input {
+  caret-color: var(--fm-bone);
+}
+.folder-find-input.fm-input:hover {
+  background: var(--fm-bench-well);
+}

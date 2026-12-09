@@ -79,18 +79,12 @@
   color: var(--s-ink);
 }
 .sessions-pop {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 5;
-  display: grid;
-  gap: 10px;
   min-width: 240px;
   padding: 14px;
-  background: var(--fm-mat-iron);
-  border: 1px solid #000;
-  border-radius: var(--fm-radius-plate);
-  box-shadow: var(--fm-raise-3);
+}
+.sessions-pop[data-open] {
+  display: grid;
+  gap: 10px;
 }
 .sessions-pop-field {
   display: grid;

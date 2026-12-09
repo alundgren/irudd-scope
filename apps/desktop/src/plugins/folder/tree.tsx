@@ -1,13 +1,15 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type DragEvent,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useMemo, useRef, type DragEvent } from "react";
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen, Link } from "lucide-react";
 import type { FolderEntry, FolderListing } from "@irudd-scope/protocol/folder";
+import {
+  useVirtualTreeController,
+  VIRTUAL_TREE_ROOT,
+  VirtualTree,
+  VirtualTreeItem,
+  VirtualTreeSpacer,
+  VirtualTreeViewport,
+  type VirtualTreeRow,
+} from "../../renderer/primitives/virtual-tree-react.tsx";
 import type { FolderNameMatch } from "./contract.ts";
 
 const ROW_HEIGHT = 26;
@@ -30,7 +32,6 @@ function parent(path: string) {
   return index < 0 ? "" : path.slice(0, index);
 }
 
-/** Flattens the loaded directories into the rows the tree shows, in display order. */
 export function folderRows(
   listings: ReadonlyMap<string, FolderListing>,
   expanded: ReadonlySet<string>,
@@ -90,10 +91,6 @@ export function folderRows(
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-/**
- * Rows for a filter: every matching file with its parent folders open. Folders the person
- * closes while filtering are in `collapsed`; the saved expanded folders are untouched.
- */
 export function filteredRows(
   matches: readonly FolderNameMatch[],
   collapsed: ReadonlySet<string>,
@@ -166,12 +163,12 @@ function rowLabel(row: FolderRow, unsaved: boolean) {
   return row.entry.ignored ? `${row.entry.name}, ignored` : row.entry.name;
 }
 
-/** The folder a drop on this row copies into: the folder itself, or a file's folder. */
 function dropFolder(row: FolderRow | undefined) {
   if (!row) return "";
   if (row.placeholder) return row.entry.path.slice(0, -1);
   return row.entry.kind === "directory" ? row.entry.path : parent(row.entry.path);
 }
+
 const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
 
 export function FolderTree({
@@ -188,193 +185,137 @@ export function FolderTree({
   tabId: string;
   rows: readonly FolderRow[];
   selected: string | null;
-  /** Files with unsaved edits. */
   unsaved: ReadonlySet<string>;
-  /** Counts requests to show the selected file, which can repeat for the same file. */
   revealCount: number;
   onToggle: (path: string, open: boolean) => void;
   onSelect: (path: string) => void;
   onRetry: (directory: string) => void;
-  /** Files dropped from the computer onto a folder, or onto empty space for the top folder. */
   onDropFiles: (folder: string, files: File[]) => void;
 }) {
-  const [dropTarget, setDropTarget] = useState<string | undefined>();
-  const container = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState({ top: 0, height: 600 });
-  const [focused, setFocused] = useState<string | null>(selected);
-  useLayoutEffect(() => {
-    const element = container.current;
-    if (!element) return;
-    const measure = () => setView({ top: element.scrollTop, height: element.clientHeight });
-    const resize = new ResizeObserver(measure);
-    resize.observe(element);
-    measure();
-    return () => resize.disconnect();
-  }, []);
-  const first = Math.max(0, Math.floor(view.top / ROW_HEIGHT) - OVERSCAN);
-  const last = Math.min(rows.length, Math.ceil((view.top + view.height) / ROW_HEIGHT) + OVERSCAN);
-  const focusIndex = Math.max(
-    0,
-    rows.findIndex((row) => row.entry.path === focused),
-  );
-  const rowId = (path: string) => `folder-${tabId}-${encodeURIComponent(path)}`;
+  const controller = useVirtualTreeController();
+  const rootRef = useRef<HTMLDivElement>(null);
 
-  function reveal(index: number) {
-    const element = container.current;
-    const row = rows[index];
-    if (!element || !row) return;
-    setFocused(row.entry.path);
-    const top = index * ROW_HEIGHT;
-    if (top < element.scrollTop) element.scrollTop = top;
-    else if (top + ROW_HEIGHT > element.scrollTop + element.clientHeight)
-      element.scrollTop = top + ROW_HEIGHT - element.clientHeight;
-  }
-  // Scroll to a file selected outside the tree, such as by an agent's `folder select`,
-  // once its row is loaded and the tree is visible. A repeated request scrolls again.
-  const unrevealed = useRef(selected);
+  const { treeRows, rowByKey } = useMemo(() => {
+    const map = new Map<string, FolderRow>();
+    const list: VirtualTreeRow[] = rows.map((row) => {
+      map.set(row.entry.path, row);
+      const isDir = !row.placeholder && row.entry.kind === "directory";
+      return {
+        key: row.entry.path,
+        label: row.placeholder ? rowLabel(row, false) : row.entry.name,
+        level: row.depth,
+        expandable: isDir,
+        expanded: isDir ? row.expanded : undefined,
+        disabled: row.placeholder ? row.placeholder !== "failed" : false,
+        setSize: row.setSize,
+        posInSet: row.position,
+        placeholder: Boolean(row.placeholder),
+      };
+    });
+    return { treeRows: list, rowByKey: map };
+  }, [rows]);
+
+  // Scroll to a file selected outside the tree once its row is loaded and the tree is visible.
   useEffect(() => {
-    unrevealed.current = selected;
-  }, [selected, revealCount]);
-  useEffect(() => {
-    const index = rows.findIndex((row) => row.entry.path === unrevealed.current);
-    if (index < 0 || !container.current?.clientHeight) return;
-    unrevealed.current = null;
-    reveal(index);
-  });
-  function activate(row: FolderRow) {
-    if (row.placeholder === "failed") onRetry(row.entry.path.slice(0, -1));
-    if (row.placeholder) return;
-    setFocused(row.entry.path);
-    if (row.entry.kind === "directory") onToggle(row.entry.path, !row.expanded);
-    else onSelect(row.entry.path);
-  }
-  function keyboard(event: KeyboardEvent) {
-    const row = rows[focusIndex];
-    if (!row) return;
-    const moves: Record<string, () => void> = {
-      ArrowDown: () => reveal(Math.min(rows.length - 1, focusIndex + 1)),
-      ArrowUp: () => reveal(Math.max(0, focusIndex - 1)),
-      Home: () => reveal(0),
-      End: () => reveal(rows.length - 1),
-      ArrowRight: () => {
-        if (row.entry.kind === "directory" && !row.expanded) onToggle(row.entry.path, true);
-        else if (row.expanded) reveal(focusIndex + 1);
-      },
-      ArrowLeft: () => {
-        if (row.expanded) onToggle(row.entry.path, false);
-        else
-          reveal(
-            Math.max(
-              0,
-              rows.findIndex((entry) => entry.entry.path === parent(row.entry.path)),
-            ),
-          );
-      },
-      Enter: () => activate(row),
-      " ": () => activate(row),
-    };
-    const move = moves[event.key];
-    if (!move || event.altKey || event.ctrlKey || event.metaKey) return;
-    event.preventDefault();
-    move();
-  }
+    if (selected) controller.reveal(selected);
+  }, [controller, selected, revealCount]);
 
   function rowAt(event: DragEvent) {
     const element = (event.target as Element).closest?.("[data-row-index]");
     return element ? rows[Number(element.getAttribute("data-row-index"))] : undefined;
   }
+
   function dragOver(event: DragEvent) {
     if (!carriesFiles(event)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
-    setDropTarget(dropFolder(rowAt(event)));
+    const folder = dropFolder(rowAt(event));
+    controller.setDropTarget(folder === "" ? VIRTUAL_TREE_ROOT : folder);
   }
 
   return (
-    <div
-      ref={container}
+    <VirtualTree
+      ref={rootRef}
       className="folder-tree"
-      role="tree"
       aria-label="Folder contents"
-      data-drop-root={dropTarget === "" || undefined}
+      rows={treeRows}
+      rowHeight={ROW_HEIGHT}
+      overscan={OVERSCAN}
+      selected={selected}
+      controller={controller}
+      onToggle={(path, open) => onToggle(path, open)}
+      onSelect={(path) => onSelect(path)}
+      onActivate={(path) => {
+        const row = rowByKey.get(path);
+        if (row?.placeholder === "failed") onRetry(row.entry.path.slice(0, -1));
+      }}
       onDragEnter={dragOver}
       onDragOver={dragOver}
       onDragLeave={(event) => {
-        if (!container.current?.contains(event.relatedTarget as Node | null))
-          setDropTarget(undefined);
+        if (!rootRef.current?.contains(event.relatedTarget as Node | null)) {
+          controller.setDropTarget(null);
+        }
       }}
       onDrop={(event) => {
         if (!carriesFiles(event)) return;
         event.preventDefault();
-        setDropTarget(undefined);
+        controller.setDropTarget(null);
         onDropFiles(dropFolder(rowAt(event)), [...event.dataTransfer.files]);
       }}
-      tabIndex={0}
-      aria-activedescendant={rows[focusIndex] ? rowId(rows[focusIndex]!.entry.path) : undefined}
-      onKeyDown={keyboard}
-      onScroll={(event) =>
-        setView({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight })
-      }
     >
-      <div style={{ height: rows.length * ROW_HEIGHT, position: "relative" }}>
-        {rows.slice(first, last).map((row, offset) => {
-          const index = first + offset;
-          const { entry } = row;
-          const expandable = entry.kind === "directory";
-          return (
-            <div
-              key={entry.path}
-              id={rowId(entry.path)}
-              role="treeitem"
-              aria-level={row.depth}
-              aria-setsize={row.setSize}
-              aria-posinset={row.position}
-              aria-selected={entry.path === selected}
-              aria-expanded={expandable ? row.expanded : undefined}
-              aria-label={rowLabel(row, unsaved.has(entry.path))}
-              title={
-                entry.kind === "symlink" && entry.link === "outside"
-                  ? "This link points outside the folder and cannot be opened."
-                  : entry.path
-              }
-              className="folder-row"
-              data-row-index={index}
-              data-drop-target={
-                (dropTarget && !row.placeholder && entry.path === dropTarget) || undefined
-              }
-              data-focused={index === focusIndex || undefined}
-              data-ignored={entry.ignored || undefined}
-              data-deleted={row.deleted || undefined}
-              data-placeholder={row.placeholder}
-              style={{
-                transform: `translateY(${index * ROW_HEIGHT}px)`,
-                paddingLeft: `calc(${row.depth - 1} * var(--folder-indent) + var(--fm-space-2))`,
-              }}
-              onClick={() => activate(row)}
-              onContextMenu={(event) => {
-                if (row.placeholder || row.deleted || entry.kind === "symlink") return;
-                event.preventDefault();
-                setFocused(entry.path);
-                void window.scope.showFolderFileMenu({
-                  tabId,
-                  path: entry.path,
-                  directory: entry.kind === "directory",
-                });
-              }}
-            >
-              <span className="folder-row-chevron" aria-hidden="true">
-                {expandable && (row.expanded ? <ChevronDown /> : <ChevronRight />)}
-              </span>
-              <RowIcon row={row} />
-              <span className="folder-row-name">
-                {row.placeholder ? rowLabel(row, false) : entry.name}
-              </span>
-              {row.deleted && <small>Deleted</small>}
-              {!row.deleted && unsaved.has(entry.path) && <small>Edited</small>}
-            </div>
-          );
-        })}
-      </div>
-    </div>
+      <VirtualTreeViewport className="folder-tree-viewport">
+        {({ items }) => (
+          <VirtualTreeSpacer>
+            {items.map((item) => {
+              const row = rows[item.index];
+              if (!row) return null;
+              const { entry } = row;
+              const expandable = !row.placeholder && entry.kind === "directory";
+              return (
+                <VirtualTreeItem
+                  key={item.key}
+                  value={item.key}
+                  index={item.index}
+                  start={item.start}
+                  aria-label={rowLabel(row, unsaved.has(entry.path))}
+                  title={
+                    entry.kind === "symlink" && entry.link === "outside"
+                      ? "This link points outside the folder and cannot be opened."
+                      : entry.path
+                  }
+                  className="folder-row"
+                  data-ignored={entry.ignored || undefined}
+                  data-deleted={row.deleted || undefined}
+                  data-placeholder={row.placeholder}
+                  style={{
+                    paddingLeft: `calc(${row.depth - 1} * var(--folder-indent) + var(--fm-space-2))`,
+                  }}
+                  onContextMenu={(event) => {
+                    if (row.placeholder || row.deleted || entry.kind === "symlink") return;
+                    event.preventDefault();
+                    controller.focus(entry.path);
+                    void window.scope.showFolderFileMenu({
+                      tabId,
+                      path: entry.path,
+                      directory: entry.kind === "directory",
+                    });
+                  }}
+                >
+                  <span className="folder-row-chevron" aria-hidden="true">
+                    {expandable && (row.expanded ? <ChevronDown /> : <ChevronRight />)}
+                  </span>
+                  <RowIcon row={row} />
+                  <span className="folder-row-name">
+                    {row.placeholder ? rowLabel(row, false) : entry.name}
+                  </span>
+                  {row.deleted && <small>Deleted</small>}
+                  {!row.deleted && unsaved.has(entry.path) && <small>Edited</small>}
+                </VirtualTreeItem>
+              );
+            })}
+          </VirtualTreeSpacer>
+        )}
+      </VirtualTreeViewport>
+    </VirtualTree>
   );
 }

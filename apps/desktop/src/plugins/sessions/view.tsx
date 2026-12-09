@@ -4,6 +4,12 @@ import { SESSION_DAYS, type SessionDays, type SessionsReply } from "@irudd-scope
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { Field, FieldLabel } from "../../renderer/components/ui/field.tsx";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "../../renderer/components/ui/popover.tsx";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -77,37 +83,19 @@ function ScopePicker({
   setProject: (project: string) => void;
   projects: string[];
 }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: Event) => {
-      if (
-        event instanceof KeyboardEvent
-          ? event.key === "Escape" && !event.defaultPrevented
-          : !box.current?.contains(event.target as Node)
-      )
-        setOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", close);
-    };
-  }, [open]);
   const machine = localMachineName(window.scope.platform);
   const projectItems = [
     { value: ALL_PROJECTS, label: "All projects" },
     ...projects.map((name) => ({ value: name, label: name })),
   ];
   return (
-    <div className="sessions-scope" ref={box}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {machine} · {project || "All projects"} · last {days} day{days > 1 ? "s" : ""} ▾
-      </button>
-      {open && (
-        <div className="sessions-pop">
+    <div className="sessions-scope">
+      <Popover>
+        <PopoverTrigger>
+          {machine} · {project || "All projects"} · last {days} day{days > 1 ? "s" : ""} ▾
+        </PopoverTrigger>
+        <PopoverContent className="sessions-pop" align="end" sideOffset={4}>
+          <PopoverTitle className="sr-only">Session scope</PopoverTitle>
           <div className="sessions-pop-field">
             <span>Machine</span>
             <span className="sessions-pop-value">{machine}</span>
@@ -152,8 +140,8 @@ function ScopePicker({
               </SelectContent>
             </Select>
           </Field>
-        </div>
-      )}
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }
@@ -201,7 +189,7 @@ export function SessionsView() {
           projects={model?.projects ?? []}
         />
         <Button variant="outline" size="sm" onClick={read} disabled={reading}>
-          <RefreshCw />
+          <RefreshCw aria-hidden="true" />
           Reload
         </Button>
       </div>

@@ -22,7 +22,7 @@ export default defineConfig({
         {
           property: "setPointerCapture",
           message:
-            "Use startPointerDrag or usePointerDrag from renderer/components/ui/pointer-drag.ts so lost capture, blur, and unmount always clean up.",
+            "Use @ui-sdk/core bindDrag or an existing ui-sdk primitive so lost capture, blur, and unmount always clean up.",
         },
       ],
       complexity: ["warn", { max: 10 }],
@@ -31,10 +31,6 @@ export default defineConfig({
     },
     options: { typeAware: true, typeCheck: true, denyWarnings: false },
     overrides: [
-      {
-        files: ["apps/desktop/src/renderer/components/ui/pointer-drag.ts"],
-        rules: { "no-restricted-properties": "off" },
-      },
       ...plugins.map((plugin) => ({
         files: [`apps/desktop/src/plugins/${plugin}/**`],
         rules: {
