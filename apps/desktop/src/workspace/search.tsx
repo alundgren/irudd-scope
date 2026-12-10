@@ -1,8 +1,16 @@
-import { useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { File, Search, Settings, X, type LucideIcon } from "lucide-react";
 import type { Artifact } from "@irudd-scope/protocol";
 import { Button } from "../renderer/components/ui/button.tsx";
-import { Input } from "../renderer/components/ui/input.tsx";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandGroupLabel,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "../renderer/components/ui/command.tsx";
 import {
   Dialog,
   DialogContent,
@@ -21,20 +29,20 @@ interface WorkspaceAction {
   shortcut?: string;
 }
 
-function ActionButton({ action }: { action: WorkspaceAction }) {
+function ActionItem({ action, value }: { action: WorkspaceAction; value: string }) {
   const Icon = action.icon;
   return (
-    <Button
-      variant="ghost"
-      className="control-action"
-      data-search-result
-      aria-pressed={action.pressed}
+    <CommandItem
+      value={value}
+      label={action.title}
+      className="fm-btn fm-btn--flush control-action"
+      aria-checked={action.pressed}
+      data-pressed={action.pressed ? "" : undefined}
       title={action.shortcut ? `${action.title} · ${action.shortcut}` : action.title}
-      onClick={action.onSelect}
     >
       <Icon aria-hidden="true" className="control-action-icon" />
       <span>{action.title}</span>
-    </Button>
+    </CommandItem>
   );
 }
 
@@ -61,39 +69,11 @@ export function WorkspaceSearch({
   onOpenSettings: (filter?: string) => void;
   finalFocus: boolean | RefObject<HTMLElement | null>;
 }) {
-  const results = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  function navigateResults(event: KeyboardEvent) {
-    if (event.defaultPrevented || !["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
-    const candidates = Array.from(
-      results.current?.querySelectorAll<HTMLElement>("[data-search-result]:not(:disabled)") ?? [],
-    ).filter(
-      (element) =>
-        element.checkVisibility({ visibilityProperty: true }) &&
-        (!element.dataset.searchKeywords ||
-          element.dataset.searchKeywords.toLowerCase().includes(query.trim().toLowerCase())),
-    );
-    if (!candidates.length) return;
-    const index = candidates.indexOf(document.activeElement as HTMLElement);
-    if (index < 0 && document.activeElement !== input.current) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const next =
-        index < 0
-          ? event.key === "ArrowDown"
-            ? 0
-            : candidates.length - 1
-          : (index + (event.key === "ArrowDown" ? 1 : -1) + candidates.length) % candidates.length;
-      candidates[next]?.focus();
-    } else if (index < 0 && query.trim()) {
-      event.preventDefault();
-      const first = candidates[0]!;
-      if (first.tagName === "SUMMARY") {
-        first.focus();
-        if (!first.closest("details")?.open) first.click();
-      } else first.click();
-    }
-  }
+  const [highlightMode, setHighlightMode] = useState<"pointer" | "keyboard">("pointer");
+  useEffect(() => {
+    if (open) setHighlightMode("pointer");
+  }, [open]);
   const needle = query.trim().toLowerCase();
   const matches = artifacts
     .filter(
@@ -109,113 +89,159 @@ export function WorkspaceSearch({
   const controls = matchingActions(actions);
   const tabActions = matchingActions(currentTab?.actions ?? []);
   const settingMatches = needle ? matchingSettings(needle) : [];
-  const hasResults =
-    matches.length || controls.length || tabActions.length || settingMatches.length;
+
+  function runAction(value: string) {
+    if (value.startsWith("action:")) {
+      controls.find((entry) => `action:${entry.id}` === value)?.onSelect();
+    } else if (value.startsWith("tab:")) {
+      tabActions.find((entry) => `tab:${entry.id}` === value)?.onSelect();
+    } else if (value.startsWith("setting:")) {
+      onOpenSettings(query);
+    } else if (value.startsWith("artifact:")) {
+      onOpenArtifact(value.slice("artifact:".length));
+    }
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="search-dialog"
+        initialFocus={() => input.current}
         finalFocus={finalFocus}
-        ref={(element) => {
-          if (!element) return;
-          element.addEventListener("keydown", navigateResults);
-          return () => element.removeEventListener("keydown", navigateResults);
-        }}
       >
-        <div className="search-header">
-          <DialogHeader>
-            <DialogTitle>Search and controls</DialogTitle>
-          </DialogHeader>
-          <div className="workspace-search-field">
-            <Search aria-hidden="true" />
-            <Input
-              ref={input}
-              aria-label="Search artifacts"
-              placeholder="Search artifacts, actions, and settings…"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              autoFocus
-            />
-            {query && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Clear search"
-                onClick={() => {
-                  setQuery("");
-                  input.current?.focus();
-                }}
-              >
-                <X />
-              </Button>
-            )}
-          </div>
-        </div>
-        <div className={`search-body${needle ? " searching" : ""}`} ref={results}>
-          {(controls.length > 0 || tabActions.length > 0) && (
-            <div className="workspace-controls">
-              {controls.length > 0 && (
-                <section className="app-controls" aria-label="Workspace controls">
-                  <h2>Workspace</h2>
-                  <div className="control-grid">
-                    {controls.map((action) => (
-                      <ActionButton key={action.id} action={action} />
-                    ))}
-                  </div>
-                </section>
-              )}
-              {currentTab && tabActions.length > 0 && (
-                <section className="current-tab-controls" aria-label="Current tab">
-                  <h2>Current tab</h2>
-                  <p className="current-tab-title">{currentTab.title}</p>
-                  <div className="control-grid">
-                    {tabActions.map((action) => (
-                      <ActionButton key={action.id} action={action} />
-                    ))}
-                  </div>
-                </section>
+        <Command
+          className="search-command"
+          data-highlight-mode={highlightMode}
+          query={query}
+          filter={false}
+          autoHighlight={needle ? undefined : false}
+          onPointerMove={() => {
+            if (highlightMode !== "pointer") setHighlightMode("pointer");
+          }}
+          onKeyDownCapture={(event) => {
+            if (
+              event.key === "ArrowDown" ||
+              event.key === "ArrowUp" ||
+              event.key === "Home" ||
+              event.key === "End"
+            ) {
+              if (highlightMode !== "keyboard") setHighlightMode("keyboard");
+            }
+          }}
+          onQueryChange={(next, details) => {
+            if (details.reason === "escape-key") {
+              details.cancel();
+              onOpenChange(false);
+              return;
+            }
+            setQuery(next);
+          }}
+          onAction={runAction}
+        >
+          <div className="search-header">
+            <DialogHeader>
+              <DialogTitle>Search and controls</DialogTitle>
+            </DialogHeader>
+            <div className="workspace-search-field">
+              <Search aria-hidden="true" />
+              <CommandInput
+                ref={input}
+                aria-label="Search artifacts"
+                placeholder="Search artifacts, actions, and settings…"
+              />
+              {query && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setQuery("");
+                    input.current?.focus();
+                  }}
+                >
+                  <X />
+                </Button>
               )}
             </div>
-          )}
-          {settingMatches.length > 0 && (
-            <section className="search-section" aria-label="Settings results">
-              <h2>Settings</h2>
-              <div className="artifact-list">
-                {settingMatches.map((section) => (
-                  <button data-search-result key={section.id} onClick={() => onOpenSettings(query)}>
-                    <Settings aria-hidden="true" />
-                    <span>{section.title}</span>
-                    <small>Setting</small>
-                  </button>
-                ))}
+          </div>
+          <CommandList
+            aria-label="Search results"
+            className={`search-body${needle ? " searching" : ""}`}
+          >
+            {(controls.length > 0 || tabActions.length > 0) && (
+              <div className="workspace-controls">
+                {controls.length > 0 && (
+                  <CommandGroup className="app-controls">
+                    <CommandGroupLabel>Workspace</CommandGroupLabel>
+                    <div className="control-grid">
+                      {controls.map((action) => (
+                        <ActionItem key={action.id} action={action} value={`action:${action.id}`} />
+                      ))}
+                    </div>
+                  </CommandGroup>
+                )}
+                {currentTab && tabActions.length > 0 && (
+                  <CommandGroup className="current-tab-controls">
+                    <CommandGroupLabel>Current tab</CommandGroupLabel>
+                    <p className="current-tab-title">{currentTab.title}</p>
+                    <div className="control-grid">
+                      {tabActions.map((action) => (
+                        <ActionItem key={action.id} action={action} value={`tab:${action.id}`} />
+                      ))}
+                    </div>
+                  </CommandGroup>
+                )}
               </div>
-            </section>
-          )}
-          {matches.length > 0 && (
-            <section className="search-section" aria-label="Artifact results">
-              <h2>Artifacts</h2>
-              <div className="artifact-list">
-                {matches.map((artifact) => (
-                  <button
-                    data-search-result
-                    key={artifact.id}
-                    onClick={() => onOpenArtifact(artifact.id)}
-                  >
-                    <File aria-hidden="true" />
-                    <span>{artifact.title}</span>
-                    <small>{artifact.kind}</small>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-          {!hasResults && needle && (
-            <p className="search-empty" role="status">
-              No matches. Try another title, action, or setting.
-            </p>
-          )}
-        </div>
+            )}
+            {settingMatches.length > 0 && (
+              <CommandGroup className="search-section">
+                <CommandGroupLabel>Settings</CommandGroupLabel>
+                <div className="artifact-list">
+                  {settingMatches.map((section) => (
+                    <CommandItem
+                      key={section.id}
+                      value={`setting:${section.id}`}
+                      label={section.title}
+                      className="search-result-row"
+                    >
+                      <Settings aria-hidden="true" />
+                      <span>{section.title}</span>
+                      <small>Setting</small>
+                    </CommandItem>
+                  ))}
+                </div>
+              </CommandGroup>
+            )}
+            {matches.length > 0 && (
+              <CommandGroup className="search-section">
+                <CommandGroupLabel>Artifacts</CommandGroupLabel>
+                <div className="artifact-list">
+                  {matches.map((artifact) => (
+                    <CommandItem
+                      key={artifact.id}
+                      value={`artifact:${artifact.id}`}
+                      label={artifact.title}
+                      className="search-result-row"
+                    >
+                      <File aria-hidden="true" />
+                      <span>{artifact.title}</span>
+                      <small>{artifact.kind}</small>
+                    </CommandItem>
+                  ))}
+                </div>
+              </CommandGroup>
+            )}
+          </CommandList>
+          {needle &&
+            controls.length === 0 &&
+            tabActions.length === 0 &&
+            settingMatches.length === 0 &&
+            matches.length === 0 && (
+              <CommandEmpty className="search-empty" role="status">
+                No matches. Try another title, action, or setting.
+              </CommandEmpty>
+            )}
+        </Command>
       </DialogContent>
     </Dialog>
   );

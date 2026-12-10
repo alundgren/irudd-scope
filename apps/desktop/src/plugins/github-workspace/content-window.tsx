@@ -1,11 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { ArrowDownRight, Maximize2, Minimize2, X } from "lucide-react";
-import type { OverlayPosition } from "../../workspace/contract.ts";
-import { Button } from "../../renderer/components/ui/button.tsx";
-import { FloatingOverlay } from "../../renderer/components/ui/floating-overlay.tsx";
-import { usePointerDrag } from "../../renderer/components/ui/pointer-drag.ts";
+import { useMemo } from "react";
+import { ContentWindow } from "../../renderer/components/ui/content-window.tsx";
 import { githubWorkspaceDocument } from "./frame-sdk.ts";
-import type { ContentWindow } from "./window-content.ts";
+import type { ContentWindow as ContentWindowData } from "./window-content.ts";
 import type { WorkspaceFrameHost } from "./frame-host.ts";
 import "./content-window.css";
 
@@ -14,133 +10,30 @@ export function WorkspaceContentWindow({
   host,
   onError,
 }: {
-  content: ContentWindow;
+  content: ContentWindowData;
   host: WorkspaceFrameHost;
   onError: (error: string) => void;
 }) {
-  const [maximized, setMaximized] = useState(false);
-  const [position, setPosition] = useState<OverlayPosition>();
-  const [size, setSize] = useState<{ width: number; height: number }>();
-  const [closing, setClosing] = useState(false);
-  const closeButton = useRef<HTMLButtonElement>(null);
   const document = useMemo(
     () => githubWorkspaceDocument(content.html, content.identity, content.environment),
     [content.html, content.identity, content.environment],
   );
-  useEffect(() => {
-    closeButton.current?.focus();
-  }, []);
-  async function close() {
-    if (closing) return;
-    setClosing(true);
-    try {
-      await host.close(content.environment.id);
-    } catch (failure) {
-      onError(failure instanceof Error ? failure.message : "Could not close this window.");
-    } finally {
-      setClosing(false);
-    }
-  }
   return (
-    <FloatingOverlay
-      className={`scope-github-workspace-window ${maximized ? "scope-github-workspace-maximized" : ""}`}
-      label="workspace window"
-      position={maximized ? { x: 0, y: 0 } : position}
-      onPosition={setPosition}
-      disabled={maximized}
+    <ContentWindow
+      title={content.title}
+      srcDoc={document}
+      frameName={`scope-github-workspace-${content.identity.tabId}-${content.identity.channel}`}
+      zIndex={content.z}
+      attach={(element) => host.attach(content.environment.id, element)}
       onActivate={() => host.focus(content.environment.id)}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          void close();
-        }
-      }}
-      style={{ ...(maximized ? { width: "100%", height: "100%" } : size), zIndex: content.z }}
-    >
-      <section role="dialog" aria-label={content.title}>
-        <header
-          className="scope-github-workspace-toolbar"
-          onDoubleClick={(event) => {
-            if (!(event.target as Element).closest("button")) setMaximized((value) => !value);
-          }}
-        >
-          <h2 title={content.title}>{content.title}</h2>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={maximized ? "Restore window" : "Maximize window"}
-            onClick={() => setMaximized((value) => !value)}
-          >
-            {maximized ? <Minimize2 /> : <Maximize2 />}
-          </Button>
-          <Button
-            ref={closeButton}
-            variant="ghost"
-            size="icon-sm"
-            disabled={closing}
-            aria-label="Close window"
-            onClick={() => void close()}
-          >
-            <X />
-          </Button>
-        </header>
-        <iframe
-          ref={(element) => host.attach(content.environment.id, element)}
-          name={`scope-github-workspace-${content.identity.tabId}-${content.identity.channel}`}
-          title={content.title}
-          className="html-preview scope-github-workspace-document"
-          data-floating-overlay-content
-          srcDoc={document}
-        />
-        {!maximized && <ResizeGrip onSize={setSize} />}
-      </section>
-    </FloatingOverlay>
-  );
-}
-
-function ResizeGrip({ onSize }: { onSize: (size: { width: number; height: number }) => void }) {
-  const drag = usePointerDrag();
-  function startResize(event: PointerEvent<HTMLButtonElement>) {
-    const button = event.currentTarget;
-    const panel = button.closest(".scope-github-workspace-window")!;
-    const rectangle = panel.getBoundingClientRect();
-    const bounds = panel.parentElement!.getBoundingClientRect();
-    const origin = {
-      x: event.clientX,
-      y: event.clientY,
-      width: rectangle.width,
-      height: rectangle.height,
-      maxWidth: bounds.right - rectangle.left,
-      maxHeight: bounds.bottom - rectangle.top,
-    };
-    drag.start(button, event, {
-      onStart() {
-        event.preventDefault();
-      },
-      onMove(moveEvent) {
-        onSize({
-          width: Math.min(
-            origin.maxWidth,
-            Math.max(360, origin.width + moveEvent.clientX - origin.x),
-          ),
-          height: Math.min(
-            origin.maxHeight,
-            Math.max(240, origin.height + moveEvent.clientY - origin.y),
-          ),
-        });
-      },
-    });
-  }
-  return (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      className="scope-github-workspace-resize"
-      aria-label="Resize window"
-      onPointerDown={startResize}
-    >
-      <ArrowDownRight />
-    </Button>
+      onClose={() => host.close(content.environment.id)}
+      onError={onError}
+      label="window"
+      className="scope-github-workspace-window"
+      maximizedClassName="scope-github-workspace-maximized"
+      toolbarClassName="scope-github-workspace-toolbar"
+      documentClassName="scope-github-workspace-document"
+      resizeClassName="scope-github-workspace-resize"
+    />
   );
 }

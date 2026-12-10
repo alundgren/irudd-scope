@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { SettingsUpdate, SettingsView } from "../settings.ts";
 import { Button } from "./components/ui/button.tsx";
+import { Field, FieldLabel } from "./components/ui/field.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Working } from "./components/ui/working.tsx";
 
@@ -71,15 +72,15 @@ export function ProviderSettings({
     <>
       <p className="secondary">Used by voice generation.</p>
       <form onSubmit={submit} className="settings-key-form">
-        <label>
-          OpenRouter API key
+        <Field>
+          <FieldLabel>OpenRouter API key</FieldLabel>
           <Input
             type="password"
             autoComplete="off"
             spellCheck={false}
             disabled={disabled}
             value={apiKey}
-            onChange={(event) => onApiKeyChange(event.target.value)}
+            onValueChange={onApiKeyChange}
             placeholder={
               credentialError
                 ? "Key status unavailable"
@@ -88,7 +89,7 @@ export function ProviderSettings({
                   : "Enter API key"
             }
           />
-        </label>
+        </Field>
         <p className="secondary" role="status">
           {keyStatus}
         </p>
@@ -102,6 +103,7 @@ export function ProviderSettings({
               size="sm"
               variant="destructive"
               disabled={disabled}
+              data-agent-confirm="Removes the saved OpenRouter API key used by voice generation"
               onClick={() => void onSave({ removeApiKey: true })}
             >
               Remove key

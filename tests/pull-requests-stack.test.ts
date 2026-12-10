@@ -162,7 +162,6 @@ else emit({data:{repository:{pullRequest:{id:'PR_'+number,state:'OPEN',headRefOi
 
 test.each(["CHANGES_REQUESTED", "DISMISSED", "COMMENTED", "PENDING"])(
   "a current %s opinion does not count as an active approval",
-  { tags: ["pr-inbox-keeps-local-work"] },
   async (state) => {
     const f = await fakeGh([sourcePr(1, { opinions: [opinion(state)] })]);
     expect((await f.read()).prs[0].review?.hasApproval).toBe(false);
@@ -171,7 +170,6 @@ test.each(["CHANGES_REQUESTED", "DISMISSED", "COMMENTED", "PENDING"])(
 
 test.each(["missing member", "duplicate member", "changed head", "missing inventory member"])(
   "rejects %s rather than asserting complete stack readiness",
-  { tags: ["pr-inbox-keeps-local-work"] },
   async (failure) => {
     const first = sourcePr(1, { stack: header }),
       second = sourcePr(2, { stack: header });
@@ -187,26 +185,19 @@ test.each(["missing member", "duplicate member", "changed head", "missing invent
   },
 );
 
-test(
-  "a moved head cannot retain a claimed current approval",
-  { tags: ["pr-inbox-keeps-local-work"] },
-  async () => {
-    const f = await fakeGh([
-      sourcePr(1, { opinions: [opinion("APPROVED")], decision: "APPROVED" }),
-    ]);
-    f.payload.threadHead = base;
-    await f.update();
-    expect((await f.read()).prs[0].review).toMatchObject({
-      headOid: head,
-      hasApproval: null,
-      decision: null,
-    });
-  },
-);
+test("a moved head cannot retain a claimed current approval", async () => {
+  const f = await fakeGh([sourcePr(1, { opinions: [opinion("APPROVED")], decision: "APPROVED" })]);
+  f.payload.threadHead = base;
+  await f.update();
+  expect((await f.read()).prs[0].review).toMatchObject({
+    headOid: head,
+    hasApproval: null,
+    decision: null,
+  });
+});
 
 test.each(["duplicate reviewer", "moved head", "changed count", "repeated cursor"])(
   "a %s during review pagination cannot produce a saved approval",
-  { tags: ["pr-inbox-keeps-local-work"] },
   async (failure) => {
     const first = sourcePr(1, { opinions: [opinion("APPROVED")] });
     first.latestOpinionatedReviews.totalCount = 2;
@@ -236,155 +227,147 @@ test.each(["duplicate reviewer", "moved head", "changed count", "repeated cursor
   },
 );
 
-test(
-  "reports merge queue position, state, and queue details",
-  { tags: ["pr-inbox-keeps-local-work"] },
-  async () => {
-    const queue = {
-      url: "https://github.com/example/project/queue/main",
-      nextEntryEstimatedTimeToMerge: 900,
-      entries: { totalCount: 3 },
-      configuration: null,
-    };
-    const queued = {
-      ...sourcePr(1),
-      isMergeQueueEnabled: true,
-      mergeQueue: queue,
-      mergeQueueEntry: {
-        position: 2,
-        state: "AWAITING_CHECKS",
-        enqueuedAt: at,
-        enqueuer: { login: "author" },
-        estimatedTimeToMerge: 600,
-        jump: false,
-        solo: true,
-        headCommit: { oid: head },
-        baseCommit: { oid: base },
+test("reports merge queue position, state, and queue details", async () => {
+  const queue = {
+    url: "https://github.com/example/project/queue/main",
+    nextEntryEstimatedTimeToMerge: 900,
+    entries: { totalCount: 3 },
+    configuration: null,
+  };
+  const queued = {
+    ...sourcePr(1),
+    isMergeQueueEnabled: true,
+    mergeQueue: queue,
+    mergeQueueEntry: {
+      position: 2,
+      state: "AWAITING_CHECKS",
+      enqueuedAt: at,
+      enqueuer: { login: "author" },
+      estimatedTimeToMerge: 600,
+      jump: false,
+      solo: true,
+      headCommit: { oid: head },
+      baseCommit: { oid: base },
+    },
+  };
+  const waiting = {
+    ...sourcePr(2),
+    isMergeQueueEnabled: true,
+    mergeQueue: {
+      ...queue,
+      configuration: {
+        mergeMethod: "SQUASH",
+        mergingStrategy: "ALLGREEN",
+        maximumEntriesToBuild: 5,
+        maximumEntriesToMerge: 5,
+        minimumEntriesToMerge: 1,
+        minimumEntriesToMergeWaitTime: 5,
+        checkResponseTimeout: 60,
       },
-    };
-    const waiting = {
-      ...sourcePr(2),
-      isMergeQueueEnabled: true,
-      mergeQueue: {
-        ...queue,
-        configuration: {
-          mergeMethod: "SQUASH",
-          mergingStrategy: "ALLGREEN",
-          maximumEntriesToBuild: 5,
-          maximumEntriesToMerge: 5,
-          minimumEntriesToMerge: 1,
-          minimumEntriesToMergeWaitTime: 5,
-          checkResponseTimeout: 60,
-        },
-      },
-      mergeQueueEntry: null,
-    };
-    const unqueued = {
-      ...sourcePr(3),
-      isMergeQueueEnabled: false,
-      mergeQueue: null,
-      mergeQueueEntry: null,
-    };
-    const f = await fakeGh([queued, waiting, unqueued] as ReturnType<typeof sourcePr>[]);
-    const [first, second, third] = (await f.read()).prs;
-    expect(first.queue).toMatchObject({
-      enabled: true,
-      url: queue.url,
-      size: 3,
-      nextEntryEstimatedSecondsToMerge: 900,
-      settings: null,
-      entry: {
-        position: 2,
-        state: "awaiting-checks",
-        enqueuedAt: at,
-        enqueuer: "author",
-        estimatedSecondsToMerge: 600,
-        jump: false,
-        solo: true,
-        headOid: head,
-        baseOid: base,
-      },
-    });
-    expect(second.queue).toMatchObject({
-      enabled: true,
-      entry: null,
-      settings: {
-        mergeMethod: "squash",
-        mergingStrategy: "all-green",
-        checkResponseTimeoutMinutes: 60,
-      },
-    });
-    expect(third.queue).toMatchObject({ enabled: false, url: null, size: null, entry: null });
-  },
-);
+    },
+    mergeQueueEntry: null,
+  };
+  const unqueued = {
+    ...sourcePr(3),
+    isMergeQueueEnabled: false,
+    mergeQueue: null,
+    mergeQueueEntry: null,
+  };
+  const f = await fakeGh([queued, waiting, unqueued] as ReturnType<typeof sourcePr>[]);
+  const [first, second, third] = (await f.read()).prs;
+  expect(first.queue).toMatchObject({
+    enabled: true,
+    url: queue.url,
+    size: 3,
+    nextEntryEstimatedSecondsToMerge: 900,
+    settings: null,
+    entry: {
+      position: 2,
+      state: "awaiting-checks",
+      enqueuedAt: at,
+      enqueuer: "author",
+      estimatedSecondsToMerge: 600,
+      jump: false,
+      solo: true,
+      headOid: head,
+      baseOid: base,
+    },
+  });
+  expect(second.queue).toMatchObject({
+    enabled: true,
+    entry: null,
+    settings: {
+      mergeMethod: "squash",
+      mergingStrategy: "all-green",
+      checkResponseTimeoutMinutes: 60,
+    },
+  });
+  expect(third.queue).toMatchObject({ enabled: false, url: null, size: null, entry: null });
+});
 
-test(
-  "reports recent comments and reviews so the inbox can spot replies since a marker",
-  { tags: ["pr-inbox-keeps-local-work"] },
-  async () => {
-    const user = (login: string) => ({ __typename: "User", login });
-    const time = (minute: number) => `2026-10-01T12:${String(minute).padStart(2, "0")}:00Z`;
-    const answered = {
-      ...sourcePr(1),
-      comments: {
-        totalCount: 3,
-        nodes: [
-          { id: "IC_1", createdAt: time(1), author: user("reviewer") },
-          { id: "IC_2", createdAt: time(3), author: { __typename: "Bot", login: "coverage" } },
-          { id: "IC_3", createdAt: time(4), author: user("viewer") },
-        ],
-      },
-      reviews: {
-        totalCount: 1,
-        nodes: [{ id: "PRR_1", state: "CHANGES_REQUESTED", submittedAt: time(2), author: null }],
-      },
-    };
-    const busy = {
-      ...sourcePr(2),
-      comments: {
-        totalCount: 40,
-        nodes: [
-          { id: "IC_10", createdAt: time(20), author: user("reviewer") },
-          { id: "IC_11", createdAt: time(30), author: user("reviewer") },
-        ],
-      },
-      reviews: {
-        totalCount: 1,
-        nodes: [{ id: "PRR_2", state: "COMMENTED", submittedAt: time(10), author: user("other") }],
-      },
-    };
-    const f = await fakeGh([answered, busy, sourcePr(3)] as ReturnType<typeof sourcePr>[]);
-    const [first, second, third] = (await f.read()).prs;
-    expect(first.discussion).toMatchObject({ comments: 3, reviews: 1, listedAfter: null });
-    expect(first.discussion?.recent).toEqual([
-      { kind: "comment", id: "IC_3", author: "viewer", bot: false, reviewState: null, at: time(4) },
-      {
-        kind: "comment",
-        id: "IC_2",
-        author: "coverage",
-        bot: true,
-        reviewState: null,
-        at: time(3),
-      },
-      {
-        kind: "review",
-        id: "PRR_1",
-        author: null,
-        bot: false,
-        reviewState: "changes-requested",
-        at: time(2),
-      },
-      {
-        kind: "comment",
-        id: "IC_1",
-        author: "reviewer",
-        bot: false,
-        reviewState: null,
-        at: time(1),
-      },
-    ]);
-    expect(second.discussion).toMatchObject({ comments: 40, listedAfter: time(20) });
-    expect(second.discussion?.recent.map((item) => item.id)).toEqual(["IC_11", "IC_10"]);
-    expect(third.discussion).toBeUndefined();
-  },
-);
+test("reports recent comments and reviews so the inbox can spot replies since a marker", async () => {
+  const user = (login: string) => ({ __typename: "User", login });
+  const time = (minute: number) => `2026-10-01T12:${String(minute).padStart(2, "0")}:00Z`;
+  const answered = {
+    ...sourcePr(1),
+    comments: {
+      totalCount: 3,
+      nodes: [
+        { id: "IC_1", createdAt: time(1), author: user("reviewer") },
+        { id: "IC_2", createdAt: time(3), author: { __typename: "Bot", login: "coverage" } },
+        { id: "IC_3", createdAt: time(4), author: user("viewer") },
+      ],
+    },
+    reviews: {
+      totalCount: 1,
+      nodes: [{ id: "PRR_1", state: "CHANGES_REQUESTED", submittedAt: time(2), author: null }],
+    },
+  };
+  const busy = {
+    ...sourcePr(2),
+    comments: {
+      totalCount: 40,
+      nodes: [
+        { id: "IC_10", createdAt: time(20), author: user("reviewer") },
+        { id: "IC_11", createdAt: time(30), author: user("reviewer") },
+      ],
+    },
+    reviews: {
+      totalCount: 1,
+      nodes: [{ id: "PRR_2", state: "COMMENTED", submittedAt: time(10), author: user("other") }],
+    },
+  };
+  const f = await fakeGh([answered, busy, sourcePr(3)] as ReturnType<typeof sourcePr>[]);
+  const [first, second, third] = (await f.read()).prs;
+  expect(first.discussion).toMatchObject({ comments: 3, reviews: 1, listedAfter: null });
+  expect(first.discussion?.recent).toEqual([
+    { kind: "comment", id: "IC_3", author: "viewer", bot: false, reviewState: null, at: time(4) },
+    {
+      kind: "comment",
+      id: "IC_2",
+      author: "coverage",
+      bot: true,
+      reviewState: null,
+      at: time(3),
+    },
+    {
+      kind: "review",
+      id: "PRR_1",
+      author: null,
+      bot: false,
+      reviewState: "changes-requested",
+      at: time(2),
+    },
+    {
+      kind: "comment",
+      id: "IC_1",
+      author: "reviewer",
+      bot: false,
+      reviewState: null,
+      at: time(1),
+    },
+  ]);
+  expect(second.discussion).toMatchObject({ comments: 40, listedAfter: time(20) });
+  expect(second.discussion?.recent.map((item) => item.id)).toEqual(["IC_11", "IC_10"]);
+  expect(third.discussion).toBeUndefined();
+});

@@ -1,0 +1,200 @@
+diff --git a/dist/foundation/canvas/viewport.js b/dist/foundation/canvas/viewport.js
+index 82ecbd8..8be2c32 100644
+--- a/dist/foundation/canvas/viewport.js
++++ b/dist/foundation/canvas/viewport.js
+@@ -216,10 +216,15 @@ function createViewport(context, options) {
+         return;
+       }
+       let panned = false;
++      const doc = surface.ownerDocument;
++      const view = doc.defaultView ?? window;
+       const move = (e) => {
+         if (!pointers.has(e.pointerId) || !gesture) {
+           return;
+         }
++        if (e.pointerType === "mouse" && e.buttons === 0) {
++          return up(e);
++        }
+         pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+         panned ||= pointers.size > 1 || isDrag(e.clientX - event.clientX, e.clientY - event.clientY);
+         if (panned && !panning) {
+@@ -260,8 +265,17 @@ function createViewport(context, options) {
+           );
+         }
+       };
++      const release = (id) => {
++        try {
++          if (surface.hasPointerCapture?.(id)) {
++            surface.releasePointerCapture(id);
++          }
++        } catch {
++        }
++      };
+       const up = (e) => {
+         pointers.delete(e.pointerId);
++        release(e.pointerId);
+         if (pointers.size) {
+           begin();
+           return;
+@@ -271,7 +285,27 @@ function createViewport(context, options) {
+         }
+         end();
+       };
++      const onLost = (e) => {
++        if (!pointers.has(e.pointerId)) {
++          return;
++        }
++        pointers.delete(e.pointerId);
++        if (pointers.size) {
++          begin();
++          return;
++        }
++        end();
++      };
++      const onAway = () => {
++        end();
++      };
++      const onHidden = () => {
++        if (doc.visibilityState === "hidden") {
++          end();
++        }
++      };
+       const end = () => {
++        const activeIds = [...pointers.keys()];
+         pointers.clear();
+         gesture = null;
+         panning = false;
+@@ -279,11 +313,20 @@ function createViewport(context, options) {
+         surface.removeEventListener("pointermove", move);
+         surface.removeEventListener("pointerup", up);
+         surface.removeEventListener("pointercancel", up);
++        surface.removeEventListener("lostpointercapture", onLost);
++        view.removeEventListener("blur", onAway);
++        doc.removeEventListener("visibilitychange", onHidden);
++        for (const id of activeIds) {
++          release(id);
++        }
+         stop = void 0;
+       };
+       surface.addEventListener("pointermove", move);
+       surface.addEventListener("pointerup", up);
+       surface.addEventListener("pointercancel", up);
++      surface.addEventListener("lostpointercapture", onLost);
++      view.addEventListener("blur", onAway);
++      doc.addEventListener("visibilitychange", onHidden);
+       stop = end;
+     },
+     /** `+` and `-` zoom at the center, `0` goes back to 100%. Returns whether it handled the key. */
+diff --git a/dist/foundation/drag-and-drop/pointer.js b/dist/foundation/drag-and-drop/pointer.js
+index 8cb639b..e772b78 100644
+--- a/dist/foundation/drag-and-drop/pointer.js
++++ b/dist/foundation/drag-and-drop/pointer.js
+@@ -2,7 +2,8 @@
+ import { on } from "../kernel/events.js";
+ function bindDrag(el, down, options) {
+   followed.add(down);
+-  const view = el.ownerDocument.defaultView ?? window;
++  const doc = el.ownerDocument;
++  const view = doc.defaultView ?? window;
+   const pointerId = down.pointerId;
+   let frame = 0;
+   let hasPending = false;
+@@ -18,9 +19,12 @@ function bindDrag(el, down, options) {
+   let lastY = down.clientY;
+   let started = !options.threshold && !options.onStart;
+   let dragged = false;
++  let captured = false;
++  let ended = false;
+   const capture = () => {
+     try {
+       el.setPointerCapture(pointerId);
++      captured = true;
+     } catch {
+     }
+   };
+@@ -93,6 +97,30 @@ function bindDrag(el, down, options) {
+       end(event, true);
+     }
+   };
++  const onLost = (event) => {
++    if (event.pointerId !== pointerId || !captured) {
++      return;
++    }
++    captured = false;
++    if (options.recaptureOnLost) {
++      if (!el.isConnected) {
++        return;
++      }
++      capture();
++      if (el.hasPointerCapture?.(pointerId)) {
++        return;
++      }
++    }
++    end(pending.event, true);
++  };
++  const onAway = () => {
++    end(pending.event, true);
++  };
++  const onHidden = () => {
++    if (doc.visibilityState === "hidden") {
++      end(pending.event, true);
++    }
++  };
+   const onEscape = (event) => {
+     if (event.key !== "Escape") {
+       return;
+@@ -112,10 +140,14 @@ function bindDrag(el, down, options) {
+   for (const [type, listener] of listeners) {
+     el.ownerDocument.addEventListener(type, listener);
+   }
++  el.addEventListener("lostpointercapture", onLost);
++  view.addEventListener("blur", onAway);
++  doc.addEventListener("visibilitychange", onHidden);
+   if (started && options.cancelOnEscape) {
+     el.ownerDocument.addEventListener("keydown", onEscape, true);
+   }
+   function stop() {
++    ended = true;
+     if (frame) {
+       view.cancelAnimationFrame(frame);
+     }
+@@ -123,15 +155,26 @@ function bindDrag(el, down, options) {
+     for (const [type, listener] of listeners) {
+       el.ownerDocument.removeEventListener(type, listener);
+     }
++    el.removeEventListener("lostpointercapture", onLost);
++    view.removeEventListener("blur", onAway);
++    doc.removeEventListener("visibilitychange", onHidden);
+     el.ownerDocument.removeEventListener("keydown", onEscape, true);
++    captured = false;
+     if (el.hasPointerCapture?.(pointerId)) {
+-      el.releasePointerCapture(pointerId);
++      try {
++        el.releasePointerCapture(pointerId);
++      } catch {
++      }
+     }
+     if (locked()) {
+       el.ownerDocument.exitPointerLock();
+     }
+   }
+   function end(event, canceled) {
++    if (ended) {
++      return;
++    }
++    ended = true;
+     flush();
+     stop();
+     options.onEnd(event, canceled);
+diff --git a/dist/foundation/drag-and-drop/reorder.js b/dist/foundation/drag-and-drop/reorder.js
+index bbac799..c8917a3 100644
+--- a/dist/foundation/drag-and-drop/reorder.js
++++ b/dist/foundation/drag-and-drop/reorder.js
+@@ -264,6 +264,7 @@ function createReorder(context, options) {
+     drags.start(el, event, {
+       threshold: dragThreshold,
+       cancelOnEscape: true,
++      recaptureOnLost: true,
+       onStart: () => {
+         if (!grab(key, true)) {
+           return false;

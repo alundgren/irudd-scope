@@ -1,8 +1,15 @@
-import * as React from "react";
+import { Textarea as TextareaPrimitive, type TextareaState } from "@ui-sdk/react/textarea";
 import { cn } from "cn";
+import type * as React from "react";
 
-function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
-  return <textarea data-slot="textarea" className={cn("fm-textarea", className)} {...props} />;
+type TextareaProps = React.ComponentProps<typeof TextareaPrimitive>;
+
+function Textarea({ className, ...props }: TextareaProps) {
+  const mergedClassName =
+    typeof className === "function"
+      ? (state: TextareaState) => cn("fm-textarea", className(state))
+      : cn("fm-textarea", className);
+  return <TextareaPrimitive className={mergedClassName} {...props} />;
 }
 
-export { Textarea };
+export { Textarea, type TextareaProps };

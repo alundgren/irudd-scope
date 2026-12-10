@@ -32,9 +32,15 @@ export function UpdateNotice() {
     <div className="connection-notice" role="status">
       <span>{error || status.message}</span>
       <Button
+        type="button"
         size="sm"
         variant="secondary"
         disabled={busy}
+        data-agent-confirm={
+          status.operation === "signing"
+            ? "Restarts Scope to apply the signing certificate"
+            : "Restarts Scope to apply the update"
+        }
         onClick={() => {
           setBusy(true);
           void window.scope
@@ -77,7 +83,16 @@ function BuildProgress({
       )}
       <div className="installation-actions">
         {phase === "ready" ? (
-          <Button type="button" disabled={disabled} onClick={onRestart}>
+          <Button
+            type="button"
+            disabled={disabled}
+            data-agent-confirm={
+              signing
+                ? "Restarts Scope to apply the signing certificate"
+                : "Restarts Scope to apply the update"
+            }
+            onClick={onRestart}
+          >
             {signing ? "Restart to apply" : "Restart to update"}
           </Button>
         ) : onCheck ? (

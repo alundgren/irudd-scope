@@ -39,9 +39,13 @@ function useViewState(tab: Tab, context: TabContext) {
   }, [context]);
   // Cameras are tab state, not content, so moving around never enters history.
   const update = useCallback(
-    (change: (data: CanvasTabState["data"]) => CanvasTabState["data"], now = false) => {
+    (
+      change: (data: CanvasTabState["data"]) => CanvasTabState["data"],
+      now = false,
+      rerender = true,
+    ) => {
       state.current = { ...state.current, data: change(state.current.data) };
-      setData(state.current.data);
+      if (rerender) setData(state.current.data);
       if (now) return save();
       clearTimeout(timer.current);
       timer.current = setTimeout(save, 250);
@@ -183,7 +187,7 @@ export function CanvasView({
           camera={data.camera ?? defaultCamera}
           editable={!viewing}
           active={active}
-          onCamera={(camera) => update((data) => ({ ...data, camera }))}
+          onCamera={(camera) => update((data) => ({ ...data, camera }), false, false)}
           onOpen={(id) => update((data) => ({ ...data, open: id }), true)}
           write={canvas.write}
           step={(direction) => step({ board: true }, direction)}

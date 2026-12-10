@@ -10,88 +10,95 @@
   gap: var(--fm-space-1);
   align-items: center;
 }
-.prototype-zoom {
-  display: flex;
-  align-items: center;
-}
-.prototype-zoom-level {
-  min-width: 3.6em;
-  padding-inline: var(--fm-space-1);
-  font: 600 12px / var(--fm-control-small) var(--fm-font-mono);
-}
 .prototype-stage {
   position: relative;
-  display: flex;
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow: clip;
+  touch-action: none;
 }
 .prototype-stage-framed {
-  overflow: auto;
-  padding: 24px;
   background-color: var(--fm-steel-900);
+}
+.prototype-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.prototype-stage-framed > .prototype-grid {
   background-image: radial-gradient(rgb(255 255 255 / 0.1) 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-position: var(--canvas-x, 0) var(--canvas-y, 0);
+  background-size: calc(20px * var(--canvas-zoom, 1)) calc(20px * var(--canvas-zoom, 1));
+}
+.prototype-world {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.prototype-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.prototype-shield[data-active] {
+  pointer-events: auto;
+}
+.prototype-stage[data-armed],
+.prototype-stage[data-armed] * {
+  cursor: grab !important;
+}
+.prototype-stage[data-panning],
+.prototype-stage[data-panning] * {
+  cursor: grabbing !important;
 }
 .prototype-viewport {
   position: relative;
-  display: flex;
-  flex: 1;
-  min-width: 0;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
+  pointer-events: auto;
 }
 .prototype-stage-framed .prototype-viewport {
-  flex: none;
-  margin: auto;
-  overflow: hidden;
-  border: 1px solid #000;
+  box-sizing: content-box;
   border-radius: var(--fm-radius-plate);
-  box-shadow: var(--fm-raise-3);
+  box-shadow:
+    0 0 0 1px #000,
+    var(--fm-raise-3);
 }
 /* The prototype is an authored page: it keeps a page background of its own. */
 .prototype-frame {
-  flex: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
   border: 0;
   background: var(--fm-content-page);
   color-scheme: var(--fm-content-scheme);
-}
-.prototype-stage-framed .prototype-frame {
-  position: absolute;
-  top: 0;
-  left: 0;
-  flex: none;
-  transform-origin: 0 0;
 }
 .prototype-empty {
   position: absolute;
   inset: 50% auto auto 50%;
   translate: -50% -50%;
-}
-.prototype-errors {
-  position: relative;
+  pointer-events: none;
 }
 .prototype-error-button {
   color: var(--fm-text-danger);
 }
 .prototype-error-list {
-  position: absolute;
-  top: calc(100% + var(--fm-space-2));
-  left: 0;
+  width: min(480px, 70vw);
+  max-height: 240px;
+  padding: var(--fm-space-2) var(--fm-space-3);
+  font: 400 var(--fm-text-mono) / var(--fm-leading-mono) var(--fm-font-mono);
+}
+.prototype-error-log {
   display: flex;
   gap: var(--fm-space-2);
   align-items: flex-start;
-  width: min(480px, 70vw);
-  max-height: 240px;
-  overflow: auto;
-  padding: var(--fm-space-2) var(--fm-space-3);
-  border: 1px solid #000;
-  border-radius: var(--fm-radius-plate);
-  background: var(--fm-mat-iron);
-  box-shadow: var(--fm-raise-3);
-  color: var(--fm-bone);
-  font: 400 var(--fm-text-mono) / var(--fm-leading-mono) var(--fm-font-mono);
 }
-.prototype-error-list ol {
+.prototype-error-log ol {
   flex: 1;
   margin: 0;
   padding-left: var(--fm-space-4);

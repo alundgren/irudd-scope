@@ -1,13 +1,8 @@
-import { Button as ButtonPrimitive } from "@base-ui/react/button";
+import { Button as ButtonPrimitive, type ButtonState } from "@ui-sdk/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
+import type * as React from "react";
 
-/**
- * Pushbuttons. `primary` is the yellow enamel cap: at most one per window or topmost
- * overlay. `default` and `secondary` are raised steel, `outline` is scribed, `ghost` is
- * flush until the pointer reaches it. `destructive` is red lettering on dark steel;
- * `stop` is the red enamel cap that confirms a deletion behind an interlock.
- */
 const buttonVariants = cva("fm-btn", {
   variants: {
     variant: {
@@ -37,19 +32,16 @@ const buttonVariants = cva("fm-btn", {
   },
 });
 
-function Button({
-  className,
-  variant = "default",
-  size = "default",
-  ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
-  return (
-    <ButtonPrimitive
-      data-slot="button"
-      className={cn(buttonVariants({ variant, size, className }))}
-      {...props}
-    />
-  );
+type ButtonProps = React.ComponentProps<typeof ButtonPrimitive> &
+  VariantProps<typeof buttonVariants>;
+
+function Button({ className, variant = "default", size = "default", ...props }: ButtonProps) {
+  const base = buttonVariants({ variant, size });
+  const mergedClassName =
+    typeof className === "function"
+      ? (state: ButtonState) => cn(base, className(state))
+      : cn(base, className);
+  return <ButtonPrimitive className={mergedClassName} {...props} />;
 }
 
-export { Button, buttonVariants };
+export { Button, buttonVariants, type ButtonProps };

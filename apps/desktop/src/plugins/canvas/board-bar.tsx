@@ -1,20 +1,30 @@
 import { LayoutGrid, Maximize, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "../../renderer/components/ui/button.tsx";
-import { MAX_ZOOM, MIN_ZOOM } from "./camera.ts";
+import { MAX_ZOOM, MIN_ZOOM } from "../../renderer/primitives/canvas-surface.ts";
 
-/** The small bar at the bottom of the board. */
+/** The shared bottom-right view bar for canvas boards and card editors. */
 export function BoardBar({
   zoom,
-  editable,
+  minZoom = MIN_ZOOM,
+  maxZoom = MAX_ZOOM,
+  editable = false,
+  fitTitle = "Fit",
+  resetDisabled,
   onZoom,
+  onResetZoom,
   onFit,
   onArrange,
 }: {
   zoom: number;
-  editable: boolean;
+  minZoom?: number;
+  maxZoom?: number;
+  editable?: boolean;
+  fitTitle?: string;
+  resetDisabled?: boolean;
   onZoom: (direction: 1 | -1) => void;
+  onResetZoom?: () => void;
   onFit: () => void;
-  onArrange: () => void;
+  onArrange?: () => void;
 }) {
   return (
     <div className="canvas-bar fm-light" role="toolbar" aria-label="View">
@@ -23,28 +33,42 @@ export function BoardBar({
         variant="ghost"
         aria-label="Zoom out"
         title="Zoom out · Ctrl+−"
-        disabled={zoom <= MIN_ZOOM}
+        disabled={zoom <= minZoom + 0.005}
         onClick={() => onZoom(-1)}
       >
         <ZoomOut />
       </Button>
-      <span className="canvas-zoom" aria-label="Zoom level">
-        {Math.round(zoom * 100)}%
-      </span>
+      {onResetZoom ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="canvas-zoom"
+          aria-label="Reset zoom"
+          title="Reset zoom · Ctrl+0"
+          disabled={resetDisabled}
+          onClick={onResetZoom}
+        >
+          {Math.round(zoom * 100)}%
+        </Button>
+      ) : (
+        <span className="canvas-zoom" aria-label="Zoom level">
+          {Math.round(zoom * 100)}%
+        </span>
+      )}
       <Button
         size="icon-sm"
         variant="ghost"
         aria-label="Zoom in"
         title="Zoom in · Ctrl+="
-        disabled={zoom >= MAX_ZOOM}
+        disabled={zoom >= maxZoom - 0.005}
         onClick={() => onZoom(1)}
       >
         <ZoomIn />
       </Button>
-      <Button size="icon-sm" variant="ghost" aria-label="Fit" title="Fit all cards" onClick={onFit}>
+      <Button size="icon-sm" variant="ghost" aria-label="Fit" title={fitTitle} onClick={onFit}>
         <Maximize />
       </Button>
-      {editable && (
+      {editable && onArrange && (
         <Button
           size="icon-sm"
           variant="ghost"

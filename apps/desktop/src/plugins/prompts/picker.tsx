@@ -206,7 +206,7 @@ export function PromptPicker({
       >
         <header className="prompt-picker-header">
           <Button variant="ghost" aria-label="Back to prompt" onClick={close}>
-            <ArrowLeft />
+            <ArrowLeft aria-hidden="true" />
             Back
           </Button>
           <div>
@@ -214,7 +214,7 @@ export function PromptPicker({
             <DialogDescription>{definition.guidance}</DialogDescription>
           </div>
           <label className="prompt-picker-search">
-            <Search size={16} />
+            <Search size={16} aria-hidden="true" />
             <Input
               ref={input}
               aria-label={`Search ${definition.name} library`}

@@ -9,9 +9,18 @@ import {
 } from "../plugins/canvas/chat/contract.ts";
 import type { SettingsUpdate, SettingsView } from "../settings.ts";
 import { Button } from "./components/ui/button.tsx";
-import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.tsx";
+import { Field, FieldLabel } from "./components/ui/field.tsx";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./components/ui/select.tsx";
 import { Working } from "./components/ui/working.tsx";
 import { localMachineName } from "./remote-names.ts";
+
+const DEFAULT_EFFORT = "__default__";
 
 type Pick = { model?: string; effort?: string; speed?: string };
 
@@ -111,16 +120,32 @@ export function CardChatSettings({
   const speedShown = shown.speed ?? model?.defaultSpeed ?? STANDARD_SPEED;
   const save = (next: ChatProgramChoice) => void onSave({ cardChatProgram: next });
   const pick = (value: Pick) => save(picked(program, shown, value));
+  const programItems = installed.map((entry) => ({
+    value: entry.id satisfies ChatHarnessId,
+    label: entry.label,
+  }));
+  const modelItems = program.models.map((entry) => ({ value: entry.id, label: entry.label }));
+  const effortItems = model
+    ? [
+        ...(!model.defaultEffort ? [{ value: DEFAULT_EFFORT, label: "Default" }] : []),
+        ...model.efforts.map((entry) => ({ value: entry.id, label: entry.label })),
+      ]
+    : [];
+  const speedItems = model
+    ? model.speeds.map((entry) => ({ value: entry.id, label: entry.label }))
+    : [];
   return (
     <>
-      <label className="card-chat-choice">
-        <span>Program</span>
-        <NativeSelect
-          aria-label="Program"
+      <Field className="card-chat-choice">
+        <FieldLabel>Program</FieldLabel>
+        <Select
+          items={programItems}
           value={program.id}
           disabled={busy}
-          onChange={(event) => {
-            const next = installed.find((entry) => entry.id === event.target.value)!;
+          onValueChange={(nextId) => {
+            if (!nextId) return;
+            const next = installed.find((entry) => entry.id === nextId);
+            if (!next) return;
             const first = defaultModel(next.models);
             save({
               harness: next.id,
@@ -128,69 +153,94 @@ export function CardChatSettings({
             });
           }}
         >
-          {installed.map((entry) => (
-            <NativeSelectOption key={entry.id} value={entry.id satisfies ChatHarnessId}>
-              {entry.label}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </label>
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {programItems.map((entry) => (
+              <SelectItem key={entry.value} value={entry.value}>
+                {entry.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
       {program.problem && (
         <p className="secondary" role="status">
           {program.problem}
         </p>
       )}
       {model && (
-        <label className="card-chat-choice">
-          <span>Model</span>
-          <NativeSelect
-            aria-label="Model"
+        <Field className="card-chat-choice">
+          <FieldLabel>Model</FieldLabel>
+          <Select
+            items={modelItems}
             value={model.id}
             disabled={busy}
-            onChange={(event) => pick({ model: event.target.value })}
+            onValueChange={(next) => {
+              if (next) pick({ model: next });
+            }}
           >
-            {program.models.map((entry) => (
-              <NativeSelectOption key={entry.id} value={entry.id}>
-                {entry.label}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </label>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {modelItems.map((entry) => (
+                <SelectItem key={entry.value} value={entry.value}>
+                  {entry.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
       )}
       {model && model.efforts.length > 0 && (
-        <label className="card-chat-choice">
-          <span>Reasoning</span>
-          <NativeSelect
-            aria-label="Reasoning"
-            value={effortShown}
+        <Field className="card-chat-choice">
+          <FieldLabel>Reasoning</FieldLabel>
+          <Select
+            items={effortItems}
+            value={effortShown || DEFAULT_EFFORT}
             disabled={busy}
-            onChange={(event) => pick({ effort: event.target.value })}
+            onValueChange={(next) => {
+              if (next !== null) pick({ effort: next === DEFAULT_EFFORT ? "" : next });
+            }}
           >
-            {!model.defaultEffort && <NativeSelectOption value="">Default</NativeSelectOption>}
-            {model.efforts.map((entry) => (
-              <NativeSelectOption key={entry.id} value={entry.id}>
-                {entry.label}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </label>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {effortItems.map((entry) => (
+                <SelectItem key={entry.value} value={entry.value}>
+                  {entry.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
       )}
       {model && model.speeds.length > 1 && (
-        <label className="card-chat-choice">
-          <span>Speed</span>
-          <NativeSelect
-            aria-label="Speed"
+        <Field className="card-chat-choice">
+          <FieldLabel>Speed</FieldLabel>
+          <Select
+            items={speedItems}
             value={speedShown}
             disabled={busy}
-            onChange={(event) => pick({ speed: event.target.value })}
+            onValueChange={(next) => {
+              if (next) pick({ speed: next });
+            }}
           >
-            {model.speeds.map((entry) => (
-              <NativeSelectOption key={entry.id} value={entry.id}>
-                {entry.label}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </label>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {speedItems.map((entry) => (
+                <SelectItem key={entry.value} value={entry.value}>
+                  {entry.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
       )}
       <p className="secondary">
         Changes apply from the next message. A different program starts a new conversation.

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   ArrowDownToLine,
   ArrowUpToLine,
@@ -9,12 +8,14 @@ import {
   Undo2,
 } from "lucide-react";
 import { Button } from "../../renderer/components/ui/button.tsx";
+import { Input } from "../../renderer/components/ui/input.tsx";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../../renderer/components/ui/menu.tsx";
 import { cardTypes } from "./cards/registry.ts";
 import type { CanvasHistoryState } from "./contract.ts";
 
 function CanvasName({ name, onRename }: { name: string; onRename: (name: string) => void }) {
   return (
-    <input
+    <Input
       key={name}
       className="canvas-name"
       aria-label="Canvas name"
@@ -37,35 +38,24 @@ function CanvasName({ name, onRename }: { name: string; onRename: (name: string)
 }
 
 function AddCard({ onAdd }: { onAdd: (type: string, label: string) => void }) {
-  const [open, setOpen] = useState(false);
   return (
-    <div
-      className="canvas-add"
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    <Menu
+      onAction={(value) => {
+        const chosen = cardTypes.find((type) => type.type === value);
+        if (chosen) onAdd(chosen.type, chosen.label);
       }}
     >
-      <Button size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Plus /> Add card
-      </Button>
-      {open && (
-        <div className="canvas-add-menu fm-dark" role="menu" aria-label="Card types">
-          {cardTypes.map((type) => (
-            <button
-              key={type.type}
-              role="menuitem"
-              className="canvas-add-item"
-              onClick={() => {
-                setOpen(false);
-                onAdd(type.type, type.label);
-              }}
-            >
-              {type.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+      <MenuTrigger render={<Button size="sm" />}>
+        <Plus aria-hidden="true" /> Add card
+      </MenuTrigger>
+      <MenuContent align="start" aria-label="Card types">
+        {cardTypes.map((type) => (
+          <MenuItem key={type.type} value={type.type}>
+            {type.label}
+          </MenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
   );
 }
 

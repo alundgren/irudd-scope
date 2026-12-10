@@ -227,8 +227,8 @@ export class Session {
     await this.page.keyboard.press("Escape");
     await this.page.keyboard.press("ControlOrMeta+k");
     await this.page.getByLabel("Search artifacts", { exact: true }).fill(title);
-    const button = this.page.getByRole("button", { name: title, exact: true });
-    if (await button.count()) await button.click();
+    const option = this.page.getByRole("option", { name: title, exact: true });
+    if (await option.count()) await option.click();
     else await this.page.keyboard.press("Enter");
     await this.page.getByRole("tab", { name: title, selected: true, exact: true }).waitFor();
   }

@@ -1,8 +1,9 @@
+import type { AnchorConnectDraft } from "../../../../renderer/primitives/anchor-connect.ts";
 import type { NodeEvents } from "./box-node.tsx";
 import { BoxNode } from "./box-node.tsx";
 import type { BoxesContent } from "./contract.ts";
 import { ConnectorLabels, ConnectorLayer, type LineEvents } from "./connector-layer.tsx";
-import { ghostOf, type Gesture } from "./gestures.ts";
+import { ghostOfConnect } from "./gestures.ts";
 import { areas, type Guide } from "./geometry.ts";
 
 /** Everything drawn in content coordinates: connectors, boxes, the new-box preview and guides. */
@@ -12,11 +13,13 @@ export function DiagramLayer({
   selected,
   typing,
   labeling,
-  gesture,
+  connectDraft,
+  drawingId,
   guides,
   highlighted,
   zoom,
   editable,
+  interactive,
   node,
   line,
 }: {
@@ -27,27 +30,29 @@ export function DiagramLayer({
   selected: string | undefined;
   typing: string | undefined;
   labeling: string | undefined;
-  gesture: Gesture | undefined;
+  connectDraft: AnchorConnectDraft | null;
+  drawingId: string | undefined;
   guides: readonly Guide[];
   highlighted: readonly string[] | undefined;
   zoom: number;
   editable: boolean;
+  interactive: boolean;
   node: NodeEvents;
   line: LineEvents;
 }) {
-  const ghost = ghostOf(gesture, content, zoom);
-  const candidate =
-    gesture?.kind === "connect" || gesture?.kind === "endpoint" ? gesture.candidate.id : undefined;
-  const source = gesture?.kind === "connect" ? gesture.from.id : undefined;
+  const ghost = ghostOfConnect(connectDraft, content, zoom);
+  const candidate = connectDraft?.to?.boxId;
+  const source = connectDraft?.from.boxId;
   return (
     <>
       <ConnectorLayer
         content={view}
         selected={selected}
         highlighted={highlighted}
-        gesture={gesture}
+        connectDraft={connectDraft}
         zoom={zoom}
         editable={editable}
+        interactive={interactive}
         on={line}
       />
       {areas(view).map(([id, area]) => (
@@ -59,7 +64,10 @@ export function DiagramLayer({
           highlighted={highlighted?.includes(id) ?? false}
           typing={typing === id}
           target={id === candidate && id !== source}
-          tools={editable && id === selected && !typing && gesture?.kind !== "draw"}
+          tools={editable && id === selected && !typing && !drawingId}
+          interactive={interactive}
+          drawing={id === drawingId}
+          editable={editable}
           on={node}
         />
       ))}

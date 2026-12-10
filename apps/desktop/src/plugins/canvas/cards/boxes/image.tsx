@@ -7,15 +7,13 @@ import "./style.css";
 
 const ignore = () => {};
 const node: NodeEvents = {
-  move: ignore,
   select: ignore,
-  resize: ignore,
-  connect: ignore,
+  open: ignore,
   title: ignore,
   text: ignore,
   finishText: ignore,
 };
-const line: LineEvents = { select: ignore, endpoint: ignore, label: ignore, finishLabel: ignore };
+const line: LineEvents = { select: ignore, label: ignore, finishLabel: ignore };
 
 /**
  * The whole diagram drawn by the editor's own layer with nothing selected, for the picture
@@ -32,11 +30,13 @@ export function BoxesImage({ content }: { content: CardContent }) {
         selected={undefined}
         typing={undefined}
         labeling={undefined}
-        gesture={undefined}
+        connectDraft={null}
+        drawingId={undefined}
         guides={[]}
         highlighted={undefined}
         zoom={1}
         editable={false}
+        interactive={false}
         node={node}
         line={line}
       />

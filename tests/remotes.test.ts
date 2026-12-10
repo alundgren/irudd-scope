@@ -80,210 +80,192 @@ async function fixture() {
   };
 }
 
-test(
-  "a Mac pairs once and receives live and buffered CLI publications over connections it opens",
-  { tags: ["pairing-is-explicit", "hub-delivers-later"] },
-  async () => {
-    const f = await fixture();
-    await expect(f.client.list()).rejects.toMatchObject({ status: 503 });
-    const link = f.state.pairUrl();
-    await f.remotes.pair(link);
-    await expect.poll(() => f.remotes.snapshot()[0]?.connection).toBe("connected");
-    expect(
-      (
-        await fetch(`${f.hub.url}/v1/transfers/import`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${f.local.token}` },
-          body: "{}",
-        })
-      ).status,
-    ).toBe(404);
-    const id = f.remotes.snapshot()[0].id;
-    const pairing = readPairingUrl(link);
-    const used = await fetch(`${f.hub.url}/v1/pair`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${pairing.token}` },
-      body: JSON.stringify({ name: "Second Mac" }),
-    });
-    expect(used.status).toBe(401);
-    const events: string[] = [];
-    const watch = new AbortController();
-    const watching = f.client
-      .watch((event) => events.push(event.type), watch.signal)
-      .catch(() => {});
-    cleanup.push(async () => {
-      watch.abort();
-      await watching;
-    });
-    await expect.poll(() => events).toContain("ready");
-    const receipt = JSON.parse(
-      (await f.cli("text", "Remote finding", "--id", "remote-review")).stdout,
-    );
-    expect(receipt).toMatchObject({ id: "remote-review", queued: true });
-    await expect.poll(() => events).toContain("artifact");
-    const bytes = Buffer.alloc(2 * 1024 * 1024, 73);
-    const file = join(f.directory, "report.bin");
-    await writeFile(file, bytes);
-    await f.cli("add", file, "--id", "large-file");
-    await expect.poll(async () => (await f.client.get("large-file")).revision).toBe(1);
-    expect(Buffer.from(await f.client.content("large-file")).equals(bytes)).toBe(true);
-    const direct = new ScopeClient(f.desktop.url, f.token);
-    expect(new TextDecoder().decode(await direct.content("remote-review"))).toBe("Remote finding");
-    await f.remotes.setEnabled(id, false);
-    expect(
-      JSON.parse((await f.cli("text", "Buffered report", "--id", "offline")).stdout),
-    ).toMatchObject({ id: "offline", queued: true });
-    expect((await f.store.remotes())[0].enabled).toBe(false);
-    await f.remotes.setEnabled(id, true);
-    await expect.poll(() => f.remotes.snapshot()[0].connection).toBe("connected");
-    await expect
-      .poll(async () => (await f.client.list()).map((artifact) => artifact.id))
-      .toContain("offline");
-    await f.cli("update", "remote-review", file);
-    await expect.poll(async () => (await f.client.get("remote-review")).revision).toBe(2);
-  },
-);
+test("a Mac pairs once and receives live and buffered CLI publications over connections it opens", async () => {
+  const f = await fixture();
+  await expect(f.client.list()).rejects.toMatchObject({ status: 503 });
+  const link = f.state.pairUrl();
+  await f.remotes.pair(link);
+  await expect.poll(() => f.remotes.snapshot()[0]?.connection).toBe("connected");
+  expect(
+    (
+      await fetch(`${f.hub.url}/v1/transfers/import`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${f.local.token}` },
+        body: "{}",
+      })
+    ).status,
+  ).toBe(404);
+  const id = f.remotes.snapshot()[0].id;
+  const pairing = readPairingUrl(link);
+  const used = await fetch(`${f.hub.url}/v1/pair`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${pairing.token}` },
+    body: JSON.stringify({ name: "Second Mac" }),
+  });
+  expect(used.status).toBe(401);
+  const events: string[] = [];
+  const watch = new AbortController();
+  const watching = f.client.watch((event) => events.push(event.type), watch.signal).catch(() => {});
+  cleanup.push(async () => {
+    watch.abort();
+    await watching;
+  });
+  await expect.poll(() => events).toContain("ready");
+  const receipt = JSON.parse(
+    (await f.cli("text", "Remote finding", "--id", "remote-review")).stdout,
+  );
+  expect(receipt).toMatchObject({ id: "remote-review", queued: true });
+  await expect.poll(() => events).toContain("artifact");
+  const bytes = Buffer.alloc(2 * 1024 * 1024, 73);
+  const file = join(f.directory, "report.bin");
+  await writeFile(file, bytes);
+  await f.cli("add", file, "--id", "large-file");
+  await expect.poll(async () => (await f.client.get("large-file")).revision).toBe(1);
+  expect(Buffer.from(await f.client.content("large-file")).equals(bytes)).toBe(true);
+  const direct = new ScopeClient(f.desktop.url, f.token);
+  expect(new TextDecoder().decode(await direct.content("remote-review"))).toBe("Remote finding");
+  await f.remotes.setEnabled(id, false);
+  expect(
+    JSON.parse((await f.cli("text", "Buffered report", "--id", "offline")).stdout),
+  ).toMatchObject({ id: "offline", queued: true });
+  expect((await f.store.remotes())[0].enabled).toBe(false);
+  await f.remotes.setEnabled(id, true);
+  await expect.poll(() => f.remotes.snapshot()[0].connection).toBe("connected");
+  await expect
+    .poll(async () => (await f.client.list()).map((artifact) => artifact.id))
+    .toContain("offline");
+  await f.cli("update", "remote-review", file);
+  await expect.poll(async () => (await f.client.get("remote-review")).revision).toBe(2);
+});
 
-test(
-  "pairing credentials stay out of SQLite and removal revokes access without removing the provider key",
-  { tags: ["secrets-stay-secret", "pairing-is-explicit"] },
-  async () => {
-    const f = await fixture();
-    await f.store.saveSettings({
-      voiceGenerationEnabled: true,
-      apiKey: "synthetic-provider-secret",
-    });
-    await f.remotes.pair(f.state.pairUrl());
-    await expect.poll(() => f.remotes.snapshot()[0]?.connection).toBe("connected");
-    const remote = f.remotes.snapshot()[0];
-    const token = (await f.credentials.read()).remoteTokens![remote.id];
-    for (const [method, path] of [
-      ["DELETE", "/v1/artifacts/auth-check"],
-      ["POST", "/v1/artifacts/auth-check/tab"],
-      ["POST", `/v1/tabs/${crypto.randomUUID()}/blobs`],
-      ["POST", "/v1/maintenance/shrink"],
-      ["POST", "/v1/hub/shrink"],
-    ]) {
-      expect(
-        (
-          await fetch(`${f.hub.url}${path}`, {
-            method,
-            headers: { Authorization: `Bearer ${token}` },
-          })
-        ).status,
-      ).toBe(401);
-      expect(
-        (
-          await fetch(`${f.hub.url}${path}`, {
-            method,
-            headers: {
-              Authorization: `Bearer ${f.local.token}`,
-              Origin: "https://example.invalid",
-            },
-          })
-        ).status,
-      ).toBe(403);
-      if (!path.startsWith("/v1/hub/")) {
-        expect(artifactRequest(method, path)).toBe(true);
-        expect(
-          (
-            await fetch(`${f.desktop.url}${path}`, {
-              method,
-              headers: { Authorization: `Bearer ${f.token}`, Origin: "https://example.invalid" },
-            })
-          ).status,
-        ).toBe(403);
-      }
-    }
-    for (const [method, path] of [
-      ["POST", "/v1/hub/shrink"],
-      ["GET", "/v1/hub/maintenance"],
-      ["DELETE", "/v1/artifacts/auth-check/content"],
-      ["POST", "/v1/maintenance/shrink?extra=1"],
-      ["POST", "/v1/blobs"],
-    ])
-      expect(artifactRequest(method, path)).toBe(false);
-    for (const file of [
-      "hub/hub.db",
-      "hub/hub.db-wal",
-      "desktop/desktop.db",
-      "desktop/desktop.db-wal",
-    ]) {
-      const bytes = await readFile(join(f.directory, file)).catch(() => Buffer.alloc(0));
-      expect(bytes.includes(Buffer.from(token))).toBe(false);
-    }
-    expect(
-      (await fetch(`${f.hub.url}/v1/artifacts`, { headers: { Authorization: `Bearer ${token}` } }))
-        .status,
-    ).toBe(401);
+test("pairing credentials stay out of SQLite and removal revokes access without removing the provider key", async () => {
+  const f = await fixture();
+  await f.store.saveSettings({
+    voiceGenerationEnabled: true,
+    apiKey: "synthetic-provider-secret",
+  });
+  await f.remotes.pair(f.state.pairUrl());
+  await expect.poll(() => f.remotes.snapshot()[0]?.connection).toBe("connected");
+  const remote = f.remotes.snapshot()[0];
+  const token = (await f.credentials.read()).remoteTokens![remote.id];
+  for (const [method, path] of [
+    ["DELETE", "/v1/artifacts/auth-check"],
+    ["POST", "/v1/artifacts/auth-check/tab"],
+    ["POST", `/v1/tabs/${crypto.randomUUID()}/blobs`],
+    ["POST", "/v1/maintenance/shrink"],
+    ["POST", "/v1/hub/shrink"],
+  ]) {
     expect(
       (
-        await fetch(`${f.hub.url}/v1/relay/events`, {
-          headers: { Authorization: `Bearer ${f.local.token}` },
-        })
-      ).status,
-    ).toBe(401);
-    expect(
-      (
-        await fetch(`${f.hub.url}/v1/artifacts`, {
-          headers: { Authorization: `Bearer ${f.local.token}`, Origin: "https://example.invalid" },
-        })
-      ).status,
-    ).toBe(403);
-    await f.remotes.remove(remote.id);
-    expect(await f.store.remotes()).toEqual([]);
-    expect((await f.credentials.read()).apiKey).toBe("synthetic-provider-secret");
-    expect((await f.credentials.read()).remoteTokens?.[remote.id]).toBeUndefined();
-    expect(
-      (
-        await fetch(`${f.hub.url}/v1/relay/events`, {
+        await fetch(`${f.hub.url}${path}`, {
+          method,
           headers: { Authorization: `Bearer ${token}` },
         })
       ).status,
     ).toBe(401);
-    await expect(f.client.list()).rejects.toMatchObject({ status: 503 });
-  },
-);
+    expect(
+      (
+        await fetch(`${f.hub.url}${path}`, {
+          method,
+          headers: {
+            Authorization: `Bearer ${f.local.token}`,
+            Origin: "https://example.invalid",
+          },
+        })
+      ).status,
+    ).toBe(403);
+    if (!path.startsWith("/v1/hub/")) {
+      expect(artifactRequest(method, path)).toBe(true);
+      expect(
+        (
+          await fetch(`${f.desktop.url}${path}`, {
+            method,
+            headers: { Authorization: `Bearer ${f.token}`, Origin: "https://example.invalid" },
+          })
+        ).status,
+      ).toBe(403);
+    }
+  }
+  for (const [method, path] of [
+    ["POST", "/v1/hub/shrink"],
+    ["GET", "/v1/hub/maintenance"],
+    ["DELETE", "/v1/artifacts/auth-check/content"],
+    ["POST", "/v1/maintenance/shrink?extra=1"],
+    ["POST", "/v1/blobs"],
+  ])
+    expect(artifactRequest(method, path)).toBe(false);
+  for (const file of [
+    "hub/hub.db",
+    "hub/hub.db-wal",
+    "desktop/desktop.db",
+    "desktop/desktop.db-wal",
+  ]) {
+    const bytes = await readFile(join(f.directory, file)).catch(() => Buffer.alloc(0));
+    expect(bytes.includes(Buffer.from(token))).toBe(false);
+  }
+  expect(
+    (await fetch(`${f.hub.url}/v1/artifacts`, { headers: { Authorization: `Bearer ${token}` } }))
+      .status,
+  ).toBe(401);
+  expect(
+    (
+      await fetch(`${f.hub.url}/v1/relay/events`, {
+        headers: { Authorization: `Bearer ${f.local.token}` },
+      })
+    ).status,
+  ).toBe(401);
+  expect(
+    (
+      await fetch(`${f.hub.url}/v1/artifacts`, {
+        headers: { Authorization: `Bearer ${f.local.token}`, Origin: "https://example.invalid" },
+      })
+    ).status,
+  ).toBe(403);
+  await f.remotes.remove(remote.id);
+  expect(await f.store.remotes()).toEqual([]);
+  expect((await f.credentials.read()).apiKey).toBe("synthetic-provider-secret");
+  expect((await f.credentials.read()).remoteTokens?.[remote.id]).toBeUndefined();
+  expect(
+    (
+      await fetch(`${f.hub.url}/v1/relay/events`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+    ).status,
+  ).toBe(401);
+  await expect(f.client.list()).rejects.toMatchObject({ status: 503 });
+});
 
-test(
-  "expired pairing links fail and generating another link invalidates the previous link",
-  { tags: ["pairing-is-explicit"] },
-  async () => {
-    const f = await fixture();
-    const first = f.state.pairUrl();
-    const second = f.state.pairUrl();
-    await expect(f.remotes.pair(first)).rejects.toThrow("fresh link");
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 11 * 60_000);
-    await expect(f.remotes.pair(second)).rejects.toThrow("fresh link");
-    vi.useRealTimers();
-    await f.remotes.pair(f.state.pairUrl());
-    await expect.poll(() => f.remotes.snapshot()[0]?.connection).toBe("connected");
-  },
-);
+test("expired pairing links fail and generating another link invalidates the previous link", async () => {
+  const f = await fixture();
+  const first = f.state.pairUrl();
+  const second = f.state.pairUrl();
+  await expect(f.remotes.pair(first)).rejects.toThrow("fresh link");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + 11 * 60_000);
+  await expect(f.remotes.pair(second)).rejects.toThrow("fresh link");
+  vi.useRealTimers();
+  await f.remotes.pair(f.state.pairUrl());
+  await expect.poll(() => f.remotes.snapshot()[0]?.connection).toBe("connected");
+});
 
-test(
-  "saved connections reconnect after a desktop restart and explicit disconnect stays off",
-  { tags: ["pairing-is-explicit", "survives-restart"] },
-  async () => {
-    const f = await fixture();
-    await f.remotes.pair(f.state.pairUrl());
-    await expect.poll(() => f.remotes.snapshot()[0]?.connection).toBe("connected");
-    await f.remotes.close();
-    const restored = new Remotes(f.store, { url: f.desktop.url, token: f.token }, () => {});
-    cleanup.push(() => restored.close());
-    await restored.start();
-    await expect.poll(() => restored.snapshot()[0]?.connection).toBe("connected");
-    await f.cli("text", "After restart", "--id", "after-restart");
-    await restored.setEnabled(restored.snapshot()[0].id, false);
-    await restored.close();
-    const disconnected = new Remotes(f.store, { url: f.desktop.url, token: f.token }, () => {});
-    cleanup.push(() => disconnected.close());
-    await disconnected.start();
-    expect(disconnected.snapshot()[0]).toMatchObject({
-      connection: "disconnected",
-      enabled: false,
-    });
-    await expect(f.client.list()).rejects.toMatchObject({ status: 503 });
-  },
-);
+test("saved connections reconnect after a desktop restart and explicit disconnect stays off", async () => {
+  const f = await fixture();
+  await f.remotes.pair(f.state.pairUrl());
+  await expect.poll(() => f.remotes.snapshot()[0]?.connection).toBe("connected");
+  await f.remotes.close();
+  const restored = new Remotes(f.store, { url: f.desktop.url, token: f.token }, () => {});
+  cleanup.push(() => restored.close());
+  await restored.start();
+  await expect.poll(() => restored.snapshot()[0]?.connection).toBe("connected");
+  await f.cli("text", "After restart", "--id", "after-restart");
+  await restored.setEnabled(restored.snapshot()[0].id, false);
+  await restored.close();
+  const disconnected = new Remotes(f.store, { url: f.desktop.url, token: f.token }, () => {});
+  cleanup.push(() => disconnected.close());
+  await disconnected.start();
+  expect(disconnected.snapshot()[0]).toMatchObject({
+    connection: "disconnected",
+    enabled: false,
+  });
+  await expect(f.client.list()).rejects.toMatchObject({ status: 503 });
+});

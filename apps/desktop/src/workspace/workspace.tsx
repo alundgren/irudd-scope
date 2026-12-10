@@ -21,7 +21,13 @@ import {
   LayoutDashboard,
 } from "lucide-react";
 import { Button } from "../renderer/components/ui/button.tsx";
-import { NativeSelect, NativeSelectOption } from "../renderer/components/ui/native-select.tsx";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../renderer/components/ui/select.tsx";
 import {
   Dialog,
   DialogContent,
@@ -137,7 +143,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
     }
     setPendingTabFocus(undefined);
   }, [pendingTabFocus, workspace.selected, focus, search, settings, details, overflow]);
-  const modeSelect = useRef<HTMLSelectElement>(null);
+  const modeSelect = useRef<HTMLButtonElement>(null);
   const escapes = useRef(new Map<string, () => boolean>());
   const artifacts = new Map(snapshot.artifacts.map((artifact) => [artifact.id, artifact]));
   const active = workspace.tabs.find((tab) => tab.id === workspace.selected);
@@ -459,28 +465,41 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
           onPosition={(position) => updateOverlayPosition(active.id, "fullscreen", position)}
         >
           {hasModes ? (
-            <NativeSelect
-              size="sm"
-              className="fullscreen-mode-select"
-              ref={modeSelect}
-              aria-label={
-                html
-                  ? "Fullscreen HTML mode"
-                  : active.type === "canvas"
-                    ? "Fullscreen canvas mode"
-                    : "Fullscreen Sketchpad mode"
-              }
+            <Select
+              items={[
+                ...(!html ? [{ value: "edit", label: "Edit" }] : []),
+                { value: "view", label: "View" },
+                { value: "present", label: "Present" },
+                { value: "tabs", label: "Back to tabs" },
+              ]}
               value={html && fullscreenMode === "edit" ? "view" : fullscreenMode}
-              onChange={(event) => {
-                if (event.target.value === "tabs") toggleFocus();
-                else setFullscreenMode(event.target.value as FullscreenMode);
+              onValueChange={(next) => {
+                if (!next) return;
+                if (next === "tabs") toggleFocus();
+                else setFullscreenMode(next as FullscreenMode);
               }}
             >
-              {!html && <NativeSelectOption value="edit">Edit</NativeSelectOption>}
-              <NativeSelectOption value="view">View</NativeSelectOption>
-              <NativeSelectOption value="present">Present</NativeSelectOption>
-              <NativeSelectOption value="tabs">Back to tabs</NativeSelectOption>
-            </NativeSelect>
+              <SelectTrigger
+                size="sm"
+                className="fullscreen-mode-select"
+                ref={modeSelect}
+                aria-label={
+                  html
+                    ? "Fullscreen HTML mode"
+                    : active.type === "canvas"
+                      ? "Fullscreen canvas mode"
+                      : "Fullscreen Sketchpad mode"
+                }
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {!html && <SelectItem value="edit">Edit</SelectItem>}
+                <SelectItem value="view">View</SelectItem>
+                <SelectItem value="present">Present</SelectItem>
+                <SelectItem value="tabs">Back to tabs</SelectItem>
+              </SelectContent>
+            </Select>
           ) : (
             <Button
               variant="secondary"

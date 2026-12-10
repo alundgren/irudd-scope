@@ -1,6 +1,20 @@
 import { useState, type CSSProperties } from "react";
+import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { Button } from "../../../../renderer/components/ui/button.tsx";
+import { Button, buttonVariants } from "../../../../renderer/components/ui/button.tsx";
+import {
+  Command,
+  CommandEmpty,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "../../../../renderer/components/ui/command.tsx";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../../../../renderer/components/ui/popover.tsx";
+import type { AnchorConnectDraft } from "../../../../renderer/primitives/anchor-connect.ts";
 import {
   BOX_KINDS,
   type Area,
@@ -8,8 +22,7 @@ import {
   type BoxesContent,
   type ConnectorRecord,
 } from "./contract.ts";
-import { resolve, type Point } from "./geometry.ts";
-import type { Gesture } from "./gestures.ts";
+import { resolve } from "./geometry.ts";
 import { Outline } from "./outline.tsx";
 
 const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
@@ -25,57 +38,62 @@ export function KindPicker({
   onPick: (kind: BoxKind) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const shown = BOX_KINDS.filter((kind) =>
-    kind.label.toLowerCase().includes(query.trim().toLowerCase()),
-  );
   return (
     <div className="boxes-kinds" style={style} onPointerDown={stop}>
-      <Button size="sm" variant="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
-        Change kind
-      </Button>
-      {open && (
-        <div className="boxes-kind-list" role="menu" aria-label="Box kinds">
-          <input
-            className="boxes-kind-search"
-            aria-label="Find a box kind"
-            placeholder="Find a box kind"
-            autoFocus
-            value={query}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              event.stopPropagation();
-              if (event.key === "Escape") setOpen(false);
-              if (event.key === "Enter" && shown[0]) onPick(shown[0].id);
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger className={buttonVariants({ size: "sm", variant: "secondary" })}>
+          Change kind
+        </PopoverTrigger>
+        <PopoverContent
+          side="bottom"
+          align="start"
+          sideOffset={6}
+          className="boxes-kind-popover"
+          aria-label="Box kinds"
+          onPointerDown={stop}
+        >
+          <Command
+            filter="contains"
+            onAction={(value) => {
+              setOpen(false);
+              onPick(value as BoxKind);
             }}
-          />
-          {shown.map((kind) => (
-            <button
-              key={kind.id}
-              type="button"
-              role="menuitemradio"
-              aria-checked={kind.id === current}
-              className="boxes-kind"
-              onClick={() => onPick(kind.id)}
-            >
-              <svg width="24" height="16" viewBox="-1 -1 26 18" aria-hidden="true">
-                <Outline
-                  box={{
-                    type: "box",
-                    kind: kind.id === "box" ? undefined : kind.id,
-                    x: 0,
-                    y: 0,
-                    w: 24,
-                    h: 16,
-                    z: "0",
-                  }}
-                />
-              </svg>
-              {kind.label}
-            </button>
-          ))}
-        </div>
-      )}
+          >
+            <CommandInput
+              className="boxes-kind-search"
+              aria-label="Find a box kind"
+              placeholder="Find a box kind"
+            />
+            <CommandEmpty>No matching box kinds.</CommandEmpty>
+            <CommandList aria-label="Box kinds">
+              {BOX_KINDS.map((kind) => (
+                <CommandItem
+                  key={kind.id}
+                  value={kind.id}
+                  label={kind.label}
+                  className="boxes-kind"
+                  data-current={kind.id === current ? "" : undefined}
+                >
+                  <svg width="24" height="16" viewBox="-1 -1 26 18" aria-hidden="true">
+                    <Outline
+                      box={{
+                        type: "box",
+                        kind: kind.id === "box" ? undefined : kind.id,
+                        x: 0,
+                        y: 0,
+                        w: 24,
+                        h: 16,
+                        z: "0",
+                      }}
+                    />
+                  </svg>
+                  {kind.label}
+                </CommandItem>
+              ))}
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }
@@ -91,32 +109,30 @@ export function ArrowControls({
   onToggle: (end: "arrowStart" | "arrowEnd") => void;
 }) {
   return (
-    <div
-      className="boxes-arrows"
-      style={style}
-      role="toolbar"
-      aria-label="Arrowheads"
-      onPointerDown={stop}
-    >
-      <Button
-        size="icon-sm"
-        variant={connector.arrowStart ? "secondary" : "ghost"}
+    <Toolbar className="boxes-arrows" style={style} aria-label="Arrowheads" onPointerDown={stop}>
+      <ToolbarButton
+        className={buttonVariants({
+          size: "icon-sm",
+          variant: connector.arrowStart ? "secondary" : "ghost",
+        })}
         aria-label="Arrow at start"
         aria-pressed={!!connector.arrowStart}
         onClick={() => onToggle("arrowStart")}
       >
-        <ArrowLeft />
-      </Button>
-      <Button
-        size="icon-sm"
-        variant={connector.arrowEnd !== false ? "secondary" : "ghost"}
+        <ArrowLeft aria-hidden="true" />
+      </ToolbarButton>
+      <ToolbarButton
+        className={buttonVariants({
+          size: "icon-sm",
+          variant: connector.arrowEnd !== false ? "secondary" : "ghost",
+        })}
         aria-label="Arrow at end"
         aria-pressed={connector.arrowEnd !== false}
         onClick={() => onToggle("arrowEnd")}
       >
-        <ArrowRight />
-      </Button>
-    </div>
+        <ArrowRight aria-hidden="true" />
+      </ToolbarButton>
+    </Toolbar>
   );
 }
 
@@ -150,7 +166,8 @@ export function UndoBar({
 export type HintState = {
   editable: boolean;
   drawingSection: boolean;
-  gesture: Gesture | undefined;
+  connectDraft: AnchorConnectDraft | null;
+  busy: boolean;
   typing: boolean;
   labeling: boolean;
   selected: string | undefined;
@@ -159,16 +176,16 @@ export type HintState = {
 
 /** What the next gesture does, shown as the diagram canvas's tooltip. */
 export function hint(state: HintState) {
-  const { gesture, content, selected } = state;
+  const { connectDraft, content, selected } = state;
   const record = selected ? content[selected] : undefined;
   if (!state.editable) return "Scroll or drag with Space to look around";
   if (state.drawingSection) return "Drag on the canvas to draw a section";
-  if (gesture?.kind === "connect")
-    return gesture.waiting
+  if (connectDraft?.mode === "reattach") return "Release on a box edge to reattach";
+  if (connectDraft)
+    return connectDraft.mode === "click"
       ? "Click a box to connect, or empty space to add a box · Esc cancels"
       : "Release on a box to connect, or on empty space to add a box";
-  if (gesture?.kind === "endpoint") return "Release on a box edge to reattach";
-  if (gesture) return "Esc cancels";
+  if (state.busy) return "Esc cancels";
   if (state.labeling) return "Type a connector label · Enter to finish";
   if (state.typing)
     return record?.type === "section"
@@ -182,26 +199,24 @@ export function hint(state: HintState) {
   return "Drag on the canvas to draw a box";
 }
 
-/** The arrowhead switches, placed under the middle of the connector. */
+/** The arrowhead switches, placed under the middle of the connector in world coordinates. */
 export function ArrowControlsAt({
   connector,
   view,
-  screen,
   onToggle,
 }: {
   connector: ConnectorRecord;
   view: BoxesContent;
-  screen: (p: Point) => { left: number; top: number };
   onToggle: (end: "arrowStart" | "arrowEnd") => void;
 }) {
   const from = view[connector.from.id] as Area & { type: "box" };
   const to = view[connector.to.id] as Area & { type: "box" };
+  if (!from || !to) return null;
   const a = resolve(connector.from, from);
   const b = resolve(connector.to, to);
-  const at = screen({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   return (
     <ArrowControls
-      style={{ left: at.left - 40, top: at.top + 28 }}
+      style={{ left: (a.x + b.x) / 2, top: (a.y + b.y) / 2 }}
       connector={connector}
       onToggle={onToggle}
     />

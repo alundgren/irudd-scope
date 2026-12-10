@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_FOLDER_NAME_MATCHES } from "@irudd-scope/protocol/folder";
 import { Button } from "../../renderer/components/ui/button.tsx";
+import { Input } from "../../renderer/components/ui/input.tsx";
 import type {
   FolderNameMatch,
   FolderPathsState,
@@ -148,13 +149,13 @@ export function FolderSearch({
   const done = search.status === "done" ? search : undefined;
   return (
     <>
-      <input
+      <Input
         className="folder-find-input"
         type="search"
         aria-label="Search file contents"
         placeholder="Search file contents"
         value={query}
-        onChange={(event) => setQuery(event.target.value)}
+        onValueChange={setQuery}
         onKeyDown={(event) => {
           if (event.key === "Escape") setQuery("");
         }}
@@ -186,8 +187,9 @@ export function FolderSearch({
         <ol className="folder-search-results" aria-label="Search results">
           {done.matches.map((match) => (
             <li key={`${match.path}:${match.line}`}>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                className="folder-search-result"
                 aria-current={
                   selected?.path === match.path && selected.line === match.line ? true : undefined
                 }
@@ -199,7 +201,7 @@ export function FolderSearch({
                 <span className="folder-search-text">
                   <Highlighted text={match.text} query={done.query} />
                 </span>
-              </button>
+              </Button>
             </li>
           ))}
         </ol>

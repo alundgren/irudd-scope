@@ -1,5 +1,10 @@
 import { useState, type ReactNode } from "react";
 import type { SessionCall } from "@irudd-scope/sessions/contract";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "../../renderer/components/ui/segmented-control.tsx";
+import { Tabs, TabsList, TabsTab } from "../../renderer/components/ui/tabs.tsx";
 import { modelName } from "./model.ts";
 
 type Options<T extends string> = ReadonlyArray<readonly [value: T, label: string]>;
@@ -19,18 +24,20 @@ export function PageTabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={`fm-tabs ${className ?? ""}`} role="group" aria-label={label}>
-      {pages.map(([value, name]) => (
-        <button
-          key={value}
-          type="button"
-          aria-pressed={page === value}
-          onClick={() => onPage(value)}
-        >
-          {name}
-        </button>
-      ))}
-    </div>
+    <Tabs
+      value={page}
+      onValueChange={(next) => {
+        if (next) onPage(next as T);
+      }}
+    >
+      <TabsList aria-label={label} className={className}>
+        {pages.map(([value, name]) => (
+          <TabsTab key={value} value={value}>
+            {name}
+          </TabsTab>
+        ))}
+      </TabsList>
+    </Tabs>
   );
 }
 
@@ -49,18 +56,21 @@ export function Choice<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div className="fm-choice" role="group" aria-label={label} aria-labelledby={labelledBy}>
+    <SegmentedControl
+      variant="choice"
+      aria-label={label}
+      aria-labelledby={labelledBy}
+      value={value}
+      onValueChange={(next) => {
+        if (next) onChange(next as T);
+      }}
+    >
       {options.map(([option, name]) => (
-        <button
-          key={option}
-          type="button"
-          aria-pressed={value === option}
-          onClick={() => onChange(option)}
-        >
+        <SegmentedControlItem key={option} value={option}>
           {name}
-        </button>
+        </SegmentedControlItem>
       ))}
-    </div>
+    </SegmentedControl>
   );
 }
 

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
+import { checkAutoFocusJsx, checkCssTokens, checkInteractionCss } from "./design-state-checks.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const designDir = path.join(root, "docs", "design");
@@ -219,9 +220,12 @@ const CONTRAST_PAIRS: readonly ContrastCheck[] = [
 export async function runDesignCheck() {
   const failures: string[] = [];
   const docFiles = await listFiles(designDir, ".md");
-  const cssFiles = await listFiles(path.join(root, "apps", "desktop", "src"), ".css");
+  const desktopSrcDir = path.join(root, "apps", "desktop", "src");
+  const cssFiles = await listFiles(desktopSrcDir, ".css");
+  const tsxFiles = await listFiles(desktopSrcDir, ".tsx");
   const tokensCss = await readFile(path.join(rendererDir, "tokens.css"), "utf8");
-  const allCss = (await Promise.all(cssFiles.map((file) => readFile(file, "utf8")))).join("\n");
+  const cssTexts = await Promise.all(cssFiles.map((file) => readFile(file, "utf8")));
+  const allCss = cssTexts.join("\n");
 
   const definedTokens = new Set<string>();
   for (const match of allCss.matchAll(/(--fm-[a-z0-9-]+)\s*:/g)) definedTokens.add(match[1]!);
@@ -346,9 +350,22 @@ export async function runDesignCheck() {
     }
   }
 
+  // 5. Static CSS & JSX interaction-state checks
+  for (let i = 0; i < cssFiles.length; i++) {
+    const rel = path.relative(root, cssFiles[i]!).split(path.sep).join("/");
+    const css = cssTexts[i]!;
+    failures.push(...checkCssTokens(rel, css, definedTokens));
+    failures.push(...checkInteractionCss(rel, css));
+  }
+  for (const file of tsxFiles) {
+    const rel = path.relative(root, file).split(path.sep).join("/");
+    const source = await readFile(file, "utf8");
+    failures.push(...checkAutoFocusJsx(rel, source));
+  }
+
   return {
     failures,
-    summary: `Design check: ${docFiles.length} docs, ${checkedLinks} links, ${checkedTokens} token refs, ${checkedClasses} class refs, ${checkedComponents} components, ${CONTRAST_PAIRS.length} contrast pairs, ${failures.length} failures.`,
+    summary: `Design check: ${docFiles.length} docs, ${checkedLinks} links, ${checkedTokens} token refs, ${checkedClasses} class refs, ${checkedComponents} components, ${CONTRAST_PAIRS.length} contrast pairs, ${cssFiles.length} CSS files, ${tsxFiles.length} TSX files, ${failures.length} failures.`,
   };
 }
 

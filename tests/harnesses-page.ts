@@ -7,7 +7,7 @@ import { join } from "node:path";
 export async function openHarnessesTab(page: Page) {
   await page.keyboard.press("ControlOrMeta+k");
   await page.getByLabel("Search artifacts", { exact: true }).fill("harnesses");
-  await page.getByRole("button", { name: "Harnesses", exact: true }).click();
+  await page.getByRole("option", { name: "Harnesses", exact: true }).click();
   await page.getByRole("tab", { name: "Harnesses", selected: true }).waitFor();
   // Closing search returns focus to its button.
   await page.getByRole("dialog").waitFor({ state: "detached" });

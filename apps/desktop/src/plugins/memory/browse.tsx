@@ -2,8 +2,15 @@ import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import type { LibrarianFilters, LibrarianView } from "@irudd-scope/protocol/librarian";
 import { Button } from "../../renderer/components/ui/button.tsx";
+import { Field, FieldLabel } from "../../renderer/components/ui/field.tsx";
 import { Input } from "../../renderer/components/ui/input.tsx";
-import { NativeSelect, NativeSelectOption } from "../../renderer/components/ui/native-select.tsx";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../../renderer/components/ui/select.tsx";
 import {
   memoryFields,
   type MemoryConcept,
@@ -21,6 +28,7 @@ type Folder = {
 };
 type Page = Folder | MemorySearch | MemoryListPage;
 const STAGES = ["bronze", "silver", "gold", "none"] as const;
+const ALL_FILTER = "__all__";
 
 function Filters({
   filters,
@@ -45,29 +53,39 @@ function Filters({
     label: string,
     key: keyof LibrarianFilters,
     options: { value: string; label: string }[],
-  ) => (
-    <label className="librarian-filter">
-      <span>{label}</span>
-      <NativeSelect
-        aria-label={label}
-        size="sm"
-        value={filters[key] ?? ""}
-        disabled={disabled || unavailable}
-        onChange={(event) => set(key, event.target.value)}
-      >
-        <NativeSelectOption value="">All</NativeSelectOption>
-        {/* Keep the active value selectable even when the current library no longer has it. */}
-        {filters[key] && !options.some((option) => option.value === filters[key]) && (
-          <NativeSelectOption value={filters[key]}>{filters[key]}</NativeSelectOption>
-        )}
-        {options.map((option) => (
-          <NativeSelectOption key={option.value} value={option.value}>
-            {option.label}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
-    </label>
-  );
+  ) => {
+    const active = filters[key];
+    const items = [
+      { value: ALL_FILTER, label: "All" },
+      // Keep the active value selectable even when the current library no longer has it.
+      ...(active && !options.some((option) => option.value === active)
+        ? [{ value: active, label: active }]
+        : []),
+      ...options,
+    ];
+    return (
+      <Field className="librarian-filter">
+        <FieldLabel>{label}</FieldLabel>
+        <Select
+          items={items}
+          value={active ?? ALL_FILTER}
+          disabled={disabled || unavailable}
+          onValueChange={(next) => set(key, !next || next === ALL_FILTER ? "" : next)}
+        >
+          <SelectTrigger size="sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {items.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+    );
+  };
   const count = (values: readonly { value: string; count: number }[] | undefined, value: string) =>
     values?.find((entry) => entry.value === value)?.count ?? 0;
   return (
@@ -255,7 +273,7 @@ export function BrowseView({
             aria-label="Search memory"
             disabled={busy}
           >
-            <Search />
+            <Search aria-hidden="true" />
           </Button>
         </form>
         <Filters

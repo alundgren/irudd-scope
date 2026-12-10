@@ -62,11 +62,12 @@ export function SettingsViewPanel({
           aria-label="Search settings"
           placeholder="Search settings…"
           value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
+          onValueChange={(next) => {
+            setQuery(next);
             setNotice("");
           }}
           autoFocus
+          data-autofocus=""
         />
       </div>
       {notice && (
@@ -84,6 +85,7 @@ export function SettingsViewPanel({
           <div className="settings-empty" role="status">
             <p>No settings match "{query}".</p>
             <Button
+              type="button"
               variant="ghost"
               onClick={() => {
                 setQuery("");

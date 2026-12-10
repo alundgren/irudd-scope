@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Copy } from "lucide-react";
 import { decode } from "@irudd-scope/protocol";
 import { Button } from "../../renderer/components/ui/button.tsx";
+import { Checkbox } from "../../renderer/components/ui/checkbox.tsx";
+import { Field, FieldLabel } from "../../renderer/components/ui/field.tsx";
+import { Input } from "../../renderer/components/ui/input.tsx";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "../../renderer/components/ui/segmented-control.tsx";
 import { localMachineName, useRemotes } from "../../renderer/remote-names.ts";
 import type { TabContext } from "../api.ts";
 import type { Tab } from "../../workspace/contract.ts";
@@ -12,6 +19,7 @@ import { FolderSearch, filterStatus, useFolderFilter } from "./find-panel.tsx";
 import { FolderPreview } from "./preview.tsx";
 import { useFolderEdits } from "./editor.tsx";
 import { ClashQuestion, FolderTransfers, useFolderDrop } from "./transfers.tsx";
+import "./style.css";
 
 function Unavailable({
   status,
@@ -216,14 +224,13 @@ export function FolderView({
         <code className="folder-path" title={data.path}>
           {data.path}
         </code>
-        <label className="folder-ignored">
-          <input
-            type="checkbox"
+        <Field className="folder-ignored">
+          <Checkbox
             checked={data.showIgnored}
-            onChange={(event) => update({ showIgnored: event.target.checked })}
+            onCheckedChange={(checked) => update({ showIgnored: checked === true })}
           />
-          Show ignored files
-        </label>
+          <FieldLabel>Show ignored files</FieldLabel>
+        </Field>
         <Button variant="ghost" size="sm" onClick={() => void copyPath()}>
           <Copy /> {copied ? "Copied" : "Copy path"}
         </Button>
@@ -242,33 +249,29 @@ export function FolderView({
       {status.kind === "ok" ? (
         <div className="folder-body">
           <div className="folder-side" hidden={fullPreview}>
-            <nav className="folder-find-modes fm-choice" aria-label="Find in folder">
-              <button
-                type="button"
-                aria-pressed={mode === "files"}
-                onClick={() => setMode("files")}
-              >
-                Files
-              </button>
-              <button
-                type="button"
-                aria-pressed={mode === "search"}
-                onClick={() => setMode("search")}
-              >
-                Search
-              </button>
-            </nav>
+            <SegmentedControl
+              variant="choice"
+              className="folder-find-modes"
+              aria-label="Find in folder"
+              value={mode}
+              onValueChange={(next) => {
+                if (next === "files" || next === "search") setMode(next);
+              }}
+            >
+              <SegmentedControlItem value="files">Files</SegmentedControlItem>
+              <SegmentedControlItem value="search">Search</SegmentedControlItem>
+            </SegmentedControl>
             <div className="folder-find" hidden={mode !== "files"}>
-              <input
+              <Input
                 className="folder-find-input"
                 type="search"
                 aria-label="Filter by file name"
                 placeholder="Filter by file name"
                 ref={filterInput}
                 value={data.filter}
-                onChange={(event) => {
+                onValueChange={(next) => {
                   resumeFilter(false);
-                  update({ filter: event.target.value.slice(0, 1024) });
+                  update({ filter: next.slice(0, 1024) });
                 }}
                 onKeyDown={(event) => {
                   if (event.key !== "Escape") return;

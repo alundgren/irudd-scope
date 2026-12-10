@@ -1,20 +1,28 @@
-import { useId } from "react";
+import {
+  Switch as SwitchPrimitive,
+  SwitchThumb,
+  createSwitchController,
+} from "@ui-sdk/react/switch";
+import { useId, useState } from "react";
 
-/** A lever: the side its brass knob rests on says on or off, and the word sits beside it. */
 export function Switch({
   label,
   checked,
+  defaultChecked,
   disabled,
   describedBy,
   onCheckedChange,
 }: {
   label: string;
-  checked: boolean;
+  checked?: boolean;
+  defaultChecked?: boolean;
   disabled?: boolean;
   describedBy?: string;
-  onCheckedChange: (checked: boolean) => void;
+  onCheckedChange?: (checked: boolean) => void;
 }) {
   const id = useId();
+  const [uncontrolled, setUncontrolled] = useState(defaultChecked ?? false);
+  const current = checked ?? uncontrolled;
   return (
     <div className="setting-switch">
       <label id={`${id}-label`} htmlFor={id}>
@@ -22,22 +30,26 @@ export function Switch({
       </label>
       <div className="setting-switch-control">
         <span className="setting-switch-state" aria-hidden="true">
-          {checked ? "On" : "Off"}
+          {current ? "On" : "Off"}
         </span>
-        <button
+        <SwitchPrimitive
           id={id}
-          type="button"
           className="fm-toggle"
-          role="switch"
           aria-labelledby={`${id}-label`}
           aria-describedby={describedBy}
-          aria-checked={checked}
+          checked={checked}
+          defaultChecked={defaultChecked}
           disabled={disabled}
-          onClick={() => onCheckedChange(!checked)}
+          onCheckedChange={(next) => {
+            if (checked === undefined) setUncontrolled(next);
+            onCheckedChange?.(next);
+          }}
         >
-          <span className="fm-toggle-lever" aria-hidden="true" />
-        </button>
+          <SwitchThumb className="fm-toggle-lever" aria-hidden="true" />
+        </SwitchPrimitive>
       </div>
     </div>
   );
 }
+
+export { SwitchPrimitive, SwitchThumb, createSwitchController };

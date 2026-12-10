@@ -1,7 +1,7 @@
 import { defineConfig } from "vite-plus";
+import react from "@vitejs/plugin-react";
 import { readdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { promises } from "./tests/promises.ts";
 
 const plugins = readdirSync(new URL("./apps/desktop/src/plugins/", import.meta.url), {
   withFileTypes: true,
@@ -22,7 +22,7 @@ export default defineConfig({
         {
           property: "setPointerCapture",
           message:
-            "Use startPointerDrag or usePointerDrag from renderer/components/ui/pointer-drag.ts so lost capture, blur, and unmount always clean up.",
+            "Use @ui-sdk/core bindDrag or an existing ui-sdk primitive so lost capture, blur, and unmount always clean up.",
         },
       ],
       complexity: ["warn", { max: 10 }],
@@ -31,10 +31,6 @@ export default defineConfig({
     },
     options: { typeAware: true, typeCheck: true, denyWarnings: false },
     overrides: [
-      {
-        files: ["apps/desktop/src/renderer/components/ui/pointer-drag.ts"],
-        rules: { "no-restricted-properties": "off" },
-      },
       ...plugins.map((plugin) => ({
         files: [`apps/desktop/src/plugins/${plugin}/**`],
         rules: {
@@ -65,7 +61,6 @@ export default defineConfig({
     testTimeout: 30_000,
     reporters: ["minimal"],
     experimental: { recordDependencies: true },
-    tags: promises.map(({ name, description }) => ({ name, description })),
     // Project inheritance combines include lists, so each project defines its own.
     projects: [
       {
@@ -73,7 +68,18 @@ export default defineConfig({
         test: {
           name: "standard",
           include: ["tests/**/*.test.ts"],
-          exclude: remoteUpdateTests,
+          exclude: [...remoteUpdateTests, "tests/ui/**"],
+        },
+      },
+      {
+        extends: true,
+        plugins: [react()],
+        test: {
+          name: "ui",
+          environment: "jsdom",
+          include: ["tests/ui/**/*.test.{ts,tsx}"],
+          setupFiles: ["./tests/ui/setup.ts"],
+          css: false,
         },
       },
       { extends: true, test: { name: "remote-updates", include: remoteUpdateTests } },

@@ -53,7 +53,7 @@ The owner decided this. A change keeps it and never trades it for a generic look
   tile and 0 is a plain plate. Change the strength there and nowhere else.
 - **Appearances:** One look. Scope has no light or dark variants, no Appearance setting, and
   does not follow the system appearance.
-- **Borrowed surfaces:** The native title bar, menus, file dialogs and the list a select opens
+- **Borrowed surfaces:** The native title bar, menus and file dialogs
   keep the platform look, drawn dark. Authored HTML and images keep their own styling, as do
   the pictures on canvas cards. A page that sets no colours of its own reads as a dark page.
   The Excalidraw editor keeps its own controls, headings and focus marks, coloured through its
@@ -188,31 +188,37 @@ from its surface. Use these roles; don't copy values.
 
 Shared controls are in [components/ui](../../apps/desktop/src/renderer/components/ui).
 
-| Need                                  | Use                                                         | Not                                       |
-| :------------------------------------ | :---------------------------------------------------------- | :---------------------------------------- |
-| The one main action                   | `.fm-btn--primary` on `button.tsx`                          | A second primary, or yellow on light      |
-| A supporting command                  | `.fm-btn`; `.fm-btn--tool` inside a tab's toolbar           | Link styling for an action                |
-| Cancel or dismiss                     | `.fm-btn--quiet`                                            | A raised button competing with the action |
-| A tool that lies in its surface       | `.fm-btn--flush`, `.fm-btn--icon`                           | A raised cap for every icon               |
-| An exclusive choice of two to four    | `.fm-seg` interlocked keys                                  | Tabs inside a tab, or a select            |
-| Switching what a tool view shows      | `.fm-tabs`                                                  | `.fm-choice`                              |
-| Picking one option for a list         | `.fm-choice`                                                | `.fm-tabs`                                |
-| A choice from a longer list           | `.fm-select` on `native-select.tsx`                         | A custom wheel or dial                    |
-| A setting that applies at once        | `.fm-toggle` lever with the word On or Off, on `switch.tsx` | A checkbox                                |
-| An option that applies with something | A native checkbox                                           | A lever                                   |
-| A typed value                         | `.fm-input`, `.fm-textarea` on `input.tsx`, `textarea.tsx`  | A raised field                            |
-| A decision that blocks                | `.fm-dialog` with corner `.fm-bolt`s, on `dialog.tsx`       | A notice                                  |
-| A problem someone must act on         | `.fm-notice` with its outcome's glyph, words and one action | A dialog                                  |
-| Something that happened, with Undo    | `.fm-notice` with the words and Undo                        | A dialog                                  |
-| An artifact nobody has looked at      | `.unread-dot`                                               | Any other dot, badge or count             |
-| The machine a remote artifact is from | `.fm-dymo`                                                  | Tape as a general tag                     |
-| Work with known progress              | A native `progress` element                                 | A spinner                                 |
-| Work of unknown length                | `.fm-gears` with a few words, on `working.tsx`              | A bare spinner, or gears as decoration    |
-| A movable toolbar or content window   | `floating-overlay.tsx`                                      | A hand-placed absolute box                |
-| Prose Scope renders                   | `.fm-paper` at `--fm-reading-width`                         | Prose on iron or putty                    |
-| A fixed command example               | `.fm-cmd`                                                   | An input well                             |
-| Code, a path, an ID, a shortcut       | `.fm-mono`                                                  | Mono on anything else                     |
-| The one title of a surface            | `.fm-title`                                                 | Uppercase anywhere else                   |
+| Need                                  | Use                                                                          | Not                                       |
+| :------------------------------------ | :--------------------------------------------------------------------------- | :---------------------------------------- |
+| The one main action                   | `.fm-btn--primary` on `button.tsx`                                           | A second primary, or yellow on light      |
+| A supporting command                  | `.fm-btn`; `.fm-btn--tool` inside a tab's toolbar                            | Link styling for an action                |
+| Cancel or dismiss                     | `.fm-btn--quiet`                                                             | A raised button competing with the action |
+| A tool that lies in its surface       | `.fm-btn--flush`, `.fm-btn--icon`                                            | A raised cap for every icon               |
+| An exclusive choice of two to four    | `.fm-seg` interlocked keys on `segmented-control.tsx`                        | Tabs inside a tab, or a select            |
+| Switching what a tool view shows      | `.fm-tabs` on `tabs.tsx`                                                     | `.fm-choice`                              |
+| Picking one option for a list         | `.fm-choice` on `segmented-control.tsx`                                      | `.fm-tabs`                                |
+| A choice from a longer list           | `.fm-select` and `.fm-select-popup` on `select.tsx`                          | A custom wheel or dial                    |
+| A setting that applies at once        | `.fm-toggle` lever with the word On or Off, on `switch.tsx`                  | A checkbox                                |
+| An option that applies with something | `.fm-checkbox` on `checkbox.tsx`                                             | A lever                                   |
+| A typed value                         | `.fm-input`, `.fm-textarea` on `input.tsx`, `textarea.tsx`, with `field.tsx` | A raised field                            |
+| A range value                         | `.fm-slider` with brass grip on `slider.tsx`                                 | A custom dial                             |
+| A decision that blocks                | `.fm-dialog` with corner `.fm-bolt`s, on `dialog.tsx` or `alert-dialog.tsx`  | A notice                                  |
+| A floating panel beside its trigger   | `.fm-popover` on `popover.tsx`                                               | A modal dialog                            |
+| A list of actions from a button       | `.fm-menu` and `.fm-menu-item` on `menu.tsx`                                 | A select                                  |
+| Searchable actions or items           | `.fm-command` on `command.tsx`                                               | A hand-rolled list                        |
+| A collapsible section                 | `collapsible.tsx`                                                            | An unlabelled disclosure                  |
+| Split panes with a brass divider      | `.fm-resizable-handle` on `resizable.tsx`                                    | A custom drag listener                    |
+| A problem someone must act on         | `.fm-notice` with its outcome's glyph, words and one action                  | A dialog                                  |
+| Something that happened, with Undo    | `.fm-notice` with the words and Undo                                         | A dialog                                  |
+| An artifact nobody has looked at      | `.unread-dot`                                                                | Any other dot, badge or count             |
+| The machine a remote artifact is from | `.fm-dymo`                                                                   | Tape as a general tag                     |
+| Work with known progress              | `.fm-progress` on `progress.tsx` or a native `progress` element              | A spinner                                 |
+| Work of unknown length                | `.fm-gears` with a few words, on `working.tsx`                               | A bare spinner, or gears as decoration    |
+| A movable toolbar or content window   | `floating-overlay.tsx`                                                       | A hand-placed absolute box                |
+| Prose Scope renders                   | `.fm-paper` at `--fm-reading-width`                                          | Prose on iron or putty                    |
+| A fixed command example               | `.fm-cmd`                                                                    | An input well                             |
+| Code, a path, an ID, a shortcut       | `.fm-mono`                                                                   | Mono on anything else                     |
+| The one title of a surface            | `.fm-title`                                                                  | Uppercase anywhere else                   |
 
 ## Contrast
 
@@ -261,8 +267,9 @@ Settled. Reviewers don't raise these as gaps.
   uppercase.
 - **Motion preference:** With reduced motion requested, travel durations are zero and every
   state still changes.
-- **Left out on purpose:** ARIA and screen reader semantics; existing keyboard use keeps
-  working. Sound. A second theme. A tab count limit. Rust, wear and lamps.
+- **Left out on purpose:** Screen-reader polish beyond what `@ui-sdk` provides automatically (ARIA
+  roles, states and keyboard interactions come from `@ui-sdk` controls). Sound. A second theme. A
+  tab count limit. Rust, wear and lamps.
 
 ## Enforced rules
 

@@ -1,14 +1,27 @@
 import { useEffect, useState } from "react";
 import type { RetroConfiguration, RetroRuntime } from "@irudd-scope/protocol/retro";
 import { Button } from "./components/ui/button.tsx";
+import { Checkbox } from "./components/ui/checkbox.tsx";
+import { Field, FieldLabel } from "./components/ui/field.tsx";
 import { Input } from "./components/ui/input.tsx";
-import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.tsx";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./components/ui/select.tsx";
 import { Working } from "./components/ui/working.tsx";
 import { SettingsSection } from "./settings-section.tsx";
 import { RetroHistory } from "./retro-history.tsx";
 import { retroError } from "./retro-error.ts";
 import { isPersonalMemoryDestination } from "../memory-contract.ts";
 import { useMemory } from "./memory-state.ts";
+
+const REPOSITORY_CHOICE_ITEMS = [
+  { value: "include", label: "Include" },
+  { value: "exclude", label: "Exclude" },
+];
 
 type Source = RetroConfiguration["sources"][number];
 const destinationLabel = {
@@ -184,25 +197,32 @@ export function RetroSettings({ query }: { query: string }) {
                     : source.name}
               </p>
               <label className="retro-option">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={source.included}
-                  onChange={(event) => updateSource(source.id, { included: event.target.checked })}
+                  disabled={busy}
+                  onCheckedChange={(included) =>
+                    updateSource(source.id, { included: included === true })
+                  }
                 />
                 <span>Include {source.name}</span>
               </label>
               <div className="retro-runtime-choices">
                 {(["codex", "claude"] as const).map((runtime) => (
                   <label className="retro-option" key={runtime}>
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={source.runtimes.includes(runtime)}
-                      onChange={(event) => {
-                        const checked = event.target.checked;
+                      disabled={busy}
+                      aria-label={
+                        configuration.sources.length > 1
+                          ? `${runtime === "codex" ? "Codex" : "Claude"} sessions on ${source.name}`
+                          : undefined
+                      }
+                      onCheckedChange={(checked) => {
                         updateSource(source.id, {
-                          runtimes: checked
-                            ? [...source.runtimes, runtime]
-                            : source.runtimes.filter((value: RetroRuntime) => value !== runtime),
+                          runtimes:
+                            checked === true
+                              ? [...source.runtimes, runtime]
+                              : source.runtimes.filter((value: RetroRuntime) => value !== runtime),
                         });
                       }}
                     />
@@ -216,22 +236,27 @@ export function RetroSettings({ query }: { query: string }) {
                   Leave blank for the runtime's usual directory on this machine.
                 </p>
                 {(["codex", "claude"] as const).map((runtime) => (
-                  <label key={runtime}>
-                    {runtime === "codex" ? "Codex root" : "Claude root"}
+                  <Field key={runtime}>
+                    <FieldLabel>{runtime === "codex" ? "Codex root" : "Claude root"}</FieldLabel>
                     <Input
                       value={source.runtimeRoots[runtime] ?? ""}
+                      aria-label={
+                        configuration.sources.length > 1
+                          ? `${runtime === "codex" ? "Codex" : "Claude"} root on ${source.name}`
+                          : undefined
+                      }
                       spellCheck={false}
                       placeholder={runtime === "codex" ? "~/.codex" : "~/.claude"}
-                      onChange={(event) =>
+                      onValueChange={(value) =>
                         updateSource(source.id, {
                           runtimeRoots: {
                             ...source.runtimeRoots,
-                            [runtime]: event.target.value || null,
+                            [runtime]: value || null,
                           },
                         })
                       }
                     />
-                  </label>
+                  </Field>
                 ))}
               </details>
             </fieldset>
@@ -251,36 +276,44 @@ export function RetroSettings({ query }: { query: string }) {
           {configuration.repositories.map((repository) => (
             <div className="retro-repository" key={repository.repository}>
               <span>{repository.repository}</span>
-              <NativeSelect
-                aria-label={`Review ${repository.repository}`}
+              <Select
+                items={REPOSITORY_CHOICE_ITEMS}
                 disabled={busy}
                 value={repository.included ? "include" : "exclude"}
-                onChange={(event) =>
+                onValueChange={(next) => {
+                  if (!next) return;
                   change({
                     ...configuration,
                     repositories: configuration.repositories.map((entry) =>
                       entry.repository === repository.repository
-                        ? { ...entry, included: event.target.value === "include" }
+                        ? { ...entry, included: next === "include" }
                         : entry,
                     ),
-                  })
-                }
+                  });
+                }}
               >
-                <NativeSelectOption value="include">Include</NativeSelectOption>
-                <NativeSelectOption value="exclude">Exclude</NativeSelectOption>
-              </NativeSelect>
+                <SelectTrigger aria-label={`Review ${repository.repository}`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {REPOSITORY_CHOICE_ITEMS.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           ))}
           <h3>Optional memory</h3>
           <label className="retro-option">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={configuration.memory.enabled}
               disabled={busy}
-              onChange={(event) =>
+              onCheckedChange={(enabled) =>
                 change({
                   ...configuration,
-                  memory: { ...configuration.memory, enabled: event.target.checked },
+                  memory: { ...configuration.memory, enabled: enabled === true },
                 })
               }
             />
@@ -322,6 +355,7 @@ export function RetroSettings({ query }: { query: string }) {
                         type="button"
                         variant="ghost"
                         disabled={busy}
+                        data-agent-confirm={`Removes memory destination ${destination.path} from retrospective settings`}
                         onClick={() =>
                           change({
                             ...configuration,

@@ -40,6 +40,7 @@ export function AgentToolSettings({
               type="button"
               variant="ghost"
               disabled={disabled}
+              data-agent-confirm="Removes the installed Scope CLI"
               onClick={() => run(() => window.scope.removeCli())}
             >
               Remove CLI
@@ -74,6 +75,7 @@ export function AgentToolSettings({
               type="button"
               variant="ghost"
               disabled={disabled}
+              data-agent-confirm="Removes the installed Scope publishing skill"
               onClick={() => run(() => window.scope.removeSkill())}
             >
               Remove skill
