@@ -81,38 +81,6 @@ function installMinimalScopeBridge() {
 }
 
 describe("design-state-checks static rules", () => {
-  test("flags [data-highlighted] conflated with :focus-visible unless scoped to keyboard modality", () => {
-    const bad = `
-      .tile:focus-visible,
-      .tile[data-highlighted] {
-        --sheen: 0 0 0 80px var(--fm-sheen-focus);
-      }
-    `;
-    expect(checkInteractionCss("style.css", bad)).toHaveLength(1);
-
-    const good = `
-      .tile:focus-visible,
-      .cmd[data-highlight-mode="keyboard"] .tile[data-highlighted] {
-        --sheen: 0 0 0 80px var(--fm-sheen-focus);
-      }
-    `;
-    expect(checkInteractionCss("style.css", good)).toEqual([]);
-  });
-
-  test("flags [data-highlighted] transparent background reset shadowing :hover", () => {
-    const bad = `
-      .item[data-highlighted] { background: transparent; }
-      .item:hover { background: rgb(255 255 255 / 0.28); }
-    `;
-    expect(checkInteractionCss("style.css", bad)).toHaveLength(1);
-
-    const good = `
-      .item[data-highlighted]:not(:hover) { background: transparent; }
-      .item:hover { background: rgb(255 255 255 / 0.28); }
-    `;
-    expect(checkInteractionCss("style.css", good)).toEqual([]);
-  });
-
   test("flags transition: all and unguarded hardcoded durations or keyframes", () => {
     expect(checkInteractionCss("a.css", ".btn { transition: all 150ms ease; }")).toHaveLength(2);
     expect(

@@ -9,7 +9,7 @@ import {
   type RunReport,
   type Size,
 } from "./ui-inspect.ts";
-import { probeDialogFocus, probeHoverRoundTrip } from "./ui-inspect-probes.ts";
+import { probeInteractiveStates } from "./ui-inspect-probes.ts";
 import { launchIsolatedScope, scopeStates } from "./ui-inspect-states.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -85,8 +85,7 @@ async function main(): Promise<number> {
     });
 
     for (const target of stateNames) {
-      const spec = allStates[target]!;
-      await spec.setup({ page, app });
+      await allStates[target]!({ page, app });
       for (let sizeIndex = 0; sizeIndex < sizes.length; sizeIndex++) {
         const size = sizes[sizeIndex]!;
         const measured = await setElectronWindow(app, page, size, 1);
@@ -110,12 +109,13 @@ async function main(): Promise<number> {
           errors,
         );
         if (!values["no-probes"] && sizeIndex === 0) {
-          if (spec.focusProbe) {
-            report.failures.push(...(await probeDialogFocus(page, spec.focusProbe)));
-          }
-          if (spec.hoverProbes?.length) {
-            report.failures.push(...(await probeHoverRoundTrip(page, spec.hoverProbes)));
-          }
+          const probe = await probeInteractiveStates(app, page, { ignore: ".excalidraw, iframe" });
+          report.failures.push(...probe.failures);
+          report.observations.push({
+            kind: "probes",
+            where: target,
+            detail: `probed ${probe.probed} distinct controls`,
+          });
         }
         const notApplied = sameSize(measured, size)
           ? undefined

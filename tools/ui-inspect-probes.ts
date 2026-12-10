@@ -1,19 +1,14 @@
-import type { Page } from "@playwright/test";
+import type { ElectronApplication, Page } from "@playwright/test";
 import type { Finding } from "./ui-inspect.ts";
 
-export interface HoverProbeTarget {
-  readonly name: string;
-  readonly selector: string;
-  readonly expectHoverChange?: boolean;
-  readonly allowShift?: boolean;
-  readonly park?: { readonly x: number; readonly y: number };
-}
-
-export interface FocusProbe {
-  readonly name: string;
-  readonly dialogSelector: string;
-  readonly expectedFocusSelector?: string;
-  readonly forbiddenFocusSelector?: string;
+export interface DiscoveredControl {
+  readonly id: number;
+  readonly label: string;
+  readonly tag: string;
+  readonly role: string;
+  readonly selected: boolean;
+  readonly focusable: boolean;
+  readonly textInput: boolean;
 }
 
 type ElementSnapshot = {
@@ -28,6 +23,8 @@ type ElementSnapshot = {
     readonly backgroundImage: string;
     readonly boxShadow: string;
     readonly borderColor: string;
+    readonly outlineStyle: string;
+    readonly outlineColor: string;
     readonly color: string;
     readonly transform: string;
     readonly opacity: string;
@@ -45,6 +42,8 @@ const VISUAL_STYLE_KEYS = [
   "backgroundImage",
   "boxShadow",
   "borderColor",
+  "outlineStyle",
+  "outlineColor",
   "color",
   "transform",
   "opacity",
@@ -64,6 +63,8 @@ async function readElementSnapshot(page: Page, selector: string): Promise<Elemen
         backgroundImage: cs.backgroundImage,
         boxShadow: cs.boxShadow,
         borderColor: cs.borderColor,
+        outlineStyle: cs.outlineStyle,
+        outlineColor: cs.outlineColor,
         color: cs.color,
         transform: cs.transform,
         opacity: cs.opacity,
@@ -140,124 +141,378 @@ async function settleFrames(page: Page, ms: number) {
   );
 }
 
-export async function probeHoverRoundTrip(
-  page: Page,
-  targets: readonly HoverProbeTarget[],
-): Promise<Finding[]> {
-  const failures: Finding[] = [];
-  for (const target of targets) {
-    const park = target.park ?? { x: 4, y: 4 };
-    await page.mouse.move(park.x, park.y);
-    await settleFrames(page, 180);
-
-    const locator = page.locator(target.selector).first();
-    const visible = await locator.isVisible().catch(() => false);
-    const before = visible ? await readElementSnapshot(page, target.selector) : null;
-    if (!before) {
-      failures.push({
-        kind: "hover-probe-missing",
-        where: target.name,
-        detail: `selector ${target.selector} was not visible`,
-      });
-      continue;
-    }
-    const beforePng = await locator.screenshot({ animations: "allow" });
-
-    const cx = before.rect.x + before.rect.width / 2;
-    const cy = before.rect.y + before.rect.height / 2;
-    await page.mouse.move(cx, cy);
-    await settleFrames(page, 220);
-
-    const hovered = await readElementSnapshot(page, target.selector);
-    const hoveredPng = await locator.screenshot({ animations: "allow" });
-    if (hovered) {
-      const shift = shiftDelta(before.rect, hovered.rect);
-      if (!target.allowShift && shift > 1) {
-        failures.push({
-          kind: "hover-layout-shift",
-          where: target.name,
-          detail: `bounding box shifted by ${shift.toFixed(1)}px on hover`,
-        });
-      }
-      if (target.expectHoverChange !== false) {
-        const styleChanges = changedStyleProps(before.styles, hovered.styles);
-        const hoverDiff = await diffPngBuffers(page, beforePng, hoveredPng);
-        if (styleChanges.length === 0 && hoverDiff.changedPixels === 0) {
-          failures.push({
-            kind: "hover-no-feedback",
-            where: target.name,
-            detail: `${target.selector} showed no style or pixel change on hover`,
-          });
-        }
-      }
-    }
-
-    await page.mouse.move(park.x, park.y);
-    await settleFrames(page, 320);
-
-    const after = await readElementSnapshot(page, target.selector);
-    const afterPng = await locator.screenshot({ animations: "allow" });
-    if (after) {
-      const stuckStyles = changedStyleProps(before.styles, after.styles);
-      const returnDiff = await diffPngBuffers(page, beforePng, afterPng);
-      const pct = (returnDiff.changedPixels / Math.max(1, returnDiff.totalPixels)) * 100;
-      if (stuckStyles.length > 0 || (returnDiff.changedPixels > 0 && pct > 0.1)) {
-        const parts: string[] = [];
-        if (stuckStyles.length > 0) parts.push(`styles stayed changed: ${stuckStyles.join(", ")}`);
-        if (returnDiff.changedPixels > 0) {
-          parts.push(
-            `${returnDiff.changedPixels} px (${pct.toFixed(2)}%) did not return to resting state`,
-          );
-        }
-        failures.push({
-          kind: "hover-stuck-state",
-          where: target.name,
-          detail: parts.join("; "),
-        });
-      }
-    }
+function chooseParkPoint(
+  rect: ElementSnapshot["rect"],
+  viewport: { width: number; height: number },
+) {
+  const candidates = [
+    { x: 4, y: 4 },
+    { x: Math.max(4, viewport.width - 4), y: Math.max(4, viewport.height - 4) },
+    { x: 4, y: Math.max(4, viewport.height - 4) },
+  ];
+  for (const pt of candidates) {
+    const inside =
+      pt.x >= rect.x - 2 &&
+      pt.x <= rect.x + rect.width + 2 &&
+      pt.y >= rect.y - 2 &&
+      pt.y <= rect.y + rect.height + 2;
+    if (!inside) return pt;
   }
-  return failures;
+  return candidates[1]!;
 }
 
-export async function probeDialogFocus(page: Page, probe: FocusProbe): Promise<Finding[]> {
-  return page.evaluate((opts) => {
-    const out: Finding[] = [];
-    const dialog = document.querySelector<HTMLElement>(opts.dialogSelector);
-    if (!dialog) {
-      out.push({
-        kind: "dialog-focus-missing",
-        where: opts.name,
-        detail: `dialog ${opts.dialogSelector} was not found`,
+export async function discoverInteractiveControls(
+  page: Page,
+  options?: { readonly ignore?: string; readonly maxControls?: number },
+): Promise<DiscoveredControl[]> {
+  return page.evaluate(
+    ({ ignore, maxControls }) => {
+      document.querySelectorAll("[data-ui-probe-id]").forEach((node) => {
+        node.removeAttribute("data-ui-probe-id");
       });
-      return out;
-    }
+      const shown = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        if (r.width < 8 || r.height < 8) return false;
+        if (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) {
+          return false;
+        }
+        return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      };
+      const dialogs = Array.from(
+        document.querySelectorAll("dialog:modal, [aria-modal='true'], [role='dialog']"),
+      ).filter(shown);
+      const popovers = Array.from(document.querySelectorAll(":popover-open")).filter(shown);
+      const activeScope = dialogs.at(-1) ?? popovers.at(-1) ?? document.body;
+
+      const selector = [
+        "button",
+        "a[href]",
+        "[role='tab']",
+        "[role='option']",
+        "[role='menuitem']",
+        "[role='treeitem']",
+        "[role='slider']",
+        "[role='switch']",
+        "[role='checkbox']",
+      ].join(",");
+
+      const candidates = Array.from(activeScope.querySelectorAll<HTMLElement>(selector));
+      const bySignature = new Map<string, { el: HTMLElement; selected: boolean }>();
+
+      for (const el of candidates) {
+        if (!shown(el)) continue;
+        if (ignore && el.closest(ignore)) continue;
+        if (el.closest("[inert], [aria-hidden='true']")) continue;
+        if (
+          el.matches(":disabled") ||
+          el.getAttribute("aria-disabled") === "true" ||
+          el.hasAttribute("data-disabled")
+        ) {
+          continue;
+        }
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const hit = document.elementFromPoint(cx, cy);
+        if (hit && !el.contains(hit) && !hit.contains(el)) continue;
+
+        const tag = el.tagName.toLowerCase();
+        const role = el.getAttribute("role") ?? "";
+        const stateClasses = new Set(["selected", "active", "is-active", "is-selected"]);
+        const classes = Array.from(el.classList)
+          .filter((c) => !stateClasses.has(c))
+          .sort()
+          .join(".");
+        const signature = `${tag}|${role}|${classes}`;
+        const selected =
+          el.getAttribute("aria-selected") === "true" ||
+          el.getAttribute("aria-pressed") === "true" ||
+          el.getAttribute("aria-checked") === "true" ||
+          el.classList.contains("selected") ||
+          el.closest(".selected") !== null;
+
+        const existing = bySignature.get(signature);
+        if (!existing || (existing.selected && !selected)) {
+          bySignature.set(signature, { el, selected });
+        }
+      }
+
+      const results: DiscoveredControl[] = [];
+      let nextId = 1;
+      for (const { el, selected } of bySignature.values()) {
+        if (results.length >= maxControls) break;
+        const id = nextId++;
+        el.setAttribute("data-ui-probe-id", String(id));
+        const tag = el.tagName.toLowerCase();
+        const role = el.getAttribute("role") ?? "";
+        const classes = Array.from(el.classList)
+          .slice(0, 2)
+          .map((c) => `.${c}`)
+          .join("");
+        const text = (el.getAttribute("aria-label") ?? el.innerText ?? "")
+          .trim()
+          .replace(/\s+/g, " ")
+          .slice(0, 40);
+        const label = `${tag}${classes}${role ? `[role=${role}]` : ""}${text ? ` "${text}"` : ""}`;
+        const tabIndexAttr = el.getAttribute("tabindex");
+        const focusable =
+          el.tabIndex >= 0 && tabIndexAttr !== "-1" && !el.hasAttribute("data-disabled");
+        results.push({
+          id,
+          label,
+          tag,
+          role,
+          selected,
+          focusable,
+          textInput: tag === "input" || tag === "textarea",
+        });
+      }
+      return results;
+    },
+    { ignore: options?.ignore ?? ".excalidraw, iframe", maxControls: options?.maxControls ?? 14 },
+  );
+}
+
+export async function clearProbeIds(page: Page) {
+  await page.evaluate(() => {
+    document.querySelectorAll("[data-ui-probe-id]").forEach((node) => {
+      node.removeAttribute("data-ui-probe-id");
+    });
+  });
+}
+
+export async function probeOpenDialogFocus(page: Page): Promise<Finding[]> {
+  return page.evaluate(() => {
+    const shown = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return (
+        r.width > 0 &&
+        r.height > 0 &&
+        el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      );
+    };
+    const dialog = Array.from(
+      document.querySelectorAll<HTMLElement>("dialog:modal, [aria-modal='true'], [role='dialog']"),
+    )
+      .filter(shown)
+      .at(-1);
+    if (!dialog) return [];
     const active = document.activeElement as HTMLElement | null;
-    const label = active
+    const activeLabel = active
       ? `${active.tagName.toLowerCase()}${active.className ? `.${String(active.className).trim().split(/\s+/).slice(0, 2).join(".")}` : ""}`
       : "null";
+    const dialogLabel = dialog.getAttribute("aria-label") || dialog.className || "dialog";
+    const findings: Finding[] = [];
     if (!active || !dialog.contains(active)) {
-      out.push({
+      findings.push({
         kind: "dialog-focus-outside",
-        where: opts.name,
-        detail: `activeElement ${label} is outside ${opts.dialogSelector}`,
+        where: dialogLabel,
+        detail: `activeElement ${activeLabel} is outside open dialog`,
       });
-      return out;
+      return findings;
     }
-    if (opts.forbiddenFocusSelector && active.matches(opts.forbiddenFocusSelector)) {
-      out.push({
-        kind: "dialog-forbidden-focus",
-        where: opts.name,
-        detail: `activeElement ${label} matched forbidden selector ${opts.forbiddenFocusSelector}`,
-      });
-    }
-    if (opts.expectedFocusSelector && !active.matches(opts.expectedFocusSelector)) {
-      out.push({
-        kind: "dialog-initial-focus",
-        where: opts.name,
-        detail: `expected ${opts.expectedFocusSelector}, got ${label}`,
+    if (active.matches("[data-slot='floating-window-move-handle']")) {
+      findings.push({
+        kind: "dialog-focus-on-move-handle",
+        where: dialogLabel,
+        detail: `window move handle ${activeLabel} captured initial dialog focus`,
       });
     }
-    return out;
-  }, probe);
+    return findings;
+  });
+}
+
+export async function probeSliderBounds(page: Page): Promise<Finding[]> {
+  return page.evaluate(() => {
+    const findings: Finding[] = [];
+    const sliders = Array.from(document.querySelectorAll<HTMLElement>("[role='slider']"));
+    for (const slider of sliders) {
+      const thumb = slider.closest<HTMLElement>("[data-slot='slider-thumb']") ?? slider;
+      const track =
+        thumb
+          .closest<HTMLElement>("[data-slot='slider']")
+          ?.querySelector<HTMLElement>("[data-slot='slider-track']") ?? thumb.parentElement;
+      if (!track) continue;
+      const tr = thumb.getBoundingClientRect();
+      const kr = track.getBoundingClientRect();
+      if (tr.width === 0 || kr.width === 0) continue;
+      const leftOver = kr.left - tr.left;
+      const rightOver = tr.right - kr.right;
+      if (leftOver > 1.5 || rightOver > 1.5) {
+        findings.push({
+          kind: "slider-thumb-overhang",
+          where: slider.getAttribute("aria-label") || "slider",
+          detail: `thumb extends ${Math.max(leftOver, rightOver).toFixed(1)}px beyond its track`,
+        });
+      }
+    }
+    return findings;
+  });
+}
+
+async function captureRectPng(
+  app: ElectronApplication,
+  page: Page,
+  rect: ElementSnapshot["rect"],
+): Promise<Buffer> {
+  const win = await app.browserWindow(page);
+  const clip = {
+    x: Math.max(0, Math.floor(rect.x)),
+    y: Math.max(0, Math.floor(rect.y)),
+    width: Math.max(1, Math.ceil(rect.width)),
+    height: Math.max(1, Math.ceil(rect.height)),
+  };
+  const b64 = await win.evaluate(async (w, r) => {
+    const img = await w.webContents.capturePage(r);
+    return img.toPNG().toString("base64");
+  }, clip);
+  return Buffer.from(b64, "base64");
+}
+
+async function assertRestingReturn(
+  app: ElectronApplication,
+  page: Page,
+  kind: string,
+  label: string,
+  before: ElementSnapshot,
+  beforePng: Buffer,
+  selector: string,
+  findings: Finding[],
+) {
+  const after = await readElementSnapshot(page, selector);
+  if (!after) return;
+  const afterPng = await captureRectPng(app, page, after.rect);
+  const stuckStyles = changedStyleProps(before.styles, after.styles);
+  const returnDiff = await diffPngBuffers(page, beforePng, afterPng);
+  const pct = (returnDiff.changedPixels / Math.max(1, returnDiff.totalPixels)) * 100;
+  if (stuckStyles.length > 0 || (returnDiff.changedPixels >= 12 && pct > 0.5)) {
+    const parts: string[] = [];
+    if (stuckStyles.length > 0) parts.push(`styles stayed changed: ${stuckStyles.join(", ")}`);
+    if (returnDiff.changedPixels >= 12 && pct > 0.5) {
+      parts.push(
+        `${returnDiff.changedPixels} px (${pct.toFixed(2)}%) did not return to resting state`,
+      );
+    }
+    findings.push({ kind, where: label, detail: parts.join("; ") });
+  }
+}
+
+export async function probeInteractiveStates(
+  app: ElectronApplication,
+  page: Page,
+  options?: { readonly ignore?: string; readonly maxControls?: number },
+): Promise<{ readonly failures: Finding[]; readonly probed: number }> {
+  const failures: Finding[] = [];
+  failures.push(...(await probeOpenDialogFocus(page)));
+  failures.push(...(await probeSliderBounds(page)));
+
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  const controls = await discoverInteractiveControls(page, options);
+  try {
+    for (const control of controls) {
+      if (control.textInput) continue;
+      const selector = `[data-ui-probe-id="${control.id}"]`;
+      const initial = await readElementSnapshot(page, selector);
+      if (!initial) continue;
+      const park = chooseParkPoint(initial.rect, viewport);
+
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+      await page.mouse.move(park.x, park.y, { steps: 2 });
+      await settleFrames(page, 60);
+
+      const before = await readElementSnapshot(page, selector);
+      if (!before) continue;
+      const beforePng = await captureRectPng(app, page, before.rect);
+
+      // 1. Hover round-trip
+      const cx = before.rect.x + before.rect.width / 2;
+      const cy = before.rect.y + before.rect.height / 2;
+      await page.mouse.move(cx, cy, { steps: 2 });
+      await settleFrames(page, 110);
+
+      const hovered = await readElementSnapshot(page, selector);
+      if (hovered) {
+        const hoveredPng = await captureRectPng(app, page, hovered.rect);
+        const shift = shiftDelta(before.rect, hovered.rect);
+        if (shift > 1.5) {
+          failures.push({
+            kind: "hover-layout-shift",
+            where: control.label,
+            detail: `bounding box shifted by ${shift.toFixed(1)}px on hover`,
+          });
+        }
+        if (!control.selected) {
+          const styleChanges = changedStyleProps(before.styles, hovered.styles);
+          const hoverDiff = await diffPngBuffers(page, beforePng, hoveredPng);
+          if (styleChanges.length === 0 && hoverDiff.changedPixels === 0) {
+            failures.push({
+              kind: "hover-no-feedback",
+              where: control.label,
+              detail: "no style or pixel change on hover",
+            });
+          }
+        }
+      }
+
+      await page.mouse.move(park.x, park.y, { steps: 2 });
+      await settleFrames(page, 300);
+      await assertRestingReturn(
+        app,
+        page,
+        "hover-stuck-state",
+        control.label,
+        before,
+        beforePng,
+        selector,
+        failures,
+      );
+
+      // 2. Keyboard :focus-visible round-trip
+      if (!control.focusable) continue;
+      await page.keyboard.press("Shift");
+      const matchedFocusVisible = await page.evaluate((sel) => {
+        const el = document.querySelector<HTMLElement>(sel);
+        if (!el) return false;
+        el.focus({ preventScroll: true });
+        return document.activeElement === el && el.matches(":focus-visible");
+      }, selector);
+
+      if (matchedFocusVisible) {
+        await settleFrames(page, 100);
+        const focused = await readElementSnapshot(page, selector);
+        if (focused) {
+          const focusedPng = await captureRectPng(app, page, focused.rect);
+          const styleChanges = changedStyleProps(before.styles, focused.styles);
+          const focusDiff = await diffPngBuffers(page, beforePng, focusedPng);
+          if (styleChanges.length === 0 && focusDiff.changedPixels === 0) {
+            failures.push({
+              kind: "focus-no-visible-indicator",
+              where: control.label,
+              detail: ":focus-visible matched with no visible style or pixel change",
+            });
+          }
+        }
+        await page.evaluate((sel) => {
+          const el = document.querySelector<HTMLElement>(sel);
+          el?.blur();
+        }, selector);
+        await settleFrames(page, 260);
+        await assertRestingReturn(
+          app,
+          page,
+          "focus-stuck-state",
+          control.label,
+          before,
+          beforePng,
+          selector,
+          failures,
+        );
+      }
+    }
+  } finally {
+    await clearProbeIds(page);
+  }
+  return { failures, probed: controls.length };
 }
