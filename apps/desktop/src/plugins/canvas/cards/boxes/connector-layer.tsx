@@ -243,6 +243,7 @@ export function ConnectorLabels({
           aria-label="Connector label"
           placeholder="Connector label"
           autoFocus
+          data-autofocus=""
           maxLength={MAX_TEXT}
           style={style}
           value={connector.label ?? ""}

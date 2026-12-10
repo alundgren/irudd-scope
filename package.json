@@ -9,6 +9,7 @@
     "check": "vp fmt --check && vp exec node tools/lint.ts && vp exec node tools/design-check.ts && vp exec node tools/test.ts --project=standard --project=ui --since-last-run",
     "design:check": "vp exec node tools/design-check.ts",
     "ui:inspect": "vp exec node tools/ui-inspect-scope.ts",
+    "ui:diff": "vp exec node tools/ui-diff.ts",
     "test": "vp exec node tools/test.ts --project=standard --project=ui",
     "test:ui": "vp test run --project=ui",
     "test:remote-updates": "vp exec node tools/test.ts --project=remote-updates",

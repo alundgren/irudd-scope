@@ -1004,7 +1004,7 @@ input[type="checkbox"]:not(.excalidraw *):disabled {
   height: 10px;
   color: var(--fm-text);
   transform: scale(1);
-  transition: transform var(--fm-dur-quick) var(--fm-spring-light);
+  transition: transform var(--fm-dur-mark) var(--fm-spring-light);
 }
 .fm-checkbox-indicator[data-starting-style],
 .fm-checkbox-indicator[data-ending-style] {
@@ -2292,6 +2292,11 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .presentation-pointer-trail:nth-child(3) {
   opacity: 0.65;
   transition-duration: 45ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .presentation-pointer-trail {
+    transition: none;
+  }
 }
 .presentation-pointer-tip {
   width: 18px;

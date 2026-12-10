@@ -126,9 +126,24 @@ a finding. Direct Vite+ commands do not apply the exception registry.
 Tests import from `vite-plus/test`. Use the `ui` jsdom suite (`tests/ui/`) with
 `@testing-library/react`, `@ui-sdk/core/testing` (`mount`, `checkPattern`,
 `checkServer`, `checkDirection`), and `createAgent` for fast component, primitive,
-and interaction checks. Keep Electron Playwright tests (`tests/*.test.ts`) for
+and interaction checks. Shared helpers in `tests/ui/state-contracts.ts` cover
+dialog initial/final focus round-trips, pointer vs keyboard highlight modality,
+and cancelled drag cleanup. Keep Electron Playwright tests (`tests/*.test.ts`) for
 real-browser layout, top-layer popups, iframe sandboxes, native views, IPC, and
 persistence journeys.
+
+`vp run design:check` validates design-doc references and contrast pairs alongside
+static CSS and JSX interaction-state checks (`var(--fm-*)` resolution, keyboard-scoped
+`[data-highlighted]` rules, hover-specificity collisions, `transition: all`,
+`prefers-reduced-motion` coverage, and `data-autofocus` alongside JSX `autoFocus`).
+`vp run ui:inspect` launches an isolated synthetic Scope session across workspace,
+drawer, trashcan, search, settings, prompts, harnesses, sessions, canvas, boxes,
+and folder states; by default it also runs hover/leave round-trip probes (checking
+hover feedback, layout stability, and exact pixel/style return on leave) and dialog
+initial-focus probes (`--no-probes` skips them). For large UI refactors,
+`vp run ui:diff -- --base=main` captures idle, hover, and hover-leave screenshots
+against a cached worktree of `--base` and writes side-by-side diff composites under
+`.scope-dev/ui-diff/` (use `--clean-cache` to remove cached base worktrees).
 
 Derive expected results from requirements, domain facts, and intended contracts. Verify what
 users can observe, such as content after restart, keyboard and focus behavior, or preserved edits after a
