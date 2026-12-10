@@ -67,6 +67,7 @@ export function SettingsViewPanel({
             setNotice("");
           }}
           autoFocus
+          data-autofocus=""
         />
       </div>
       {notice && (

@@ -2482,6 +2482,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   height: auto;
   min-height: 76px;
   padding: var(--fm-space-3) var(--fm-space-2);
+  border-radius: var(--fm-radius-control);
   border-color: var(--fm-cap-edge);
   background:
     linear-gradient(
@@ -2500,10 +2501,21 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   text-align: center;
   white-space: normal;
 }
+.fm-btn.control-action[data-highlighted] {
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--face-hi) var(--fm-veil-cap), transparent),
+      color-mix(in srgb, var(--face) var(--fm-veil-cap), transparent) 48%,
+      color-mix(in srgb, var(--face-lo) var(--fm-veil-cap), transparent)
+    ),
+    var(--fm-tex-grain), linear-gradient(180deg, var(--face-hi), var(--face) 48%, var(--face-lo));
+}
 .fm-btn.control-action:hover {
   --sheen: 0 0 0 80px var(--fm-sheen-hover);
 }
-.fm-btn.control-action:is(:focus-visible, [data-highlighted]) {
+.fm-btn.control-action:focus-visible,
+.search-command[data-highlight-mode="keyboard"] .fm-btn.control-action[data-highlighted] {
   --sheen: 0 0 0 80px var(--fm-sheen-focus);
 }
 .fm-btn.control-action:active {
@@ -2570,12 +2582,17 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   font-weight: var(--fm-weight-strong);
   text-align: left;
 }
+.search-section .artifact-list > .fm-command-item.search-result-row[data-highlighted]:not(:hover) {
+  background: transparent;
+}
 .search-section .artifact-list > :is(button, .search-result-row):hover {
   background: rgb(255 255 255 / 0.28);
 }
-.search-section
+.search-section .artifact-list > :is(button, .search-result-row):focus-visible,
+.search-command[data-highlight-mode="keyboard"]
+  .search-section
   .artifact-list
-  > :is(button, .search-result-row):is(:focus-visible, [data-highlighted]) {
+  > :is(button, .search-result-row)[data-highlighted] {
   background: rgb(255 255 255 / 0.55);
 }
 .search-section .artifact-list > :is(button, .search-result-row) > svg {

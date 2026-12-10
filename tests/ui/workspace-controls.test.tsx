@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { settle } from "@ui-sdk/core/testing";
 import { createAgent } from "@ui-sdk/react/agent";
@@ -195,13 +195,21 @@ describe("WorkspaceSearch", () => {
     expect(onOpenSettings).not.toHaveBeenCalled();
     expect(onFullscreen).not.toHaveBeenCalled();
 
-    // Two ArrowDown presses move to Settings then Fullscreen, then Enter runs Fullscreen.
+    // Two ArrowDown presses enter keyboard highlight mode (Settings -> Fullscreen), then Enter runs Fullscreen.
+    const commandRoot = input.closest(".search-command") as HTMLElement;
+    expect(commandRoot.getAttribute("data-highlight-mode")).toBe("pointer");
     await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(commandRoot.getAttribute("data-highlight-mode")).toBe("keyboard");
     expect(onFullscreen).toHaveBeenCalledTimes(1);
 
-    // Typing filters to matching artifacts and settings.
+    // Pointer movement returns highlight mode to pointer so hover never sticks in focus style.
+    fireEvent.pointerMove(commandRoot);
+    expect(commandRoot.getAttribute("data-highlight-mode")).toBe("pointer");
+
+    // Typing filters to matching artifacts and settings without rendering CommandEmpty.
     await user.type(input, "Interactive");
     expect(screen.getByRole("option", { name: /Interactive preview/ })).toBeTruthy();
+    expect(commandRoot.querySelector(".search-empty")).toBeNull();
     await user.keyboard("{Enter}");
     expect(onOpenArtifact).toHaveBeenCalledWith("art-2");
 

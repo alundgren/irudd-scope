@@ -754,4 +754,30 @@ describe("SettingsViewPanel agent readiness", () => {
     expect(disconnected.ok, disconnected.error?.message).toBe(true);
     expect(disconnectSpy).toHaveBeenCalledTimes(1);
   });
+
+  test("opening SettingsDialog focuses the Search settings input instead of the move handle", async () => {
+    createFakeScope();
+    const user = userEvent.setup();
+
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open Settings
+          </button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <SettingsDialog>
+              <SettingsViewPanel onSettingsChange={() => {}} />
+            </SettingsDialog>
+          </Dialog>
+        </>
+      );
+    }
+
+    render(<Harness />);
+    await user.click(screen.getByRole("button", { name: "Open Settings" }));
+    const search = await screen.findByLabelText("Search settings");
+    await waitFor(() => expect(document.activeElement).toBe(search));
+  });
 });

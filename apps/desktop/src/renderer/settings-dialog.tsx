@@ -74,6 +74,7 @@ export function SettingsDialog({
   return (
     <DialogContent
       className="settings-dialog"
+      initialFocus=".settings-search input"
       finalFocus={finalFocus}
       render={
         <FloatingWindow

@@ -1,4 +1,4 @@
-import { useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { File, Search, Settings, X, type LucideIcon } from "lucide-react";
 import type { Artifact } from "@irudd-scope/protocol";
 import { Button } from "../renderer/components/ui/button.tsx";
@@ -70,6 +70,10 @@ export function WorkspaceSearch({
   finalFocus: boolean | RefObject<HTMLElement | null>;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const [highlightMode, setHighlightMode] = useState<"pointer" | "keyboard">("pointer");
+  useEffect(() => {
+    if (open) setHighlightMode("pointer");
+  }, [open]);
   const needle = query.trim().toLowerCase();
   const matches = artifacts
     .filter(
@@ -107,9 +111,23 @@ export function WorkspaceSearch({
       >
         <Command
           className="search-command"
+          data-highlight-mode={highlightMode}
           query={query}
           filter={false}
           autoHighlight={needle ? undefined : false}
+          onPointerMove={() => {
+            if (highlightMode !== "pointer") setHighlightMode("pointer");
+          }}
+          onKeyDownCapture={(event) => {
+            if (
+              event.key === "ArrowDown" ||
+              event.key === "ArrowUp" ||
+              event.key === "Home" ||
+              event.key === "End"
+            ) {
+              if (highlightMode !== "keyboard") setHighlightMode("keyboard");
+            }
+          }}
           onQueryChange={(next, details) => {
             if (details.reason === "escape-key") {
               details.cancel();
@@ -214,11 +232,15 @@ export function WorkspaceSearch({
               </CommandGroup>
             )}
           </CommandList>
-          {needle && (
-            <CommandEmpty className="search-empty" role="status">
-              No matches. Try another title, action, or setting.
-            </CommandEmpty>
-          )}
+          {needle &&
+            controls.length === 0 &&
+            tabActions.length === 0 &&
+            settingMatches.length === 0 &&
+            matches.length === 0 && (
+              <CommandEmpty className="search-empty" role="status">
+                No matches. Try another title, action, or setting.
+              </CommandEmpty>
+            )}
         </Command>
       </DialogContent>
     </Dialog>
