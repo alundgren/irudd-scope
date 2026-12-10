@@ -272,10 +272,18 @@
   background: var(--fm-steel-700);
   color: var(--fm-bone);
 }
-.fm-btn.canvas-zoom:disabled {
-  border: 0;
-  background: var(--fm-steel-850);
+.fm-btn.canvas-zoom:focus-visible {
+  background: var(--fm-steel-700);
+  box-shadow:
+    inset 0 0 0 1px var(--fm-bone),
+    inset 0 2px 3px #000;
   color: var(--fm-bone);
+}
+.fm-btn.canvas-zoom:disabled {
+  border: 1px dashed var(--fm-steel-400);
+  background: var(--fm-steel-850);
+  box-shadow: none;
+  color: var(--fm-bone-dim);
   opacity: 1;
   cursor: default;
 }

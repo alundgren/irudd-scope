@@ -1051,13 +1051,12 @@ input[type="checkbox"]:not(.excalidraw *):disabled {
 .fm-slider-indicator {
   height: 100%;
   border-radius: var(--fm-radius-well);
-  background: var(--fm-brass-lo);
+  background: var(--fm-steel-700);
 }
 .fm-slider-thumb {
   width: 22px;
   height: 24px;
   top: 50%;
-  translate: -50% -50%;
   border: 1px solid var(--fm-brass-wall);
   border-radius: var(--fm-radius-control);
   background:

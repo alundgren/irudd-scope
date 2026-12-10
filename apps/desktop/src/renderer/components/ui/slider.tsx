@@ -23,11 +23,13 @@ function mergeClass<S>(
 
 function Slider<Value extends number | number[] = number | number[]>({
   className,
+  thumbAlignment = "edge",
   ...props
 }: React.ComponentProps<typeof SliderPrimitive<Value>>) {
   return (
     <SliderPrimitive<Value>
       className={mergeClass<SliderState>("fm-slider", className)}
+      thumbAlignment={thumbAlignment}
       {...props}
     />
   );
