@@ -4,9 +4,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { spawn } from "cross-spawn";
-import type { Page } from "@playwright/test";
+import type { ElectronApplication, Page } from "@playwright/test";
 import { setElectronWindow, type Size } from "./ui-inspect.ts";
-import { launchIsolatedScope, scopeStates, type ScopeStateSpec } from "./ui-inspect-states.ts";
+import { clearProbeIds, discoverInteractiveControls } from "./ui-inspect-probes.ts";
+import { launchIsolatedScope, scopeStates } from "./ui-inspect-states.ts";
 
 const root = resolve(import.meta.dirname, "..");
 
@@ -73,34 +74,49 @@ async function ensureBaseWorktree(
   return { dir, shortSha };
 }
 
-async function captureFrame(page: Page, targetDir: string, name: string, captured: string[]) {
+async function captureFrame(
+  app: ElectronApplication,
+  page: Page,
+  targetDir: string,
+  name: string,
+  captured: string[],
+) {
   await page.waitForTimeout(220);
   const outPath = join(targetDir, `${name}.png`);
-  await page.screenshot({ path: outPath, animations: "disabled" });
+  const win = await app.browserWindow(page);
+  const b64 = await win.evaluate(async (w) =>
+    (await w.webContents.capturePage()).toPNG().toString("base64"),
+  );
+  writeFileSync(outPath, Buffer.from(b64, "base64"));
   captured.push(name);
 }
 
 async function captureStateFrames(
+  app: ElectronApplication,
   page: Page,
   stateName: string,
-  spec: ScopeStateSpec,
   targetDir: string,
   captured: string[],
 ) {
-  await page.mouse.move(10, 10);
-  await captureFrame(page, targetDir, `${stateName}-idle`, captured);
-  const probes = spec.hoverProbes ?? [];
-  for (let i = 0; i < probes.length; i++) {
-    const probe = probes[i]!;
-    const park = probe.park ?? { x: 10, y: 10 };
-    const locator = page.locator(probe.selector).first();
-    const box = (await locator.isVisible().catch(() => false)) ? await locator.boundingBox() : null;
-    if (!box) continue;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await captureFrame(page, targetDir, `${stateName}-hover-${i + 1}`, captured);
-    await page.mouse.move(park.x, park.y);
-    await page.waitForTimeout(100);
-    await captureFrame(page, targetDir, `${stateName}-leave-${i + 1}`, captured);
+  await page.mouse.move(10, 10, { steps: 2 });
+  await captureFrame(app, page, targetDir, `${stateName}-idle`, captured);
+  const controls = await discoverInteractiveControls(page, { maxControls: 2 });
+  try {
+    for (let i = 0; i < controls.length; i++) {
+      const control = controls[i]!;
+      const locator = page.locator(`[data-ui-probe-id="${control.id}"]`).first();
+      const box = (await locator.isVisible().catch(() => false))
+        ? await locator.boundingBox()
+        : null;
+      if (!box) continue;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 2 });
+      await captureFrame(app, page, targetDir, `${stateName}-hover-${i + 1}`, captured);
+      await page.mouse.move(10, 10, { steps: 2 });
+      await page.waitForTimeout(100);
+      await captureFrame(app, page, targetDir, `${stateName}-leave-${i + 1}`, captured);
+    }
+  } finally {
+    await clearProbeIds(page);
   }
 }
 
@@ -123,9 +139,8 @@ async function captureAppRun(
   try {
     await setElectronWindow(session.app, session.page, size, 1);
     for (const name of stateNames) {
-      const spec = allStates[name]!;
-      await spec.setup({ page: session.page, app: session.app });
-      await captureStateFrames(session.page, name, spec, targetDir, captured);
+      await allStates[name]!({ page: session.page, app: session.app });
+      await captureStateFrames(session.app, session.page, name, targetDir, captured);
     }
     succeeded = true;
   } finally {
@@ -340,9 +355,8 @@ async function main(): Promise<number> {
       await setElectronWindow(headSession.app, headSession.page, size, 1);
       const headFrames: string[] = [];
       for (const name of stateNames) {
-        const spec = allStates[name]!;
-        await spec.setup({ page: headSession.page, app: headSession.app });
-        await captureStateFrames(headSession.page, name, spec, newDir, headFrames);
+        await allStates[name]!({ page: headSession.page, app: headSession.app });
+        await captureStateFrames(headSession.app, headSession.page, name, newDir, headFrames);
       }
       const frameNames = [...new Set([...baseFrames, ...headFrames])];
       console.log(`Comparing ${frameNames.length} frames...`);

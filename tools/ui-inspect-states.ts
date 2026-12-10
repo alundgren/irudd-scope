@@ -7,7 +7,6 @@ import { _electron, type ElectronApplication, type Page } from "@playwright/test
 import { decodeLocalConnection } from "@irudd-scope/protocol";
 import { ScopeClient } from "@irudd-scope/protocol/client";
 import { testDisplay } from "./test-display.ts";
-import type { FocusProbe, HoverProbeTarget } from "./ui-inspect-probes.ts";
 
 const require = createRequire(new URL("../apps/desktop/package.json", import.meta.url));
 
@@ -16,11 +15,7 @@ export type StateContext = {
   readonly app: ElectronApplication;
 };
 
-export interface ScopeStateSpec {
-  readonly setup: (context: StateContext) => Promise<void>;
-  readonly hoverProbes?: readonly HoverProbeTarget[];
-  readonly focusProbe?: FocusProbe;
-}
+export type StateStep = (context: StateContext) => Promise<void>;
 
 export interface IsolatedScopeSession {
   readonly app: ElectronApplication;
@@ -187,199 +182,123 @@ export async function clickSearchAction(page: Page, name: string) {
   await item.click();
 }
 
-export function scopeStates(): Record<string, ScopeStateSpec> {
+export function scopeStates(): Record<string, StateStep> {
   return {
-    "workspace-document": {
-      setup: async ({ page }) => {
-        await closeOverlays(page);
-        await page.getByRole("tab", { name: /Workshop review report/ }).click();
-        await page.getByRole("heading", { name: "Workshop review report" }).waitFor();
-      },
-      hoverProbes: [
-        {
-          name: "workspace unselected tab",
-          selector: ".artifact-tab:not(.selected) button[role='tab']",
-        },
-        {
-          name: "workspace search button",
-          selector: ".workspace-bar button[aria-label='Search and controls']",
-        },
-      ],
+    "workspace-document": async ({ page }) => {
+      await closeOverlays(page);
+      await page.getByRole("tab", { name: /Workshop review report/ }).click();
+      await page.getByRole("heading", { name: "Workshop review report" }).waitFor();
     },
-    drawer: {
-      setup: async ({ page }) => {
-        await closeOverlays(page);
-        await page.locator(".tab-overflow-trigger").click();
-        await page.locator(".tab-overflow-popup").waitFor({ state: "visible" });
-      },
-      hoverProbes: [
-        {
-          name: "drawer unselected row",
-          selector: ".tab-drawer-row:not(.selected)",
-        },
-      ],
+    drawer: async ({ page }) => {
+      await closeOverlays(page);
+      await page.locator(".tab-overflow-trigger").click();
+      await page.locator(".tab-overflow-popup").waitFor({ state: "visible" });
     },
-    trashcan: {
-      setup: async ({ page }) => {
-        await closeOverlays(page);
-        const closeBtn = page.getByRole("button", { name: "Close Synthetic interactive card" });
-        if (await closeBtn.isVisible().catch(() => false)) {
-          await closeBtn.click();
-          await page.waitForTimeout(150);
-        }
-        await page.locator(".tab-overflow-trigger").click();
-        await page.locator(".tab-overflow-popup").waitFor({ state: "visible" });
-        await page.getByRole("button", { name: "Trashcan", exact: true }).click();
-      },
+    trashcan: async ({ page }) => {
+      await closeOverlays(page);
+      const closeBtn = page.getByRole("button", { name: "Close Synthetic interactive card" });
+      if (await closeBtn.isVisible().catch(() => false)) {
+        await closeBtn.click();
+        await page.waitForTimeout(150);
+      }
+      await page.locator(".tab-overflow-trigger").click();
+      await page.locator(".tab-overflow-popup").waitFor({ state: "visible" });
+      await page.getByRole("button", { name: "Trashcan", exact: true }).click();
+      const emptyBtn = page.getByRole("button", { name: /Empty Trashcan/ });
+      if (await emptyBtn.isEnabled().catch(() => false)) {
+        await emptyBtn.click();
+        await page.waitForTimeout(150);
+      }
     },
-    search: {
-      setup: async ({ page }) => {
-        await closeOverlays(page);
-        await page.getByRole("button", { name: "Search and controls" }).click();
-        await page
-          .getByRole("dialog", { name: "Search and controls" })
-          .waitFor({ state: "visible" });
-      },
-      focusProbe: {
-        name: "search dialog initial focus",
-        dialogSelector: ".search-dialog",
-        expectedFocusSelector: "input",
-      },
-      hoverProbes: [
-        {
-          name: "search control tile",
-          selector: ".search-dialog .control-action",
-          park: { x: 10, y: 10 },
-        },
-      ],
+    search: async ({ page }) => {
+      await closeOverlays(page);
+      await page.getByRole("button", { name: "Search and controls" }).click();
+      await page.getByRole("dialog", { name: "Search and controls" }).waitFor({ state: "visible" });
     },
-    "search-filtered": {
-      setup: async ({ page }) => {
-        await closeOverlays(page);
-        await page.getByRole("button", { name: "Search and controls" }).click();
-        const dialog = page.getByRole("dialog", { name: "Search and controls" });
-        await dialog.waitFor({ state: "visible" });
-        const input = dialog.locator("input").first();
-        await input.fill("Workshop");
-        await dialog.locator(".artifact-list > *").first().waitFor({ state: "visible" });
-      },
-      hoverProbes: [
-        {
-          name: "search filtered result row",
-          selector: ".search-dialog .search-result-row",
-          park: { x: 10, y: 10 },
-        },
-      ],
+    "search-filtered": async ({ page }) => {
+      await closeOverlays(page);
+      await page.getByRole("button", { name: "Search and controls" }).click();
+      const dialog = page.getByRole("dialog", { name: "Search and controls" });
+      await dialog.waitFor({ state: "visible" });
+      const input = dialog.locator("input").first();
+      await input.fill("Workshop");
+      await dialog.locator(".artifact-list > *").first().waitFor({ state: "visible" });
     },
-    settings: {
-      setup: async ({ page }) => {
-        await closeOverlays(page);
-        await page.getByRole("button", { name: "Search and controls" }).click();
-        await clickSearchAction(page, "Settings");
-        await page.getByRole("dialog", { name: "Settings", exact: true }).waitFor({
-          state: "visible",
-        });
-      },
-      focusProbe: {
-        name: "settings dialog initial focus",
-        dialogSelector: ".settings-dialog",
-        expectedFocusSelector: ".settings-search input",
-        forbiddenFocusSelector: ".settings-dialog-move",
-      },
-      hoverProbes: [
-        {
-          name: "settings section row",
-          selector: ".settings-dialog .settings-section-toggle",
-          park: { x: 10, y: 10 },
-        },
-      ],
+    settings: async ({ page }) => {
+      await closeOverlays(page);
+      await page.getByRole("button", { name: "Search and controls" }).click();
+      await clickSearchAction(page, "Settings");
+      await page.getByRole("dialog", { name: "Settings", exact: true }).waitFor({
+        state: "visible",
+      });
     },
-    prompts: {
-      setup: async ({ page }) => {
-        await closeOverlays(page);
-        await page.getByRole("button", { name: "Search and controls" }).click();
-        await clickSearchAction(page, "Prompts");
-        await page.locator(".prompts-view").waitFor({ state: "visible" });
-      },
+    prompts: async ({ page }) => {
+      await closeOverlays(page);
+      await page.getByRole("button", { name: "Search and controls" }).click();
+      await clickSearchAction(page, "Prompts");
+      await page.locator(".prompts-view").waitFor({ state: "visible" });
     },
-    harnesses: {
-      setup: async ({ page }) => {
-        await closeOverlays(page);
-        await page.getByRole("button", { name: "Search and controls" }).click();
-        await clickSearchAction(page, "Harnesses");
-        await page.locator(".harnesses-matrix").waitFor({ state: "visible", timeout: 10_000 });
-      },
+    harnesses: async ({ page }) => {
+      await closeOverlays(page);
+      await page.getByRole("button", { name: "Search and controls" }).click();
+      await clickSearchAction(page, "Harnesses");
+      await page.locator(".harnesses-matrix").waitFor({ state: "visible", timeout: 10_000 });
     },
-    sessions: {
-      setup: async ({ page }) => {
-        await closeOverlays(page);
-        await page.getByRole("button", { name: "Search and controls" }).click();
-        await clickSearchAction(page, "Agent sessions");
-        await page.locator(".sessions-threads").waitFor({ state: "visible", timeout: 10_000 });
-      },
+    sessions: async ({ page }) => {
+      await closeOverlays(page);
+      await page.getByRole("button", { name: "Search and controls" }).click();
+      await clickSearchAction(page, "Agent sessions");
+      await page.locator(".sessions-threads").waitFor({ state: "visible", timeout: 10_000 });
     },
-    canvas: {
-      setup: async ({ page }) => {
-        await closeOverlays(page);
+    canvas: async ({ page }) => {
+      await closeOverlays(page);
+      await page.getByRole("button", { name: "Search and controls" }).click();
+      await clickSearchAction(page, "New canvas");
+      await page.locator(".canvas-surface").waitFor({ state: "visible", timeout: 10_000 });
+    },
+    boxes: async ({ page }) => {
+      await closeOverlays(page);
+      if (
+        !(await page
+          .locator(".canvas-surface")
+          .isVisible()
+          .catch(() => false))
+      ) {
         await page.getByRole("button", { name: "Search and controls" }).click();
         await clickSearchAction(page, "New canvas");
         await page.locator(".canvas-surface").waitFor({ state: "visible", timeout: 10_000 });
-      },
-      hoverProbes: [
-        {
-          name: "canvas add card button",
-          selector: ".canvas-toolbar button.fm-btn",
-        },
-      ],
+      }
+      if (
+        !(await page
+          .locator(".canvas-card")
+          .first()
+          .isVisible()
+          .catch(() => false))
+      ) {
+        await page.getByRole("button", { name: "Add card" }).click();
+        const boxesItem = page
+          .locator('[role="menuitem"], .canvas-add-menu button')
+          .filter({ hasText: /Boxes|Diagram/i })
+          .first();
+        await boxesItem.click();
+        await page.locator(".canvas-card").first().waitFor({ state: "visible", timeout: 10_000 });
+      }
+      const card = page.locator(".canvas-card").first();
+      const box = await card.boundingBox();
+      if (box) {
+        await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+        await page.locator(".boxes-editor").waitFor({ state: "visible", timeout: 10_000 });
+        const zoomIn = page.locator(".boxes-editor button[aria-label='Zoom in']").first();
+        if (await zoomIn.isEnabled().catch(() => false)) {
+          await zoomIn.click();
+          await page.waitForTimeout(120);
+        }
+      }
     },
-    boxes: {
-      setup: async ({ page }) => {
-        await closeOverlays(page);
-        if (
-          !(await page
-            .locator(".canvas-surface")
-            .isVisible()
-            .catch(() => false))
-        ) {
-          await page.getByRole("button", { name: "Search and controls" }).click();
-          await clickSearchAction(page, "New canvas");
-          await page.locator(".canvas-surface").waitFor({ state: "visible", timeout: 10_000 });
-        }
-        if (
-          !(await page
-            .locator(".canvas-card")
-            .first()
-            .isVisible()
-            .catch(() => false))
-        ) {
-          await page.getByRole("button", { name: "Add card" }).click();
-          const boxesItem = page
-            .locator('[role="menuitem"], .canvas-add-menu button')
-            .filter({ hasText: /Boxes|Diagram/i })
-            .first();
-          await boxesItem.click();
-          await page.locator(".canvas-card").first().waitFor({ state: "visible", timeout: 10_000 });
-        }
-        const card = page.locator(".canvas-card").first();
-        const box = await card.boundingBox();
-        if (box) {
-          await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
-          await page.locator(".boxes-editor").waitFor({ state: "visible", timeout: 10_000 });
-        }
-      },
-    },
-    folder: {
-      setup: async ({ page }) => {
-        await closeOverlays(page);
-        await page.getByRole("tab", { name: "App", exact: true }).click();
-        await page.locator(".folder-tree").waitFor({ state: "visible", timeout: 10_000 });
-      },
-      hoverProbes: [
-        {
-          name: "folder tree row",
-          selector: ".folder-row",
-        },
-      ],
+    folder: async ({ page }) => {
+      await closeOverlays(page);
+      await page.getByRole("tab", { name: "App", exact: true }).click();
+      await page.locator(".folder-tree").waitFor({ state: "visible", timeout: 10_000 });
     },
   };
 }
