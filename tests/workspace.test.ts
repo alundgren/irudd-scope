@@ -84,3 +84,82 @@ test(
     }
   },
 );
+
+test(
+  "tab drawer stays outside macOS titlebar drag regions and closes from trigger, outside click, and Escape",
+  { timeout: 60_000 },
+  async () => {
+    const { directory, launch } = await desktopFixture({ hideInitialPrompts: true });
+    const application = await launch();
+    try {
+      const page = await application.firstWindow();
+      await page.getByRole("heading", { name: "Things your agents leave for you" }).waitFor();
+
+      const trigger = page.locator(".tab-overflow-trigger");
+      const popup = page.locator(".tab-overflow-popup");
+
+      await trigger.click();
+      await popup.waitFor({ state: "visible" });
+
+      const appRegions = await page.evaluate(() => {
+        const root = document.documentElement;
+        const previous = root.dataset.platform;
+        root.dataset.platform = "darwin";
+        try {
+          const pop = document.querySelector<HTMLElement>(".tab-overflow-popup")!;
+          const input = pop.querySelector<HTMLElement>("input")!;
+          const bar = document.querySelector<HTMLElement>(".workspace-bar")!;
+          const probe = document.createElement("div");
+          probe.setAttribute("popover", "manual");
+          bar.appendChild(probe);
+          probe.showPopover();
+          const inBarPopup = getComputedStyle(probe).getPropertyValue("-webkit-app-region");
+          const inBarBackdrop = getComputedStyle(probe, "::backdrop").getPropertyValue(
+            "-webkit-app-region",
+          );
+          probe.hidePopover();
+          probe.remove();
+          return {
+            insideBar: bar.contains(pop),
+            popup: getComputedStyle(pop).getPropertyValue("-webkit-app-region"),
+            backdrop: getComputedStyle(pop, "::backdrop").getPropertyValue("-webkit-app-region"),
+            input: getComputedStyle(input).getPropertyValue("-webkit-app-region"),
+            inBarPopup,
+            inBarBackdrop,
+          };
+        } finally {
+          if (previous === undefined) delete root.dataset.platform;
+          else root.dataset.platform = previous;
+        }
+      });
+
+      expect(appRegions.insideBar).toBe(false);
+      expect(appRegions.popup).not.toBe("drag");
+      expect(appRegions.backdrop).not.toBe("drag");
+      expect(appRegions.input).not.toBe("drag");
+      expect(appRegions.inBarPopup).not.toBe("drag");
+      expect(appRegions.inBarBackdrop).not.toBe("drag");
+
+      // Clicking the trigger closes the open drawer.
+      await trigger.click();
+      await popup.waitFor({ state: "detached" });
+
+      // Clicking outside closes the drawer and reaches the rest of the UI.
+      await trigger.click();
+      await popup.waitFor({ state: "visible" });
+      await page.getByRole("button", { name: "Search and controls" }).click();
+      await popup.waitFor({ state: "detached" });
+      await page.getByLabel("Search artifacts", { exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+
+      // Escape closes the drawer.
+      await trigger.click();
+      await popup.waitFor({ state: "visible" });
+      await page.keyboard.press("Escape");
+      await popup.waitFor({ state: "detached" });
+    } finally {
+      await application.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);

@@ -155,6 +155,8 @@ export function TabOverflow({
         </PopoverTrigger>
       </TabDockDrawerTrigger>
       <PopoverContent
+        // Render outside .workspace-bar so macOS app-region: drag never inherits onto the drawer or ::backdrop.
+        container={document.body}
         side="bottom"
         align="start"
         sideOffset={STRIP_TO_DRAWER}
