@@ -1623,7 +1623,9 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 :root[data-platform="darwin"] .workspace-bar {
   app-region: drag;
 }
-:root[data-platform="darwin"] .workspace-bar :is(button, [data-drop-item]) {
+/* In-place top-layer popovers inherit app-region onto their full-viewport ::backdrop. */
+:root[data-platform="darwin"] .workspace-bar :is(button, [data-drop-item], [popover]),
+:root[data-platform="darwin"] .workspace-bar [popover]::backdrop {
   app-region: no-drag;
 }
 .tabs {

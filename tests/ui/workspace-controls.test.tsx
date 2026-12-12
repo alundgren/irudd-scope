@@ -361,6 +361,12 @@ describe("TabOverflow and TabBar", () => {
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Clicking the trigger while open closes the drawer.
+    await user.click(trigger);
+    expect(screen.getByRole("dialog", { name: "Active tabs" })).toBeTruthy();
+    await user.click(trigger);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   test("dropping a dragged strip tab onto Trashcan inside the open drawer commits without dismissing first", async () => {
