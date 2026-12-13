@@ -1,17 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { BrowserWindow } from "electron";
-import { Schema } from "effect";
-import { APP_TAB_TYPE, type CanvasChanged } from "../../canvas-records/contract.ts";
+import type { CanvasChanged } from "../../canvas-records/contract.ts";
 import type { ArtifactStore } from "../../library/store.ts";
 import { assemblePrototypeHtml, prototypeParts } from "../../prototype/assemble.ts";
-import {
-  CURRENT_API,
-  MIN_SUPPORTED_API,
-  checkAppApiCompatibility,
-  missingMigrationSteps,
-} from "../../prototype/contract.ts";
+import { CURRENT_API, MIN_SUPPORTED_API, missingMigrationSteps } from "../../prototype/contract.ts";
 import { PROTOTYPE_ASSETS } from "../../prototype/frame.ts";
-import type { Tab, Workspace } from "../../workspace/contract.ts";
+import type { Workspace } from "../../workspace/contract.ts";
+import {
+  AppAgentTurnTracker,
+  evaluateAppCompatibility,
+  requireAppTab,
+  resolveAppCard,
+} from "../app-state.ts";
 import type { AppAgentTurnUpdate } from "../contract.ts";
 import { CAPABILITIES } from "../registry.ts";
 import type { VfsBackendResolution } from "../vfs/agent-tools.ts";
@@ -33,13 +33,6 @@ import {
 import { computeVfsDiff } from "./diff.ts";
 import type { MigrationExecutor } from "./runner.ts";
 
-const AppTabCardState = Schema.Struct({
-  version: Schema.Literal(1),
-  data: Schema.Struct({
-    cardId: Schema.String,
-  }),
-});
-
 type StagingSession = {
   readonly id: string;
   readonly tabId: string;
@@ -49,11 +42,6 @@ type StagingSession = {
   readonly baseEntries: readonly MemoryVfsSerializedEntry[];
   readonly vfs: MemoryVfs;
   readonly backend: AppVfsBackend;
-};
-
-type ActiveMigrationAgentTurn = {
-  readonly turnId: string | null;
-  readonly boundStagingId: string | null;
 };
 
 function createStagingBackend(
@@ -120,6 +108,7 @@ export type AppMigrationServiceDeps = {
   readonly window?: BrowserWindow;
   readonly artifacts: ArtifactStore;
   readonly workspace: () => Promise<Workspace>;
+  readonly agentTurns?: AppAgentTurnTracker;
   readonly executor: MigrationExecutor;
   readonly stepTimeoutMs?: number;
   readonly onChanged?: (tabId: string) => void;
@@ -128,11 +117,13 @@ export type AppMigrationServiceDeps = {
 export class AppMigrationService {
   private readonly staging = new Map<string, StagingSession>();
   private readonly activeMigrations = new Set<string>();
-  private readonly activeAgentTurns = new Map<string, ActiveMigrationAgentTurn>();
+  private readonly agentTurns: AppAgentTurnTracker;
   private readonly stepTimeoutMs: number;
   private readonly smokeTimeoutMs: number;
 
   constructor(private readonly deps: AppMigrationServiceDeps) {
+    this.agentTurns = deps.agentTurns ?? new AppAgentTurnTracker();
+    this.agentTurns.setStagingIdResolver((tabId) => this.staging.get(tabId)?.id ?? null);
     const envTimeout = Number(process.env.SCOPE_TEST_MIGRATION_TIMEOUT_MS);
     this.stepTimeoutMs =
       deps.stepTimeoutMs ??
@@ -143,19 +134,12 @@ export class AppMigrationService {
   }
 
   private activeAgentTurnError(tabId: string, actionLabel: string): string | null {
-    if (!this.activeAgentTurns.has(tabId)) return null;
+    if (!this.agentTurns.has(tabId)) return null;
     return `Cannot ${actionLabel} while an agent turn is running on this app. Wait for the turn to finish or stop it first.`;
   }
 
   setAgentTurn(input: AppAgentTurnUpdate): void {
-    if (input.active) {
-      this.activeAgentTurns.set(input.tabId, {
-        turnId: input.causeId ?? null,
-        boundStagingId: this.staging.get(input.tabId)?.id ?? null,
-      });
-    } else {
-      this.activeAgentTurns.delete(input.tabId);
-    }
+    this.agentTurns.set(input);
   }
 
   private emitChanged(tabId: string): void {
@@ -176,16 +160,6 @@ export class AppMigrationService {
         actor: "person",
       } satisfies CanvasChanged);
     }
-  }
-
-  private async requireAppTab(tabId: string): Promise<{ tab: Tab; cardId: string }> {
-    const ws = await this.deps.workspace();
-    const tab = ws.tabs.find((entry) => entry.id === tabId);
-    if (!tab || tab.type !== APP_TAB_TYPE) {
-      throw new Error("This app tab is no longer open.");
-    }
-    const decoded = Schema.decodeUnknownSync(AppTabCardState)(tab.state);
-    return { tab, cardId: decoded.data.cardId };
   }
 
   private buildStagingSummary(
@@ -217,7 +191,7 @@ export class AppMigrationService {
 
   /** Resolves the staging VFS backend for Edit-mode agent `vfs_*` tools when staging is active. */
   resolveAgentVfsBackend(tabId: string, _turnId?: string | null): VfsBackendResolution | null {
-    const turn = this.activeAgentTurns.get(tabId);
+    const turn = this.agentTurns.get(tabId);
     const session = this.staging.get(tabId);
     if (turn) {
       if (turn.boundStagingId !== null) {
@@ -242,68 +216,46 @@ export class AppMigrationService {
   }
 
   async getStatus(tabId: string): Promise<AppMigrationStatus> {
-    const { cardId } = await this.requireAppTab(tabId);
-    const card = await this.deps.artifacts.canvases.card(tabId, cardId);
+    const { card } = await resolveAppCard(this.deps.workspace, this.deps.artifacts, tabId);
     const content = card?.content ?? {};
-    const parts = prototypeParts(content);
-    const apiStatus = checkAppApiCompatibility(parts.meta.api);
-    const codeDataVersion = parts.meta.dataVersion;
-    const dataState = await this.deps.artifacts.appMigrations.readDataState(tabId);
-    const hostDataVersion = dataState.dataVersion;
+    const [dataState, checkpoints] = await Promise.all([
+      this.deps.artifacts.appMigrations.readDataState(tabId),
+      this.deps.artifacts.appMigrations.listCheckpoints(tabId),
+    ]);
+    const compat = evaluateAppCompatibility(content, dataState.dataVersion);
 
     const pendingSteps: number[] = [];
-    if (codeDataVersion > hostDataVersion) {
-      for (let step = hostDataVersion + 1; step <= codeDataVersion; step++) {
+    if (compat.codeDataVersion > compat.hostDataVersion) {
+      for (let step = compat.hostDataVersion + 1; step <= compat.codeDataVersion; step++) {
         pendingSteps.push(step);
       }
     }
     const missingSteps =
-      codeDataVersion > hostDataVersion
-        ? missingMigrationSteps(content, hostDataVersion, codeDataVersion)
+      compat.codeDataVersion > compat.hostDataVersion
+        ? missingMigrationSteps(content, compat.hostDataVersion, compat.codeDataVersion)
         : [];
 
-    const state =
-      apiStatus !== "supported"
-        ? "unsupported-api"
-        : codeDataVersion > hostDataVersion
-          ? "migration-needed"
-          : codeDataVersion < hostDataVersion
-            ? "code-behind-data"
-            : "ready";
-
-    let hasMatchedCode = dataState.hasMatchedCode;
-    if (
-      state === "ready" &&
-      card &&
-      (dataState.lastMatchedCodeVersion !== card.version || !dataState.hasMatchedCode)
-    ) {
-      await this.deps.artifacts.appMigrations
-        .recordMatchedCode(tabId, hostDataVersion, card.version, card.content)
-        .then(() => {
-          hasMatchedCode = true;
-        })
-        .catch(() => {});
-    }
-
-    const checkpoints = await this.deps.artifacts.appMigrations.listCheckpoints(tabId);
-    const matchingCheckpoint = checkpoints.find((cp) => cp.dataVersion === codeDataVersion) ?? null;
+    const matchingCheckpoint =
+      checkpoints.find((cp) => cp.dataVersion === compat.codeDataVersion) ?? null;
     const stagingSession = this.staging.get(tabId);
 
     return {
       tabId,
-      apiStatus,
-      codeApi: parts.meta.api,
+      apiStatus: compat.apiStatus,
+      codeApi: compat.codeApi,
       minSupportedApi: MIN_SUPPORTED_API,
       currentApi: CURRENT_API,
-      codeDataVersion,
-      hostDataVersion,
-      state,
+      codeDataVersion: compat.codeDataVersion,
+      hostDataVersion: compat.hostDataVersion,
+      state: compat.state,
       pendingSteps,
       missingSteps,
       checkpoints,
       matchingCheckpointId: matchingCheckpoint?.id ?? null,
-      canRevertToMatchedCode: hasMatchedCode,
-      staging: stagingSession ? this.buildStagingSummary(stagingSession, codeDataVersion) : null,
+      canRevertToMatchedCode: dataState.hasMatchedCode,
+      staging: stagingSession
+        ? this.buildStagingSummary(stagingSession, compat.codeDataVersion)
+        : null,
     };
   }
 
@@ -338,7 +290,7 @@ export class AppMigrationService {
 
     this.activeMigrations.add(tabId);
     try {
-      const { cardId } = await this.requireAppTab(tabId);
+      const { cardId } = await requireAppTab(this.deps.workspace, tabId);
       const liveSnapshot = await this.deps.artifacts.appMigrations.exportLiveVfsSnapshot(tabId);
       const hostDataVersion = liveSnapshot.dataVersion;
       const card = await this.deps.artifacts.canvases.card(tabId, cardId);
@@ -354,16 +306,16 @@ export class AppMigrationService {
         };
       }
 
-      const parts = prototypeParts(card.content);
-      const codeDataVersion = parts.meta.dataVersion;
-      if (checkAppApiCompatibility(parts.meta.api) !== "supported") {
+      const compat = evaluateAppCompatibility(card.content, hostDataVersion);
+      const { parts, codeDataVersion } = compat;
+      if (compat.apiStatus !== "supported") {
         return {
           ok: false,
           fromVersion: hostDataVersion,
           toVersion: codeDataVersion,
           phase: "prepare",
           failedStep: null,
-          error: `App API v${parts.meta.api} is not supported by this version of Scope.`,
+          error: `App API v${compat.codeApi} is not supported by this version of Scope.`,
           durationMs: Date.now() - started,
         };
       }
@@ -583,7 +535,7 @@ export class AppMigrationService {
 
     this.activeMigrations.add(tabId);
     try {
-      const { cardId } = await this.requireAppTab(tabId);
+      const { cardId } = await requireAppTab(this.deps.workspace, tabId);
       const result = await this.deps.artifacts.appMigrations.restoreCheckpoint({
         tabId,
         cardId,
@@ -637,7 +589,7 @@ export class AppMigrationService {
 
     this.activeMigrations.add(tabId);
     try {
-      const { cardId } = await this.requireAppTab(tabId);
+      const { cardId } = await requireAppTab(this.deps.workspace, tabId);
       const result = await this.deps.artifacts.appMigrations.revertToMatchedCode({
         tabId,
         cardId,
@@ -687,7 +639,7 @@ export class AppMigrationService {
 
     this.activeMigrations.add(tabId);
     try {
-      await this.requireAppTab(tabId);
+      await requireAppTab(this.deps.workspace, tabId);
       const result = await this.deps.artifacts.appMigrations.deleteCheckpoint({
         tabId,
         checkpointId,
@@ -731,7 +683,7 @@ export class AppMigrationService {
 
     this.activeMigrations.add(tabId);
     try {
-      await this.requireAppTab(tabId);
+      await requireAppTab(this.deps.workspace, tabId);
       if (this.staging.has(tabId)) {
         return { ok: true, status: await this.getStatus(tabId) };
       }
@@ -784,7 +736,7 @@ export class AppMigrationService {
     | { readonly ok: true; readonly result: VfsReadResult }
     | { readonly ok: false; readonly error: string; readonly code?: string }
   > {
-    await this.requireAppTab(tabId);
+    await requireAppTab(this.deps.workspace, tabId);
     const session = this.staging.get(tabId);
     if (!session) {
       return { ok: false, error: "No active staging migration copy for this app." };
@@ -811,12 +763,15 @@ export class AppMigrationService {
 
     this.activeMigrations.add(tabId);
     try {
-      const { cardId } = await this.requireAppTab(tabId);
+      const { cardId, card } = await resolveAppCard(
+        this.deps.workspace,
+        this.deps.artifacts,
+        tabId,
+      );
       const session = this.staging.get(tabId);
       if (!session) {
         return { ok: false, error: "No active staging migration copy to apply." };
       }
-      const card = await this.deps.artifacts.canvases.card(tabId, cardId);
       if (!card) return { ok: false, error: "This app card is no longer available." };
       const codeDataVersion = prototypeParts(card.content).meta.dataVersion;
       const migratedEntries = session.vfs.exportEntries();
@@ -882,7 +837,7 @@ export class AppMigrationService {
 
     this.activeMigrations.add(tabId);
     try {
-      await this.requireAppTab(tabId);
+      await requireAppTab(this.deps.workspace, tabId);
       const existed = this.staging.delete(tabId);
       if (existed) {
         await this.deps.artifacts.appCapabilities.recordLog({
@@ -905,13 +860,14 @@ export class AppMigrationService {
   cancelTabs(ids: readonly string[]): void {
     for (const id of ids) {
       this.staging.delete(id);
-      this.activeAgentTurns.delete(id);
     }
+    this.agentTurns.clearTabs(ids);
   }
 
   dispose(): void {
     this.staging.clear();
-    this.activeAgentTurns.clear();
+    this.agentTurns.setStagingIdResolver(null);
+    this.agentTurns.clear();
     this.deps.executor.close();
   }
 }

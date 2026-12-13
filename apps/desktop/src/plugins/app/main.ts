@@ -1,4 +1,5 @@
 import { decode } from "@irudd-scope/protocol";
+import { AppAgentTurnTracker } from "../../capabilities/app-state.ts";
 import {
   AbortAppAiRunRequest,
   type AppAgentTurnUpdate,
@@ -38,17 +39,20 @@ export function registerAppIpc(
   { window, handle, store, lifecycle, artifacts, workspace }: MainPluginContext,
   options?: { githubWorkspaceSync?: GitHubWorkspaceSync },
 ) {
+  const agentTurns = new AppAgentTurnTracker();
   const capabilities = new AppCapabilitiesService({
     window,
     artifacts,
     store,
     workspace,
+    agentTurns,
     githubWorkspaceSync: options?.githubWorkspaceSync,
   });
   const migrations = new AppMigrationService({
     window,
     artifacts,
     workspace,
+    agentTurns,
     executor: createElectronMigrationExecutor(),
   });
 
@@ -156,8 +160,7 @@ export function registerAppIpc(
   return {
     capabilities,
     setAgentTurn: (input: AppAgentTurnUpdate) => {
-      capabilities.setAgentTurn(input);
-      migrations.setAgentTurn(input);
+      agentTurns.set(input);
     },
     checkCodeEditAllowed: (tabId: string) => capabilities.checkCodeEditAllowed(tabId),
     appsCommand: (

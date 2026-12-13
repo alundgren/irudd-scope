@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ElectronApplication, Page } from "@playwright/test";
+import { AppAgentTurnTracker } from "../apps/desktop/src/capabilities/app-state.ts";
 import { appFrameName } from "../apps/desktop/src/capabilities/contract.ts";
 import { AppMigrationService } from "../apps/desktop/src/capabilities/migrations/service.ts";
 import type { MigrationRunOutcome } from "../apps/desktop/src/capabilities/migrations/runner.ts";
@@ -24,7 +25,10 @@ import {
 } from "../apps/desktop/src/prototype/contract.ts";
 import { describePrototype, planPrototypeEdit } from "../apps/desktop/src/prototype/tools.ts";
 import { applyOps } from "../apps/desktop/src/canvas-records/changes.ts";
-import type { CardContent } from "../apps/desktop/src/canvas-records/contract.ts";
+import {
+  MAX_HISTORY_ENTRIES,
+  type CardContent,
+} from "../apps/desktop/src/canvas-records/contract.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
 import { pane } from "./canvas-fixture.ts";
 import { chatTurn, scriptChat, showing, type ChatStep } from "./canvas-prototype-fixture.ts";
@@ -1547,7 +1551,7 @@ test("Blocker 5: checkpoint-only content is excluded from the live VFS quota and
     const smallQuotaVfs = new AppVfsStore(database, {
       maxAppBytes: 100 * 1024,
     });
-    const smallQuotaMigrations = new AppMigrationStore(database, smallQuotaVfs);
+    const smallQuotaMigrations = new AppMigrationStore(database, smallQuotaVfs, store.canvases);
 
     // 1. Write a 70 KiB file into live VFS.
     const v1Payload = new Uint8Array(70 * 1024).fill(1);
@@ -1723,3 +1727,439 @@ test(
     }
   },
 );
+
+test("getStatus is strictly read-only, code commits record matched code atomically, and startup backfill populates legacy rows", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scope-migrations-readonly-"));
+  let store = await ArtifactStore.open(dir);
+  let migrations: AppMigrationService | undefined;
+  let capabilities: AppCapabilitiesService | undefined;
+  try {
+    const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "Readonly Status App" });
+    const mismatchTab = await store.createAppTab({ groupId: GROUP_ID, title: "Mismatch App" });
+    const cardId = String((appTab.state.data as { cardId?: string }).cardId ?? "");
+    const mismatchCardId = String((mismatchTab.state.data as { cardId?: string }).cardId ?? "");
+    const dbPath = store.filename;
+
+    // 1. Committing matching v1 app code atomically updates app_data_state.last_matched_code_content
+    //    WITHOUT ever calling getStatus().
+    const seedRes = await store.canvases.change(
+      {
+        tabId: appTab.id,
+        requestId: "seed-atomic-v1",
+        target: { card: cardId },
+        base: 0,
+        label: "Seed atomic v1",
+        ops: [
+          {
+            op: "put",
+            id: "$m",
+            value: { type: "meta", api: 1, dataVersion: 1, capabilities: ["vfs"] },
+          },
+          {
+            op: "put",
+            id: "$s",
+            value: { type: "screen", name: "home", order: "a", html: "<h1>atomic-v1</h1>" },
+          },
+        ],
+      },
+      "person",
+    );
+    expect(seedRes.ok).toBe(true);
+    const metaId = seedRes.ok ? seedRes.refs.$m! : "";
+    const screenId = seedRes.ok ? seedRes.refs.$s! : "";
+
+    const [afterSeed] = queryDbFile<{
+      data_version: number;
+      last_matched_code_version: number | null;
+      last_matched_code_content: string | null;
+      updated_at: number;
+    }>(
+      dbPath,
+      "SELECT data_version, last_matched_code_version, last_matched_code_content, updated_at FROM app_data_state WHERE tab_id = ?",
+      appTab.id,
+    );
+    expect(afterSeed?.data_version).toBe(1);
+    expect(afterSeed?.last_matched_code_version).toBe(1);
+    expect(afterSeed?.last_matched_code_content).toContain("atomic-v1");
+
+    // 2. Clear last_matched_code_content on a matching v1 app and install write-forbidding triggers
+    //    to prove getStatus() performs ZERO database writes even when matched code is missing.
+    execDbFile(
+      dbPath,
+      "UPDATE app_data_state SET last_matched_code_content = NULL, last_matched_code_version = NULL, updated_at = 1000 WHERE tab_id = ?",
+      appTab.id,
+    );
+
+    const workspace = async () => ({
+      version: 3 as const,
+      groups: [{ id: GROUP_ID, owner: { kind: "workspace" as const, id: GROUP_ID } }],
+      tabs: [appTab, mismatchTab],
+      selected: appTab.id,
+    });
+    const agentTurns = new AppAgentTurnTracker();
+    const fakeWindow = {
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        send: vi.fn(),
+        on: vi.fn(),
+        once: vi.fn(),
+        removeListener: vi.fn(),
+        mainFrame: {
+          frameTreeNodeId: 1,
+          name: "",
+          url: "scope://app/index.html",
+          isDestroyed: () => false,
+          frames: [],
+        },
+      },
+    };
+    capabilities = new AppCapabilitiesService({
+      window: fakeWindow as never,
+      artifacts: store,
+      workspace,
+      agentTurns,
+      openExternal: async () => {},
+    });
+    migrations = new AppMigrationService({
+      window: fakeWindow as never,
+      artifacts: store,
+      workspace,
+      agentTurns,
+      executor: {
+        run: async (req) => ({ ok: true, entries: [...req.entries] }),
+        close: () => {},
+      },
+    });
+
+    const guardDb = new DatabaseSync(dbPath);
+    try {
+      guardDb.exec(`
+        CREATE TRIGGER forbid_ads_insert BEFORE INSERT ON app_data_state BEGIN SELECT RAISE(ABORT, 'read-only violation'); END;
+        CREATE TRIGGER forbid_ads_update BEFORE UPDATE ON app_data_state BEGIN SELECT RAISE(ABORT, 'read-only violation'); END;
+        CREATE TRIGGER forbid_ads_delete BEFORE DELETE ON app_data_state BEGIN SELECT RAISE(ABORT, 'read-only violation'); END;
+      `);
+    } finally {
+      guardDb.close();
+    }
+
+    try {
+      const status = await migrations.getStatus(appTab.id);
+      expect(status.state).toBe("ready");
+      expect(status.canRevertToMatchedCode).toBe(false);
+    } finally {
+      const cleanupDb = new DatabaseSync(dbPath);
+      try {
+        cleanupDb.exec(`
+          DROP TRIGGER IF EXISTS forbid_ads_insert;
+          DROP TRIGGER IF EXISTS forbid_ads_update;
+          DROP TRIGGER IF EXISTS forbid_ads_delete;
+        `);
+      } finally {
+        cleanupDb.close();
+      }
+    }
+
+    const [afterGetStatus] = queryDbFile<{
+      last_matched_code_content: string | null;
+      updated_at: number;
+    }>(
+      dbPath,
+      "SELECT last_matched_code_content, updated_at FROM app_data_state WHERE tab_id = ?",
+      appTab.id,
+    );
+    expect(afterGetStatus?.last_matched_code_content).toBeNull();
+    expect(afterGetStatus?.updated_at).toBe(1000);
+
+    // Also verify shared AppAgentTurnTracker updates both services via a single call without fan-out.
+    agentTurns.set({
+      tabId: appTab.id,
+      active: true,
+      causeId: "shared-turn-1",
+      actor: "agent:codex",
+    });
+    const blockedBySharedTurn = await migrations.startStagingCopy(appTab.id);
+    expect(blockedBySharedTurn.ok).toBe(false);
+    if (!blockedBySharedTurn.ok) {
+      expect(blockedBySharedTurn.error).toContain("agent turn is running");
+    }
+    expect(agentTurns.get(appTab.id)?.actor).toBe("agent:codex");
+    agentTurns.set({ tabId: appTab.id, active: false });
+    expect(agentTurns.has(appTab.id)).toBe(false);
+
+    // 3. Seed mismatchTab with v2 code while its live data_version stays at 1 and NULL matched code.
+    const mismatchSeed = await store.canvases.change(
+      {
+        tabId: mismatchTab.id,
+        requestId: "seed-mismatch-v2",
+        target: { card: mismatchCardId },
+        base: 0,
+        label: "Seed mismatch v2",
+        ops: [
+          { op: "put", id: "$m", value: { type: "meta", api: 1, dataVersion: 2 } },
+          {
+            op: "put",
+            id: "$s",
+            value: { type: "screen", name: "home", order: "a", html: "<h1>v2</h1>" },
+          },
+          {
+            op: "put",
+            id: "$mig2",
+            value: {
+              type: "migration",
+              targetVersion: 2,
+              js: "export async function migrate() {}",
+            },
+          },
+        ],
+      },
+      "person",
+    );
+    expect(mismatchSeed.ok).toBe(true);
+    execDbFile(
+      dbPath,
+      "UPDATE app_data_state SET last_matched_code_content = NULL, last_matched_code_version = NULL WHERE tab_id = ?",
+      mismatchTab.id,
+    );
+
+    // 4. Reopen ArtifactStore: startup backfill populates missing matched code on matching v1 app,
+    //    leaves mismatched v2/v1 app untouched, and is idempotent on a subsequent reopen.
+    migrations.dispose();
+    capabilities.dispose();
+    migrations = undefined;
+    capabilities = undefined;
+    await store.close();
+
+    store = await ArtifactStore.open(dir);
+    const [afterBackfill] = queryDbFile<{
+      last_matched_code_version: number | null;
+      last_matched_code_content: string | null;
+      updated_at: number;
+    }>(
+      dbPath,
+      "SELECT last_matched_code_version, last_matched_code_content, updated_at FROM app_data_state WHERE tab_id = ?",
+      appTab.id,
+    );
+    expect(afterBackfill?.last_matched_code_version).toBe(1);
+    expect(afterBackfill?.last_matched_code_content).toContain("atomic-v1");
+
+    const [mismatchAfterBackfill] = queryDbFile<{ last_matched_code_content: string | null }>(
+      dbPath,
+      "SELECT last_matched_code_content FROM app_data_state WHERE tab_id = ?",
+      mismatchTab.id,
+    );
+    expect(mismatchAfterBackfill?.last_matched_code_content).toBeNull();
+
+    // Idempotent on second reopen (does not rewrite updated_at).
+    await new Promise((r) => setTimeout(r, 15));
+    await store.close();
+    store = await ArtifactStore.open(dir);
+    const [afterSecondOpen] = queryDbFile<{ updated_at: number }>(
+      dbPath,
+      "SELECT updated_at FROM app_data_state WHERE tab_id = ?",
+      appTab.id,
+    );
+    expect(afterSecondOpen?.updated_at).toBe(afterBackfill?.updated_at);
+
+    // 5. No-op/same-content check: bumping v1 -> v2 preserves last_matched_code_content and updated_at.
+    const bumpRes = await store.canvases.change(
+      {
+        tabId: appTab.id,
+        requestId: "bump-v2-preserve",
+        target: { card: cardId },
+        base: 1,
+        label: "Bump to v2",
+        ops: [
+          { op: "set", id: metaId, fields: { dataVersion: 2 } },
+          { op: "set", id: screenId, fields: { html: "<h1>v2</h1>" } },
+          {
+            op: "put",
+            id: "$mig2p",
+            value: {
+              type: "migration",
+              targetVersion: 2,
+              js: "export async function migrate() {}",
+            },
+          },
+        ],
+      },
+      "person",
+    );
+    expect(bumpRes.ok).toBe(true);
+    const [afterBump] = queryDbFile<{
+      last_matched_code_content: string | null;
+      updated_at: number;
+    }>(
+      dbPath,
+      "SELECT last_matched_code_content, updated_at FROM app_data_state WHERE tab_id = ?",
+      appTab.id,
+    );
+    expect(afterBump?.last_matched_code_content).toContain("atomic-v1");
+    expect(afterBump?.updated_at).toBe(afterBackfill?.updated_at);
+  } finally {
+    migrations?.dispose();
+    capabilities?.dispose();
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("restoreCheckpoint and revertToMatchedCode trim canvas_history to MAX_HISTORY_ENTRIES", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scope-migrations-trim-"));
+  const store = await ArtifactStore.open(dir);
+  try {
+    const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "Trim History App" });
+    const cardId = String((appTab.state.data as { cardId?: string }).cardId ?? "");
+    const dbPath = store.filename;
+
+    const seedRes = await store.canvases.change(
+      {
+        tabId: appTab.id,
+        requestId: "trim-seed-v1",
+        target: { card: cardId },
+        base: 0,
+        label: "Seed v1",
+        ops: [
+          { op: "put", id: "$m", value: { type: "meta", api: 1, dataVersion: 1 } },
+          {
+            op: "put",
+            id: "$s",
+            value: { type: "screen", name: "home", order: "a", html: "<h1>v1</h1>" },
+          },
+        ],
+      },
+      "person",
+    );
+    expect(seedRes.ok).toBe(true);
+    const metaId = seedRes.ok ? seedRes.refs.$m! : "";
+    const screenId = seedRes.ok ? seedRes.refs.$s! : "";
+
+    const bumpRes = await store.canvases.change(
+      {
+        tabId: appTab.id,
+        requestId: "trim-bump-v2",
+        target: { card: cardId },
+        base: 1,
+        label: "Bump v2",
+        ops: [
+          { op: "set", id: metaId, fields: { dataVersion: 2 } },
+          { op: "set", id: screenId, fields: { html: "<h1>v2</h1>" } },
+          {
+            op: "put",
+            id: "$mig2t",
+            value: {
+              type: "migration",
+              targetVersion: 2,
+              js: "export async function migrate() {}",
+            },
+          },
+        ],
+      },
+      "person",
+    );
+    expect(bumpRes.ok).toBe(true);
+
+    // Create a paired v1 checkpoint via atomicSwapWithCheckpoint (live data -> v2).
+    const snap = await store.appMigrations.exportLiveVfsSnapshot(appTab.id);
+    const swapped = await store.appMigrations.atomicSwapWithCheckpoint({
+      tabId: appTab.id,
+      cardId,
+      expectedDataVersion: snap.dataVersion,
+      expectedVfsSeq: snap.vfsSeq,
+      targetDataVersion: 2,
+      label: "Before v2",
+      migratedEntries: snap.entries,
+    });
+
+    const fillHistoryToLimit = () => {
+      const db = new DatabaseSync(dbPath);
+      try {
+        const [{ version }] = db
+          .prepare("SELECT version FROM canvas_cards WHERE tab_id = ? AND card_id = ?")
+          .all(appTab.id, cardId) as { version: number }[];
+        const [{ n }] = db
+          .prepare("SELECT count(*) AS n FROM canvas_history WHERE tab_id = ? AND scope = ?")
+          .all(appTab.id, cardId) as { n: number }[];
+        let seq = version;
+        const insert = db.prepare(
+          `INSERT INTO canvas_history(
+            tab_id, scope, seq, request_id, request_hash, actor, kind, undoes, turn_id, label,
+            ops, inverse, result, bytes, created_at
+          ) VALUES (?, ?, ?, ?, ?, 'person', 'do', NULL, NULL, 'Synthetic', '[]', '[]', '{}', 4, ?)`,
+        );
+        const now = Date.now();
+        for (let i = n; i < MAX_HISTORY_ENTRIES; i++) {
+          seq += 1;
+          insert.run(appTab.id, cardId, seq, `synthetic-hist-${seq}`, `hash-${seq}`, now);
+        }
+        db.prepare("UPDATE canvas_cards SET version = ? WHERE tab_id = ? AND card_id = ?").run(
+          seq,
+          appTab.id,
+          cardId,
+        );
+      } finally {
+        db.close();
+      }
+    };
+
+    const historyCount = () =>
+      queryDbFile<{ n: number }>(
+        dbPath,
+        "SELECT count(*) AS n FROM canvas_history WHERE tab_id = ? AND scope = ?",
+        appTab.id,
+        cardId,
+      )[0]!.n;
+
+    // 1. Fill canvas_history to MAX_HISTORY_ENTRIES, then restoreCheckpoint -> must stay bounded at MAX_HISTORY_ENTRIES!
+    fillHistoryToLimit();
+    expect(historyCount()).toBe(MAX_HISTORY_ENTRIES);
+    const restored = await store.appMigrations.restoreCheckpoint({
+      tabId: appTab.id,
+      cardId,
+      checkpointId: swapped.checkpoint.id,
+    });
+    expect(restored.ok).toBe(true);
+    if (restored.ok) expect(restored.codeChanged).toBe(true);
+    expect(historyCount()).toBe(MAX_HISTORY_ENTRIES);
+
+    // 2. Bump code to v2 while live data is at v1, fill history to MAX_HISTORY_ENTRIES, then revertToMatchedCode -> must stay bounded!
+    const currentCard = await store.canvases.card(appTab.id, cardId);
+    const bumpAgain = await store.canvases.change(
+      {
+        tabId: appTab.id,
+        requestId: "trim-bump-v2-again",
+        target: { card: cardId },
+        base: currentCard!.version,
+        label: "Bump v2 again",
+        ops: [
+          { op: "set", id: metaId, fields: { dataVersion: 2 } },
+          { op: "set", id: screenId, fields: { html: "<h1>v2-again</h1>" } },
+          {
+            op: "put",
+            id: "$mig2t2",
+            value: {
+              type: "migration",
+              targetVersion: 2,
+              js: "export async function migrate() {}",
+            },
+          },
+        ],
+      },
+      "person",
+    );
+    expect(bumpAgain.ok).toBe(true);
+    fillHistoryToLimit();
+    expect(historyCount()).toBe(MAX_HISTORY_ENTRIES);
+
+    const reverted = await store.appMigrations.revertToMatchedCode({
+      tabId: appTab.id,
+      cardId,
+    });
+    expect(reverted.ok).toBe(true);
+    if (reverted.ok) expect(reverted.codeChanged).toBe(true);
+    expect(historyCount()).toBe(MAX_HISTORY_ENTRIES);
+  } finally {
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
