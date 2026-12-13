@@ -1,6 +1,6 @@
 import type { CardContent } from "../../contract.ts";
 import { pagesOf, type PageRecord } from "./contract.ts";
-import { extractPageLinks, parseMarkdown } from "./doc.ts";
+import { extractPageLinks, pageBlocks } from "./blocks.ts";
 
 export const NODE_W = 350;
 export const NODE_H = 310;
@@ -205,14 +205,13 @@ export function crossLinkArcs(
   };
 
   // Outgoing links from focusPageId
-  const focusNode = layout.byId[focusPageId]!;
-  for (const targetId of extractPageLinks(parseMarkdown(focusNode.page.body))) {
+  for (const targetId of extractPageLinks(pageBlocks(content, focusPageId))) {
     addLink(focusPageId, targetId);
   }
   // Incoming links to focusPageId from other visible nodes
   for (const node of layout.nodes) {
     if (node.id === focusPageId) continue;
-    const links = extractPageLinks(parseMarkdown(node.page.body));
+    const links = extractPageLinks(pageBlocks(content, node.id));
     if (links.includes(focusPageId)) addLink(node.id, focusPageId);
   }
 

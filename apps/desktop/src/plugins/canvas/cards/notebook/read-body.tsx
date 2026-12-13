@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { FileText } from "lucide-react";
 import type { CardContent } from "../../contract.ts";
 import type { ImageRecord, PageRecord } from "./contract.ts";
-import type { Block, Doc, Inline } from "./doc.ts";
+import { isBlankPage, type Block, type Inline } from "./blocks.ts";
 import type { LightboxImage } from "./lightbox.tsx";
 
 function highlightText(text: string, query: string): ReactNode {
@@ -83,112 +83,113 @@ function renderInlines(
   });
 }
 
-function renderBlock(
-  block: Block,
-  index: number,
-  content: CardContent,
-  blobUrls: Record<string, string>,
-  query: string,
-  onNavigatePage: (pageId: string) => void,
-  onOpenLightbox: (img: LightboxImage) => void,
-): ReactNode {
-  switch (block.type) {
-    case "paragraph":
-      return (
-        <p key={index} className="nb-p">
-          {block.inlines.length
-            ? renderInlines(block.inlines, content, query, onNavigatePage)
-            : "\u00a0"}
-        </p>
-      );
-    case "heading": {
-      const children = renderInlines(block.inlines, content, query, onNavigatePage);
-      if (block.level === 1)
-        return (
-          <h1 key={index} className="nb-h1">
-            {children}
-          </h1>
-        );
-      if (block.level === 2)
-        return (
-          <h2 key={index} className="nb-h2">
-            {children}
-          </h2>
-        );
-      return (
-        <h3 key={index} className="nb-h3">
-          {children}
-        </h3>
-      );
-    }
-    case "bulletList":
-      return (
-        <ul key={index} className="nb-ul">
-          {block.items.map((item, i) => (
-            <li key={i}>{renderInlines(item, content, query, onNavigatePage)}</li>
-          ))}
-        </ul>
-      );
-    case "orderedList":
-      return (
-        <ol key={index} className="nb-ol">
-          {block.items.map((item, i) => (
-            <li key={i}>{renderInlines(item, content, query, onNavigatePage)}</li>
-          ))}
-        </ol>
-      );
-    case "blockquote":
-      return (
-        <blockquote key={index} className="nb-quote">
-          {renderInlines(block.inlines, content, query, onNavigatePage)}
-        </blockquote>
-      );
-    case "codeBlock":
-      return (
-        <pre key={index} className="nb-code-block">
-          <code>{highlightText(block.text, query)}</code>
-        </pre>
-      );
-    case "divider":
-      return <hr key={index} className="nb-divider" />;
-    case "imageBlock": {
-      const rec = content[block.imageId];
-      const img = rec?.type === "image" ? (rec as ImageRecord) : undefined;
-      const src = img ? blobUrls[img.blobId] : undefined;
-      return (
-        <figure key={index} className="nb-read-figure">
-          {src ? (
-            <button
-              type="button"
-              className="nb-read-img-btn"
-              aria-label={block.caption ? `Inspect ${block.caption}` : "Inspect image"}
-              onClick={(event) => {
-                event.stopPropagation();
-                onOpenLightbox({ src, caption: block.caption });
-              }}
-            >
-              <img
-                className="nb-read-img"
-                src={src}
-                alt={block.caption || "Notebook image"}
-                width={img?.w}
-                height={img?.h}
-              />
-            </button>
-          ) : (
-            <div className="nb-read-img-placeholder" role="status">
-              {img ? "Loading image…" : "Missing image"}
-            </div>
-          )}
-          {block.caption && (
-            <figcaption className="nb-read-caption">
-              {highlightText(block.caption, query)}
-            </figcaption>
-          )}
-        </figure>
-      );
-    }
+type Drawing = {
+  content: CardContent;
+  blobUrls: Record<string, string>;
+  query: string;
+  onNavigatePage: (pageId: string) => void;
+  onOpenLightbox: (img: LightboxImage) => void;
+};
+
+const RICH_TAGS = {
+  paragraph: "p",
+  h1: "h1",
+  h2: "h2",
+  h3: "h3",
+  quote: "blockquote",
+  bullet: "li",
+  ordered: "li",
+} as const;
+
+const RICH_CLASSES: Record<keyof typeof RICH_TAGS, string | undefined> = {
+  paragraph: "nb-p",
+  h1: "nb-h1",
+  h2: "nb-h2",
+  h3: "nb-h3",
+  quote: "nb-quote",
+  bullet: undefined,
+  ordered: undefined,
+};
+
+function renderBlock(block: Block, drawing: Drawing): ReactNode {
+  const { content, blobUrls, query, onNavigatePage, onOpenLightbox } = drawing;
+  if (block.kind === "code") {
+    return (
+      <pre key={block.id} className="nb-code-block">
+        <code>{highlightText(block.text, query)}</code>
+      </pre>
+    );
   }
+  if (block.kind === "divider") return <hr key={block.id} className="nb-divider" />;
+  if (block.kind === "image") {
+    const rec = content[block.imageId];
+    const img = rec?.type === "image" ? (rec as ImageRecord) : undefined;
+    const src = img ? blobUrls[img.blobId] : undefined;
+    return (
+      <figure key={block.id} className="nb-read-figure">
+        {src ? (
+          <button
+            type="button"
+            className="nb-read-img-btn"
+            aria-label={block.caption ? `Inspect ${block.caption}` : "Inspect image"}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenLightbox({ src, caption: block.caption });
+            }}
+          >
+            <img
+              className="nb-read-img"
+              src={src}
+              alt={block.caption || "Notebook image"}
+              width={img?.w}
+              height={img?.h}
+            />
+          </button>
+        ) : (
+          <div className="nb-read-img-placeholder" role="status">
+            {img ? "Loading image…" : "Missing image"}
+          </div>
+        )}
+        {block.caption && (
+          <figcaption className="nb-read-caption">{highlightText(block.caption, query)}</figcaption>
+        )}
+      </figure>
+    );
+  }
+  const Tag = RICH_TAGS[block.kind];
+  const children = renderInlines(block.inlines, content, query, onNavigatePage);
+  return (
+    <Tag key={block.id} className={RICH_CLASSES[block.kind]}>
+      {block.kind === "paragraph" && !block.inlines.length ? "\u00a0" : children}
+    </Tag>
+  );
+}
+
+/** Draws the blocks in order, with list items that follow each other inside one list. */
+function renderBlocks(blocks: readonly Block[], drawing: Drawing): ReactNode[] {
+  const out: ReactNode[] = [];
+  for (let i = 0; i < blocks.length;) {
+    const block = blocks[i]!;
+    if (block.kind !== "bullet" && block.kind !== "ordered") {
+      out.push(renderBlock(block, drawing));
+      i++;
+      continue;
+    }
+    const items: ReactNode[] = [];
+    for (; blocks[i]?.kind === block.kind; i++) items.push(renderBlock(blocks[i]!, drawing));
+    out.push(
+      block.kind === "bullet" ? (
+        <ul key={`list-${block.id}`} className="nb-ul">
+          {items}
+        </ul>
+      ) : (
+        <ol key={`list-${block.id}`} className="nb-ol">
+          {items}
+        </ol>
+      ),
+    );
+  }
+  return out;
 }
 
 /**
@@ -196,7 +197,7 @@ function renderBlock(
  * Plain wheel scrolls inside this body while Ctrl/Command+wheel bubbles to the tree camera.
  */
 export function NotebookReadBody({
-  doc,
+  blocks,
   content,
   blobUrls,
   query,
@@ -204,7 +205,7 @@ export function NotebookReadBody({
   onNavigatePage,
   onOpenLightbox,
 }: {
-  doc: Doc;
+  blocks: readonly Block[];
   content: CardContent;
   blobUrls: Record<string, string>;
   query: string;
@@ -235,19 +236,12 @@ export function NotebookReadBody({
     }
   }, [activeMatch, query]);
 
-  const isEmpty =
-    doc.blocks.length === 1 &&
-    doc.blocks[0]?.type === "paragraph" &&
-    doc.blocks[0].inlines.length === 0;
-
   return (
     <div ref={scrollRef} className="nb-node-read-body fm-paper fm-light">
-      {isEmpty ? (
+      {isBlankPage(blocks) ? (
         <p className="nb-read-empty">Empty page</p>
       ) : (
-        doc.blocks.map((block, index) =>
-          renderBlock(block, index, content, blobUrls, query, onNavigatePage, onOpenLightbox),
-        )
+        renderBlocks(blocks, { content, blobUrls, query, onNavigatePage, onOpenLightbox })
       )}
     </div>
   );

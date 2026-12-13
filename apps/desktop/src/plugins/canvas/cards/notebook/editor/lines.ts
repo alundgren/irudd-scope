@@ -1,22 +1,27 @@
 import {
-  emptyDoc,
   normalizeInlines,
   type Block,
-  type Doc,
+  type CodeContent,
+  type DividerContent,
+  type ImageContent,
   type Inline,
+  type RichContent,
+  type RichKind,
   type TextRun,
-} from "../doc.ts";
+} from "../blocks.ts";
+
+export type { RichKind };
 
 /**
- * The editor works on a flat list of lines, so a selection can start in one line and end in
- * any other. A list item is its own line; `linesToDoc` groups neighbouring items back into
- * the list blocks that the Markdown codec stores.
+ * The editor works on the flat list of a page's blocks and calls each one a line, so a
+ * selection can start in one line and end in any other. A line an edit just made has no ID
+ * yet; `assignIds` names it before the page is shown or saved.
  */
-export type RichKind = "paragraph" | "h1" | "h2" | "h3" | "quote" | "bullet" | "ordered";
-export type RichLine = { kind: RichKind; inlines: Inline[] };
-export type CodeLine = { kind: "code"; lang: string; text: string };
-export type DividerLine = { kind: "divider" };
-export type ImageLine = { kind: "image"; imageId: string; caption: string };
+type New<T> = T & { id?: string };
+export type RichLine = New<RichContent>;
+export type CodeLine = New<CodeContent>;
+export type DividerLine = New<DividerContent>;
+export type ImageLine = New<ImageContent>;
 export type TextLine = RichLine | CodeLine;
 export type AtomLine = DividerLine | ImageLine;
 export type Line = TextLine | AtomLine;
@@ -115,78 +120,22 @@ export function lineText(line: TextLine): string {
   return isRich(line) ? inlinesText(line.inlines) : line.text;
 }
 
-export function docToLines(doc: Doc): Line[] {
-  const lines: Line[] = [];
-  for (const block of doc.blocks) {
-    switch (block.type) {
-      case "paragraph":
-        lines.push({ kind: "paragraph", inlines: block.inlines });
-        break;
-      case "heading":
-        lines.push({ kind: `h${block.level}` as const, inlines: block.inlines });
-        break;
-      case "blockquote":
-        lines.push({ kind: "quote", inlines: block.inlines });
-        break;
-      case "bulletList":
-        for (const item of block.items) lines.push({ kind: "bullet", inlines: item });
-        break;
-      case "orderedList":
-        for (const item of block.items) lines.push({ kind: "ordered", inlines: item });
-        break;
-      case "codeBlock":
-        lines.push({ kind: "code", lang: block.lang, text: block.text });
-        break;
-      case "divider":
-        lines.push({ kind: "divider" });
-        break;
-      case "imageBlock":
-        lines.push({ kind: "image", imageId: block.imageId, caption: block.caption });
-        break;
-    }
-  }
-  return lines.length ? lines : [emptyParagraph()];
+/**
+ * Names every line that has no ID or repeats an earlier one, as the two halves of a split
+ * line do. Lines that already have their own ID are returned as the same objects.
+ */
+export function assignIds(lines: readonly Line[], newId: () => string): Block[] {
+  const seen = new Set<string>();
+  return lines.map((line) => {
+    const id = line.id !== undefined && !seen.has(line.id) ? line.id : newId();
+    seen.add(id);
+    return (id === line.id ? line : { ...line, id }) as Block;
+  });
 }
 
-export function linesToDoc(lines: readonly Line[]): Doc {
-  const blocks: Block[] = [];
-  for (const line of lines) {
-    switch (line.kind) {
-      case "paragraph":
-        blocks.push({ type: "paragraph", inlines: line.inlines });
-        break;
-      case "h1":
-      case "h2":
-      case "h3":
-        blocks.push({
-          type: "heading",
-          level: Number(line.kind[1]) as 1 | 2 | 3,
-          inlines: line.inlines,
-        });
-        break;
-      case "quote":
-        blocks.push({ type: "blockquote", inlines: line.inlines });
-        break;
-      case "bullet":
-      case "ordered": {
-        const type = line.kind === "bullet" ? "bulletList" : "orderedList";
-        const prev = blocks.at(-1);
-        if (prev?.type === type) prev.items.push(line.inlines);
-        else blocks.push({ type, items: [line.inlines] });
-        break;
-      }
-      case "code":
-        blocks.push({ type: "codeBlock", lang: line.lang, text: line.text });
-        break;
-      case "divider":
-        blocks.push({ type: "divider" });
-        break;
-      case "image":
-        blocks.push({ type: "imageBlock", imageId: line.imageId, caption: line.caption });
-        break;
-    }
-  }
-  return blocks.length ? { blocks } : emptyDoc();
+/** A copy of the lines without IDs, to put somewhere else. */
+export function withoutIds(lines: readonly Line[]): Line[] {
+  return lines.map(({ id: _id, ...content }) => content as Line);
 }
 
 export function comparePos(a: Pos, b: Pos): number {

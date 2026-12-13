@@ -3,7 +3,7 @@ import { Image as ImageIcon, Plus, Trash2 } from "lucide-react";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
 import type { CardContent } from "../../contract.ts";
 import { descendantsOf } from "./contract.ts";
-import { extractImageIds, parseMarkdown } from "./doc.ts";
+import { extractImageIds, pageBlocks } from "./blocks.ts";
 import { flattenedTree } from "./layout.ts";
 import { NOTEBOOK_PAGE_DRAG_MIME } from "./editor/surface.tsx";
 
@@ -48,10 +48,10 @@ export function NotebookSidebar({
   const imageCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const row of rows) {
-      map[row.id] = extractImageIds(parseMarkdown(row.page.body)).length;
+      map[row.id] = extractImageIds(pageBlocks(content, row.id)).length;
     }
     return map;
-  }, [rows]);
+  }, [content, rows]);
 
   const subpageCount = useMemo(
     () => descendantsOf(content, openPageId).size,

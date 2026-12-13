@@ -3,6 +3,8 @@ import { rm } from "node:fs/promises";
 import { desktopFixture } from "./desktop-fixture.ts";
 import { board, cardContent, newCanvas, openCard, pane, records } from "./canvas-fixture.ts";
 import { chatSeen, chatTurn, scriptChat, type ChatStep } from "./canvas-prototype-fixture.ts";
+import { pageBlocks } from "../apps/desktop/src/plugins/canvas/cards/notebook/blocks.ts";
+import { show } from "./notebook-fixture.ts";
 
 // Valid 1x1 red PNG (68 bytes).
 const PNG_BASE64 =
@@ -19,7 +21,10 @@ const turns: Record<string, ChatStep[]> = {
             action: "add_page",
             ref: "summary",
             title: "Agent Summary",
-            body: "# Takeaways\n\nSummarized by Card Chat.",
+            blocks: [
+              { kind: "h1", text: "Takeaways" },
+              { kind: "paragraph", text: "Summarized by Card Chat." },
+            ],
           },
         ],
       },
@@ -205,9 +210,11 @@ test("notebook card supports tree skimming, always-editable page with clipboard 
     await expect
       .poll(async () => {
         const content = await cardContent(page, tabId, cardId!);
-        return Object.values(content).some((r) => r.type === "page" && r.title === "Agent Summary");
+        const summary = records(content, "page").find(([, r]) => r.title === "Agent Summary");
+        return summary ? show(pageBlocks(content, summary[0])) : null;
       })
-      .toBe(true);
+      .toBe("# Takeaways\n\nSummarized by Card Chat.");
+    const blocksWithSummary = records(await cardContent(page, tabId, cardId!), "block").length;
 
     // Undo turn removes the agent-added page cleanly.
     await turn.getByRole("button", { name: "Undo turn" }).click();
@@ -217,6 +224,10 @@ test("notebook card supports tree skimming, always-editable page with clipboard 
         return Object.values(content).some((r) => r.type === "page" && r.title === "Agent Summary");
       })
       .toBe(false);
+    // The page's two blocks went with it.
+    expect(records(await cardContent(page, tabId, cardId!), "block")).toHaveLength(
+      blocksWithSummary - 2,
+    );
   } finally {
     await app.close().catch(() => {});
     await rm(fixture.directory, { recursive: true, force: true });
@@ -245,7 +256,8 @@ test("notebook page text is edited across lines with a real keyboard", async () 
     const editor = pane(page).getByRole("textbox", { name: "Page text", exact: true });
     const saved = async () => {
       const content = await cardContent(page, tabId, cardId!);
-      return Object.values(content).find((record) => record.type === "page")?.body;
+      const [pageId] = records(content, "page")[0]!;
+      return show(pageBlocks(content, pageId));
     };
     const shown = () =>
       editor.evaluate((el) =>
@@ -347,6 +359,27 @@ test("notebook page text is edited across lines with a real keyboard", async () 
     await page.keyboard.type("New");
     await expect.poll(saved).toBe("**AlphaBeta!**\n\n# New\n\n- oneX big\n\n```\na\n  b\n```");
     await expect.poll(shown).toBe("AlphaBeta!|New|oneX big|a\n  b|");
+
+    // Eighty pasted lines are more new blocks than there are reserved IDs, so main names
+    // most of them. Text typed right after the paste still lands in the last one.
+    await editor.locator("[data-line]").last().click();
+    const pasted = Array.from({ length: 80 }, (_, i) => `row ${i + 1}`);
+    await editor.evaluate((el, text) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      el.dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }),
+      );
+    }, pasted.join("\n"));
+    await page.keyboard.type("!");
+    const tail = async () => (await saved()).split("\n\n").slice(-2).join("|");
+    await expect.poll(tail).toBe("row 79|row 80!");
+    await page.keyboard.type("?");
+    await expect.poll(tail).toBe("row 79|row 80!?");
+    const blockIds = records(await cardContent(page, tabId, cardId!), "block").map(([id]) => id);
+    expect(blockIds).toHaveLength(84);
+    expect(new Set(blockIds).size).toBe(84);
+    expect(await editor.locator("[data-line]").count()).toBe(84);
   } finally {
     await app.close().catch(() => {});
     await rm(fixture.directory, { recursive: true, force: true });
@@ -390,6 +423,12 @@ test("the Pages sidebar adds a top-level page and deletes a page with its subpag
     await sidebar.getByRole("button", { name: "Subpage", exact: true }).click();
     await name("Rings");
     await expect.poll(titles).toEqual(["Rings", "Saturn", "Voyager"]);
+    // The title's Enter put the caret in the page text.
+    await page.keyboard.type("Spokes");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Gaps");
+    const blockCount = async () => records(await cardContent(page, tabId, cardId!), "block").length;
+    await expect.poll(blockCount).toBe(2);
 
     // A page added with Page sits at the top level, after the other top-level pages.
     await sidebar.getByRole("button", { name: "Page", exact: true }).click();
@@ -407,6 +446,8 @@ test("the Pages sidebar adds a top-level page and deletes a page with its subpag
     await sidebar.getByRole("button", { name: "Delete page and 1 subpage", exact: true }).click();
     await expect.poll(titles).toEqual(["Appendix", "Voyager"]);
     await expect.poll(() => titleInput.inputValue()).toBe("Voyager");
+    // A deleted page takes its blocks with it.
+    await expect.poll(blockCount).toBe(0);
 
     // The notice names what went, and its Undo brings both pages back.
     const notice = pane(page).getByRole("status").filter({ hasText: "Deleted" });
@@ -417,6 +458,7 @@ test("the Pages sidebar adds a top-level page and deletes a page with its subpag
     await notice.getByRole("button", { name: "Undo", exact: true }).click();
     await expect.poll(titles).toEqual(["Appendix", "Rings", "Saturn", "Voyager"]);
     expect(await notice.count()).toBe(0);
+    await expect.poll(blockCount).toBe(2);
 
     // Deleting a top-level page opens the page listed before it.
     await rows.filter({ hasText: "Appendix" }).click();

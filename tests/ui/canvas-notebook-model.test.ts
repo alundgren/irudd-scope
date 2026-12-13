@@ -10,6 +10,9 @@ import {
   describeNotebook,
   notebookTools,
 } from "../../apps/desktop/src/plugins/canvas/cards/notebook/tools.ts";
+import { applyOps } from "../../apps/desktop/src/plugins/canvas/changes.ts";
+import { pageBlocks } from "../../apps/desktop/src/plugins/canvas/cards/notebook/blocks.ts";
+import { pageBlockRecords, show } from "../notebook-fixture.ts";
 
 const BLOB_A = "a".repeat(64);
 
@@ -19,29 +22,37 @@ function sampleNotebook(): CardContent {
       type: "page",
       order: "V",
       title: "Voyager Program",
-      body: "# Overview\n\nTwin probes exploring the outer planets. See [[page:saturn01]].",
     },
+    ...pageBlockRecords(
+      "root0001",
+      "# Overview\n\nTwin probes exploring the outer planets. See [[page:saturn01]].",
+      "broo",
+    ),
     jup00001: {
       type: "page",
       parentId: "root0001",
       order: "V",
       title: "Jupiter Flyby",
-      body: "Io volcanism observed.\n\n![Io plume](canvas-image:img00001)",
     },
+    ...pageBlockRecords(
+      "jup00001",
+      "Io volcanism observed.\n\n![Io plume](canvas-image:img00001)",
+      "bjup",
+    ),
     saturn01: {
       type: "page",
       parentId: "root0001",
       order: "k",
       title: "Saturn Flyby",
-      body: "Ring spokes and Titan haze.",
     },
+    ...pageBlockRecords("saturn01", "Ring spokes and Titan haze.", "bsat"),
     titan001: {
       type: "page",
       parentId: "saturn01",
       order: "V",
       title: "Titan Atmosphere",
-      body: "Dense nitrogen haze over hydrocarbon lakes.",
     },
+    ...pageBlockRecords("titan001", "Dense nitrogen haze over hydrocarbon lakes.", "btit"),
     img00001: {
       type: "image",
       blobId: BLOB_A,
@@ -60,27 +71,25 @@ describe("notebook contract validation", () => {
     }
     expect(notebookCard.check(content)).toEqual([]);
 
-    // Dangling [[page:...]] reference does not fail check.
+    // A link to a page that is gone, and a block whose page is gone, do not fail the check.
     const withDangling: CardContent = {
       ...content,
-      root0001: {
-        ...content.root0001,
-        body: "Refers to [[page:gone0001]] safely.",
-      },
+      ...pageBlockRecords("root0001", "Refers to [[page:gone0001]] safely.", "dan"),
+      ...pageBlockRecords("gone0001", "Left behind.", "str"),
     };
     expect(notebookCard.check(withDangling)).toEqual([]);
   });
 
   test("rejects parent cycles while tolerating orphaned parentId for undo safety", () => {
     const cyclic: CardContent = {
-      page0001: { type: "page", parentId: "page0002", order: "V", title: "A", body: "" },
-      page0002: { type: "page", parentId: "page0001", order: "V", title: "B", body: "" },
+      page0001: { type: "page", parentId: "page0002", order: "V", title: "A" },
+      page0002: { type: "page", parentId: "page0001", order: "V", title: "B" },
     };
     expect(notebookCard.check(cyclic).some((msg) => msg.includes("cycle"))).toBe(true);
 
     // An orphaned parentId (e.g. after guarded Undo turn removes an ancestor) is allowed and renders as root.
     const orphan: CardContent = {
-      page0001: { type: "page", parentId: "missing1", order: "V", title: "A", body: "" },
+      page0001: { type: "page", parentId: "missing1", order: "V", title: "A" },
     };
     expect(notebookCard.check(orphan)).toEqual([]);
     expect(layoutNotebookTree(orphan).nodes).toHaveLength(1);
@@ -113,10 +122,7 @@ describe("notebook tidy-tree layout and cross-link arcs", () => {
     expect(crossLinkArcs(expanded, content, "root0001")).toEqual([]);
     const withCross: CardContent = {
       ...content,
-      jup00001: {
-        ...content.jup00001,
-        body: "Compare with [[page:titan001]].",
-      },
+      ...pageBlockRecords("jup00001", "Compare with [[page:titan001]].", "crs"),
     };
     const crossLayout = layoutNotebookTree(withCross);
     expect(crossLinkArcs(crossLayout, withCross, "jup00001")).toHaveLength(1);
@@ -142,83 +148,186 @@ describe("notebook spatial search", () => {
 });
 
 describe("notebook Card Chat tools", () => {
-  test("describeNotebook returns outline, images, and auto-included bodies for small notebooks", () => {
+  /** Applies planned changes the way main does, apart from giving `$` names real IDs. */
+  const apply = (content: CardContent, changes: unknown) => {
+    const planned = notebookTools.plan(content, changes);
+    if ("error" in planned) throw new Error(planned.error);
+    const after = applyOps(content, planned.ops).content;
+    return { ...planned, content: after };
+  };
+  const pageNamed = (content: CardContent, title: string) =>
+    Object.entries(content).find(([, record]) => record.title === title)![0];
+
+  test("describeNotebook returns the outline, images, and the blocks of small notebooks", () => {
     const content = sampleNotebook();
     const full = describeNotebook(content, {});
     expect(full.pageCount).toBe(4);
     expect(full.images).toHaveLength(1);
-    expect(full.pages.every((p) => typeof p.body === "string")).toBe(true);
+    expect(full.pages.every((p) => Array.isArray(p.blocks))).toBe(true);
+    // Plain text reads as `text`; formatted text and links read as `inlines`.
+    expect(full.pages.find((p) => p.id === "root0001")?.blocks).toEqual([
+      { id: "broo0001", kind: "h1", text: "Overview" },
+      {
+        id: "broo0002",
+        kind: "paragraph",
+        inlines: [
+          { type: "text", text: "Twin probes exploring the outer planets. See " },
+          { type: "pageLink", pageId: "saturn01" },
+          { type: "text", text: "." },
+        ],
+      },
+    ]);
+    expect(full.pages.find((p) => p.id === "jup00001")?.blocks?.[1]).toEqual({
+      id: "bjup0002",
+      kind: "image",
+      imageId: "img00001",
+      caption: "Io plume",
+    });
 
     const selective = describeNotebook(content, { pageIds: ["titan001"] });
-    expect(selective.pages.find((p) => p.id === "titan001")?.body).toContain("nitrogen haze");
-    expect(selective.pages.find((p) => p.id === "jup00001")?.body).toBeUndefined();
+    expect(JSON.stringify(selective.pages.find((p) => p.id === "titan001")?.blocks)).toContain(
+      "nitrogen haze",
+    );
+    expect(selective.pages.find((p) => p.id === "jup00001")?.blocks).toBeUndefined();
   });
 
-  test("planNotebookEdit adds, updates, moves, and removes pages safely", () => {
+  test("pages are added with blocks, renamed, and rewritten", () => {
     const content = sampleNotebook();
-    const planned = notebookTools.plan(content, [
+    const added = apply(content, [
       {
         action: "add_page",
         ref: "uranus",
         parentId: "root0001",
         title: "Uranus Flyby",
-        body: "Tilted axis.",
+        blocks: [
+          { kind: "h1", text: "Tilt" },
+          { kind: "bullet", text: "Axis at 98 degrees" },
+          { kind: "bullet", inlines: [{ type: "text", text: "Rings", bold: true }] },
+          { kind: "code", lang: "ts", text: "const tilt = 98;\nexport {};" },
+          { kind: "paragraph", inlines: [{ type: "pageLink", pageId: "$uranus" }] },
+        ],
       },
-      { action: "add_page", parentId: "$uranus", title: "Miranda", body: "Verona Rupes." },
+      { action: "add_page", parentId: "$uranus", title: "Miranda" },
       { action: "update_page", id: "saturn01", title: "Saturn & Rings" },
     ]);
-    expect("ops" in planned).toBe(true);
-    if ("ops" in planned) {
-      expect(planned.ops).toHaveLength(3);
-    }
+    expect(added.ops.filter((op) => op.op === "put")).toHaveLength(7);
+    expect(show(pageBlocks(added.content, pageNamed(added.content, "Uranus Flyby")))).toBe(
+      "# Tilt\n\n- Axis at 98 degrees\n- **Rings**\n\n```ts\nconst tilt = 98;\nexport {};\n```\n\n[[page:$uranus]]",
+    );
+    expect(added.content.saturn01).toMatchObject({ title: "Saturn & Rings" });
 
-    // Rejects cycle in move_page.
-    const cycleErr = notebookTools.plan(content, [
-      { action: "move_page", id: "root0001", parentId: "titan001" },
+    // `blocks` on update_page replaces what the page said.
+    const rewritten = apply(content, [
+      { action: "update_page", id: "root0001", blocks: [{ kind: "paragraph", text: "Short." }] },
     ]);
-    expect("error" in cycleErr).toBe(true);
+    expect(show(pageBlocks(rewritten.content, "root0001"))).toBe("Short.");
+    expect(rewritten.content.broo0001).toBeUndefined();
+  });
 
-    // Rejects unknown canvas-image reference and $ref page links inside Markdown bodies.
-    const badImg = notebookTools.plan(content, [
-      { action: "update_page", id: "saturn01", body: "![bad](canvas-image:nope0001)" },
+  test("blocks are added, changed, moved and removed one at a time", () => {
+    const content = sampleNotebook();
+    const edited = apply(content, [
+      {
+        action: "add_blocks",
+        page: "root0001",
+        after: "broo0001",
+        blocks: [{ kind: "quote", text: "Launched 1977" }, { kind: "divider" }],
+      },
+      {
+        action: "update_block",
+        id: "broo0001",
+        block: { kind: "h2", text: "Overview of the\nprogram" },
+      },
+      { action: "move_block", id: "bsat0001", page: "titan001", before: "btit0001" },
+      { action: "remove_blocks", ids: ["bjup0001"] },
     ]);
-    expect("error" in badImg).toBe(true);
+    expect(show(pageBlocks(edited.content, "root0001"))).toBe(
+      "## Overview of the program\n\n> Launched 1977\n\n---\n\nTwin probes exploring the outer planets. See [[page:saturn01]].",
+    );
+    // The heading kept its record, so only the changed fields were written.
+    expect(edited.ops).toContainEqual({
+      op: "set",
+      id: "broo0001",
+      fields: { kind: "h2", inlines: [{ type: "text", text: "Overview of the program" }] },
+    });
+    expect(show(pageBlocks(edited.content, "titan001"))).toBe(
+      "Ring spokes and Titan haze.\n\nDense nitrogen haze over hydrocarbon lakes.",
+    );
+    expect(pageBlocks(edited.content, "saturn01")).toEqual([]);
+    expect(show(pageBlocks(edited.content, "jup00001"))).toBe("![Io plume](canvas-image:img00001)");
+    for (const [id, record] of Object.entries(edited.content))
+      if (!id.startsWith("$")) notebookCard.validate(record);
+  });
 
-    const badRefLink = notebookTools.plan(content, [
-      { action: "add_page", ref: "neptune", title: "Neptune", body: "See [[page:$neptune]]." },
-    ]);
-    expect("error" in badRefLink).toBe(true);
+  test("refuses changes that point at something missing or would break the tree", () => {
+    const content = sampleNotebook();
+    const refused = (changes: unknown) => "error" in notebookTools.plan(content, changes);
 
-    // Removing the last reference to an image deletes the unused ImageRecord in the same change.
-    const dropImg = notebookTools.plan(content, [
-      { action: "update_page", id: "jup00001", body: "Io volcanism observed." },
-    ]);
-    expect("ops" in dropImg).toBe(true);
-    if ("ops" in dropImg) {
-      expect(dropImg.ops.some((op) => op.op === "del" && op.id === "img00001")).toBe(true);
-    }
+    expect(refused([{ action: "move_page", id: "root0001", parentId: "titan001" }])).toBe(true);
+    expect(
+      refused([
+        {
+          action: "add_blocks",
+          page: "saturn01",
+          blocks: [{ kind: "image", imageId: "nope0001" }],
+        },
+      ]),
+    ).toBe(true);
+    expect(
+      refused([
+        {
+          action: "add_blocks",
+          page: "saturn01",
+          blocks: [{ kind: "paragraph", inlines: [{ type: "pageLink", pageId: "gone0001" }] }],
+        },
+      ]),
+    ).toBe(true);
+    expect(
+      refused([
+        {
+          action: "add_blocks",
+          page: "saturn01",
+          blocks: [
+            { kind: "paragraph", inlines: [{ type: "text", text: "x", href: "javascript:1" }] },
+          ],
+        },
+      ]),
+    ).toBe(true);
+    // A block on another page cannot say where new blocks go.
+    expect(
+      refused([
+        {
+          action: "add_blocks",
+          page: "saturn01",
+          after: "btit0001",
+          blocks: [{ kind: "divider" }],
+        },
+      ]),
+    ).toBe(true);
+    expect(refused([{ action: "update_page", id: "saturn01", body: "# Markdown" }])).toBe(true);
+    expect(refused([{ action: "update_page", id: "saturn01", title: "Saturn Flyby" }])).toBe(true);
+  });
+
+  test("removing pages takes their blocks and unused images along", () => {
+    const content = sampleNotebook();
+    const dels = (ops: readonly { op: string; id: string }[]) =>
+      ops
+        .filter((op) => op.op === "del")
+        .map((op) => op.id)
+        .sort((a, b) => a.localeCompare(b));
+
+    // Removing the last block that shows an image deletes the image record in the same change.
+    const dropImg = apply(content, [{ action: "remove_blocks", ids: ["bjup0002"] }]);
+    expect(dels(dropImg.ops)).toEqual(["bjup0002", "img00001"]);
 
     // Removing a parent without cascade reparents children with a warning.
-    const reparented = notebookTools.plan(content, [{ action: "remove_page", id: "saturn01" }]);
-    expect("ops" in reparented).toBe(true);
-    if ("ops" in reparented) {
-      expect(reparented.warnings.length).toBe(1);
-      expect(reparented.ops.some((op) => op.op === "set" && op.id === "titan001")).toBe(true);
-      expect(reparented.ops.some((op) => op.op === "del" && op.id === "saturn01")).toBe(true);
-    }
+    const reparented = apply(content, [{ action: "remove_page", id: "saturn01" }]);
+    expect(reparented.warnings.length).toBe(1);
+    expect(reparented.ops.some((op) => op.op === "set" && op.id === "titan001")).toBe(true);
+    expect(dels(reparented.ops)).toEqual(["bsat0001", "saturn01"]);
 
     // Removing a parent with cascade deletes the entire subtree.
-    const cascaded = notebookTools.plan(content, [
-      { action: "remove_page", id: "saturn01", cascade: true },
-    ]);
-    expect("ops" in cascaded).toBe(true);
-    if ("ops" in cascaded) {
-      expect(
-        cascaded.ops
-          .filter((op) => op.op === "del")
-          .map((op) => op.id)
-          .sort(),
-      ).toEqual(["saturn01", "titan001"]);
-    }
+    const cascaded = apply(content, [{ action: "remove_page", id: "saturn01", cascade: true }]);
+    expect(dels(cascaded.ops)).toEqual(["bsat0001", "btit0001", "saturn01", "titan001"]);
   });
 });

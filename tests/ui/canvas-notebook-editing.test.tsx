@@ -2,19 +2,18 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { expect, test, vi } from "vite-plus/test";
 import type { CardContent } from "../../apps/desktop/src/plugins/canvas/contract.ts";
-import {
-  parseMarkdown,
-  serializeMarkdown,
-  type Doc,
-} from "../../apps/desktop/src/plugins/canvas/cards/notebook/doc.ts";
+import type { Block } from "../../apps/desktop/src/plugins/canvas/cards/notebook/blocks.ts";
 import { NotebookEditorSurface } from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor/surface.tsx";
+import { blocks, show } from "../notebook-fixture.ts";
 
 const content: CardContent = {
-  saturn01: { type: "page", order: "V", title: "Saturn Flyby", body: "" },
+  saturn01: { type: "page", order: "V", title: "Saturn Flyby" },
   img00001: { type: "image", blobId: "a".repeat(64), mime: "image/png", w: 4, h: 4 },
 };
 
-let saved: Doc;
+let saved: Block[];
+let made = 0;
+const newId = () => `new${String(++made).padStart(5, "0")}`;
 
 function Page({
   body,
@@ -25,16 +24,17 @@ function Page({
   onStep?: (d: string) => void;
   cardContent?: CardContent;
 }) {
-  const [doc, setDoc] = useState(() => parseMarkdown(body));
-  saved = doc;
+  const [page, setPage] = useState(() => blocks(body));
+  saved = page;
   return (
     <NotebookEditorSurface
-      doc={doc}
+      blocks={page}
       content={cardContent}
       blobUrls={{}}
       editable
       draggingPageId={null}
-      onChangeDoc={setDoc}
+      onChange={setPage}
+      newId={newId}
       onPasteImage={async () => false}
       onFormatChange={() => {}}
       onNavigatePage={() => {}}
@@ -46,10 +46,10 @@ function Page({
 }
 
 const editor = () => screen.getByRole("textbox", { name: "Page text" });
-const body = () => serializeMarkdown(saved);
+const body = () => show(saved);
 
-function open(markdown: string, onStep?: (d: string) => void) {
-  render(<Page body={markdown} onStep={onStep} />);
+function open(text: string, onStep?: (d: string) => void) {
+  render(<Page body={text} onStep={onStep} />);
   editor().focus();
 }
 
@@ -163,7 +163,7 @@ test("pasted text becomes plain lines, and formatting from the clipboard's HTML 
     '<p>, <b>here</b></p><ul><li>one</li></ul><figure data-nb-image="img00001"></figure>';
   const getData = (type: string) => (type === "text/html" ? html : ", here\n- one\n# two");
   fireEvent.paste(editor(), { clipboardData: { getData, items: [] } });
-  expect(saved.blocks.map((block) => block.type)).toEqual(["paragraph", "paragraph", "paragraph"]);
+  expect(saved.map((block) => block.kind)).toEqual(["paragraph", "paragraph", "paragraph"]);
   expect(editor().textContent).toBe("Start, here- one# two");
   expect(editor().querySelector("strong, ul, h1, img")).toBeNull();
 
@@ -244,4 +244,25 @@ test("a Markdown shortcut typed at the start of a line changes the line", () => 
   input("insertText", "#");
   input("insertText", " ");
   expect(body()).toBe("# Title");
+});
+
+test("every block has its own ID, and a page nobody wrote on starts with one empty line", () => {
+  open("");
+  expect(saved).toEqual([]);
+  expect(editor().querySelectorAll("[data-line]")).toHaveLength(1);
+  input("insertText", "a");
+  fireEvent.keyDown(editor(), { key: "Enter" });
+  input("insertText", "b");
+  expect(body()).toBe("a\n\nb");
+  expect(new Set(saved.map((block) => block.id)).size).toBe(2);
+
+  // The first block keeps its ID while its text changes.
+  const first = saved[0]!.id;
+  select(0, 1);
+  input("insertText", "!");
+  expect(saved[0]).toEqual({
+    id: first,
+    kind: "paragraph",
+    inlines: [{ type: "text", text: "a!" }],
+  });
 });

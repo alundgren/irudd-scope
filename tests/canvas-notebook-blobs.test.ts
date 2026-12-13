@@ -112,7 +112,18 @@ describe("canvas_blobs SQLite lifecycle and undo-safe GC", () => {
                 type: "page",
                 order: "V",
                 title: "Home",
-                body: "![pic](canvas-image:$img)",
+              },
+            },
+            {
+              op: "put",
+              id: "$pic",
+              value: {
+                type: "block",
+                page: "$page",
+                order: "V",
+                kind: "image",
+                imageId: "$img",
+                caption: "pic",
               },
             },
           ],
@@ -122,7 +133,7 @@ describe("canvas_blobs SQLite lifecycle and undo-safe GC", () => {
       expect(putImg.ok).toBe(true);
       if (!putImg.ok) return;
       const imgId = putImg.refs.$img!;
-      const pageId = putImg.refs.$page!;
+      const picId = putImg.refs.$pic!;
 
       // General ArtifactStore.reclaim() MUST keep blobs referenced by canvas_blobs.
       await store.reclaim(t0 + 60 * 60_000);
@@ -138,7 +149,7 @@ describe("canvas_blobs SQLite lifecycle and undo-safe GC", () => {
           label: "Remove image",
           ops: [
             { op: "del", id: imgId },
-            { op: "set", id: pageId, fields: { body: "" } },
+            { op: "del", id: picId },
           ],
         },
         "person",

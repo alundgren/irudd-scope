@@ -1,4 +1,4 @@
-import { normalizeInlines, type Inline } from "../doc.ts";
+import { normalizeInlines, type Inline } from "../blocks.ts";
 import {
   isAtom,
   isRich,

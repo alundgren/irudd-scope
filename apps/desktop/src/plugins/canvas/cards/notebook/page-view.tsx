@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
 import {
@@ -8,7 +8,17 @@ import {
   type CanvasOp,
   type CardContent,
 } from "../../contract.ts";
+import { applyOps } from "../../changes.ts";
 import { keyBetween } from "../../order.ts";
+import {
+  blockOps,
+  pageBlocks,
+  sameBlocks,
+  strayBlockIds,
+  unusedImageIds,
+  type Block,
+  type StoredBlock,
+} from "./blocks.ts";
 import {
   childrenOf,
   descendantsOf,
@@ -17,7 +27,6 @@ import {
   type ImageRecord,
   type PageRecord,
 } from "./contract.ts";
-import { extractImageIds, parseMarkdown, serializeMarkdown, type Doc } from "./doc.ts";
 import type { ActiveFormatState } from "./editor/commands.ts";
 import { flattenedTree } from "./layout.ts";
 import { NotebookEditorSurface, type NotebookEditorHandle } from "./editor/surface.tsx";
@@ -43,12 +52,54 @@ function topLevelPages(content: CardContent) {
   return flattenedTree(content).filter((row) => row.depth === 0);
 }
 
-/** Deletes for the image records that none of these page bodies use. */
-function unusedImageOps(content: CardContent, bodies: readonly string[]): CanvasOp[] {
-  const used = new Set(bodies.flatMap((body) => extractImageIds(parseMarkdown(body))));
-  return Object.entries(content)
-    .filter(([id, record]) => record.type === "image" && !used.has(id))
-    .map(([id]) => ({ op: "del", id }));
+/**
+ * The content once `ops` are applied. `content` can be a moment behind this view's own
+ * writes, so an op on a record it does not show yet is skipped.
+ */
+function afterOps(content: CardContent, ops: readonly CanvasOp[]): CardContent {
+  const known = ops.filter((op) => op.op === "put" || content[op.id] !== undefined);
+  return applyOps(content, known).content;
+}
+
+/** Deletes for the images no page shows and the blocks no page holds once `ops` are applied. */
+function cleanupOps(content: CardContent, ops: readonly CanvasOp[]): CanvasOp[] {
+  const after = afterOps(content, ops);
+  const strays = strayBlockIds(after);
+  for (const id of strays) delete after[id];
+  return [...strays, ...unusedImageIds(after)].map((id) => ({ op: "del", id }));
+}
+
+/** The saved blocks as the editor holds them, reusing the blocks of `prev` that did not change. */
+function draftBlocks(prev: readonly Block[], stored: readonly StoredBlock[]): Block[] {
+  const old = new Map(prev.map((block) => [block.id, block]));
+  return stored.map(({ order: _order, ...block }) => {
+    const same = old.get(block.id);
+    return same && sameBlocks([same], [block]) ? same : block;
+  });
+}
+
+/**
+ * A block made when no reserved ID was left is saved under a `$` name, and main gives it its
+ * ID. The saved block with the same place on the page is that block.
+ */
+function namedByMain(saved: readonly StoredBlock[], stored: readonly StoredBlock[]) {
+  const names = new Map<string, string>();
+  if (!saved.some((block) => block.id.startsWith("$"))) return names;
+  const known = new Set(saved.map((block) => block.id));
+  const byOrder = new Map(
+    stored.filter((block) => !known.has(block.id)).map((block) => [block.order, block.id]),
+  );
+  for (const block of saved) {
+    const id = block.id.startsWith("$") ? byOrder.get(block.order) : undefined;
+    if (id) names.set(block.id, id);
+  }
+  return names;
+}
+
+function rename<T extends Block>(blocks: readonly T[], names: ReadonlyMap<string, string>): T[] {
+  return blocks.map((block) =>
+    names.has(block.id) ? { ...block, id: names.get(block.id)! } : block,
+  );
 }
 
 /**
@@ -98,12 +149,14 @@ export function NotebookPageView({
 }) {
   const surfaceRef = useRef<NotebookEditorHandle>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const shouldFocusTitleRef = useRef(page.title === "Untitled page" && page.body === "");
+  const shouldFocusTitleRef = useRef(
+    page.title === "Untitled page" && pageBlocks(content, pageId).length === 0,
+  );
 
   const [titleDraft, setTitleDraft] = useState(page.title);
-  const [docDraft, setDocDraft] = useState<Doc>(() => parseMarkdown(page.body));
-  const docDraftRef = useRef<Doc>(docDraft);
-  docDraftRef.current = docDraft;
+  const [blocksDraft, setBlocksDraft] = useState<Block[]>(() =>
+    draftBlocks([], pageBlocks(content, pageId)),
+  );
   const contentRef = useRef<CardContent>(content);
   contentRef.current = content;
   const [format, setFormat] = useState<ActiveFormatState>(DEFAULT_FORMAT);
@@ -116,57 +169,73 @@ export function NotebookPageView({
     return () => clearTimeout(timer);
   }, [deleteNotice]);
 
-  // Track last committed values so external changes (undo/redo/agent edits) resync cleanly.
-  const committedRef = useRef({ pageId, title: page.title, body: page.body });
+  // The page as this view last saved or read it, so a change from undo, redo or an agent
+  // shows up as a difference.
+  const savedRef = useRef<{ pageId: string; title: string; blocks: StoredBlock[] }>({
+    pageId,
+    title: page.title,
+    blocks: pageBlocks(content, pageId),
+  });
   const pendingRef = useRef<{
     pageId: string;
     title: string;
-    body: string;
+    blocks: Block[];
     label: string;
     dirty: boolean;
-  }>({
-    pageId,
-    title: page.title,
-    body: page.body,
-    label: "Edit page",
-    dirty: false,
-  });
+  }>({ pageId, title: page.title, blocks: blocksDraft, label: "Edit page", dirty: false });
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Blocks this view saved that `content` does not show yet.
+  const unseenRef = useRef(new Set<string>());
 
-  const orphanedImageOps = useCallback((updatedPageId: string, updatedBody: string): CanvasOp[] => {
-    const current = contentRef.current;
-    return unusedImageOps(
-      current,
-      pagesOf(current).map(([id, record]) => (id === updatedPageId ? updatedBody : record.body)),
-    );
-  }, []);
-
-  const flushDraft = useCallback(() => {
-    clearTimeout(timerRef.current);
-    timerRef.current = undefined;
-    const pending = pendingRef.current;
-    if (!pending.dirty) return;
-    pending.dirty = false;
-    const fields: Record<string, string> = {};
-    const trimmedTitle = pending.title.trim() || "Untitled page";
-    if (trimmedTitle !== committedRef.current.title) fields.title = trimmedTitle;
-    if (pending.body !== committedRef.current.body) fields.body = pending.body;
-    if (!Object.keys(fields).length) return;
-    committedRef.current = {
-      pageId: pending.pageId,
-      title: trimmedTitle,
-      body: pending.body,
-    };
-    const ops: CanvasOp[] = [{ op: "set", id: pending.pageId, fields }];
-    if (fields.body !== undefined) {
-      ops.push(...orphanedImageOps(pending.pageId, pending.body));
-    }
-    write(pending.label, ops);
-  }, [orphanedImageOps, write]);
+  /**
+   * Saves the title and the changed blocks as one undo step and returns its ops. `extra`
+   * joins the same step. `canWait` lets a save from the typing timer hold off while main is
+   * still naming blocks.
+   */
+  const flushDraft = useCallback(
+    (extra: CanvasOp[] = [], canWait = false): CanvasOp[] => {
+      clearTimeout(timerRef.current);
+      timerRef.current = undefined;
+      const pending = pendingRef.current;
+      const saved = savedRef.current;
+      const current = contentRef.current;
+      if (!pending.dirty && !extra.length) return [];
+      if (canWait && saved.blocks.some((block) => block.id.startsWith("$"))) {
+        timerRef.current = setTimeout(() => flushDraft([], true), 50);
+        return [];
+      }
+      pending.dirty = false;
+      // Someone deleted the page while it was open here; there is nothing left to save to.
+      if (current[pending.pageId]?.type !== "page") return [];
+      const ops: CanvasOp[] = [...extra];
+      const title = pending.title.trim() || "Untitled page";
+      if (title !== saved.title) ops.push({ op: "set", id: pending.pageId, fields: { title } });
+      const next = blockOps(pending.pageId, saved.blocks, pending.blocks);
+      const unseen = unseenRef.current;
+      // A block someone else deleted in the meantime stays deleted.
+      ops.push(
+        ...next.ops.filter(
+          (op) => op.op === "put" || current[op.id] !== undefined || unseen.has(op.id),
+        ),
+      );
+      if (!ops.length) return [];
+      for (const op of ops) if (op.op === "put" && !op.id.startsWith("$")) unseen.add(op.id);
+      savedRef.current = { pageId: pending.pageId, title, blocks: next.blocks };
+      const all = [...ops, ...cleanupOps(current, ops)];
+      write(pending.label, all);
+      return all;
+    },
+    [write],
+  );
 
   // Flush before tab close or unmount.
-  useEffect(() => onFlush(flushDraft), [onFlush, flushDraft]);
-  useEffect(() => () => flushDraft(), [flushDraft]);
+  useEffect(() => onFlush(() => flushDraft()), [onFlush, flushDraft]);
+  useEffect(
+    () => () => {
+      flushDraft();
+    },
+    [flushDraft],
+  );
 
   // Focus the title field when a brand-new empty page opens so typing starts right away.
   useEffect(() => {
@@ -181,65 +250,55 @@ export function NotebookPageView({
     [onRegisterClosePopovers],
   );
 
-  // Sync when switching pages or when store updates from undo/redo/Card Chat.
+  // Sync when switching pages or when the store updates from undo, redo or Card Chat.
   useEffect(() => {
-    if (committedRef.current.pageId !== pageId) {
-      flushDraft();
-      committedRef.current = { pageId, title: page.title, body: page.body };
-      pendingRef.current = {
-        pageId,
-        title: page.title,
-        body: page.body,
-        label: "Edit page",
-        dirty: false,
-      };
+    const stored = pageBlocks(content, pageId);
+    const unseen = unseenRef.current;
+    for (const id of unseen) if (content[id] !== undefined) unseen.delete(id);
+    const read = () => {
+      unseen.clear();
+      const blocks = draftBlocks(pendingRef.current.blocks, stored);
+      savedRef.current = { pageId, title: page.title, blocks: stored };
+      pendingRef.current = { pageId, title: page.title, blocks, label: "Edit page", dirty: false };
       setTitleDraft(page.title);
-      setDocDraft(parseMarkdown(page.body));
+      setBlocksDraft(blocks);
+    };
+    if (savedRef.current.pageId !== pageId) {
+      flushDraft();
+      read();
       setPasteError(null);
       return;
     }
-    if (!pendingRef.current.dirty) {
-      if (page.title !== committedRef.current.title || page.body !== committedRef.current.body) {
-        committedRef.current = { pageId, title: page.title, body: page.body };
-        pendingRef.current = {
-          pageId,
-          title: page.title,
-          body: page.body,
-          label: "Edit page",
-          dirty: false,
-        };
-        setTitleDraft(page.title);
-        setDocDraft(parseMarkdown(page.body));
-      }
+    const names = namedByMain(savedRef.current.blocks, stored);
+    if (names.size) {
+      savedRef.current.blocks = rename(savedRef.current.blocks, names);
+      pendingRef.current.blocks = rename(pendingRef.current.blocks, names);
+      setBlocksDraft(pendingRef.current.blocks);
     }
-  }, [pageId, page.title, page.body, flushDraft]);
+    // Unsaved typing wins until it is saved; the next read then shows both.
+    if (pendingRef.current.dirty) return;
+    if (page.title !== savedRef.current.title || !sameBlocks(stored, savedRef.current.blocks))
+      read();
+  }, [content, pageId, page.title, flushDraft]);
 
   const scheduleCommit = useCallback(
-    (nextTitle: string, nextBody: string, immediate: boolean, label: string) => {
+    (nextTitle: string, nextBlocks: Block[], immediate: boolean, label: string) => {
       setDeleteNotice(null);
-      pendingRef.current = {
-        pageId,
-        title: nextTitle,
-        body: nextBody,
-        label,
-        dirty: true,
-      };
+      pendingRef.current = { pageId, title: nextTitle, blocks: nextBlocks, label, dirty: true };
       if (immediate) {
         flushDraft();
         return;
       }
       clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(flushDraft, COMMIT_DEBOUNCE_MS);
+      timerRef.current = setTimeout(() => flushDraft([], true), COMMIT_DEBOUNCE_MS);
     },
     [flushDraft, pageId],
   );
 
-  const handleChangeDoc = useCallback(
-    (nextDoc: Doc, immediate: boolean, label: string) => {
-      docDraftRef.current = nextDoc;
-      setDocDraft(nextDoc);
-      const nextBody = serializeMarkdown(nextDoc);
-      scheduleCommit(pendingRef.current.title, nextBody, immediate, label);
+  const handleChangeBlocks = useCallback(
+    (next: Block[], immediate: boolean, label: string) => {
+      setBlocksDraft(next);
+      scheduleCommit(pendingRef.current.title, next, immediate, label);
     },
     [scheduleCommit],
   );
@@ -292,18 +351,9 @@ export function NotebookPageView({
         // If the person switched to another page while uploading, do not overwrite the new page.
         if (pendingRef.current.pageId !== targetPageId) return false;
         const imageId = newId();
-        const nextDoc = surfaceRef.current?.insertImage(imageId);
-        if (!nextDoc) return false;
+        const next = surfaceRef.current?.insertImage(imageId);
+        if (!next) return false;
         blobs.register(stored.blobId, bytes, stored.mime);
-        const nextBody = serializeMarkdown(nextDoc);
-        // Cancel any pending text debounce and commit image record + updated page body atomically.
-        clearTimeout(timerRef.current);
-        timerRef.current = undefined;
-        pendingRef.current.dirty = false;
-        const trimmedTitle = pendingRef.current.title.trim() || "Untitled page";
-        committedRef.current = { pageId: targetPageId, title: trimmedTitle, body: nextBody };
-        docDraftRef.current = nextDoc;
-        setDocDraft(nextDoc);
         const imageRecord: ImageRecord = {
           type: "image",
           blobId: stored.blobId,
@@ -311,12 +361,10 @@ export function NotebookPageView({
           w: stored.w,
           h: stored.h,
         };
-        const fields: Record<string, string> = { body: nextBody };
-        if (trimmedTitle !== page.title) fields.title = trimmedTitle;
-        write("Paste image", [
-          { op: "put", id: imageId, value: imageRecord },
-          { op: "set", id: targetPageId, fields },
-        ]);
+        // The image record, its block and any typing still waiting are saved as one step.
+        pendingRef.current = { ...pendingRef.current, blocks: next, label: "Paste image" };
+        setBlocksDraft(next);
+        flushDraft([{ op: "put", id: imageId, value: imageRecord }]);
         return true;
       } catch (error) {
         const raw = error instanceof Error ? error.message : "";
@@ -334,7 +382,7 @@ export function NotebookPageView({
         return false;
       }
     },
-    [blobs, cardId, editable, newId, page.title, pageId, tabId, write],
+    [blobs, cardId, editable, flushDraft, newId, pageId, tabId],
   );
 
   const handleAddPage = useCallback(
@@ -352,7 +400,6 @@ export function NotebookPageView({
         ...(parentId === undefined ? {} : { parentId }),
         order: keyBetween(lastOrder, undefined),
         title: "Untitled page",
-        body: "",
       };
       write(parentId === undefined ? "Add page" : "Add subpage", [
         { op: "put", id, value: record },
@@ -371,7 +418,9 @@ export function NotebookPageView({
       const doomed = new Set([targetId, ...descendantsOf(content, targetId)]);
       const kept = pagesOf(content).filter(([id]) => !doomed.has(id));
       if (!kept.length) return;
-      flushDraft();
+      // The blocks just saved go with their page. One that main has yet to name is left for
+      // the next save to clear away, since only the change that made it can use its `$` name.
+      const flushed = flushDraft().filter((op) => !op.id.startsWith("$"));
       // The parent opens next; for a top-level page, the top-level page listed before it.
       const parentId = (target as PageRecord).parentId;
       const topLevel = topLevelPages(content).map((row) => row.id);
@@ -382,13 +431,8 @@ export function NotebookPageView({
             topLevel.find((id) => id !== targetId) ??
             kept[0]![0]);
       const label = doomed.size === 1 ? "Delete page" : "Delete pages";
-      write(label, [
-        ...[...doomed].map((id): CanvasOp => ({ op: "del", id })),
-        ...unusedImageOps(
-          content,
-          kept.map(([, record]) => record.body),
-        ),
-      ]);
+      const dels = [...doomed].map((id): CanvasOp => ({ op: "del", id }));
+      write(label, [...dels, ...cleanupOps(afterOps(content, flushed), dels)]);
       const subpages = doomed.size - 1;
       const title = (target as PageRecord).title;
       setDeleteNotice({
@@ -437,6 +481,14 @@ export function NotebookPageView({
       ]);
     },
     [content, editable, flushDraft, write],
+  );
+
+  // On the first render after another page opens, the drafts still hold the page before it.
+  const drafted = pendingRef.current.pageId === pageId;
+  const shownTitle = drafted ? titleDraft : page.title;
+  const shownBlocks = useMemo(
+    () => (drafted ? blocksDraft : draftBlocks([], pageBlocks(content, pageId))),
+    [drafted, blocksDraft, content, pageId],
   );
 
   return (
@@ -513,12 +565,12 @@ export function NotebookPageView({
               aria-label="Page title"
               placeholder="Untitled page"
               maxLength={MAX_PAGE_TITLE}
-              value={titleDraft}
+              value={shownTitle}
               readOnly={!editable}
               onChange={(event) => {
                 const nextTitle = event.target.value;
                 setTitleDraft(nextTitle);
-                scheduleCommit(nextTitle, pendingRef.current.body, false, "Rename page");
+                scheduleCommit(nextTitle, pendingRef.current.blocks, false, "Rename page");
               }}
               onBlur={() => flushDraft()}
               onKeyDown={(event) => {
@@ -534,12 +586,13 @@ export function NotebookPageView({
               // Menus, typing marks and the remembered caret belong to one page.
               key={pageId}
               ref={surfaceRef}
-              doc={docDraft}
+              blocks={shownBlocks}
               content={content}
               blobUrls={blobs.urls}
               editable={editable}
               draggingPageId={draggingPageId}
-              onChangeDoc={handleChangeDoc}
+              onChange={handleChangeBlocks}
+              newId={newId}
               onPasteImage={handlePasteImage}
               onFormatChange={setFormat}
               onNavigatePage={(targetId) => {

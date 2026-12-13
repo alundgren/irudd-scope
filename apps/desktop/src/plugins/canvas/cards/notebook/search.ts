@@ -1,6 +1,6 @@
 import type { CardContent } from "../../contract.ts";
 import { ancestorsOf, descendantsOf, type PageRecord } from "./contract.ts";
-import { extractPlainText, parseMarkdown } from "./doc.ts";
+import { extractPlainText, pageBlocks } from "./blocks.ts";
 import { flattenedTree } from "./layout.ts";
 
 export type MatchSnippet = {
@@ -87,8 +87,7 @@ export function searchNotebook(
   let totalMatches = 0;
 
   for (const { id, page } of ordered) {
-    const doc = parseMarkdown(page.body);
-    const plainBody = extractPlainText(doc, resolveTitle);
+    const plainBody = extractPlainText(pageBlocks(content, id), resolveTitle);
     const titleCount = countOccurrences(page.title.toLowerCase(), queryLower);
     const bodyCount = countOccurrences(plainBody.toLowerCase(), queryLower);
     const count = titleCount + bodyCount;

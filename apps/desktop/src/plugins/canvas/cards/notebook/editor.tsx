@@ -116,7 +116,6 @@ export function NotebookEditor({
       type: "page",
       order: keyBetween(undefined, undefined),
       title: "Untitled page",
-      body: "",
     };
     write("Create page", [{ op: "put", id, value: record }]);
     setOpenPage(id);

@@ -14,7 +14,8 @@ export const MAX_CARD_RECORDS = 5000;
 export const MAX_CARD_BYTES = 2 * 1024 * 1024;
 export const MAX_HISTORY_ENTRIES = 500;
 export const MAX_HISTORY_BYTES = 8 * 1024 * 1024;
-export const MAX_CHANGE_OPS = 2000;
+/** One change can touch every record of a card, as deleting a long notebook page does. */
+export const MAX_CHANGE_OPS = MAX_CARD_RECORDS;
 
 const Coordinate = Schema.Int.check(
   Schema.isBetween({ minimum: -10_000_000, maximum: 10_000_000 }),

@@ -1,6 +1,6 @@
 import { memo } from "react";
 import type { CardContent } from "../../contract.ts";
-import { extractImageIds, parseMarkdown } from "./doc.ts";
+import { extractImageIds, pageBlocks } from "./blocks.ts";
 import { layoutNotebookTree } from "./layout.ts";
 
 const PADDING = 48;
@@ -34,8 +34,7 @@ export const NotebookPicture = memo(function NotebookPicture({
         <path key={`${edge.from}-${edge.to}`} className="notebook-pic-edge" d={edge.d} />
       ))}
       {layout.nodes.map((node) => {
-        const doc = parseMarkdown(node.page.body);
-        const imageCount = Math.min(3, extractImageIds(doc).length);
+        const imageCount = Math.min(3, extractImageIds(pageBlocks(content, node.id)).length);
         return (
           <g key={node.id} transform={`translate(${node.x} ${node.y})`}>
             <rect className="notebook-pic-card" width={node.w} height={node.h} rx={12} />

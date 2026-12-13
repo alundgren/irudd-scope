@@ -9,6 +9,7 @@ import type {
 } from "../../apps/desktop/src/plugins/canvas/contract.ts";
 import { NotebookEditor } from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor.tsx";
 import { NOTEBOOK_PAGE_DRAG_MIME } from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor/surface.tsx";
+import { pageBlockRecords } from "../notebook-fixture.ts";
 
 function applyOps(prev: CardContent, ops: CanvasOp[]): CardContent {
   const next: CardContent = { ...prev };
@@ -35,22 +36,22 @@ function sampleContent(): CardContent {
       type: "page",
       order: "V",
       title: "Voyager Mission",
-      body: "# Overview\n\nTwin spacecraft launched in 1977.",
     },
+    ...pageBlockRecords("root0001", "# Overview\n\nTwin spacecraft launched in 1977.", "broo"),
     jup00001: {
       type: "page",
       parentId: "root0001",
       order: "V",
       title: "Jupiter Flyby",
-      body: "Discovered active volcanism on Io.",
     },
+    ...pageBlockRecords("jup00001", "Discovered active volcanism on Io.", "bjup"),
     saturn01: {
       type: "page",
       parentId: "root0001",
       order: "k",
       title: "Saturn Flyby",
-      body: "Studied rings and Titan haze.",
     },
+    ...pageBlockRecords("saturn01", "Studied rings and Titan haze.", "bsat"),
   };
 }
 

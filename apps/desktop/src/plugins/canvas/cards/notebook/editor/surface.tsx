@@ -20,7 +20,7 @@ import { Maximize2, Trash2 } from "lucide-react";
 import { Button } from "../../../../../renderer/components/ui/button.tsx";
 import type { CanvasImageMime, CardContent } from "../../../contract.ts";
 import type { ImageRecord, PageRecord } from "../contract.ts";
-import type { Doc } from "../doc.ts";
+import type { Block } from "../blocks.ts";
 import type { LightboxImage } from "../lightbox.tsx";
 import { extractClipboardImages, linesToPlainText, plainTextToLines } from "./clipboard.ts";
 import {
@@ -57,11 +57,11 @@ import {
   type ResolvePageTitle,
 } from "./dom.ts";
 import {
+  assignIds,
   atomSel,
   caret,
   clampSel,
   comparePos,
-  docToLines,
   emptyParagraph,
   endOfDoc,
   isAtom,
@@ -70,7 +70,6 @@ import {
   isRich,
   isText,
   lineLength,
-  linesToDoc,
   sameSel,
   selRange,
   selectedAtom,
@@ -100,9 +99,9 @@ export type NotebookEditorHandle = {
   focusStart: () => void;
   /**
    * Puts a stored image at the caret and returns the page with it, without reporting a
-   * change: the caller saves the image record and the page text in one write.
+   * change: the caller saves the image record and the page's blocks in one write.
    */
-  insertImage: (imageId: string) => Doc | null;
+  insertImage: (imageId: string) => Block[] | null;
 };
 
 type Rect = { left: number; top: number };
@@ -334,12 +333,13 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 export const NotebookEditorSurface = forwardRef<
   NotebookEditorHandle,
   {
-    doc: Doc;
+    blocks: Block[];
     content: CardContent;
     blobUrls: Record<string, string>;
     editable: boolean;
     draggingPageId: string | null;
-    onChangeDoc: (next: Doc, immediate: boolean, label: string) => void;
+    onChange: (next: Block[], immediate: boolean, label: string) => void;
+    newId: () => string;
     onPasteImage: (bytes: Uint8Array, mime: CanvasImageMime) => Promise<boolean>;
     onFormatChange: (format: ActiveFormatState) => void;
     onNavigatePage: (pageId: string) => void;
@@ -349,12 +349,13 @@ export const NotebookEditorSurface = forwardRef<
   }
 >(function NotebookEditorSurface(
   {
-    doc,
+    blocks,
     content,
     blobUrls,
     editable,
     draggingPageId,
-    onChangeDoc,
+    onChange,
+    newId,
     onPasteImage,
     onFormatChange,
     onNavigatePage,
@@ -368,13 +369,8 @@ export const NotebookEditorSurface = forwardRef<
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLElement | null | undefined>(undefined);
 
-  // The page this editor last reported keeps its lines, so unchanged lines stay the same
-  // objects and are not redrawn. Any other page, such as one from undo, is split afresh.
-  const reportedRef = useRef<{ doc: Doc; lines: Line[] } | null>(null);
-  const lines = useMemo(
-    () => (reportedRef.current?.doc === doc ? reportedRef.current.lines : docToLines(doc)),
-    [doc],
-  );
+  // A page nobody wrote on has no blocks; it shows one empty line to type in.
+  const lines = useMemo<Line[]>(() => (blocks.length ? blocks : [emptyParagraph()]), [blocks]);
   const linesRef = useRef(lines);
   linesRef.current = lines;
 
@@ -476,17 +472,16 @@ export const NotebookEditorSurface = forwardRef<
         applySel(edit.sel);
         return;
       }
-      const nextDoc = linesToDoc(edit.lines);
-      reportedRef.current = { doc: nextDoc, lines: edit.lines };
-      linesRef.current = edit.lines;
+      const next = assignIds(edit.lines, newId);
+      linesRef.current = next;
       selRef.current = edit.sel;
       afterRenderRef.current = { sel: edit.sel, focus: true };
       flushSync(() => {
         setSel(edit.sel);
-        onChangeDoc(nextDoc, immediate, label);
+        onChange(next, immediate, label);
       });
     },
-    [applySel, onChangeDoc],
+    [applySel, newId, onChange],
   );
 
   // After a redraw the browser's selection points at replaced nodes, so set it again.
@@ -653,17 +648,16 @@ export const NotebookEditorSurface = forwardRef<
         const all = linesRef.current;
         const at = clampSel(all, selRef.current ?? caret(endOfDoc(all))).focus;
         const edit = insertImage(all, at, imageId);
-        const nextDoc = linesToDoc(edit.lines);
-        reportedRef.current = { doc: nextDoc, lines: edit.lines };
-        linesRef.current = edit.lines;
+        const next = assignIds(edit.lines, newId);
+        linesRef.current = next;
         selRef.current = edit.sel;
         // The upload took a while; do not pull focus back if the person moved on.
         afterRenderRef.current = { sel: edit.sel, focus: false };
         setSel(edit.sel);
-        return nextDoc;
+        return next;
       },
     }),
-    [applyBlock, applyMark, applySel, openLinkPopover],
+    [applyBlock, applyMark, applySel, newId, openLinkPopover],
   );
 
   const applySlashCommand = (kind: BlockTargetKind) => {
@@ -1099,11 +1093,9 @@ export const NotebookEditorSurface = forwardRef<
     commit(removeLine(linesRef.current, index), true, label);
   const changeCaption = (index: number, caption: string) => {
     // The caret is in the caption field, so the page changes without touching the selection.
-    const next = setImageCaption(linesRef.current, index, caption);
-    const nextDoc = linesToDoc(next);
-    reportedRef.current = { doc: nextDoc, lines: next };
+    const next = assignIds(setImageCaption(linesRef.current, index, caption), newId);
     linesRef.current = next;
-    onChangeDoc(nextDoc, false, "Edit caption");
+    onChange(next, false, "Edit caption");
   };
 
   const selectedAtomIndex = focused && visibleSel ? selectedAtom(lines, visibleSel) : null;
@@ -1114,7 +1106,7 @@ export const NotebookEditorSurface = forwardRef<
     if (isText(line)) {
       return (
         <TextLineView
-          key={index}
+          key={line.id ?? index}
           line={line}
           index={index}
           placeholder={
@@ -1128,7 +1120,7 @@ export const NotebookEditorSurface = forwardRef<
     if (line.kind === "divider") {
       return (
         <DividerAtom
-          key={index}
+          key={line.id ?? index}
           index={index}
           selected={selectedAtomIndex === index}
           editable={editable}
@@ -1141,7 +1133,7 @@ export const NotebookEditorSurface = forwardRef<
     const record = rec?.type === "image" ? (rec as ImageRecord) : undefined;
     return (
       <ImageAtom
-        key={index}
+        key={line.id ?? index}
         line={line}
         index={index}
         selected={selectedAtomIndex === index}
@@ -1172,11 +1164,11 @@ export const NotebookEditorSurface = forwardRef<
     }
     rendered.push(
       line.kind === "bullet" ? (
-        <ul key={`list-${start}`} className="nb-ul">
+        <ul key={`list-${line.id ?? start}`} className="nb-ul">
           {items}
         </ul>
       ) : (
-        <ol key={`list-${start}`} className="nb-ol">
+        <ol key={`list-${line.id ?? start}`} className="nb-ol">
           {items}
         </ol>
       ),

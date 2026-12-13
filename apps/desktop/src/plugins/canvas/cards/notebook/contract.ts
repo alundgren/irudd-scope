@@ -8,26 +8,79 @@ import {
 } from "../../contract.ts";
 import { byOrder } from "../../order.ts";
 import type { CardTypeContract } from "../types.ts";
+import { RICH_KINDS, SAFE_HREF } from "./blocks.ts";
 
 export const MAX_PAGE_TITLE = 160;
-export const MAX_PAGE_BODY = 120_000;
+/** The most characters in one run of text, or in one code block. */
+export const MAX_BLOCK_TEXT = 100_000;
+export const MAX_BLOCK_INLINES = 2000;
+export const MAX_IMAGE_CAPTION = 1000;
 export const MAX_NOTEBOOK_RECORDS = 5000;
 export const MAX_IMAGE_DIMENSION = 16_384;
 
 const PageTitle = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_PAGE_TITLE));
-const PageBody = Schema.String.check(Schema.isMaxLength(MAX_PAGE_BODY));
 const ImageDimension = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: MAX_IMAGE_DIMENSION }),
 );
 
-/** One wiki page inside a notebook card. `parentId` is omitted for top-level roots. */
+/**
+ * One wiki page inside a notebook card. `parentId` is omitted for top-level roots. What the
+ * page says is in the block records that name it.
+ */
 export const PageRecord = Schema.Struct({
   type: Schema.Literal("page"),
   parentId: Schema.optionalKey(CanvasId),
   order: OrderKey,
   title: PageTitle,
-  body: PageBody,
 });
+
+const Mark = Schema.optionalKey(Schema.Literal(true));
+const TextRun = Schema.Struct({
+  type: Schema.Literal("text"),
+  // A line break ends a block, so text inside one has none.
+  text: Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(MAX_BLOCK_TEXT),
+    Schema.isPattern(/^[^\r\n]*$/),
+  ),
+  bold: Mark,
+  italic: Mark,
+  code: Mark,
+  href: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(2000), Schema.isPattern(SAFE_HREF)),
+  ),
+});
+const PageLink = Schema.Struct({ type: Schema.Literal("pageLink"), pageId: CanvasId });
+const Inlines = Schema.Array(Schema.Union([TextRun, PageLink])).check(
+  Schema.isMaxLength(MAX_BLOCK_INLINES),
+);
+
+/** `page` is the page a block is on, and `order` its place among that page's blocks. */
+const blockFields = { type: Schema.Literal("block"), page: CanvasId, order: OrderKey };
+
+/**
+ * One paragraph, heading, quote, list item, code block, divider or image of a page. A list
+ * is the list items that follow each other, so no record holds a list.
+ */
+export const BlockRecord = Schema.Union([
+  Schema.Struct({ ...blockFields, kind: Schema.Literals(RICH_KINDS), inlines: Inlines }),
+  Schema.Struct({
+    ...blockFields,
+    kind: Schema.Literal("code"),
+    lang: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_+-]{0,32}$/)),
+    text: Schema.String.check(Schema.isMaxLength(MAX_BLOCK_TEXT)),
+  }),
+  Schema.Struct({ ...blockFields, kind: Schema.Literal("divider") }),
+  Schema.Struct({
+    ...blockFields,
+    kind: Schema.Literal("image"),
+    imageId: CanvasId,
+    caption: Schema.String.check(
+      Schema.isMaxLength(MAX_IMAGE_CAPTION),
+      Schema.isPattern(/^[^\r\n]*$/),
+    ),
+  }),
+]);
 
 /** Metadata for a pasted image whose bytes live in SQLite `blobs` + `canvas_blobs`. */
 export const ImageRecord = Schema.Struct({
@@ -38,10 +91,11 @@ export const ImageRecord = Schema.Struct({
   h: ImageDimension,
 });
 
-const NotebookRecord = Schema.Union([PageRecord, ImageRecord]);
+const NotebookRecord = Schema.Union([PageRecord, ImageRecord, BlockRecord]);
 
 export type PageRecord = typeof PageRecord.Type;
 export type ImageRecord = typeof ImageRecord.Type;
+export type BlockRecord = typeof BlockRecord.Type;
 export type NotebookRecord = typeof NotebookRecord.Type;
 export type NotebookContent = Record<string, NotebookRecord>;
 
@@ -146,5 +200,5 @@ export const notebookCard: CardTypeContract = {
   },
   check,
   empty: () => ({}),
-  limits: { records: MAX_NOTEBOOK_RECORDS, textChars: MAX_PAGE_BODY },
+  limits: { records: MAX_NOTEBOOK_RECORDS, textChars: MAX_BLOCK_TEXT },
 };

@@ -3,7 +3,7 @@ import { Image as ImageIcon, Minus, Plus } from "lucide-react";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
 import type { CardContent } from "../../contract.ts";
 import type { ImageRecord, PageRecord } from "./contract.ts";
-import { extractHeadings, extractImageIds, extractPlainText, parseMarkdown } from "./doc.ts";
+import { extractHeadings, extractImageIds, extractPlainText, pageBlocks } from "./blocks.ts";
 import type { TreeNodeLayout } from "./layout.ts";
 import type { LightboxImage } from "./lightbox.tsx";
 import { NotebookReadBody } from "./read-body.tsx";
@@ -73,17 +73,17 @@ export const NotebookTreeNode = memo(function NotebookTreeNode({
   onNavigatePage: (pageId: string) => void;
   onOpenLightbox: (img: LightboxImage) => void;
 }) {
-  const doc = useMemo(() => parseMarkdown(node.page.body), [node.page.body]);
+  const blocks = pageBlocks(content, node.id);
   const resolveTitle = (id: string) => {
     const rec = content[id];
     return rec?.type === "page" ? (rec as PageRecord).title : "Missing page";
   };
-  const headings = useMemo(() => extractHeadings(doc, resolveTitle), [doc, content]);
-  const imageIds = useMemo(() => extractImageIds(doc), [doc]);
+  const headings = useMemo(() => extractHeadings(blocks, resolveTitle), [blocks, content]);
+  const imageIds = useMemo(() => extractImageIds(blocks), [blocks]);
   const excerpt = useMemo(() => {
-    const plain = extractPlainText(doc, resolveTitle).replace(/\s+/g, " ").trim();
+    const plain = extractPlainText(blocks, resolveTitle).replace(/\s+/g, " ").trim();
     return plain.length > 220 ? `${plain.slice(0, 220)}…` : plain;
-  }, [doc, content]);
+  }, [blocks, content]);
 
   const resolvedThumbs = useMemo(() => {
     const list: { id: string; src: string | undefined; w: number; h: number }[] = [];
@@ -237,7 +237,7 @@ export const NotebookTreeNode = memo(function NotebookTreeNode({
             </div>
           ) : (
             <NotebookReadBody
-              doc={doc}
+              blocks={blocks}
               content={content}
               blobUrls={blobUrls}
               query={searching ? searchQuery : ""}

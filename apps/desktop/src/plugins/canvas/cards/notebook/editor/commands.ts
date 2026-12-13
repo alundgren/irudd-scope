@@ -1,4 +1,4 @@
-import { isSafeHref, normalizeInlines, type Block, type Inline, type TextRun } from "../doc.ts";
+import { isSafeHref, normalizeInlines, type Inline, type TextRun } from "../blocks.ts";
 import {
   atomSel,
   caret,
@@ -17,6 +17,7 @@ import {
   selectedAtom,
   sliceInlines,
   spliceInlines,
+  type CodeLine,
   type Line,
   type Marks,
   type Pos,
@@ -24,6 +25,7 @@ import {
   type RichLine,
   type Sel,
   type TextLine,
+  withoutIds,
 } from "./lines.ts";
 
 /** The lines after an edit and where the selection goes. Unchanged lines keep their identity. */
@@ -34,7 +36,15 @@ export type ActiveFormatState = {
   italic: boolean;
   code: boolean;
   href: string | null;
-  blockType: Block["type"];
+  blockType:
+    | "paragraph"
+    | "heading"
+    | "bulletList"
+    | "orderedList"
+    | "blockquote"
+    | "codeBlock"
+    | "divider"
+    | "imageBlock";
   headingLevel: 1 | 2 | 3 | null;
 };
 
@@ -73,9 +83,14 @@ function textRun(text: string, marks: Marks = {}): Inline[] {
   return text ? [{ type: "text", text, ...marks }] : [];
 }
 
+/** A line that an edit changed but that is still the same block, so it keeps the block's ID. */
+function same<T extends Line>(from: Line, next: T): T {
+  return from.id === undefined ? next : { ...next, id: from.id };
+}
+
 function sliceLine(line: TextLine, start: number, end: number): TextLine {
   return isRich(line)
-    ? { kind: line.kind, inlines: sliceInlines(line.inlines, start, end) }
+    ? { ...line, inlines: sliceInlines(line.inlines, start, end) }
     : { ...line, text: line.text.slice(start, end) };
 }
 
@@ -83,13 +98,17 @@ function sliceLine(line: TextLine, start: number, end: number): TextLine {
 function joinLines(a: TextLine, b: TextLine): TextLine {
   if (isRich(a)) {
     const tail = isRich(b) ? b.inlines : textRun(oneLine(b.text));
-    return { kind: a.kind, inlines: normalizeInlines([...a.inlines, ...tail]) };
+    return { ...a, inlines: normalizeInlines([...a.inlines, ...tail]) };
   }
   return { ...a, text: a.text + lineText(b) };
 }
 
-function codeRows(line: { text: string }, kind: RichKind): RichLine[] {
-  return line.text.split("\n").map((row) => ({ kind, inlines: textRun(row) }));
+/** One line per row of a code block. The first row is still the block the code was. */
+function codeRows(line: CodeLine, kind: RichKind): RichLine[] {
+  return line.text.split("\n").map((row, i) => {
+    const next: RichLine = { kind, inlines: textRun(row) };
+    return i === 0 ? same(line, next) : next;
+  });
 }
 
 function inlineAt(inlines: readonly Inline[], offset: number): Inline | undefined {
@@ -234,7 +253,7 @@ export function insertText(lines: Line[], sel: Sel, text: string, marks?: Marks 
   const run = textRun(clean, marks ?? marksAt(line.inlines, pos.offset));
   const inlines = spliceInlines(line.inlines, pos.offset, pos.offset, run);
   return {
-    lines: replaceLines(start.lines, pos.line, 1, { kind: line.kind, inlines }),
+    lines: replaceLines(start.lines, pos.line, 1, { ...line, inlines }),
     sel: caret({ line: pos.line, offset: pos.offset + clean.length }),
   };
 }
@@ -280,14 +299,19 @@ export function splitLine(lines: Line[], sel: Sel): Edit {
   const len = inlineLength(line.inlines);
   if (len === 0 && line.kind !== "paragraph") {
     return {
-      lines: replaceLines(start.lines, pos.line, 1, emptyParagraph()),
+      lines: replaceLines(start.lines, pos.line, 1, same(line, emptyParagraph())),
       sel: caret({ line: pos.line, offset: 0 }),
     };
   }
   const fence = /^```([A-Za-z0-9_+-]*)$/.exec(inlinesText(line.inlines));
   if (line.kind === "paragraph" && fence && line.inlines.every((n) => n.type === "text")) {
     return {
-      lines: replaceLines(start.lines, pos.line, 1, { kind: "code", lang: fence[1]!, text: "" }),
+      lines: replaceLines(
+        start.lines,
+        pos.line,
+        1,
+        same(line, { kind: "code", lang: fence[1]!, text: "" }),
+      ),
       sel: caret({ line: pos.line, offset: 0 }),
     };
   }
@@ -301,11 +325,12 @@ export function splitLine(lines: Line[], sel: Sel): Edit {
   if (isHeading && pos.offset === 0) {
     return { lines: replaceLines(start.lines, pos.line, 0, emptyParagraph()), sel: caret(next) };
   }
+  const first: RichLine = { kind: line.kind, inlines: before };
   const second: RichLine = { kind: isHeading ? "paragraph" : line.kind, inlines: after };
-  return {
-    lines: replaceLines(start.lines, pos.line, 1, { kind: line.kind, inlines: before }, second),
-    sel: caret(next),
-  };
+  // The half that holds the text is still the block the line was.
+  const halves =
+    before.length || !after.length ? [same(line, first), second] : [first, same(line, second)];
+  return { lines: replaceLines(start.lines, pos.line, 1, ...halves), sel: caret(next) };
 }
 
 /** Backspace with the caret at the start of a line. */
@@ -315,7 +340,7 @@ export function backspaceAtLineStart(lines: Line[], pos: Pos): Edit {
 
   if (isRich(line) && line.kind !== "paragraph") {
     return {
-      lines: replaceLines(lines, pos.line, 1, { kind: "paragraph", inlines: line.inlines }),
+      lines: replaceLines(lines, pos.line, 1, { ...line, kind: "paragraph" }),
       sel: here,
     };
   }
@@ -419,10 +444,7 @@ function mapRuns(lines: Line[], ranges: RichRange[], change: (run: TextRun) => T
     const middle = sliceInlines(line.inlines, r.start, r.end).map((n) =>
       n.type === "text" ? change(n) : n,
     );
-    out[r.line] = {
-      kind: line.kind,
-      inlines: spliceInlines(line.inlines, r.start, r.end, middle),
-    };
+    out[r.line] = { ...line, inlines: spliceInlines(line.inlines, r.start, r.end, middle) };
   }
   return out;
 }
@@ -481,7 +503,7 @@ export function setLink(lines: Line[], sel: Sel, href: string | null): Edit {
         textRun(trimmed, { href: trimmed }),
       );
       return {
-        lines: replaceLines(lines, sel.focus.line, 1, { kind: line.kind, inlines }),
+        lines: replaceLines(lines, sel.focus.line, 1, { ...line, inlines }),
         sel: caret({ line: sel.focus.line, offset: offset + trimmed.length }),
       };
     }
@@ -528,7 +550,7 @@ export function setLineKind(lines: Line[], sel: Sel, target: BlockTargetKind): E
   const out: Line[] = [];
   // For each old line, where one of its offsets ends up.
   const moved: ((offset: number) => Pos)[] = [];
-  let merging: { index: number; lang: string; text: string } | null = null;
+  let merging: { index: number; first: Line; lang: string; text: string } | null = null;
 
   lines.forEach((line, i) => {
     if (i < from.line || i > to.line || isAtom(line)) {
@@ -548,16 +570,20 @@ export function setLineKind(lines: Line[], sel: Sel, target: BlockTargetKind): E
         const { index } = merging;
         moved[i] = (offset) => ({ line: index, offset: base + before(offset) });
       } else {
-        merging = { index: out.length, lang: isCode(line) ? line.lang : "", text };
+        merging = { index: out.length, first: line, lang: isCode(line) ? line.lang : "", text };
         const { index } = merging;
         moved[i] = (offset) => ({ line: index, offset: before(offset) });
       }
-      out[merging.index] = { kind: "code", lang: merging.lang, text: merging.text };
+      out[merging.index] = same(merging.first, {
+        kind: "code",
+        lang: merging.lang,
+        text: merging.text,
+      });
       return;
     }
     const base = out.length;
     if (isRich(line)) {
-      out.push({ kind: richKind, inlines: line.inlines });
+      out.push({ ...line, kind: richKind });
       moved[i] = (offset) => ({ line: base, offset });
       return;
     }
@@ -587,6 +613,7 @@ export function applyInputRule(lines: Line[], pos: Pos): Edit | null {
   const here = caret({ line: pos.line, offset: 0 });
   const to = (kind: RichKind): Edit => ({
     lines: replaceLines(lines, pos.line, 1, {
+      ...line,
       kind,
       inlines: sliceInlines(line.inlines, pos.offset, total),
     }),
@@ -601,14 +628,19 @@ export function applyInputRule(lines: Line[], pos: Pos): Edit | null {
   if (pos.offset !== total) return null;
   if (before === "---") {
     return {
-      lines: replaceLines(lines, pos.line, 1, { kind: "divider" }, emptyParagraph()),
+      lines: replaceLines(lines, pos.line, 1, { kind: "divider" }, same(line, emptyParagraph())),
       sel: caret({ line: pos.line + 1, offset: 0 }),
     };
   }
   const fence = /^```([A-Za-z0-9_+-]*) $/.exec(before);
   if (fence) {
     return {
-      lines: replaceLines(lines, pos.line, 1, { kind: "code", lang: fence[1]!, text: "" }),
+      lines: replaceLines(
+        lines,
+        pos.line,
+        1,
+        same(line, { kind: "code", lang: fence[1]!, text: "" }),
+      ),
       sel: here,
     };
   }
@@ -616,8 +648,10 @@ export function applyInputRule(lines: Line[], pos: Pos): Edit | null {
 }
 
 /** Pastes lines over the selection. One pasted paragraph goes into the current line. */
-export function insertLines(lines: Line[], sel: Sel, pasted: Line[]): Edit {
-  if (!pasted.length) return { lines, sel };
+export function insertLines(lines: Line[], sel: Sel, content: readonly Line[]): Edit {
+  if (!content.length) return { lines, sel };
+  // Pasted lines are new blocks, wherever they were copied from.
+  const pasted = withoutIds(content);
   const start = collapseForInsert(lines, sel);
   const pos = start.sel.focus;
   const current = start.lines[pos.line]!;
@@ -641,7 +675,7 @@ export function insertLines(lines: Line[], sel: Sel, pasted: Line[]): Edit {
     );
     const inlines = spliceInlines(current.inlines, pos.offset, pos.offset, styled);
     return {
-      lines: replaceLines(start.lines, pos.line, 1, { kind: current.kind, inlines }),
+      lines: replaceLines(start.lines, pos.line, 1, { ...current, inlines }),
       sel: caret({ line: pos.line, offset: pos.offset + inlineLength(styled) }),
     };
   }
@@ -655,9 +689,9 @@ export function insertLines(lines: Line[], sel: Sel, pasted: Line[]): Edit {
     const first = middle[0];
     if (isRich(first)) {
       middle.shift();
-      out.push({ kind: current.kind, inlines: normalizeInlines([...head, ...first.inlines]) });
+      out.push({ ...current, inlines: normalizeInlines([...head, ...first.inlines]) });
     } else {
-      out.push({ kind: current.kind, inlines: head });
+      out.push({ ...current, inlines: head });
     }
   }
   out.push(...middle);
@@ -669,9 +703,11 @@ export function insertLines(lines: Line[], sel: Sel, pasted: Line[]): Edit {
     if (isRich(lastOut)) {
       // The text after the caret keeps its own kind, so a heading stays a heading.
       const kind = lastOut.kind === "paragraph" ? current.kind : lastOut.kind;
-      out[end] = { kind, inlines: normalizeInlines([...lastOut.inlines, ...tail]) };
+      const joined = { ...lastOut, kind, inlines: normalizeInlines([...lastOut.inlines, ...tail]) };
+      out[end] = head.length ? joined : same(current, joined);
     } else {
-      out.push({ kind: current.kind, inlines: tail });
+      const rest: RichLine = { kind: current.kind, inlines: tail };
+      out.push(head.length ? rest : same(current, rest));
     }
   } else if (isAtom(lastOut)) {
     out.push(emptyParagraph());
@@ -701,7 +737,7 @@ export function insertPageLink(lines: Line[], pos: Pos, pageId: string): Edit {
   const insert = needsSpace ? [chip, ...textRun(" ")] : [chip];
   return {
     lines: replaceLines(lines, pos.line, 1, {
-      kind: line.kind,
+      ...line,
       inlines: spliceInlines(line.inlines, offset, offset, insert),
     }),
     sel: caret({ line: pos.line, offset: offset + insert.length }),
@@ -715,8 +751,10 @@ export function insertImage(lines: Line[], pos: Pos, imageId: string): Edit {
   if (isRich(line)) {
     const before = sliceInlines(line.inlines, 0, pos.offset);
     const after = sliceInlines(line.inlines, pos.offset, inlineLength(line.inlines));
-    const out: Line[] = before.length ? [{ kind: line.kind, inlines: before }, image] : [image];
-    out.push(after.length ? { kind: line.kind, inlines: after } : emptyParagraph());
+    const rest: RichLine = after.length ? { kind: line.kind, inlines: after } : emptyParagraph();
+    const out: Line[] = before.length
+      ? [{ ...line, inlines: before }, image, rest]
+      : [image, same(line, rest)];
     return {
       lines: replaceLines(lines, pos.line, 1, ...out),
       sel: caret({ line: pos.line + out.length - 1, offset: 0 }),
@@ -757,7 +795,7 @@ export function sliceLines(lines: Line[], sel: Sel): Line[] {
       out.push(sliceLine(line, start, end));
     }
   }
-  return out;
+  return withoutIds(out);
 }
 
 /**

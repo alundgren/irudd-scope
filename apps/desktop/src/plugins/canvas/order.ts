@@ -23,3 +23,22 @@ export function keyBetween(before: string | undefined, after: string | undefined
 }
 
 export const byOrder = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * `count` keys in order between `before` and `after`, spread evenly so that many records
+ * added at once get short keys.
+ */
+export function keysBetween(
+  before: string | undefined,
+  after: string | undefined,
+  count: number,
+): string[] {
+  if (count <= 0) return [];
+  const middle = keyBetween(before, after);
+  const left = Math.floor((count - 1) / 2);
+  return [
+    ...keysBetween(before, middle, left),
+    middle,
+    ...keysBetween(middle, after, count - 1 - left),
+  ];
+}
