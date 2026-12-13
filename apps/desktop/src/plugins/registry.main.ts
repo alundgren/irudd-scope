@@ -13,6 +13,7 @@ import { registerSessionsIpc } from "./sessions/main.ts";
 import { registerCanvasIpc } from "./canvas/main.ts";
 import { createAppGitHubWorkspaceToolsProvider } from "../capabilities/github-workspace/agent-tools.ts";
 import { startGitHubWorkspaceSync } from "../capabilities/github-workspace/runtime.ts";
+import { createAppLiveDriveToolsProvider } from "../capabilities/live-drive-tools.ts";
 import { createAppVfsToolsProvider } from "../capabilities/vfs/agent-tools.ts";
 import { registerAppIpc } from "./app/main.ts";
 
@@ -35,6 +36,10 @@ export function registerMainPlugins(context: MainPluginContext) {
     artifacts: context.artifacts,
     workspace: context.workspace,
   });
+  const appLiveDriveTools = createAppLiveDriveToolsProvider({
+    capabilities: apps.capabilities,
+    workspace: context.workspace,
+  });
   const canvases = registerCanvasIpc(context, {
     onTurnChange: (event) => {
       apps.setAgentTurn({
@@ -44,7 +49,9 @@ export function registerMainPlugins(context: MainPluginContext) {
         ...(event.harness ? { actor: `agent:${event.harness}` } : {}),
       });
     },
+    beforeEdit: (target) => apps.checkCodeEditAllowed(target.tabId),
     extraTools: async (toolContext) => [
+      ...(await appLiveDriveTools(toolContext)),
       ...(await appVfsTools(toolContext)),
       ...(await appGitHubTools(toolContext)),
     ],
@@ -55,6 +62,7 @@ export function registerMainPlugins(context: MainPluginContext) {
   const githubWorkspaces = registerGitHubWorkspaceIpc(context, githubWorkspaceRuntime.sync);
   const folders = registerFolderIpc(context);
   return {
+    appsCommand: apps.appsCommand,
     folderCommand: folders.command,
     watchFolder: folders.watch,
     cancelPullRequests: () => {

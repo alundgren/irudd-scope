@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import {
   appFrameName,
   type AppCapabilitiesSnapshot,
+  type AppDriveActiveState,
+  type AppLiveDriveTraceEntry,
   type InvokeAppCapabilityResult,
+  type PendingDriveConfirmation,
   type PendingLinkConfirmation,
 } from "../../capabilities/contract.ts";
 import {
@@ -13,6 +16,7 @@ import {
 import { MAX_VFS_BATCH_BYTES } from "../../capabilities/vfs/paths.ts";
 import {
   formatRuntimeErrorMessage,
+  mergeDriveTraceEntries,
   parseUiSnapshotItems,
   type AppRuntimeError,
   type AppUiSnapshotItem,
@@ -44,6 +48,7 @@ type FrameEntry = {
   readonly frameName: string;
   element: HTMLIFrameElement | null;
   registration?: Promise<void>;
+  latestWebMcpTools?: { uiTools: unknown[]; appTools: unknown[] };
 };
 
 export function grantBooleanMap(snapshot: AppCapabilitiesSnapshot | null): Record<string, boolean> {
@@ -159,6 +164,10 @@ export function useAppCapabilitiesHost({
   const [windows, setWindows] = useState<AppFloatingWindow[]>([]);
   const [linkToast, setLinkToast] = useState("");
   const [confirmations, setConfirmations] = useState<ConfirmationPrompt[]>([]);
+  const [driveConfirmations, setDriveConfirmations] = useState<PendingDriveConfirmation[]>([]);
+  const [activeDrive, setActiveDrive] = useState<AppDriveActiveState | null>(null);
+  const [driveTrace, setDriveTrace] = useState<AppLiveDriveTraceEntry[]>([]);
+  const [driveCompleteVersion, setDriveCompleteVersion] = useState(0);
   const [runtimeErrors, setRuntimeErrors] = useState<AppRuntimeError[]>([]);
   const [mainFrameReadyVersion, setMainFrameReadyVersion] = useState(0);
 
@@ -166,6 +175,8 @@ export function useAppCapabilitiesHost({
   const windowsRef = useRef<AppFloatingWindow[]>([]);
   const snapshotRef = useRef<AppCapabilitiesSnapshot | null>(null);
   const confirmationsRef = useRef<ConfirmationPrompt[]>([]);
+  const driveConfirmationsRef = useRef<PendingDriveConfirmation[]>([]);
+  const activeDriveRef = useRef<AppDriveActiveState | null>(null);
   const pendingSnapshotsRef = useRef(
     new Map<
       string,
@@ -180,6 +191,7 @@ export function useAppCapabilitiesHost({
   const zCounterRef = useRef(20);
   windowsRef.current = windows;
   snapshotRef.current = snapshot;
+  activeDriveRef.current = activeDrive;
 
   const showLinkToast = useCallback((url: string) => {
     clearTimeout(toastTimerRef.current);
@@ -194,6 +206,34 @@ export function useAppCapabilitiesHost({
 
   const clearRuntimeErrors = useCallback(() => {
     setRuntimeErrors([]);
+  }, []);
+
+  const clearDriveTrace = useCallback(() => {
+    setDriveTrace([]);
+    void window.scope.clearAppDriveTrace?.(tabId).catch(() => {});
+  }, [tabId]);
+
+  const stopDrive = useCallback(() => {
+    void window.scope.stopAppDrive?.(tabId).catch(() => {});
+  }, [tabId]);
+
+  const resolveDriveConfirmation = useCallback((id: string, allow: boolean) => {
+    const index = driveConfirmationsRef.current.findIndex((item) => item.id === id);
+    if (index === -1) return;
+    const prompt = driveConfirmationsRef.current[index]!;
+    const nextQueue = [
+      ...driveConfirmationsRef.current.slice(0, index),
+      ...driveConfirmationsRef.current.slice(index + 1),
+    ];
+    driveConfirmationsRef.current = nextQueue;
+    setDriveConfirmations(nextQueue);
+    const entry = framesRef.current.get(prompt.windowId);
+    if (entry && entry.channel === prompt.channel) {
+      entry.element?.contentWindow?.postMessage(
+        { type: "scope:drive-confirm-result", channel: entry.channel, id: prompt.id, allow },
+        "*",
+      );
+    }
   }, []);
 
   const requestSnapshot = useCallback((): Promise<AppUiSnapshotItem[]> => {
@@ -221,6 +261,18 @@ export function useAppCapabilitiesHost({
           tabId,
           channel: entry.channel,
           windowId: entry.windowId,
+        })
+        .then(() => {
+          if (entry.latestWebMcpTools) {
+            return window.scope
+              .reportAppWebMcpTools?.({
+                tabId,
+                channel: entry.channel,
+                uiTools: entry.latestWebMcpTools.uiTools,
+                appTools: entry.latestWebMcpTools.appTools,
+              })
+              .catch(() => {});
+          }
         })
         .catch(() => {
           if (entry.registration === promise) entry.registration = undefined;
@@ -289,11 +341,105 @@ export function useAppCapabilitiesHost({
         );
       }
     });
+    const unsubscribeDriveState = window.scope.onAppDriveState?.((payload) => {
+      if (payload.tabId !== tabId) return;
+      activeDriveRef.current = payload.active;
+      setActiveDrive(payload.active);
+      if (payload.active === null && driveConfirmationsRef.current.length > 0) {
+        driveConfirmationsRef.current = [];
+        setDriveConfirmations([]);
+      }
+    });
+    const unsubscribeDriveCommand = window.scope.onAppDriveCommand?.((payload) => {
+      if (payload.tabId !== tabId) return;
+      const entry = framesRef.current.get(payload.windowId);
+      const targetWindow = entry?.element?.contentWindow;
+      if (!entry || entry.channel !== payload.channel || !targetWindow) {
+        void window.scope
+          .sendAppDriveResult?.({
+            tabId,
+            driveId: payload.driveId,
+            channel: payload.channel,
+            ok: false,
+            error: "The target app frame is not currently mounted.",
+          })
+          .catch(() => {});
+        return;
+      }
+      targetWindow.postMessage(
+        {
+          type: "scope:drive-run",
+          channel: entry.channel,
+          driveId: payload.driveId,
+          causeId: payload.causeId,
+          action: payload.action,
+          ...(payload.screen !== undefined ? { screen: payload.screen } : {}),
+          ...(payload.steps !== undefined ? { steps: payload.steps } : {}),
+          ...(payload.query !== undefined ? { query: payload.query } : {}),
+          ...(payload.tool !== undefined ? { tool: payload.tool } : {}),
+          ...(payload.args !== undefined ? { args: payload.args } : {}),
+        },
+        "*",
+      );
+    });
+    const unsubscribeDriveAbort = window.scope.onAppDriveAbort?.((payload) => {
+      if (payload.tabId !== tabId) return;
+      const entry = framesRef.current.get(payload.windowId);
+      if (entry && entry.channel === payload.channel) {
+        entry.element?.contentWindow?.postMessage(
+          { type: "scope:drive-abort", channel: entry.channel, driveId: payload.driveId },
+          "*",
+        );
+      }
+      const remainingDriveConfirms = driveConfirmationsRef.current.filter(
+        (item) => item.driveId !== payload.driveId,
+      );
+      if (remainingDriveConfirms.length !== driveConfirmationsRef.current.length) {
+        driveConfirmationsRef.current = remainingDriveConfirms;
+        setDriveConfirmations(remainingDriveConfirms);
+      }
+      const abortedCauseId =
+        activeDriveRef.current?.driveId === payload.driveId ? activeDriveRef.current.causeId : null;
+      if (abortedCauseId) {
+        const keep: ConfirmationPrompt[] = [];
+        const cancelled: ConfirmationPrompt[] = [];
+        for (const item of confirmationsRef.current) {
+          if (item.causeId === abortedCauseId) cancelled.push(item);
+          else keep.push(item);
+        }
+        if (cancelled.length > 0) {
+          confirmationsRef.current = keep;
+          setConfirmations(keep);
+          for (const item of cancelled) {
+            item.resolve({ ok: false, denied: true, error: "Stopped by person." });
+          }
+        }
+      }
+    });
+    const unsubscribeDriveTrace = window.scope.onAppDriveTrace?.((entry) => {
+      if (entry.tabId !== tabId) return;
+      setDriveTrace((prev) => mergeDriveTraceEntries(prev, [entry]));
+      if (entry.status !== "running") {
+        setDriveCompleteVersion((version) => version + 1);
+      }
+    });
+    void window.scope
+      .appDriveTrace?.(tabId)
+      .then((initial) => {
+        if (active && Array.isArray(initial)) {
+          setDriveTrace((prev) => mergeDriveTraceEntries(prev, initial));
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
       unsubscribe();
       unsubscribeVfs();
       unsubscribeGitHub?.();
+      unsubscribeDriveState?.();
+      unsubscribeDriveCommand?.();
+      unsubscribeDriveAbort?.();
+      unsubscribeDriveTrace?.();
     };
   }, [tabId, applySnapshot]);
 
@@ -329,6 +475,7 @@ export function useAppCapabilitiesHost({
       for (const item of pending) {
         item.resolve({ ok: false, denied: true, error: "Opening external link was denied." });
       }
+      driveConfirmationsRef.current = [];
       closeAllWindows();
     };
   }, [closeAllWindows]);
@@ -428,6 +575,7 @@ export function useAppCapabilitiesHost({
       capability: string,
       method: string,
       args: unknown,
+      causeId?: string,
     ) => {
       if (!isCapabilityId(capability)) {
         postReply(entry, callId, { ok: false, error: `Unknown capability: ${capability}` });
@@ -469,6 +617,7 @@ export function useAppCapabilitiesHost({
           capability,
           method,
           args,
+          ...(causeId ? { causeId } : {}),
         });
       } catch (error) {
         postReply(entry, callId, {
@@ -554,13 +703,80 @@ export function useAppCapabilitiesHost({
         focusWindow(entry.windowId);
         return;
       }
+      if (data.type === "scope:webmcp-tools") {
+        const uiTools = Array.isArray(data.uiTools) ? data.uiTools : [];
+        const appTools = Array.isArray(data.appTools) ? data.appTools : [];
+        entry.latestWebMcpTools = { uiTools, appTools };
+        void ensureRegistered(entry)
+          .then(() =>
+            window.scope.reportAppWebMcpTools?.({
+              tabId,
+              channel: entry.channel,
+              uiTools,
+              appTools,
+            }),
+          )
+          .catch(() => {});
+        return;
+      }
+      if (data.type === "scope:drive-result" && typeof data.driveId === "string") {
+        void window.scope
+          .sendAppDriveResult?.({
+            tabId,
+            driveId: data.driveId,
+            channel: entry.channel,
+            ok: Boolean(data.ok),
+            ...(data.ok
+              ? { result: data.result }
+              : { error: typeof data.error === "string" ? data.error : "Live drive failed." }),
+          })
+          .catch(() => {});
+        return;
+      }
+      if (
+        data.type === "scope:drive-confirm" &&
+        typeof data.id === "string" &&
+        typeof data.confirm === "string"
+      ) {
+        const prompt: PendingDriveConfirmation = {
+          id: data.id,
+          driveId:
+            typeof data.driveId === "string"
+              ? data.driveId
+              : (activeDriveRef.current?.driveId ?? ""),
+          windowId: entry.windowId,
+          channel: entry.channel,
+          causeId: typeof data.causeId === "string" ? data.causeId : null,
+          confirm: data.confirm,
+          ref: typeof data.ref === "string" ? data.ref : "",
+          component: typeof data.component === "string" ? data.component : "",
+          ...(typeof data.label === "string" ? { label: data.label } : {}),
+          action: typeof data.action === "string" ? data.action : "act",
+        };
+        const nextQueue = [...driveConfirmationsRef.current, prompt];
+        driveConfirmationsRef.current = nextQueue;
+        setDriveConfirmations(nextQueue);
+        return;
+      }
+      if (data.type === "scope:drive-confirm-cancel" && typeof data.id === "string") {
+        const nextQueue = driveConfirmationsRef.current.filter((item) => item.id !== data.id);
+        if (nextQueue.length !== driveConfirmationsRef.current.length) {
+          driveConfirmationsRef.current = nextQueue;
+          setDriveConfirmations(nextQueue);
+        }
+        return;
+      }
       if (
         data.type === "scope:capability-call" &&
         typeof data.id === "string" &&
         typeof data.capability === "string" &&
         typeof data.method === "string"
       ) {
-        void handleCapabilityCall(entry, data.id, data.capability, data.method, data.args);
+        const causeId =
+          typeof data.causeId === "string" && data.causeId.length > 0 && data.causeId.length <= 128
+            ? data.causeId
+            : undefined;
+        void handleCapabilityCall(entry, data.id, data.capability, data.method, data.args, causeId);
       }
     };
 
@@ -576,6 +792,13 @@ export function useAppCapabilitiesHost({
     dismissLinkToast,
     runtimeErrors,
     clearRuntimeErrors,
+    activeDrive,
+    stopDrive,
+    driveConfirmation: driveConfirmations[0] ?? null,
+    resolveDriveConfirmation,
+    driveTrace,
+    clearDriveTrace,
+    driveCompleteVersion,
     mainFrameReadyVersion,
     requestSnapshot,
     confirmation: confirmations[0] ?? null,

@@ -9,7 +9,9 @@ and chat working folder when emptied or expired.
 - `contract.ts` defines `AppTabState` (`cardId`, `mode: "edit" | "use"`, optional `viewport`),
   `appTabContract`, `CreateAppRequest`, and `PromotePrototypeRequest`.
 - `main.ts` registers `scope:create-app`, `scope:promote-prototype-to-app`, the capability
-  IPC handlers, and the person-only VFS IPC handlers (`scope:app-vfs-snapshot`,
+  IPC handlers, live WebMCP/drive IPC handlers (`scope:app-webmcp-tools`,
+  `scope:app-drive-result`, `scope:app-drive-stop`, `scope:app-drive-trace-read`,
+  `scope:app-drive-trace-clear`), and the person-only VFS IPC handlers (`scope:app-vfs-snapshot`,
   `scope:app-vfs-recent-deletes`, `scope:app-vfs-read`, `scope:app-vfs-history`,
   `scope:app-vfs-apply`, `scope:app-vfs-export`) backed by `../../capabilities/service.ts`,
   `library/app-capability-store.ts`, and `library/app-vfs-store.ts`.
@@ -28,8 +30,16 @@ and chat working folder when emptied or expired.
   `author: "person"` in both `app_vfs_revisions` and `app_capability_log`.
 - Every mounted main or floating app frame gets a fresh per-mount `channel` nonce in
   `assemblePrototypeHtml`, registers its `about:srcdoc` frame with main under a `will-frame-navigate`
-  backstop, and validates `channel` on every `postMessage` in both directions (including live
-  `prototype:snapshot` inspection and runtime error reporting).
+  backstop, validates `channel` on every `postMessage` in both directions (including live
+  `prototype:snapshot` inspection, WebMCP tool registration, live UI driving, `data-agent-confirm`
+  prompts, and runtime error reporting), and tracks main and floating window WebMCP tools separately.
+- While a live UI drive (from built-in chat `use_app` or external `POST /v1/apps` / CLI) is running
+  on an `app` tab, `AppView` renders an **"Agent is driving this app"** banner with a **Stop**
+  button that immediately aborts the active drive and any pending `data-agent-confirm` or Option A
+  external-link confirmation. Only one driver can drive an `app` tab at a time, and `edit_prototype`
+  is refused until the live drive ends. Every driven step carries a `causeId` until the frame
+  settles, linking downstream capability calls in `app_capability_log` and streaming live action
+  traces to the Debug Console's `UI & Errors` tab.
 - `meta.api` and `meta.capabilities` are requests only; actual grants live in `app_capabilities`
   and are toggled only by the person through the Edit-mode Capabilities popover (also reachable via
   `Cmd+K` → `App capabilities`). Enabling `vfs` grants the app frame `@scope/app`'s `vfs` client

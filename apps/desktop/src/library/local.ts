@@ -10,6 +10,7 @@ export async function startLocalArtifacts(options: {
   memory?: Parameters<typeof startArtifactServer>[0]["memory"];
   voice?: Parameters<typeof startArtifactServer>[0]["voice"];
   harnesses?: Parameters<typeof startArtifactServer>[0]["harnesses"];
+  apps?: Parameters<typeof startArtifactServer>[0]["apps"];
   directory: string;
   connectionFile: string;
   port?: number;

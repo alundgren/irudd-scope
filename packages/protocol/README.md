@@ -27,6 +27,7 @@ The API uses a bearer token on every `/v1` request. It has no browser CORS acces
 | `POST /v1/maintenance/shrink`, `{ timeoutMs }`       | `ShrinkReceipt` for both desktop databases                                             |
 | `GET /v1/maintenance/status`                         | Latest available desktop maintenance receipts                                          |
 | `POST /v1/github-workspace`, `WorkspaceCommand` JSON | `WorkspaceReply` (`snapshot`, `pr-detail`, `pr-details`, `issue-detail`, `node-state`) |
+| `POST /v1/apps`, `AppsCommand` JSON                  | `AppsReply` (`list`, `tools`, `drive`, `vfs`)                                          |
 
 Publication commits the tab first, then uploads content, then publishes metadata.
 `expectedRevision: 0` creates an artifact; updates require the revision last read.
@@ -1021,3 +1022,28 @@ workspace and visible-library reads. A desktop editor must retain dirty local
 text and handle revision conflicts explicitly. Agent commands never navigate
 the selected desktop tab. Paired hubs forward these routes only while the
 desktop is connected; prompt commands and exports are never queued offline.
+
+## Standalone apps and WebMCP live driving
+
+`@irudd-scope/protocol/apps` defines `AppsCommand`, `AppsReply`, `AppSummary`,
+`AppWebMcpTool`, `AppWindowTools`, and `AppVfsCommand`. Authenticated
+`POST /v1/apps` accepts up to 256 KiB JSON requests and returns up to 32 MiB
+replies (`ScopeClient.apps`, `irudd-scope app guide|list|tools|drive|vfs|apply`).
+Paired hubs forward `POST /v1/apps` while connected and store no app state; offline
+requests return 503.
+
+- `list` returns open standalone `app` tabs with `tabId`, `title`, `mode`,
+  `hidden`, `mounted`, granted `capabilities`, and mounted `windows`.
+- `tools` returns granted `capabilities`, granted `hostTools` (`vfs_*`,
+  `github_*`), and live WebMCP tools grouped by mounted window (`ui_snapshot`,
+  `ui_query`, `ui_act`, `ui_navigate`, and validated app-registered `app_<name>`).
+- `drive` runs `snapshot`, `query`, `act`, `navigate`, or `call_tool` (`app_<name>`)
+  against a currently mounted app frame or open floating window with `actor: "cli"`.
+  It enforces the single-driver lock (409 when busy or unmounted), 30-second
+  timeout (408), 64 KiB bounded result, `data-agent-confirm` person approval,
+  Option A external-link confirmation, Stop-button cancellation (409), and `causeId`
+  causal tracing in `app_capability_log`.
+- `vfs` executes `list`, `stat`, `read`, `write`, `patch`, `mkdir`, `move`,
+  `delete`, `glob`, or `grep` against an app tab's virtual filesystem, checking
+  the `vfs` grant dynamically (returning 403 and logging `denied` when off) and
+  recording `author: "cli"` in `app_vfs_revisions` and `app_capability_log`.

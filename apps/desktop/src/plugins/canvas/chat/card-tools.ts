@@ -42,7 +42,12 @@ type Announce = (
 ) => CanvasWriteResult;
 
 /** The card tools behind every card chat: reads, agent edits, and undoing an agent's turn. */
-export function cardToolService(canvases: CanvasStore, announce: Announce, images?: CardImages) {
+export function cardToolService(
+  canvases: CanvasStore,
+  announce: Announce,
+  images?: CardImages,
+  options?: { beforeEdit?: (target: ChatTarget) => string | null },
+) {
   async function card({ tabId, cardId }: ChatTarget) {
     const snapshot = await canvases.snapshot(tabId);
     const row = snapshot?.cards[cardId];
@@ -126,6 +131,8 @@ export function cardToolService(canvases: CanvasStore, announce: Announce, image
       call: Record<string, unknown>,
       lastRead: number | undefined,
     ): Promise<{ answer: ToolAnswer; changes: string[] }> {
+      const refusal = options?.beforeEdit?.(target);
+      if (refusal) return { answer: answer(false, refusal), changes: [] };
       const input = editInput(call);
       const canvasTarget = { card: target.cardId };
       if (input.requestId !== undefined && !AGENT_REQUEST.test(input.requestId))

@@ -260,6 +260,7 @@ export function registerDesktopIpc({
     hiddenTabs: (ids: string[]) => plugins.hiddenTabs(ids),
     folderCommand: plugins.folderCommand,
     watchFolder: plugins.watchFolder,
+    appsCommand: plugins.appsCommand,
     dispose: () => {
       stopPromptEvents();
       stopPromptReconnects();

@@ -211,3 +211,94 @@ export type AppVfsExportResult =
       readonly code?: string;
       readonly path?: string;
     };
+
+export const ReportAppWebMcpToolsRequest = Schema.Struct({
+  tabId: Uuid,
+  channel: ChannelNonce,
+  uiTools: Schema.Array(Schema.Unknown),
+  appTools: Schema.Array(Schema.Unknown),
+});
+export type ReportAppWebMcpToolsRequest = typeof ReportAppWebMcpToolsRequest.Type;
+
+export const AppLiveDriveResultRequest = Schema.Struct({
+  tabId: Uuid,
+  driveId: ChannelNonce,
+  channel: ChannelNonce,
+  ok: Schema.Boolean,
+  result: Schema.optionalKey(Schema.Unknown),
+  error: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
+});
+export type AppLiveDriveResultRequest = typeof AppLiveDriveResultRequest.Type;
+
+export const AppDriveTabRequest = Schema.Struct({
+  tabId: Uuid,
+});
+export type AppDriveTabRequest = typeof AppDriveTabRequest.Type;
+
+export type AppLiveDriveAction = "snapshot" | "query" | "act" | "navigate" | "call_tool";
+
+export type AppDriveActiveState = {
+  readonly driveId: string;
+  readonly actor: string;
+  readonly action: AppLiveDriveAction;
+  readonly tool: string;
+  readonly windowId: string;
+  readonly causeId: string;
+  readonly startedAt: number;
+};
+
+export type AppDriveStateEvent = {
+  readonly tabId: string;
+  readonly active: AppDriveActiveState | null;
+};
+
+export type AppDriveCommandEvent = {
+  readonly tabId: string;
+  readonly driveId: string;
+  readonly channel: string;
+  readonly windowId: string;
+  readonly causeId: string;
+  readonly action: AppLiveDriveAction;
+  readonly screen?: string;
+  readonly steps?: readonly unknown[];
+  readonly query?: Record<string, unknown>;
+  readonly tool?: string;
+  readonly args?: Record<string, unknown>;
+};
+
+export type AppDriveAbortEvent = {
+  readonly tabId: string;
+  readonly driveId: string;
+  readonly channel: string;
+  readonly windowId: string;
+};
+
+export type AppLiveDriveTraceStatus = "running" | "ok" | "denied" | "error" | "stopped";
+
+export type AppLiveDriveTraceEntry = {
+  readonly driveId: string;
+  readonly tabId: string;
+  readonly timestamp: number;
+  readonly actor: string;
+  readonly action: AppLiveDriveAction;
+  readonly tool: string;
+  readonly summary: string;
+  readonly windowId: string;
+  readonly status: AppLiveDriveTraceStatus;
+  readonly causeId: string;
+  readonly durationMs?: number;
+  readonly detail?: string;
+};
+
+export type PendingDriveConfirmation = {
+  readonly id: string;
+  readonly driveId: string;
+  readonly windowId: string;
+  readonly channel: string;
+  readonly causeId: string | null;
+  readonly confirm: string;
+  readonly ref: string;
+  readonly component: string;
+  readonly label?: string;
+  readonly action: string;
+};
