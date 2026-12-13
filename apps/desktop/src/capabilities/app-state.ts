@@ -129,6 +129,34 @@ export function evaluateAppCompatibility(
 }
 
 /**
+ * Evaluates whether an app tab's live VFS is paused due to an unsupported API version
+ * or code/host `dataVersion` mismatch. Returns `null` when compatible.
+ */
+export async function checkAppVfsPauseReason(
+  workspace: () => Promise<Workspace>,
+  artifacts: ArtifactStore,
+  tabId: string,
+  knownCardId?: string,
+): Promise<string | null> {
+  let cardId = knownCardId;
+  if (!cardId) {
+    try {
+      ({ cardId } = await requireAppTab(workspace, tabId));
+    } catch {
+      return "This app tab is no longer open.";
+    }
+  }
+  const [card, dataState] = await Promise.all([
+    artifacts.canvases.card(tabId, cardId),
+    artifacts.appMigrations.readDataState(tabId),
+  ]);
+  if (!card) {
+    return "This app card is no longer available.";
+  }
+  return evaluateAppCompatibility(card.content, dataState.dataVersion).vfsPauseReason;
+}
+
+/**
  * Shared main-process tracker for active card-chat agent turns on app tabs.
  * Used by both `AppCapabilitiesService` and `AppMigrationService` so turn state
  * lives in one place without fan-out updates.

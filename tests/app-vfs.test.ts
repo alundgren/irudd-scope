@@ -17,6 +17,11 @@ import {
 } from "../apps/desktop/src/capabilities/vfs/paths.ts";
 import { MemoryVfs } from "../apps/desktop/src/capabilities/vfs/memory.ts";
 import {
+  createVfsClient,
+  reconstructVfsError,
+} from "../apps/desktop/src/capabilities/vfs/client.ts";
+import { dispatchVfsMethod } from "../apps/desktop/src/capabilities/vfs/dispatch.ts";
+import {
   buildAppVfsAgentTools,
   compileGlobMatcher,
 } from "../apps/desktop/src/capabilities/vfs/agent-tools.ts";
@@ -1330,3 +1335,60 @@ test(
     }
   },
 );
+
+test("Shared VFS dispatcher and transport-agnostic client validate inputs and reconstruct FileError", async () => {
+  const mem = new MemoryVfs();
+  const client = createVfsClient(
+    <T>(method: string, args: unknown) =>
+      dispatchVfsMethod(mem, method, args, { author: "app", allowRestore: false }) as Promise<T>,
+  );
+
+  await client.mkdir("/docs", { parents: true });
+  const written = await client.writeText("/docs/readme.txt", "hello shared vfs");
+  expect(written.path).toBe("/docs/readme.txt");
+  expect(await client.readText("/docs/readme.txt")).toBe("hello shared vfs");
+
+  const range = await client.readRange("/docs/readme.txt", 6, 6);
+  expect(decoder.decode(range.bytes)).toBe("shared");
+
+  await client.copy("/docs/readme.txt", "/docs/copy.txt");
+  await client.rename("/docs/copy.txt", "renamed.txt");
+  await client.move("/docs/renamed.txt", "/moved.txt");
+  expect((await client.list("/")).map((e) => e.path)).toEqual(["/docs", "/moved.txt"]);
+
+  await client.remove("/moved.txt");
+  expect((await client.snapshot()).entries.map((e) => e.path)).toEqual([
+    "/docs",
+    "/docs/readme.txt",
+  ]);
+
+  // Invalid inputs and disallowed operations throw typed FileError rather than silently casting.
+  await expect(
+    dispatchVfsMethod(mem, "stat", { ref: 12345 }, { author: "app" }),
+  ).rejects.toMatchObject({ name: "FileError", reason: "InvalidPath" });
+  await expect(
+    dispatchVfsMethod(
+      mem,
+      "readRange",
+      { ref: "/docs/readme.txt", start: "0", length: 5 },
+      { author: "app" },
+    ),
+  ).rejects.toMatchObject({ name: "FileError", reason: "InvalidOperation" });
+  await expect(
+    dispatchVfsMethod(mem, "apply", { ops: [{ op: "restore", id: 1 }] }, { author: "app" }),
+  ).rejects.toMatchObject({ name: "FileError", reason: "InvalidOperation" });
+
+  // Error reconstruction preserves typed FileError codes and falls back to plain Error otherwise.
+  const reconstructed = reconstructVfsError({
+    code: "NotFound",
+    path: "/missing.txt",
+    error: "File not found",
+  });
+  expect(reconstructed).toBeInstanceOf(FileError);
+  expect((reconstructed as FileError).reason).toBe("NotFound");
+  expect((reconstructed as FileError).path).toBe("/missing.txt");
+
+  const plain = reconstructVfsError({ code: "not-a-file-code", error: "Plain failure" });
+  expect(plain).not.toBeInstanceOf(FileError);
+  expect(plain.message).toBe("Plain failure");
+});

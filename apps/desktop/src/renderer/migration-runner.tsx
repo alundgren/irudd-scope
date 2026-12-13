@@ -1,7 +1,8 @@
 import { createPreviewGitHubWorkspaceSnapshot } from "../capabilities/github-workspace/types.ts";
+import { dispatchVfsMethod } from "../capabilities/vfs/dispatch.ts";
 import { MemoryVfs, type MemoryVfsSerializedEntry } from "../capabilities/vfs/memory.ts";
 import { FileError } from "../capabilities/vfs/paths.ts";
-import type { VfsOp, VfsRef } from "../capabilities/vfs/types.ts";
+import { escapeHtmlAttribute, escapeJsonText, escapeScriptText } from "../prototype/assemble.ts";
 import { PROTOTYPE_ASSETS, PROTOTYPE_FRAME_POLICY, PROTOTYPE_SANDBOX } from "../prototype/frame.ts";
 
 // Main loads this page in a hidden offscreen BrowserWindow with no preload and calls
@@ -78,12 +79,6 @@ function toWireEntries(entries: readonly MemoryVfsSerializedEntry[]): WireVfsEnt
   }));
 }
 
-const attribute = (value: string) =>
-  value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
-const scriptText = (js: string) =>
-  js.replace(/<\/(script)/gi, "<\\/$1").replaceAll("<!--", "<\\x21--");
-const jsonText = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
-
 function assembleMigrationStepHtml(js: string, channel: string): string {
   const fnName = `__scopeRun_${channel.replaceAll("-", "")}`;
   const imports = {
@@ -95,15 +90,15 @@ function assembleMigrationStepHtml(js: string, channel: string): string {
     "<html>",
     "<head>",
     '<meta charset="utf-8" />',
-    `<meta http-equiv="Content-Security-Policy" content="${attribute(MIGRATION_CSP)}" />`,
-    `<meta name="scope-channel" content="${attribute(channel)}" />`,
-    `<script type="importmap">${jsonText({ imports })}</script>`,
-    `<script type="module" src="${attribute(`${PROTOTYPE_ASSETS}migration.js`)}"></script>`,
+    `<meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttribute(MIGRATION_CSP)}" />`,
+    `<meta name="scope-channel" content="${escapeHtmlAttribute(channel)}" />`,
+    `<script type="importmap">${escapeJsonText({ imports })}</script>`,
+    `<script type="module" src="${escapeHtmlAttribute(`${PROTOTYPE_ASSETS}migration.js`)}"></script>`,
     "</head>",
     "<body>",
     '<script type="module">',
     `import { runMigration as ${fnName} } from "@scope/migration";`,
-    scriptText(js),
+    escapeScriptText(js),
     `await ${fnName}(typeof migrate === "function" ? migrate : undefined);`,
     "</script>",
     "</body>",
@@ -111,119 +106,35 @@ function assembleMigrationStepHtml(js: string, channel: string): string {
   ].join("\n");
 }
 
-function toBytes(value: unknown): Uint8Array {
-  if (value instanceof Uint8Array) return value;
-  if (value instanceof ArrayBuffer) return new Uint8Array(value);
-  if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  }
-  throw new FileError("InvalidOperation", "", "Expected Uint8Array payload.");
-}
-
-function asStringArg(value: unknown): string {
-  return typeof value === "string" ? value : "";
-}
-
-function dispatchVfsCall(vfs: MemoryVfs, method: string, rawArgs: unknown): unknown {
-  const args =
-    rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
-      ? (rawArgs as Record<string, unknown>)
-      : {};
-  switch (method) {
-    case "stat":
-      return vfs.stat(args.ref as VfsRef);
-    case "list":
-      return vfs.list((args.ref as VfsRef | undefined) ?? "/");
-    case "walk":
-      return vfs.walk((args.ref as VfsRef | undefined) ?? "/");
-    case "read":
-      return vfs.read(args.ref as VfsRef, args.limit as number | undefined);
-    case "readRange":
-      return vfs.readRange(args.ref as VfsRef, Number(args.start), Number(args.length));
-    case "history":
-      return vfs.history(args.ref as VfsRef);
-    case "snapshot":
-      return vfs.snapshot();
-    case "mkdir":
-      return vfs.apply(
-        [{ op: "mkdir", path: asStringArg(args.path), parents: Boolean(args.parents) }],
-        "person",
-      ).results[0];
-    case "write":
-      return vfs.apply(
-        [
-          {
-            op: "write",
-            ref: args.ref as VfsRef,
-            bytes: toBytes(args.bytes),
-            ...(args.ifVersion !== undefined ? { ifVersion: args.ifVersion as number | null } : {}),
-            parents: Boolean(args.parents),
-          },
-        ],
-        "person",
-      ).results[0];
-    case "rename":
-      return vfs.apply(
-        [{ op: "rename", ref: args.ref as VfsRef, name: asStringArg(args.name) }],
-        "person",
-      ).results[0];
-    case "move":
-      return vfs.apply(
-        [
-          {
-            op: "move",
-            ref: args.ref as VfsRef,
-            to: asStringArg(args.to),
-            overwrite: Boolean(args.overwrite),
-            parents: Boolean(args.parents),
-          },
-        ],
-        "person",
-      ).results[0];
-    case "copy":
-      return vfs.apply(
-        [
-          {
-            op: "copy",
-            ref: args.ref as VfsRef,
-            to: asStringArg(args.to),
-            overwrite: Boolean(args.overwrite),
-            parents: Boolean(args.parents),
-          },
-        ],
-        "person",
-      ).results[0];
-    case "remove":
-      vfs.apply(
-        [
-          {
-            op: "remove",
-            ref: args.ref as VfsRef,
-            recursive: Boolean(args.recursive),
-            ...(args.ifVersion !== undefined ? { ifVersion: Number(args.ifVersion) } : {}),
-          },
-        ],
-        "person",
+function handleVfsMessage(
+  iframe: HTMLIFrameElement,
+  channel: string,
+  id: string,
+  vfs: MemoryVfs,
+  method: string,
+  args: unknown,
+): void {
+  void dispatchVfsMethod(vfs, method, args, { author: "person", allowRestore: false }).then(
+    (result) => {
+      iframe.contentWindow?.postMessage(
+        { type: "scope:capability-result", channel, id, ok: true, result },
+        "*",
       );
-      return null;
-    case "apply": {
-      if (!Array.isArray(args.ops)) {
-        throw new FileError("InvalidOperation", "/", "apply requires an ops array.");
-      }
-      const ops = (args.ops as Record<string, unknown>[]).map((op) => {
-        if (op.op === "restore") {
-          throw new FileError("InvalidOperation", "/", "restore is not allowed during migration.");
-        }
-        if (op.op === "write") {
-          return { ...op, bytes: toBytes(op.bytes) } as VfsOp;
-        }
-        return op as VfsOp;
-      });
-      return vfs.apply(ops, "person");
-    }
-    default:
-      throw new FileError("InvalidOperation", "/", `Unknown VFS method: ${method}`);
-  }
+    },
+    (error: unknown) => {
+      iframe.contentWindow?.postMessage(
+        {
+          type: "scope:capability-result",
+          channel,
+          id,
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+          ...(error instanceof FileError ? { code: error.reason, path: error.path } : {}),
+        },
+        "*",
+      );
+    },
+  );
 }
 
 function clearFrames() {
@@ -298,25 +209,7 @@ function runStepInSandbox(
           );
           return;
         }
-        try {
-          const result = dispatchVfsCall(vfs, data.method, data.args);
-          iframe.contentWindow?.postMessage(
-            { type: "scope:capability-result", channel, id: data.id, ok: true, result },
-            "*",
-          );
-        } catch (error) {
-          iframe.contentWindow?.postMessage(
-            {
-              type: "scope:capability-result",
-              channel,
-              id: data.id,
-              ok: false,
-              error: error instanceof Error ? error.message : String(error),
-              ...(error instanceof FileError ? { code: error.reason, path: error.path } : {}),
-            },
-            "*",
-          );
-        }
+        handleVfsMessage(iframe, channel, data.id, vfs, data.method, data.args);
       }
     };
 
@@ -409,25 +302,7 @@ async function runSmokeBoot(
           );
           return;
         }
-        try {
-          const result = dispatchVfsCall(smokeVfs, data.method, data.args);
-          iframe.contentWindow?.postMessage(
-            { type: "scope:capability-result", channel, id: data.id, ok: true, result },
-            "*",
-          );
-        } catch (error) {
-          iframe.contentWindow?.postMessage(
-            {
-              type: "scope:capability-result",
-              channel,
-              id: data.id,
-              ok: false,
-              error: error instanceof Error ? error.message : String(error),
-              ...(error instanceof FileError ? { code: error.reason, path: error.path } : {}),
-            },
-            "*",
-          );
-        }
+        handleVfsMessage(iframe, channel, data.id, smokeVfs, data.method, data.args);
         return;
       }
       if (data.capability === "github-workspace") {

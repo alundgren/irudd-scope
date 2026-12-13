@@ -4,15 +4,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ElectronApplication, Page } from "@playwright/test";
+import { ScopeClient } from "@irudd-scope/protocol/client";
 import { AppAgentTurnTracker } from "../apps/desktop/src/capabilities/app-state.ts";
 import { appFrameName } from "../apps/desktop/src/capabilities/contract.ts";
 import { AppMigrationService } from "../apps/desktop/src/capabilities/migrations/service.ts";
 import type { MigrationRunOutcome } from "../apps/desktop/src/capabilities/migrations/runner.ts";
 import { AppCapabilitiesService } from "../apps/desktop/src/capabilities/service.ts";
-import { buildAppVfsAgentTools } from "../apps/desktop/src/capabilities/vfs/agent-tools.ts";
+import {
+  buildAppVfsAgentTools,
+  createAppVfsToolsProvider,
+} from "../apps/desktop/src/capabilities/vfs/agent-tools.ts";
 import type { MemoryVfsSerializedEntry } from "../apps/desktop/src/capabilities/vfs/memory.ts";
 import { AppMigrationStore } from "../apps/desktop/src/library/app-migration-store.ts";
 import { AppVfsStore } from "../apps/desktop/src/library/app-vfs-store.ts";
+import { startArtifactServer } from "../apps/desktop/src/library/server.ts";
 import { ArtifactStore } from "../apps/desktop/src/library/store.ts";
 import { CHUNK_BYTES } from "../apps/desktop/src/capabilities/vfs/paths.ts";
 import {
@@ -2252,6 +2257,284 @@ test("restoreCheckpoint and revertToMatchedCode trim canvas_history to MAX_HISTO
     expect(historyCount()).toBe(MAX_HISTORY_ENTRIES);
   } finally {
     await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Paused-app VFS truth table across app frame, built-in chat (live vs staging), and CLI/HTTP /v1/apps", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scope-paused-truth-table-"));
+  let capabilities: AppCapabilitiesService | null = null;
+  let migrations: AppMigrationService | null = null;
+  let server: Awaited<ReturnType<typeof startArtifactServer>> | null = null;
+  try {
+    const token = "synthetic-paused-truth-table-token";
+    server = await startArtifactServer({
+      directory: dir,
+      token,
+      apps: (command, signal) => capabilities!.handleAppsCommand(command, signal),
+    });
+    const store = server.store;
+    const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "Paused Truth App" });
+    const cardId = String((appTab.state.data as { cardId?: string }).cardId ?? "");
+    const chan = "paused-truth-channel";
+    const mainFrame: Record<string, unknown> = {
+      frameTreeNodeId: 1,
+      name: "",
+      url: "scope://app/index.html",
+      isDestroyed: () => false,
+      frames: [] as Record<string, unknown>[],
+    };
+    mainFrame.frames = [
+      {
+        frameTreeNodeId: 2,
+        name: appFrameName(appTab.id, chan),
+        url: "about:srcdoc",
+        isDestroyed: () => false,
+        parent: mainFrame,
+      },
+    ];
+    const fakeWindow = {
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        send: vi.fn(),
+        on: vi.fn(),
+        once: vi.fn(),
+        removeListener: vi.fn(),
+        mainFrame,
+      },
+    };
+    const workspace = async () => ({
+      version: 3 as const,
+      groups: [{ id: GROUP_ID, owner: { kind: "workspace" as const, id: GROUP_ID } }],
+      tabs: [appTab],
+      selected: appTab.id,
+    });
+    const agentTurns = new AppAgentTurnTracker();
+
+    capabilities = new AppCapabilitiesService({
+      window: fakeWindow as never,
+      artifacts: store,
+      workspace,
+      agentTurns,
+      openExternal: async () => {},
+    });
+    await capabilities.registerFrame({ tabId: appTab.id, channel: chan, windowId: "main" });
+
+    migrations = new AppMigrationService({
+      window: fakeWindow as never,
+      artifacts: store,
+      workspace,
+      agentTurns,
+      executor: {
+        run: async (req) => ({ ok: true, entries: [...req.entries] }),
+        close: () => {},
+      },
+    });
+
+    const client = new ScopeClient(server.url, token);
+
+    await store.appCapabilities.setGrant({ tabId: appTab.id, capability: "vfs", enabled: true });
+    const seedCard = await store.canvases.change(
+      {
+        tabId: appTab.id,
+        requestId: "paused-seed-v1",
+        target: { card: cardId },
+        base: 0,
+        label: "Seed v1",
+        ops: [
+          {
+            op: "put",
+            id: "$m",
+            value: { type: "meta", api: 1, dataVersion: 1, capabilities: ["vfs"] },
+          },
+          {
+            op: "put",
+            id: "$s",
+            value: { type: "screen", name: "home", order: "a", html: "<h1>v1</h1>" },
+          },
+        ],
+      },
+      "person",
+    );
+    expect(seedCard.ok).toBe(true);
+    const metaId = seedCard.ok ? seedCard.refs.$m! : "";
+
+    await store.appVfs.apply(
+      appTab.id,
+      [{ op: "write", ref: "/seed.txt", bytes: encoder.encode("v1-live-content"), parents: true }],
+      "person",
+    );
+
+    // Pause the app by bumping code dataVersion 1 -> 2 while host data stays at v1.
+    const bumpRes = await store.canvases.change(
+      {
+        tabId: appTab.id,
+        requestId: "paused-bump-v2",
+        target: { card: cardId },
+        base: 1,
+        label: "Bump to v2",
+        ops: [
+          { op: "set", id: metaId, fields: { dataVersion: 2 } },
+          {
+            op: "put",
+            id: "$mig2",
+            value: {
+              type: "migration",
+              targetVersion: 2,
+              js: "export async function migrate() {}",
+            },
+          },
+        ],
+      },
+      "person",
+    );
+    expect(bumpRes.ok).toBe(true);
+
+    // 1. App frame (`invokeVfs`) blocks BOTH reads and writes when paused.
+    for (const [method, args] of [
+      ["read", { ref: "/seed.txt" }],
+      ["list", { ref: "/" }],
+      ["stat", { ref: "/seed.txt" }],
+      ["write", { ref: "/frame-blocked.txt", bytes: encoder.encode("nope") }],
+    ] as const) {
+      const res = await capabilities.invoke({
+        tabId: appTab.id,
+        channel: chan,
+        capability: "vfs",
+        method,
+        args,
+      });
+      expect(res.ok).toBe(false);
+      if (!res.ok && "denied" in res) {
+        expect(res.denied).toBe(true);
+        expect(res.error).toContain("App VFS access is paused");
+      }
+    }
+
+    // 2. CLI/HTTP (`POST /v1/apps` `vfs`) allows live reads (200) and blocks live writes (409 app-paused).
+    const cliList = await client.apps({ action: "vfs", tabId: appTab.id, vfs: { op: "list" } });
+    expect(cliList.type).toBe("vfs");
+    if (cliList.type === "vfs") {
+      const data = cliList.result as { entries: { path: string }[] };
+      expect(data.entries.map((e) => e.path)).toEqual(["/seed.txt"]);
+    }
+    const cliStat = await client.apps({
+      action: "vfs",
+      tabId: appTab.id,
+      vfs: { op: "stat", path: "/seed.txt" },
+    });
+    expect(cliStat.type).toBe("vfs");
+    const cliRead = await client.apps({
+      action: "vfs",
+      tabId: appTab.id,
+      vfs: { op: "read", path: "/seed.txt" },
+    });
+    expect(cliRead.type).toBe("vfs");
+    if (cliRead.type === "vfs") {
+      expect((cliRead.result as { text: string }).text).toContain("v1-live-content");
+    }
+    const cliGlob = await client.apps({
+      action: "vfs",
+      tabId: appTab.id,
+      vfs: { op: "glob", pattern: "*.txt" },
+    });
+    expect(cliGlob.type).toBe("vfs");
+    const cliGrep = await client.apps({
+      action: "vfs",
+      tabId: appTab.id,
+      vfs: { op: "grep", pattern: "v1-live" },
+    });
+    expect(cliGrep.type).toBe("vfs");
+
+    for (const writeCmd of [
+      { op: "write" as const, path: "/cli-blocked.txt", content: "nope" },
+      { op: "patch" as const, path: "/seed.txt", old_string: "v1", new_string: "v2" },
+      { op: "mkdir" as const, path: "/cli-dir" },
+      { op: "move" as const, from: "/seed.txt", to: "/moved.txt" },
+      { op: "delete" as const, path: "/seed.txt" },
+    ]) {
+      await expect(
+        client.apps({ action: "vfs", tabId: appTab.id, vfs: writeCmd }),
+      ).rejects.toMatchObject({
+        status: 409,
+        code: "app-paused",
+      });
+    }
+
+    // 3. Built-in Edit-mode Chat (`createAppVfsToolsProvider`) allows live reads, blocks live writes when paused,
+    //    and allows both reads and writes when a staging copy is active (preserving mid-turn non-fallback guard).
+    const toolsProvider = createAppVfsToolsProvider({
+      artifacts: store,
+      workspace,
+      resolveVfsBackend: (id, turnId) => migrations!.resolveAgentVfsBackend(id, turnId),
+    });
+
+    let turnId: string | undefined = "turn-paused-live";
+    const liveChatTools = await toolsProvider({
+      target: { tabId: appTab.id, cardId },
+      harness: "claude",
+      getTurnId: () => turnId,
+    });
+    const byName = (tools: typeof liveChatTools, name: string) =>
+      tools.find((t) => t.name === name)!;
+
+    expect((await byName(liveChatTools, "vfs_list").call({})).ok).toBe(true);
+    expect((await byName(liveChatTools, "vfs_stat").call({ path: "/seed.txt" })).ok).toBe(true);
+    const chatRead = await byName(liveChatTools, "vfs_read").call({ path: "/seed.txt" });
+    expect(chatRead.ok).toBe(true);
+    expect(chatRead.text).toContain("v1-live-content");
+    expect((await byName(liveChatTools, "vfs_glob").call({ pattern: "*.txt" })).ok).toBe(true);
+    expect((await byName(liveChatTools, "vfs_grep").call({ pattern: "v1-live" })).ok).toBe(true);
+
+    for (const [name, args] of [
+      ["vfs_write", { path: "/chat-blocked.txt", content: "nope" }],
+      ["vfs_patch", { path: "/seed.txt", old_string: "v1", new_string: "v2" }],
+      ["vfs_mkdir", { path: "/chat-dir" }],
+      ["vfs_move", { from: "/seed.txt", to: "/moved.txt" }],
+      ["vfs_delete", { path: "/seed.txt" }],
+    ] as const) {
+      const blocked = await byName(liveChatTools, name).call({ ...args });
+      expect(blocked.ok).toBe(false);
+      expect(blocked.text).toContain("App VFS access is paused");
+    }
+
+    // Start staging copy -> paused chat reads AND writes target staging cleanly while live VFS stays untouched.
+    const staged = await migrations.startStagingCopy(appTab.id);
+    expect(staged.ok).toBe(true);
+    turnId = "turn-paused-staging";
+    agentTurns.set({ tabId: appTab.id, active: true, causeId: turnId });
+    const stagedChatTools = await toolsProvider({
+      target: { tabId: appTab.id, cardId },
+      harness: "claude",
+      getTurnId: () => turnId,
+    });
+    const stagedWrite = await byName(stagedChatTools, "vfs_write").call({
+      path: "/staged-only.txt",
+      content: "staged-ok",
+    });
+    expect(stagedWrite.ok).toBe(true);
+    const stagedPatch = await byName(stagedChatTools, "vfs_patch").call({
+      path: "/seed.txt",
+      old_string: "v1-live-content",
+      new_string: "v2-staged-content",
+    });
+    expect(stagedPatch.ok).toBe(true);
+    const stagedRead = await byName(stagedChatTools, "vfs_read").call({ path: "/seed.txt" });
+    expect(stagedRead.ok).toBe(true);
+    expect(stagedRead.text).toContain("v2-staged-content");
+
+    // Live VFS remains completely untouched!
+    const liveEntries = await store.appVfs.list(appTab.id, "/");
+    expect(liveEntries.map((e) => e.path)).toEqual(["/seed.txt"]);
+    expect(decoder.decode((await store.appVfs.read(appTab.id, "/seed.txt")).bytes)).toBe(
+      "v1-live-content",
+    );
+    agentTurns.set({ tabId: appTab.id, active: false });
+  } finally {
+    migrations?.dispose();
+    capabilities?.dispose();
+    if (server) await server.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

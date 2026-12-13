@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
 import type { AppWindowTools } from "@irudd-scope/protocol/apps";
 import type { ArtifactStore } from "../../library/store.ts";
 import type { SettingsView } from "../../settings.ts";
@@ -11,91 +10,54 @@ import type {
   CapabilityLogStatus,
   InvokeAppCapabilityResult,
 } from "../contract.ts";
-import { buildAppGitHubWorkspaceAgentTools } from "../github-workspace/agent-tools.ts";
-import {
-  LiveDriveError,
-  type LiveDriveExecuteInput,
-  type LiveDriveExecuteResult,
-} from "../live-drive.ts";
-import { capJsonEscapedText, utf8Bytes } from "../text-bounds.ts";
-import { buildAppVfsAgentTools } from "../vfs/agent-tools.ts";
+import type { LiveDriveExecuteInput, LiveDriveExecuteResult } from "../live-drive.ts";
+import { utf8Bytes } from "../text-bounds.ts";
 import type { VfsAuthor } from "../vfs/types.ts";
 import {
   AI_MODEL_ROLES,
   AI_TOOL_TIMEOUT_MS,
-  canonicalJson,
   DEFAULT_AI_MAX_STEPS,
-  effectiveSpendCaps,
-  formatUsd,
   MAX_AI_INPUT_BYTES,
   MAX_AI_MESSAGES,
   MAX_AI_STEPS,
   MAX_AI_SYSTEM_BYTES,
   MAX_AI_TOOL_CALLS_PER_STEP,
-  MAX_AI_TOOL_RESULT_BYTES,
   MAX_AI_TOOLS,
-  MAX_CONSECUTIVE_IDENTICAL_TOOL_CALLS,
   readAppAiCapabilityConfig,
   resolveModelForRole,
   toModelActor,
-  utcDayKey,
   type AiModelRole,
 } from "./config.ts";
 import {
   createOpenRouterAiClient,
-  OpenRouterHttpError,
   type OpenRouterAiClient,
   type OpenRouterMessage,
-  type OpenRouterToolDefinition,
 } from "./openrouter.ts";
 import {
-  buildCachedWebSearch,
-  formatWebSearchDetailReply,
-  formatWebSearchPageReply,
-  parseWebSearchInput,
-  serializeBoundedWebSearchReply,
-  WEB_SEARCH_TOOL_DEFINITION,
-  WEB_SEARCH_TOOL_NAME,
-  WebSearchCache,
-} from "./web-search.ts";
+  AiSpendTracker,
+  INTERRUPTED_DETAIL,
+  roundUsd,
+  type ActiveSpendReservation,
+  type SpendRecordEntry,
+} from "./spend.ts";
+import {
+  assembleAiRunTools,
+  capToolResultText,
+  executeAiToolCall,
+  IdenticalCallBreaker,
+  parseToolCallArguments,
+  type AppVfsToolCaller,
+} from "./tool-dispatch.ts";
+import { WebSearchCache } from "./web-search.ts";
+import { runWebSearchTool } from "./web-search-tool.ts";
 
-class FatalRunError extends Error {
-  readonly code: string;
-  readonly denied: boolean;
-
-  constructor(message: string, code: string, denied = false) {
-    super(message);
-    this.name = "FatalRunError";
-    this.code = code;
-    this.denied = denied;
-  }
-}
-
-export const INTERRUPTED_DETAIL = "interrupted, charge uncertain, no retry";
+export { capToolResultText, INTERRUPTED_DETAIL };
 
 const EARLY_ABORT_TTL_MS = 60_000;
 const MAX_EARLY_ABORTS = 256;
 
 function earlyAbortKey(tabId: string, channel: string, runId: string): string {
   return `${tabId}\0${channel}\0${runId}`;
-}
-
-function roundUsd(amount: number): number {
-  return Math.max(0, Math.round(amount * 1_000_000) / 1_000_000);
-}
-
-/**
- * Caps a tool result string so its JSON-escaped UTF-8 byte length stays strictly
- * within `maxJsonBytes` (default 64 KiB).
- */
-export function capToolResultText(raw: unknown, maxJsonBytes = MAX_AI_TOOL_RESULT_BYTES): string {
-  return capJsonEscapedText(raw, maxJsonBytes);
-}
-
-function zodFieldsToJsonSchema(fields: z.ZodRawShape): Record<string, unknown> {
-  const raw = z.toJSONSchema(z.object(fields)) as Record<string, unknown>;
-  const { $schema: _ignored, ...rest } = raw;
-  return rest;
 }
 
 type ParsedAiRunInput = {
@@ -287,34 +249,6 @@ function parseAiRunInput(
   };
 }
 
-function withTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  signal: AbortSignal,
-  timeoutMessage: string,
-): Promise<T> {
-  if (signal.aborted) {
-    return Promise.reject(new Error("Aborted"));
-  }
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const finish = (cb: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      cb();
-    };
-    const onAbort = () => finish(() => reject(new Error("Aborted")));
-    const timer = setTimeout(() => finish(() => reject(new Error(timeoutMessage))), timeoutMs);
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => finish(() => resolve(value)),
-      (error) => finish(() => reject(error)),
-    );
-  });
-}
-
 type ActiveAiRunSlot = {
   readonly token: symbol;
   readonly tabId: string;
@@ -345,19 +279,9 @@ export type AiRunnerDeps = {
     tabId: string,
     dayUtc: string,
   ) => Promise<{ globalUsd: number; appUsd: number }>;
-  readonly recordSpend: (entry: {
-    readonly dayUtc: string;
-    readonly tabId: string;
-    readonly runId: string;
-    readonly model: string;
-    readonly generationId: string | null;
-    readonly costUsd: number;
-    readonly promptTokens: number;
-    readonly completionTokens: number;
-    readonly createdAt: number;
-  }) => Promise<void>;
+  readonly recordSpend: (entry: SpendRecordEntry) => Promise<void>;
   readonly isActiveTab: (tabId: string) => boolean;
-  readonly checkVfsAccess?: (tabId: string) => Promise<string | null>;
+  readonly callAppVfsTool?: AppVfsToolCaller;
   readonly listWindowWebMcpTools: (tabId: string, windowId: string) => AppWindowTools | undefined;
   readonly executeWebMcpTool: (
     input: Omit<LiveDriveExecuteInput, "availableScreens">,
@@ -384,23 +308,12 @@ export type AiRunnerDeps = {
   readonly toolTimeoutMs?: number;
 };
 
-type ResolvedToolExecutor = {
-  readonly definition: OpenRouterToolDefinition;
-  readonly execute: (
-    args: Record<string, unknown>,
-    signal: AbortSignal,
-  ) => Promise<{ ok: boolean; text: string }>;
-};
-
 export class AppAiRunner {
   private readonly activeRuns = new Map<string, ActiveAiRunSlot>();
   private readonly earlyAborts = new Map<string, number>();
-  private readonly pendingSpend = new Map<
-    symbol,
-    { readonly tabId: string; readonly dayUtc: string; readonly amountUsd: number }
-  >();
   private readonly webSearchCache = new WebSearchCache();
   private readonly openRouter: OpenRouterAiClient;
+  private readonly spend: AiSpendTracker;
   private readonly now: () => number;
   private readonly toolTimeoutMs: number;
 
@@ -408,6 +321,12 @@ export class AppAiRunner {
     this.openRouter = deps.openRouter ?? createOpenRouterAiClient();
     this.now = deps.now ?? (() => Date.now());
     this.toolTimeoutMs = deps.toolTimeoutMs ?? AI_TOOL_TIMEOUT_MS;
+    this.spend = new AiSpendTracker({
+      readDailySpend: deps.readDailySpend,
+      recordSpend: deps.recordSpend,
+      openRouter: this.openRouter,
+      now: this.now,
+    });
   }
 
   private pruneEarlyAborts(nowMs: number): void {
@@ -419,17 +338,6 @@ export class AppAiRunner {
       if (oldest === undefined) break;
       this.earlyAborts.delete(oldest);
     }
-  }
-
-  private reservedSpendFor(tabId: string, dayUtc: string): { globalUsd: number; appUsd: number } {
-    let globalUsd = 0;
-    let appUsd = 0;
-    for (const entry of this.pendingSpend.values()) {
-      if (entry.dayUtc !== dayUtc) continue;
-      globalUsd += entry.amountUsd;
-      if (entry.tabId === tabId) appUsd += entry.amountUsd;
-    }
-    return { globalUsd, appUsd };
   }
 
   activeForTab(tabId: string): ActiveAiRunInfo | null {
@@ -735,219 +643,61 @@ export class AppAiRunner {
     const model = resolveModelForRole(req.role, settings.appModelRoles, appAiConfig);
     slot.actor = toModelActor(model);
 
-    // Validate and assemble requested tools before checking or sending any OpenRouter request.
-    const vfsTools = buildAppVfsAgentTools({
+    // Retrieve shared OpenRouter API key only after upfront tool validation.
+    let apiKey = "";
+    let stepsRun = 0;
+    let totalPromptTokens = 0;
+    let totalCompletionTokens = 0;
+    let runSpentUsd = 0;
+    let finalText = "";
+    const toolCalls: AppAiToolCallSummary[] = [];
+
+    const assembled = assembleAiRunTools({
+      requestedTools: req.tools,
+      grants: grantsSnapshot.grants,
       artifacts: this.deps.artifacts,
       tabId,
-      harness: "ai",
+      windowId,
       actor: slot.actor,
-      getTurnId: () => causeId,
+      causeId,
+      toolTimeoutMs: this.toolTimeoutMs,
+      callAppVfsTool: this.deps.callAppVfsTool,
+      listWindowWebMcpTools: this.deps.listWindowWebMcpTools,
+      executeWebMcpTool: this.deps.executeWebMcpTool,
+      runWebSearch: (args, signal) =>
+        runWebSearchTool(
+          {
+            tabId,
+            runId: slot.runId,
+            causeId,
+            actor: slot.actor,
+            apiKey,
+            getAbortReason: () => slot.abortReason,
+            artifacts: this.deps.artifacts,
+            readSettings: this.deps.readSettings,
+            openRouter: this.openRouter,
+            webSearchCache: this.webSearchCache,
+            spend: this.spend,
+            now: this.now,
+            toolTimeoutMs: this.toolTimeoutMs,
+            getRunSpentUsd: () => runSpentUsd,
+            setRunSpentUsd: (nextUsd) => {
+              runSpentUsd = nextUsd;
+            },
+            addTokens: (promptTokens, completionTokens) => {
+              totalPromptTokens += promptTokens;
+              totalCompletionTokens += completionTokens;
+            },
+          },
+          args,
+          signal,
+        ),
     });
-    const vfsToolMap = new Map(vfsTools.map((tool) => [tool.name, tool]));
-
-    const githubTools = buildAppGitHubWorkspaceAgentTools({
-      artifacts: this.deps.artifacts,
-      tabId,
-      harness: "ai",
-      actor: slot.actor,
-      getTurnId: () => causeId,
-    });
-    const githubToolMap = new Map(githubTools.map((tool) => [tool.name, tool]));
-
-    const windowTools = this.deps.listWindowWebMcpTools(tabId, windowId);
-    const webMcpMap = new Map((windowTools?.tools ?? []).map((tool) => [tool.name, tool]));
-
-    const activeTools = new Map<string, ResolvedToolExecutor>();
-    for (const toolName of req.tools) {
-      const vfsTool = vfsToolMap.get(toolName);
-      if (vfsTool) {
-        if (!grantsSnapshot.grants.vfs.enabled) {
-          return failRun({
-            error: `Tool "${toolName}" requires the "vfs" capability to be enabled for this app.`,
-            code: "tool-denied",
-            denied: true,
-            role: req.role,
-            model,
-            method: req.method,
-          });
-        }
-        activeTools.set(toolName, {
-          definition: {
-            type: "function",
-            function: {
-              name: vfsTool.name,
-              description: vfsTool.description,
-              parameters: zodFieldsToJsonSchema(vfsTool.input),
-            },
-          },
-          execute: async (args, signal) => {
-            if (this.deps.checkVfsAccess) {
-              const vfsBlocked = await this.deps.checkVfsAccess(tabId);
-              if (vfsBlocked) {
-                await this.deps.artifacts.appCapabilities
-                  .recordLog({
-                    tabId,
-                    actor: slot.actor,
-                    capability: "vfs",
-                    method: vfsTool.name,
-                    args: typeof args.path === "string" ? { path: args.path } : {},
-                    durationMs: 0,
-                    status: "denied",
-                    detail: vfsBlocked,
-                    causeId,
-                  })
-                  .catch(() => {});
-                return { ok: false, text: vfsBlocked };
-              }
-            }
-            return withTimeout(
-              vfsTool.call(args),
-              this.toolTimeoutMs,
-              signal,
-              `Tool "${toolName}" timed out after ${Math.round(this.toolTimeoutMs / 1000)} seconds.`,
-            );
-          },
-        });
-        continue;
-      }
-
-      const githubTool = githubToolMap.get(toolName);
-      if (githubTool) {
-        if (!grantsSnapshot.grants["github-workspace"].enabled) {
-          return failRun({
-            error: `Tool "${toolName}" requires the "github-workspace" capability to be enabled for this app.`,
-            code: "tool-denied",
-            denied: true,
-            role: req.role,
-            model,
-            method: req.method,
-          });
-        }
-        activeTools.set(toolName, {
-          definition: {
-            type: "function",
-            function: {
-              name: githubTool.name,
-              description: githubTool.description,
-              parameters: zodFieldsToJsonSchema(githubTool.input),
-            },
-          },
-          execute: (args, signal) =>
-            withTimeout(
-              githubTool.call(args),
-              this.toolTimeoutMs,
-              signal,
-              `Tool "${toolName}" timed out after ${Math.round(this.toolTimeoutMs / 1000)} seconds.`,
-            ),
-        });
-        continue;
-      }
-
-      if (toolName === WEB_SEARCH_TOOL_NAME) {
-        if (!grantsSnapshot.grants["web-search"].enabled) {
-          return failRun({
-            error:
-              'Tool "web_search" requires the "web-search" capability to be enabled for this app.',
-            code: "tool-denied",
-            denied: true,
-            role: req.role,
-            model,
-            method: req.method,
-          });
-        }
-        activeTools.set(toolName, {
-          definition: WEB_SEARCH_TOOL_DEFINITION,
-          execute: (args, signal) => runWebSearchTool(args, signal),
-        });
-        continue;
-      }
-
-      const webMcpTool = webMcpMap.get(toolName);
-      if (webMcpTool) {
-        activeTools.set(toolName, {
-          definition: {
-            type: "function",
-            function: {
-              name: webMcpTool.name,
-              description: webMcpTool.description || `Invoke ${webMcpTool.name} on the app frame.`,
-              parameters: webMcpTool.inputSchema as Record<string, unknown>,
-            },
-          },
-          execute: async (args, signal) => {
-            try {
-              let driveInput: Omit<LiveDriveExecuteInput, "availableScreens">;
-              if (toolName === "ui_snapshot") {
-                driveInput = {
-                  tabId,
-                  actor: slot.actor,
-                  action: "snapshot",
-                  windowId,
-                  causeId,
-                  signal,
-                };
-              } else if (toolName === "ui_query") {
-                driveInput = {
-                  tabId,
-                  actor: slot.actor,
-                  action: "query",
-                  windowId,
-                  query: args,
-                  causeId,
-                  signal,
-                };
-              } else if (toolName === "ui_act") {
-                const steps = Array.isArray(args.steps) ? args.steps : [];
-                driveInput = {
-                  tabId,
-                  actor: slot.actor,
-                  action: "act",
-                  windowId,
-                  steps,
-                  causeId,
-                  signal,
-                };
-              } else if (toolName === "ui_navigate") {
-                const screen = typeof args.screen === "string" ? args.screen : "";
-                driveInput = {
-                  tabId,
-                  actor: slot.actor,
-                  action: "navigate",
-                  windowId,
-                  screen,
-                  causeId,
-                  signal,
-                };
-              } else {
-                driveInput = {
-                  tabId,
-                  actor: slot.actor,
-                  action: "call_tool",
-                  windowId,
-                  tool: toolName,
-                  args,
-                  causeId,
-                  signal,
-                };
-              }
-              const res = await this.deps.executeWebMcpTool(driveInput);
-              return { ok: true, text: capToolResultText(res.result) };
-            } catch (error) {
-              if (error instanceof LiveDriveError) {
-                return { ok: false, text: error.message };
-              }
-              return {
-                ok: false,
-                text: error instanceof Error ? error.message : String(error),
-              };
-            }
-          },
-        });
-        continue;
-      }
-
+    if (!assembled.ok) {
       return failRun({
-        error: `Unknown or unavailable tool "${toolName}".`,
-        code: "unknown-tool",
+        error: assembled.error,
+        code: assembled.code,
+        denied: assembled.denied,
         role: req.role,
         model,
         method: req.method,
@@ -955,7 +705,7 @@ export class AppAiRunner {
     }
 
     // Retrieve shared OpenRouter API key in main so it never leaves the main process.
-    const apiKey = await this.deps.getApiKey();
+    const storedApiKey = await this.deps.getApiKey();
     if (slot.abortController.signal.aborted) {
       return failRun({
         error: slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
@@ -966,7 +716,7 @@ export class AppAiRunner {
         method: req.method,
       });
     }
-    if (!apiKey) {
+    if (!storedApiKey) {
       return failRun({
         error: "No OpenRouter API key is saved in Scope Settings.",
         code: "no-api-key",
@@ -975,666 +725,95 @@ export class AppAiRunner {
         method: req.method,
       });
     }
+    apiKey = storedApiKey;
 
-    const toolDefinitions = [...activeTools.values()].map((entry) => entry.definition);
+    const { activeTools, definitions: toolDefinitions } = assembled;
     const conversation: OpenRouterMessage[] = [
       ...(req.system ? [{ role: "system" as const, content: req.system }] : []),
       ...req.messages.map((msg) => ({ role: msg.role, content: msg.content })),
     ];
+    const loopBreaker = new IdenticalCallBreaker();
+    let activeStep: ActiveSpendReservation | null = null;
 
-    let stepsRun = 0;
-    let totalPromptTokens = 0;
-    let totalCompletionTokens = 0;
-    let runSpentUsd = 0;
-    let finalText = "";
-    const toolCalls: AppAiToolCallSummary[] = [];
-    let lastCallSignature: string | null = null;
-    let consecutiveIdentical = 0;
-
-    let activeStep: {
-      readonly spendToken: symbol;
-      readonly dayUtc: string;
-      readonly runCapUsd: number;
-      generationId: string | null;
-      promptTokens: number;
-      completionTokens: number;
-      settled: boolean;
-    } | null = null;
-
-    const settleActiveStep = async (alreadyLookedUp: boolean): Promise<void> => {
-      const stepState = activeStep;
-      if (!stepState || stepState.settled) return;
-      stepState.settled = true;
-      try {
-        let settledCost: number | null = null;
-        if (!alreadyLookedUp && stepState.generationId) {
-          settledCost = await this.openRouter
-            .lookupGenerationCost({
-              apiKey,
-              generationId: stepState.generationId,
-            })
-            .catch(() => null);
-        }
-        if (settledCost === null) {
-          settledCost = roundUsd(stepState.runCapUsd - runSpentUsd);
-        }
-        runSpentUsd = roundUsd(runSpentUsd + settledCost);
-        await this.deps
-          .recordSpend({
-            dayUtc: stepState.dayUtc,
-            tabId,
-            runId: slot.runId,
-            model,
-            generationId: stepState.generationId,
-            costUsd: settledCost,
-            promptTokens: stepState.promptTokens,
-            completionTokens: stepState.completionTokens,
-            createdAt: this.now(),
-          })
-          .catch(() => {});
-      } finally {
-        this.pendingSpend.delete(stepState.spendToken);
-        if (activeStep === stepState) activeStep = null;
-      }
-    };
-
-    const runWebSearchTool = async (
-      args: Record<string, unknown>,
-      signal: AbortSignal,
-    ): Promise<{ ok: boolean; text: string }> => {
-      const searchStarted = this.now();
-      const recordSearchLog = (entry: {
-        method: "search" | "page" | "detail";
-        args: Record<string, unknown>;
-        status: CapabilityLogStatus;
-        detail?: string | null;
-      }) =>
-        this.deps.artifacts.appCapabilities
-          .recordLog({
-            tabId,
-            actor: slot.actor,
-            capability: "web-search",
-            method: entry.method,
-            args: entry.args,
-            durationMs: Math.max(0, this.now() - searchStarted),
-            status: entry.status,
-            detail: entry.detail ?? null,
-            causeId,
-          })
-          .catch(() => {});
-
-      if (signal.aborted) {
-        throw new Error("Aborted");
-      }
-
-      const parsed = parseWebSearchInput(args);
-      if (!parsed.ok) {
-        await recordSearchLog({
-          method: "search",
-          args: { invalid: true },
-          status: "error",
-          detail: parsed.error,
-        });
-        return { ok: false, text: parsed.error };
-      }
-
-      // Dynamically re-check global setting and capability grants before every web_search call.
-      const currentSettings = this.deps.readSettings();
-      if (!currentSettings.appModelsEnabled) {
-        const detail = `App AI models turned off (${INTERRUPTED_DETAIL}).`;
-        await recordSearchLog({
-          method: parsed.value.mode,
-          args: { mode: parsed.value.mode },
-          status: "denied",
-          detail,
-        });
-        throw new FatalRunError(detail, "disabled", true);
-      }
-      const currentGrants = (await this.deps.artifacts.appCapabilities.readGrants(tabId)).grants;
-      if (signal.aborted) {
-        throw new Error("Aborted");
-      }
-      if (!currentGrants.ai.enabled || !currentGrants["web-search"].enabled) {
-        const detail = !currentGrants.ai.enabled
-          ? `Capability "ai" was revoked (${INTERRUPTED_DETAIL}).`
-          : 'Capability "web-search" is turned off for this app.';
-        await recordSearchLog({
-          method: parsed.value.mode,
-          args: { mode: parsed.value.mode },
-          status: "denied",
-          detail,
-        });
-        return { ok: false, text: detail };
-      }
-
-      if (parsed.value.mode === "page") {
-        const cached = this.webSearchCache.get(tabId, parsed.value.searchId, this.now());
-        if (!cached) {
-          const detail =
-            "Cached web search expired or was not found for this app. Run a new web_search with query.";
-          await recordSearchLog({
-            method: "page",
-            args: { mode: "page", cursor: parsed.value.cursor },
-            status: "error",
-            detail,
-          });
-          return { ok: false, text: detail };
-        }
-        const reply = formatWebSearchPageReply(cached, {
-          mode: "page",
-          offset: parsed.value.offset,
-          pageSize: parsed.value.pageSize,
-          costUsd: 0,
-        });
-        const text = serializeBoundedWebSearchReply(reply);
-        await recordSearchLog({
-          method: "page",
-          args: {
-            mode: "page",
-            query: cached.query,
-            searchId: cached.searchId,
-            cursor: parsed.value.cursor,
-            offset: reply.offset,
-            page: reply.page,
-            pageSize: reply.pageSize,
-            totalResults: reply.totalResults,
-            returnedCount: reply.returnedCount,
-            hasMore: reply.hasMore,
-            truncated: reply.truncated,
-            costUsd: 0,
-          },
-          status: "ok",
-        });
-        return { ok: true, text };
-      }
-
-      if (parsed.value.mode === "detail") {
-        const cached = this.webSearchCache.get(tabId, parsed.value.searchId, this.now());
-        if (!cached) {
-          const detail =
-            "Cached web search expired or was not found for this app. Run a new web_search with query.";
-          await recordSearchLog({
-            method: "detail",
-            args: {
-              mode: "detail",
-              searchId: parsed.value.searchId,
-              resultId: parsed.value.resultId,
-            },
-            status: "error",
-            detail,
-          });
-          return { ok: false, text: detail };
-        }
-        const reply = formatWebSearchDetailReply(cached, parsed.value.resultId);
-        if (!reply) {
-          const detail = `Result "${parsed.value.resultId}" was not found in cached search "${parsed.value.searchId}".`;
-          await recordSearchLog({
-            method: "detail",
-            args: {
-              mode: "detail",
-              query: cached.query,
-              searchId: cached.searchId,
-              resultId: parsed.value.resultId,
-            },
-            status: "error",
-            detail,
-          });
-          return { ok: false, text: detail };
-        }
-        const text = serializeBoundedWebSearchReply(reply);
-        await recordSearchLog({
-          method: "detail",
-          args: {
-            mode: "detail",
-            query: cached.query,
-            searchId: cached.searchId,
-            resultId: parsed.value.resultId,
-            totalResults: reply.totalResults,
-            returnedCount: reply.returnedCount,
-            hasMore: reply.hasMore,
-            truncated: reply.truncated,
-            costUsd: 0,
-          },
-          status: "ok",
-        });
-        return { ok: true, text };
-      }
-
-      // New search: enforce per-run, per-app daily, and global daily spend caps before HTTP.
-      const searchModel = resolveModelForRole(
-        "fast",
-        currentSettings.appModelRoles,
-        readAppAiCapabilityConfig(currentGrants.ai.config),
-      );
-      const stepNow = this.now();
-      const dayUtc = utcDayKey(stepNow);
-      const caps = effectiveSpendCaps(
-        currentSettings.appModelsDailyCapUsd,
-        readAppAiCapabilityConfig(currentGrants.ai.config),
-      );
-      const dailyPersisted = await this.deps.readDailySpend(tabId, dayUtc);
-      const pending = this.reservedSpendFor(tabId, dayUtc);
-      const daily = {
-        globalUsd: dailyPersisted.globalUsd + pending.globalUsd,
-        appUsd: dailyPersisted.appUsd + pending.appUsd,
-      };
-      const epsilon = 1e-12;
-      if (caps.runCapUsd - runSpentUsd <= epsilon) {
-        const detail = `Per-run spend cap (${formatUsd(caps.runCapUsd)}) reached.`;
-        await recordSearchLog({
-          method: "search",
-          args: { mode: "search", query: parsed.value.query, model: searchModel, costUsd: 0 },
-          status: "denied",
-          detail,
-        });
-        throw new FatalRunError(detail, "spend-cap", true);
-      }
-      if (caps.appDailyCapUsd - daily.appUsd <= epsilon) {
-        const detail = `Per-app daily spend cap (${formatUsd(caps.appDailyCapUsd)}) reached.`;
-        await recordSearchLog({
-          method: "search",
-          args: { mode: "search", query: parsed.value.query, model: searchModel, costUsd: 0 },
-          status: "denied",
-          detail,
-        });
-        throw new FatalRunError(detail, "spend-cap", true);
-      }
-      if (caps.globalDailyCapUsd - daily.globalUsd <= epsilon) {
-        const detail = `Global daily spend cap (${formatUsd(caps.globalDailyCapUsd)}) reached.`;
-        await recordSearchLog({
-          method: "search",
-          args: { mode: "search", query: parsed.value.query, model: searchModel, costUsd: 0 },
-          status: "denied",
-          detail,
-        });
-        throw new FatalRunError(detail, "spend-cap", true);
-      }
-      if (signal.aborted) {
-        throw new Error("Aborted");
-      }
-
-      const remainingRunBudget = roundUsd(caps.runCapUsd - runSpentUsd);
-      const spendToken = Symbol("web-search-spend");
-      this.pendingSpend.set(spendToken, {
-        tabId,
-        dayUtc,
-        amountUsd: remainingRunBudget,
+    const failStep = (
+      error: string,
+      code: string,
+      options: { denied?: boolean; status?: CapabilityLogStatus } = {},
+    ) =>
+      failRun({
+        error,
+        code,
+        ...(options.denied !== undefined ? { denied: options.denied } : {}),
+        ...(options.status !== undefined ? { status: options.status } : {}),
+        role: req.role,
+        model,
+        steps: stepsRun,
+        promptTokens: totalPromptTokens,
+        completionTokens: totalCompletionTokens,
+        costUsd: runSpentUsd,
+        toolCalls,
+        method: req.method,
       });
-
-      let searchGenId: string | null = null;
-      let searchPromptTokens = 0;
-      let searchCompletionTokens = 0;
-      let settled = false;
-
-      const settleSearchFallback = async (alreadyLookedUp: boolean): Promise<number> => {
-        if (settled) return 0;
-        settled = true;
-        try {
-          let settledCost: number | null = null;
-          if (!alreadyLookedUp && searchGenId) {
-            settledCost = await this.openRouter
-              .lookupGenerationCost({ apiKey, generationId: searchGenId })
-              .catch(() => null);
-          }
-          if (settledCost === null) {
-            settledCost = roundUsd(caps.runCapUsd - runSpentUsd);
-          }
-          runSpentUsd = roundUsd(runSpentUsd + settledCost);
-          await this.deps
-            .recordSpend({
-              dayUtc,
-              tabId,
-              runId: slot.runId,
-              model: searchModel,
-              generationId: searchGenId,
-              costUsd: settledCost,
-              promptTokens: searchPromptTokens,
-              completionTokens: searchCompletionTokens,
-              createdAt: this.now(),
-            })
-            .catch(() => {});
-          return settledCost;
-        } finally {
-          this.pendingSpend.delete(spendToken);
-        }
-      };
-
-      const timeoutSignal = AbortSignal.timeout(this.toolTimeoutMs);
-      const searchSignal = AbortSignal.any([signal, timeoutSignal]);
-
-      try {
-        const searchResponse = await this.openRouter.runWebSearch({
-          apiKey,
-          model: searchModel,
-          query: parsed.value.query,
-          maxResults: parsed.value.maxResults,
-          signal: searchSignal,
-          onGenerationId: (id) => {
-            searchGenId = id;
-          },
-        });
-        searchGenId = searchResponse.generationId ?? searchGenId;
-        searchPromptTokens = searchResponse.promptTokens;
-        searchCompletionTokens = searchResponse.completionTokens;
-        totalPromptTokens += searchResponse.promptTokens;
-        totalCompletionTokens += searchResponse.completionTokens;
-
-        if (searchResponse.costUsd === null) {
-          const chargedUsd = await settleSearchFallback(Boolean(searchResponse.generationId));
-          const detail =
-            "Could not determine OpenRouter cost for web_search; run stopped to protect spend caps.";
-          await recordSearchLog({
-            method: "search",
-            args: {
-              mode: "search",
-              query: parsed.value.query,
-              model: searchModel,
-              costUsd: chargedUsd,
-            },
-            status: "error",
-            detail,
-          });
-          throw new FatalRunError(detail, "cost-unknown", false);
-        }
-
-        settled = true;
-        const billedUsd = roundUsd(searchResponse.costUsd);
-        runSpentUsd = roundUsd(runSpentUsd + billedUsd);
-        try {
-          await this.deps.recordSpend({
-            dayUtc,
-            tabId,
-            runId: slot.runId,
-            model: searchModel,
-            generationId: searchResponse.generationId,
-            costUsd: billedUsd,
-            promptTokens: searchResponse.promptTokens,
-            completionTokens: searchResponse.completionTokens,
-            createdAt: this.now(),
-          });
-        } catch (spendFailure) {
-          const detail =
-            spendFailure instanceof Error ? spendFailure.message : String(spendFailure);
-          await recordSearchLog({
-            method: "search",
-            args: {
-              mode: "search",
-              query: parsed.value.query,
-              model: searchModel,
-              costUsd: billedUsd,
-            },
-            status: "error",
-            detail,
-          });
-          throw new FatalRunError(detail, "provider-error", false);
-        } finally {
-          this.pendingSpend.delete(spendToken);
-        }
-
-        if (signal.aborted) {
-          throw new Error("Aborted");
-        }
-        const postSearchGrants = (await this.deps.artifacts.appCapabilities.readGrants(tabId))
-          .grants;
-        if (signal.aborted) {
-          throw new Error("Aborted");
-        }
-        if (!postSearchGrants.ai.enabled || !postSearchGrants["web-search"].enabled) {
-          const detail = !postSearchGrants.ai.enabled
-            ? `Capability "ai" was revoked (${INTERRUPTED_DETAIL}).`
-            : `Capability "web-search" was revoked (${INTERRUPTED_DETAIL}).`;
-          await recordSearchLog({
-            method: "search",
-            args: {
-              mode: "search",
-              query: parsed.value.query,
-              model: searchModel,
-              costUsd: billedUsd,
-            },
-            status: "denied",
-            detail,
-          });
-          throw new FatalRunError(detail, "revoked", true);
-        }
-
-        const cached = buildCachedWebSearch({
-          query: parsed.value.query,
-          summaryText: searchResponse.summaryText,
-          citations: searchResponse.citations,
-          nowMs: this.now(),
-        });
-        this.webSearchCache.put(tabId, cached, this.now());
-
-        const reply = formatWebSearchPageReply(cached, {
-          mode: "search",
-          offset: 0,
-          pageSize: parsed.value.pageSize,
-          costUsd: billedUsd,
-        });
-        const text = serializeBoundedWebSearchReply(reply);
-
-        await recordSearchLog({
-          method: "search",
-          args: {
-            mode: "search",
-            query: parsed.value.query,
-            searchId: cached.searchId,
-            model: searchModel,
-            offset: reply.offset,
-            page: reply.page,
-            pageSize: reply.pageSize,
-            totalResults: reply.totalResults,
-            returnedCount: reply.returnedCount,
-            hasMore: reply.hasMore,
-            truncated: reply.truncated,
-            costUsd: reply.costUsd,
-          },
-          status: "ok",
-        });
-
-        return { ok: true, text };
-      } catch (failure) {
-        if (failure instanceof FatalRunError) {
-          throw failure;
-        }
-        let settledCost = 0;
-        if (!settled) {
-          if (
-            failure instanceof OpenRouterHttpError &&
-            failure.status >= 400 &&
-            failure.status < 500 &&
-            !failure.generationId &&
-            !searchGenId
-          ) {
-            settled = true;
-            this.pendingSpend.delete(spendToken);
-          } else {
-            settledCost = await settleSearchFallback(false);
-          }
-        }
-        if (signal.aborted) {
-          await recordSearchLog({
-            method: "search",
-            args: {
-              mode: "search",
-              query: parsed.value.query,
-              model: searchModel,
-              costUsd: settledCost,
-            },
-            status: "error",
-            detail: slot.abortReason ?? `web_search aborted (${INTERRUPTED_DETAIL}).`,
-          });
-          throw new Error("Aborted");
-        }
-        const detail = timeoutSignal.aborted
-          ? `Tool "web_search" timed out after ${Math.round(this.toolTimeoutMs / 1000)} seconds.`
-          : failure instanceof Error
-            ? failure.message
-            : String(failure);
-        await recordSearchLog({
-          method: "search",
-          args: {
-            mode: "search",
-            query: parsed.value.query,
-            model: searchModel,
-            costUsd: settledCost,
-          },
-          status: "error",
-          detail,
-        });
-        return { ok: false, text: detail };
-      } finally {
-        this.pendingSpend.delete(spendToken);
-      }
-    };
 
     emit({ type: "start", runId: slot.runId, causeId, model, role: req.role });
 
     try {
       for (let step = 1; step <= req.maxSteps; step++) {
         if (slot.abortController.signal.aborted) {
-          return failRun({
-            error: slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
-            code: "aborted",
-            status: slot.abortStatus,
-            role: req.role,
-            model,
-            steps: stepsRun,
-            promptTokens: totalPromptTokens,
-            completionTokens: totalCompletionTokens,
-            costUsd: runSpentUsd,
-            toolCalls,
-            method: req.method,
-          });
+          return failStep(
+            slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
+            "aborted",
+            {
+              status: slot.abortStatus,
+            },
+          );
         }
 
         // Re-check global switch and per-app grant before every step.
         const currentSettings = this.deps.readSettings();
         if (!currentSettings.appModelsEnabled) {
-          return failRun({
-            error: `App AI models turned off (${INTERRUPTED_DETAIL}).`,
-            code: "disabled",
+          return failStep(`App AI models turned off (${INTERRUPTED_DETAIL}).`, "disabled", {
             denied: true,
-            role: req.role,
-            model,
-            steps: stepsRun,
-            promptTokens: totalPromptTokens,
-            completionTokens: totalCompletionTokens,
-            costUsd: runSpentUsd,
-            toolCalls,
-            method: req.method,
           });
         }
         const currentGrant = (await this.deps.artifacts.appCapabilities.readGrants(tabId)).grants
           .ai;
         if (!currentGrant.enabled) {
-          return failRun({
-            error: `Capability "ai" was revoked (${INTERRUPTED_DETAIL}).`,
-            code: "denied",
+          return failStep(`Capability "ai" was revoked (${INTERRUPTED_DETAIL}).`, "denied", {
             denied: true,
-            role: req.role,
-            model,
-            steps: stepsRun,
-            promptTokens: totalPromptTokens,
-            completionTokens: totalCompletionTokens,
-            costUsd: runSpentUsd,
-            toolCalls,
-            method: req.method,
           });
         }
 
         // Enforce per-run, per-app daily, and global daily spend caps (smallest wins).
-        const stepNow = this.now();
-        const dayUtc = utcDayKey(stepNow);
-        const caps = effectiveSpendCaps(
-          currentSettings.appModelsDailyCapUsd,
-          readAppAiCapabilityConfig(currentGrant.config),
-        );
-        const dailyPersisted = await this.deps.readDailySpend(tabId, dayUtc);
-        const pending = this.reservedSpendFor(tabId, dayUtc);
-        const daily = {
-          globalUsd: dailyPersisted.globalUsd + pending.globalUsd,
-          appUsd: dailyPersisted.appUsd + pending.appUsd,
-        };
-        const epsilon = 1e-12;
-        if (caps.runCapUsd - runSpentUsd <= epsilon) {
-          return failRun({
-            error: `Per-run spend cap (${formatUsd(caps.runCapUsd)}) reached.`,
-            code: "spend-cap",
-            denied: true,
-            role: req.role,
-            model,
-            steps: stepsRun,
-            promptTokens: totalPromptTokens,
-            completionTokens: totalCompletionTokens,
-            costUsd: runSpentUsd,
-            toolCalls,
-            method: req.method,
-          });
-        }
-        if (caps.appDailyCapUsd - daily.appUsd <= epsilon) {
-          return failRun({
-            error: `Per-app daily spend cap (${formatUsd(caps.appDailyCapUsd)}) reached.`,
-            code: "spend-cap",
-            denied: true,
-            role: req.role,
-            model,
-            steps: stepsRun,
-            promptTokens: totalPromptTokens,
-            completionTokens: totalCompletionTokens,
-            costUsd: runSpentUsd,
-            toolCalls,
-            method: req.method,
-          });
-        }
-        if (caps.globalDailyCapUsd - daily.globalUsd <= epsilon) {
-          return failRun({
-            error: `Global daily spend cap (${formatUsd(caps.globalDailyCapUsd)}) reached.`,
-            code: "spend-cap",
-            denied: true,
-            role: req.role,
-            model,
-            steps: stepsRun,
-            promptTokens: totalPromptTokens,
-            completionTokens: totalCompletionTokens,
-            costUsd: runSpentUsd,
-            toolCalls,
-            method: req.method,
-          });
+        const capCheck = await this.spend.checkCaps({
+          tabId,
+          globalDailyCapUsd: currentSettings.appModelsDailyCapUsd,
+          appAiConfig: readAppAiCapabilityConfig(currentGrant.config),
+          runSpentUsd,
+        });
+        if (!capCheck.ok) {
+          return failStep(capCheck.error, "spend-cap", { denied: true });
         }
 
         if (slot.abortController.signal.aborted) {
-          return failRun({
-            error: slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
-            code: "aborted",
-            status: slot.abortStatus,
-            role: req.role,
-            model,
-            steps: stepsRun,
-            promptTokens: totalPromptTokens,
-            completionTokens: totalCompletionTokens,
-            costUsd: runSpentUsd,
-            toolCalls,
-            method: req.method,
-          });
+          return failStep(
+            slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
+            "aborted",
+            {
+              status: slot.abortStatus,
+            },
+          );
         }
 
-        const remainingRunBudget = roundUsd(caps.runCapUsd - runSpentUsd);
-        const spendToken = Symbol("ai-step-spend");
-        this.pendingSpend.set(spendToken, {
+        activeStep = this.spend.reserve({
+          label: "ai-step-spend",
           tabId,
-          dayUtc,
-          amountUsd: remainingRunBudget,
+          runId: slot.runId,
+          model,
+          dayUtc: capCheck.dayUtc,
+          runCapUsd: capCheck.caps.runCapUsd,
+          runSpentUsd,
         });
-        activeStep = {
-          spendToken,
-          dayUtc,
-          runCapUsd: caps.runCapUsd,
-          generationId: null,
-          promptTokens: 0,
-          completionTokens: 0,
-          settled: false,
-        };
 
         stepsRun = step;
         const stepResponse = await this.openRouter.streamStep({
@@ -1662,41 +841,41 @@ export class AppAiRunner {
         }
 
         if (stepResponse.costUsd === null) {
-          await settleActiveStep(Boolean(stepResponse.generationId));
-          return failRun({
-            error:
-              "Could not determine OpenRouter cost for this step; run stopped to protect spend caps.",
-            code: "cost-unknown",
-            role: req.role,
-            model,
-            steps: stepsRun,
-            promptTokens: totalPromptTokens,
-            completionTokens: totalCompletionTokens,
-            costUsd: runSpentUsd,
-            toolCalls,
-            method: req.method,
-          });
+          if (activeStep) {
+            const stepReservation = activeStep;
+            await this.spend.settleFallback({
+              reservation: stepReservation,
+              apiKey,
+              alreadyLookedUp: Boolean(stepResponse.generationId),
+              getRunSpentUsd: () => runSpentUsd,
+              setRunSpentUsd: (nextUsd) => {
+                runSpentUsd = nextUsd;
+              },
+            });
+            if (activeStep === stepReservation) activeStep = null;
+          }
+          return failStep(
+            "Could not determine OpenRouter cost for this step; run stopped to protect spend caps.",
+            "cost-unknown",
+          );
         }
 
-        const stepState = activeStep;
-        if (stepState) stepState.settled = true;
-        runSpentUsd = roundUsd(runSpentUsd + stepResponse.costUsd);
-        try {
-          await this.deps.recordSpend({
-            dayUtc,
-            tabId,
-            runId: slot.runId,
-            model,
-            generationId: stepResponse.generationId,
-            costUsd: stepResponse.costUsd,
-            promptTokens: stepResponse.promptTokens,
-            completionTokens: stepResponse.completionTokens,
-            createdAt: this.now(),
-          });
-        } finally {
-          if (stepState) {
-            this.pendingSpend.delete(stepState.spendToken);
-            if (activeStep === stepState) activeStep = null;
+        if (activeStep) {
+          const stepReservation = activeStep;
+          try {
+            await this.spend.settleExact({
+              reservation: stepReservation,
+              costUsd: stepResponse.costUsd,
+              generationId: stepResponse.generationId,
+              promptTokens: stepResponse.promptTokens,
+              completionTokens: stepResponse.completionTokens,
+              getRunSpentUsd: () => runSpentUsd,
+              setRunSpentUsd: (nextUsd) => {
+                runSpentUsd = nextUsd;
+              },
+            });
+          } finally {
+            if (activeStep === stepReservation) activeStep = null;
           }
         }
 
@@ -1752,33 +931,14 @@ export class AppAiRunner {
         }
 
         if (stepResponse.toolCalls.length > MAX_AI_TOOL_CALLS_PER_STEP) {
-          return failRun({
-            error: `Model requested ${stepResponse.toolCalls.length} tool calls in one step (max ${MAX_AI_TOOL_CALLS_PER_STEP}).`,
-            code: "too-many-tool-calls",
-            role: req.role,
-            model,
-            steps: stepsRun,
-            promptTokens: totalPromptTokens,
-            completionTokens: totalCompletionTokens,
-            costUsd: runSpentUsd,
-            toolCalls,
-            method: req.method,
-          });
+          return failStep(
+            `Model requested ${stepResponse.toolCalls.length} tool calls in one step (max ${MAX_AI_TOOL_CALLS_PER_STEP}).`,
+            "too-many-tool-calls",
+          );
         }
 
         if (step >= req.maxSteps) {
-          return failRun({
-            error: `AI run reached the step limit (${req.maxSteps}).`,
-            code: "max-steps",
-            role: req.role,
-            model,
-            steps: stepsRun,
-            promptTokens: totalPromptTokens,
-            completionTokens: totalCompletionTokens,
-            costUsd: runSpentUsd,
-            toolCalls,
-            method: req.method,
-          });
+          return failStep(`AI run reached the step limit (${req.maxSteps}).`, "max-steps");
         }
 
         conversation.push({
@@ -1793,54 +953,22 @@ export class AppAiRunner {
 
         for (const call of stepResponse.toolCalls) {
           if (slot.abortController.signal.aborted) {
-            return failRun({
-              error: slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
-              code: "aborted",
-              status: slot.abortStatus,
-              role: req.role,
-              model,
-              steps: stepsRun,
-              promptTokens: totalPromptTokens,
-              completionTokens: totalCompletionTokens,
-              costUsd: runSpentUsd,
-              toolCalls,
-              method: req.method,
-            });
+            return failStep(
+              slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
+              "aborted",
+              { status: slot.abortStatus },
+            );
           }
 
-          let parsedArgs: Record<string, unknown> = {};
-          let parseError: string | null = null;
-          try {
-            const decoded = JSON.parse(call.argumentsText || "{}") as unknown;
-            if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
-              parsedArgs = decoded as Record<string, unknown>;
-            } else {
-              parseError = "Tool arguments must be a JSON object.";
-            }
-          } catch {
-            parseError = "Tool arguments were not valid JSON.";
-          }
-
-          const signature = `${call.name}:${parseError ? call.argumentsText : canonicalJson(parsedArgs)}`;
-          if (signature === lastCallSignature) {
-            consecutiveIdentical += 1;
-          } else {
-            lastCallSignature = signature;
-            consecutiveIdentical = 1;
-          }
-          if (consecutiveIdentical >= MAX_CONSECUTIVE_IDENTICAL_TOOL_CALLS) {
-            return failRun({
-              error: `Stopped AI run after ${MAX_CONSECUTIVE_IDENTICAL_TOOL_CALLS} consecutive identical tool calls (${call.name}).`,
-              code: "loop-detected",
-              role: req.role,
-              model,
-              steps: stepsRun,
-              promptTokens: totalPromptTokens,
-              completionTokens: totalCompletionTokens,
-              costUsd: runSpentUsd,
-              toolCalls,
-              method: req.method,
-            });
+          const { parsedArgs, parseError } = parseToolCallArguments(call.argumentsText);
+          const loopError = loopBreaker.check(
+            call.name,
+            parsedArgs,
+            parseError,
+            call.argumentsText,
+          );
+          if (loopError) {
+            return failStep(loopError, "loop-detected");
           }
 
           emit({
@@ -1852,70 +980,34 @@ export class AppAiRunner {
             args: parsedArgs,
           });
 
-          const toolStarted = this.now();
-          let toolOk = false;
-          let toolContent = "";
-          let toolError: string | undefined;
-
-          if (parseError) {
-            toolContent = capToolResultText({ ok: false, error: parseError });
-            toolError = parseError;
-          } else {
-            const executor = activeTools.get(call.name);
-            if (!executor) {
-              toolError = `Tool "${call.name}" is not available for this run.`;
-              toolContent = capToolResultText({ ok: false, error: toolError });
-            } else {
-              try {
-                const answer = await executor.execute(parsedArgs, slot.abortController.signal);
-                toolOk = answer.ok;
-                toolContent = capToolResultText(answer.text);
-                if (!answer.ok) toolError = answer.text.slice(0, 300);
-              } catch (failure) {
-                if (failure instanceof FatalRunError) {
-                  return failRun({
-                    error: failure.message,
-                    code: failure.code,
-                    denied: failure.denied,
-                    role: req.role,
-                    model,
-                    steps: stepsRun,
-                    promptTokens: totalPromptTokens,
-                    completionTokens: totalCompletionTokens,
-                    costUsd: runSpentUsd,
-                    toolCalls,
-                    method: req.method,
-                  });
-                }
-                if (slot.abortController.signal.aborted) {
-                  return failRun({
-                    error: slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
-                    code: "aborted",
-                    status: slot.abortStatus,
-                    role: req.role,
-                    model,
-                    steps: stepsRun,
-                    promptTokens: totalPromptTokens,
-                    completionTokens: totalCompletionTokens,
-                    costUsd: runSpentUsd,
-                    toolCalls,
-                    method: req.method,
-                  });
-                }
-                toolError = failure instanceof Error ? failure.message : String(failure);
-                toolContent = capToolResultText({ ok: false, error: toolError });
-              }
-            }
+          const outcome = await executeAiToolCall({
+            activeTools,
+            toolName: call.name,
+            parsedArgs,
+            parseError,
+            signal: slot.abortController.signal,
+            now: this.now,
+          });
+          if (outcome.kind === "fatal") {
+            return failStep(outcome.error.message, outcome.error.code, {
+              denied: outcome.error.denied,
+            });
+          }
+          if (outcome.kind === "aborted") {
+            return failStep(
+              slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
+              "aborted",
+              { status: slot.abortStatus },
+            );
           }
 
-          const durationMs = Math.max(0, this.now() - toolStarted);
           toolCalls.push({
             step,
             callId: call.id,
             tool: call.name,
-            ok: toolOk,
-            durationMs,
-            ...(toolError ? { error: toolError } : {}),
+            ok: outcome.ok,
+            durationMs: outcome.durationMs,
+            ...(outcome.error ? { error: outcome.error } : {}),
           });
 
           emit({
@@ -1924,79 +1016,45 @@ export class AppAiRunner {
             step,
             callId: call.id,
             tool: call.name,
-            ok: toolOk,
-            ...(toolOk
-              ? { preview: toolContent.slice(0, 200) }
-              : { error: toolError ?? "Tool call failed." }),
+            ok: outcome.ok,
+            ...(outcome.ok
+              ? { preview: outcome.content.slice(0, 200) }
+              : { error: outcome.error ?? "Tool call failed." }),
           });
 
           conversation.push({
             role: "tool",
             tool_call_id: call.id,
-            content: toolContent,
+            content: outcome.content,
           });
         }
       }
 
-      return failRun({
-        error: `AI run reached the step limit (${req.maxSteps}).`,
-        code: "max-steps",
-        role: req.role,
-        model,
-        steps: stepsRun,
-        promptTokens: totalPromptTokens,
-        completionTokens: totalCompletionTokens,
-        costUsd: runSpentUsd,
-        toolCalls,
-        method: req.method,
-      });
+      return failStep(`AI run reached the step limit (${req.maxSteps}).`, "max-steps");
     } catch (failure) {
       if (activeStep && !activeStep.settled) {
-        if (
-          failure instanceof OpenRouterHttpError &&
-          failure.status >= 400 &&
-          failure.status < 500 &&
-          !failure.generationId &&
-          !activeStep.generationId
-        ) {
-          activeStep.settled = true;
-          this.pendingSpend.delete(activeStep.spendToken);
-          activeStep = null;
-        } else {
-          await settleActiveStep(false);
-        }
+        const stepReservation = activeStep;
+        await this.spend.settleFailure({
+          reservation: stepReservation,
+          failure,
+          apiKey,
+          getRunSpentUsd: () => runSpentUsd,
+          setRunSpentUsd: (nextUsd) => {
+            runSpentUsd = nextUsd;
+          },
+        });
+        if (activeStep === stepReservation) activeStep = null;
       }
       if (slot.abortController.signal.aborted) {
-        return failRun({
-          error: slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
-          code: "aborted",
+        return failStep(slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`, "aborted", {
           status: slot.abortStatus,
-          role: req.role,
-          model,
-          steps: stepsRun,
-          promptTokens: totalPromptTokens,
-          completionTokens: totalCompletionTokens,
-          costUsd: runSpentUsd,
-          toolCalls,
-          method: req.method,
         });
       }
       const message = failure instanceof Error ? failure.message : String(failure);
-      return failRun({
-        error: message,
-        code: "provider-error",
-        role: req.role,
-        model,
-        steps: stepsRun,
-        promptTokens: totalPromptTokens,
-        completionTokens: totalCompletionTokens,
-        costUsd: runSpentUsd,
-        toolCalls,
-        method: req.method,
-      });
+      return failStep(message, "provider-error");
     } finally {
       if (activeStep) {
-        this.pendingSpend.delete(activeStep.spendToken);
+        this.spend.release(activeStep);
         activeStep = null;
       }
     }

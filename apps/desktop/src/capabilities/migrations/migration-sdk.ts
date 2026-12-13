@@ -2,24 +2,13 @@
 // `@scope/migration` and `@scope/app` inside the hidden sandboxed migration iframe.
 // Every non-VFS capability fails immediately with an isolation error.
 
-import { FileError, isFileErrorReason } from "../vfs/paths.ts";
-import type {
-  VfsApplyResult,
-  VfsEntry,
-  VfsOp,
-  VfsReadRangeResult,
-  VfsReadResult,
-  VfsRef,
-  VfsSnapshot,
-} from "../vfs/types.ts";
+import { createVfsClient, reconstructVfsError } from "../vfs/client.ts";
+import { FileError } from "../vfs/paths.ts";
 
 export { FileError };
 
 const channel =
   document.querySelector<HTMLMetaElement>('meta[name="scope-channel"]')?.content || undefined;
-
-const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 
 const pending = new Map<
   string,
@@ -90,12 +79,7 @@ function handleHostMessage(event: MessageEvent) {
     pending.delete(data.id);
     if (data.ok) entry.resolve(data.result);
     else {
-      const msg = typeof data.error === "string" ? data.error : "VFS migration call failed.";
-      if (isFileErrorReason(data.code)) {
-        entry.reject(new FileError(data.code, typeof data.path === "string" ? data.path : "", msg));
-      } else {
-        entry.reject(new Error(msg));
-      }
+      entry.reject(reconstructVfsError(data, "VFS migration call failed."));
     }
   }
 }
@@ -116,16 +100,6 @@ function callVfs<T>(method: string, args: unknown): Promise<T> {
       reject(error instanceof Error ? error : new Error("Could not send VFS migration call."));
     }
   });
-}
-
-function toBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
-  if (input instanceof Uint8Array) return input;
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
-  throw new FileError("InvalidOperation", "", "Expected Uint8Array or ArrayBuffer.");
-}
-
-function normalizeReadBytes(raw: Uint8Array | ArrayBuffer): Uint8Array {
-  return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
 }
 
 function isolatedError(capability: string): Error {
@@ -183,98 +157,7 @@ export const githubWorkspace = Object.freeze({
   },
 });
 
-export const vfs = Object.freeze({
-  async stat(ref: VfsRef): Promise<VfsEntry> {
-    return callVfs<VfsEntry>("stat", { ref });
-  },
-  async list(ref: VfsRef = "/"): Promise<VfsEntry[]> {
-    return callVfs<VfsEntry[]>("list", { ref });
-  },
-  async walk(ref: VfsRef = "/"): Promise<VfsEntry[]> {
-    return callVfs<VfsEntry[]>("walk", { ref });
-  },
-  async readBytes(ref: VfsRef, limit?: number): Promise<Uint8Array> {
-    const res = await callVfs<VfsReadResult>("read", {
-      ref,
-      ...(limit !== undefined ? { limit } : {}),
-    });
-    return normalizeReadBytes(res.bytes);
-  },
-  async readText(ref: VfsRef, limit?: number): Promise<string> {
-    const bytes = await vfs.readBytes(ref, limit);
-    return textDecoder.decode(bytes);
-  },
-  async readRange(ref: VfsRef, start: number, length: number): Promise<VfsReadRangeResult> {
-    const res = await callVfs<VfsReadRangeResult>("readRange", { ref, start, length });
-    return { ...res, bytes: normalizeReadBytes(res.bytes) };
-  },
-  async writeBytes(
-    ref: VfsRef,
-    bytes: Uint8Array | ArrayBuffer,
-    options: { ifVersion?: number | null; parents?: boolean } = {},
-  ): Promise<VfsEntry> {
-    const payload = toBytes(bytes);
-    return callVfs<VfsEntry>("write", {
-      ref,
-      bytes: payload,
-      ...(options.ifVersion !== undefined ? { ifVersion: options.ifVersion } : {}),
-      parents: Boolean(options.parents),
-    });
-  },
-  async writeText(
-    ref: VfsRef,
-    text: string,
-    options: { ifVersion?: number | null; parents?: boolean } = {},
-  ): Promise<VfsEntry> {
-    return vfs.writeBytes(ref, textEncoder.encode(String(text)), options);
-  },
-  async mkdir(path: string, options: { parents?: boolean } = {}): Promise<VfsEntry> {
-    return callVfs<VfsEntry>("mkdir", { path, parents: Boolean(options.parents) });
-  },
-  async rename(ref: VfsRef, name: string): Promise<VfsEntry> {
-    return callVfs<VfsEntry>("rename", { ref, name });
-  },
-  async move(
-    ref: VfsRef,
-    to: string,
-    options: { overwrite?: boolean; parents?: boolean } = {},
-  ): Promise<VfsEntry> {
-    return callVfs<VfsEntry>("move", {
-      ref,
-      to,
-      overwrite: Boolean(options.overwrite),
-      parents: Boolean(options.parents),
-    });
-  },
-  async copy(
-    ref: VfsRef,
-    to: string,
-    options: { overwrite?: boolean; parents?: boolean } = {},
-  ): Promise<VfsEntry> {
-    return callVfs<VfsEntry>("copy", {
-      ref,
-      to,
-      overwrite: Boolean(options.overwrite),
-      parents: Boolean(options.parents),
-    });
-  },
-  async remove(
-    ref: VfsRef,
-    options: { recursive?: boolean; ifVersion?: number } = {},
-  ): Promise<void> {
-    await callVfs("remove", {
-      ref,
-      recursive: Boolean(options.recursive),
-      ...(options.ifVersion !== undefined ? { ifVersion: options.ifVersion } : {}),
-    });
-  },
-  async apply(ops: readonly VfsOp[]): Promise<VfsApplyResult> {
-    return callVfs<VfsApplyResult>("apply", { ops });
-  },
-  async snapshot(): Promise<VfsSnapshot> {
-    return callVfs<VfsSnapshot>("snapshot", {});
-  },
-});
+export const vfs = Object.freeze(createVfsClient(callVfs));
 
 export async function runMigration(
   migrateFn: ((vfsApi: typeof vfs) => unknown) | undefined,

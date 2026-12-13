@@ -130,6 +130,7 @@ export async function startArtifactServer(options: {
               error instanceof ScopeError
                 ? error.message
                 : "Scope could not complete this request.",
+            ...(error instanceof ScopeError && error.code ? { code: error.code } : {}),
           });
         })
         .finally(() => pending.delete(task));

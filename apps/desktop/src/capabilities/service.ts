@@ -18,8 +18,8 @@ import type { SettingsView } from "../settings.ts";
 import type { Workspace } from "../workspace/contract.ts";
 import {
   AppAgentTurnTracker,
+  checkAppVfsPauseReason,
   decodeAppTabState,
-  evaluateAppCompatibility,
   requireAppTab,
 } from "./app-state.ts";
 import {
@@ -62,7 +62,20 @@ import {
   type LiveDriveExecuteInput,
   type LiveDriveExecuteResult,
 } from "./live-drive.ts";
-import { executeAppVfsOperation } from "./vfs/agent-tools.ts";
+import {
+  executeAppVfsOperation,
+  VFS_TOOL_NAMES,
+  type ResolvedVfsBackend,
+  type VfsPausePolicy,
+  type VfsToolExecutionResult,
+} from "./vfs/agent-tools.ts";
+import {
+  bindVfsBackend,
+  dispatchVfsMethod,
+  parseVfsBatchOps,
+  summarizeVfsArgsForLog,
+  summarizeVfsOpsForLog,
+} from "./vfs/dispatch.ts";
 import {
   createBurstRateLimiter,
   createDirectChildFrameTracker,
@@ -84,189 +97,16 @@ import type { GitHubWorkspaceSync } from "./github-workspace/sync.ts";
 import { toAppGitHubWorkspaceSnapshot } from "./github-workspace/types.ts";
 import { CAPABILITIES } from "./registry.ts";
 import { parseVfsRef } from "./vfs/helpers.ts";
-import { FileError, MAX_VFS_BATCH_BYTES } from "./vfs/paths.ts";
+import { FileError } from "./vfs/paths.ts";
 import type {
   VfsApplyResult,
+  VfsAuthor,
   VfsDeletedEntry,
-  VfsOp,
   VfsReadResult,
   VfsRevision,
   VfsSnapshot,
 } from "./vfs/types.ts";
 import { appWindowRequest, MAX_FLOATING_WINDOWS, windowJSON } from "./window-content.ts";
-
-const MAX_VFS_BATCH_OPS = 200;
-
-function parseVfsBytes(value: unknown, path = ""): Uint8Array {
-  if (value instanceof Uint8Array) return value;
-  if (value instanceof ArrayBuffer) return new Uint8Array(value);
-  if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  }
-  throw new FileError("InvalidOperation", path, "Expected binary Uint8Array payload.");
-}
-
-function parseOptionalIfVersion(value: unknown, path: string): number | null | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
-  throw new FileError(
-    "InvalidOperation",
-    path,
-    "ifVersion must be null or a non-negative integer.",
-  );
-}
-
-function parseAppVfsOp(raw: unknown): VfsOp {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new FileError("InvalidOperation", "", "Each VFS operation must be an object.");
-  }
-  const obj = raw as Record<string, unknown>;
-  switch (obj.op) {
-    case "mkdir":
-      if (typeof obj.path !== "string") {
-        throw new FileError("InvalidPath", "", "mkdir requires a path string.");
-      }
-      return { op: "mkdir", path: obj.path, parents: Boolean(obj.parents) };
-    case "write": {
-      const ref = parseVfsRef(obj.ref);
-      const refLabel = typeof ref === "string" ? ref : "path" in ref ? ref.path : `#${ref.id}`;
-      const bytes = parseVfsBytes(obj.bytes, refLabel);
-      const ifVersion = parseOptionalIfVersion(obj.ifVersion, refLabel);
-      return {
-        op: "write",
-        ref,
-        bytes,
-        ...(ifVersion !== undefined ? { ifVersion } : {}),
-        parents: Boolean(obj.parents),
-      };
-    }
-    case "rename":
-      if (typeof obj.name !== "string") {
-        throw new FileError("InvalidPath", "", "rename requires a name string.");
-      }
-      return { op: "rename", ref: parseVfsRef(obj.ref), name: obj.name };
-    case "move":
-      if (typeof obj.to !== "string") {
-        throw new FileError("InvalidPath", "", "move requires a destination path string.");
-      }
-      return {
-        op: "move",
-        ref: parseVfsRef(obj.ref),
-        to: obj.to,
-        overwrite: Boolean(obj.overwrite),
-        parents: Boolean(obj.parents),
-      };
-    case "copy":
-      if (typeof obj.to !== "string") {
-        throw new FileError("InvalidPath", "", "copy requires a destination path string.");
-      }
-      return {
-        op: "copy",
-        ref: parseVfsRef(obj.ref),
-        to: obj.to,
-        overwrite: Boolean(obj.overwrite),
-        parents: Boolean(obj.parents),
-      };
-    case "remove": {
-      const ref = parseVfsRef(obj.ref);
-      const refLabel = typeof ref === "string" ? ref : "path" in ref ? ref.path : `#${ref.id}`;
-      const ifVersion =
-        obj.ifVersion === undefined
-          ? undefined
-          : typeof obj.ifVersion === "number" &&
-              Number.isInteger(obj.ifVersion) &&
-              obj.ifVersion >= 0
-            ? obj.ifVersion
-            : (() => {
-                throw new FileError(
-                  "InvalidOperation",
-                  refLabel,
-                  "ifVersion must be a non-negative integer.",
-                );
-              })();
-      return {
-        op: "remove",
-        ref,
-        recursive: Boolean(obj.recursive),
-        ...(ifVersion !== undefined ? { ifVersion } : {}),
-      };
-    }
-    case "restore":
-      throw new FileError("InvalidOperation", "/", "Only a person can restore deleted files.");
-    default:
-      throw new FileError("InvalidOperation", "", `Unknown VFS operation: ${String(obj.op)}.`);
-  }
-}
-
-function parsePersonVfsOp(raw: unknown): VfsOp {
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    const obj = raw as Record<string, unknown>;
-    if (obj.op === "restore") {
-      if (typeof obj.id !== "number" || !Number.isInteger(obj.id) || obj.id < 1) {
-        throw new FileError("InvalidOperation", "/", "restore requires a positive integer id.");
-      }
-      return { op: "restore", id: obj.id };
-    }
-  }
-  return parseAppVfsOp(raw);
-}
-
-function summarizePersonVfsOpsForLog(ops: readonly VfsOp[]): { method: string; args: unknown } {
-  if (ops.length === 1) {
-    const single = ops[0]!;
-    if (single.op === "write") {
-      return {
-        method: "write",
-        args: {
-          ref: single.ref,
-          byteLength: single.bytes.byteLength,
-          ...(single.ifVersion !== undefined ? { ifVersion: single.ifVersion } : {}),
-          ...(single.parents ? { parents: true } : {}),
-        },
-      };
-    }
-    const { op, ...rest } = single;
-    return { method: op, args: rest };
-  }
-  return {
-    method: "apply",
-    args: {
-      opCount: ops.length,
-      ops: ops.slice(0, 10).map((item) => item.op),
-    },
-  };
-}
-
-function summarizeVfsArgsForLog(method: string, args: unknown): unknown {
-  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
-  const obj = args as Record<string, unknown>;
-  if (method === "write") {
-    const bytes = obj.bytes;
-    const byteLength = ArrayBuffer.isView(bytes)
-      ? bytes.byteLength
-      : bytes instanceof ArrayBuffer
-        ? bytes.byteLength
-        : 0;
-    return {
-      ref: obj.ref,
-      byteLength,
-      ...(obj.ifVersion !== undefined ? { ifVersion: obj.ifVersion } : {}),
-      ...(obj.parents ? { parents: true } : {}),
-    };
-  }
-  if (method === "apply" && Array.isArray(obj.ops)) {
-    return {
-      opCount: obj.ops.length,
-      ops: obj.ops.slice(0, 10).map((entry) => {
-        if (!entry || typeof entry !== "object") return "invalid";
-        const item = entry as Record<string, unknown>;
-        return item.op;
-      }),
-    };
-  }
-  return args;
-}
 
 function summarizeGitHubWorkspaceArgsForLog(method: string, args: unknown): unknown {
   if (!args || typeof args !== "object" || Array.isArray(args)) return {};
@@ -478,7 +318,15 @@ export class AppCapabilitiesService {
         if (deps.store) await deps.store.recordAppAiSpend(entry);
       },
       isActiveTab: (tabId) => this.activeTabId === tabId,
-      checkVfsAccess: (tabId) => this.checkVfsCompatibilityForTab(tabId),
+      callAppVfsTool: (input) =>
+        this.callAppTool({
+          tabId: input.tabId,
+          actor: input.actor,
+          tool: input.tool,
+          input: input.input,
+          causeId: input.causeId,
+          pausePolicy: "block-all",
+        }),
       listWindowWebMcpTools: (tabId, windowId) =>
         this.liveDrive.listToolsForTab(tabId, [windowId])[0],
       executeWebMcpTool: (driveInput) => this.driveApp(driveInput),
@@ -787,31 +635,10 @@ export class AppCapabilitiesService {
     let method = "apply";
     let loggedArgs: unknown = { opCount: input.ops.length };
     try {
-      if (input.ops.length === 0 || input.ops.length > MAX_VFS_BATCH_OPS) {
-        throw new FileError(
-          "InvalidOperation",
-          "/",
-          `apply requires between 1 and ${MAX_VFS_BATCH_OPS} operations.`,
-        );
-      }
-      const ops = input.ops.map(parsePersonVfsOp);
-      const summary = summarizePersonVfsOpsForLog(ops);
+      const ops = parseVfsBatchOps(input.ops, { allowRestore: true, requireNonEmpty: true });
+      const summary = summarizeVfsOpsForLog(ops);
       method = summary.method;
       loggedArgs = summary.args;
-
-      let totalBytes = 0;
-      for (const op of ops) {
-        if (op.op === "write") {
-          totalBytes += op.bytes.byteLength;
-          if (totalBytes > MAX_VFS_BATCH_BYTES) {
-            throw new FileError(
-              "FileTooLarge",
-              "/",
-              `Batch payload (${totalBytes} bytes) exceeds max batch size of ${MAX_VFS_BATCH_BYTES} bytes.`,
-            );
-          }
-        }
-      }
 
       const result = await this.deps.artifacts.appVfs.apply(input.tabId, ops, "person");
       await this.recordLog({
@@ -1043,18 +870,7 @@ export class AppCapabilitiesService {
     }
     const hostTools: string[] = [];
     if (capabilities.vfs) {
-      hostTools.push(
-        "vfs_list",
-        "vfs_stat",
-        "vfs_read",
-        "vfs_write",
-        "vfs_patch",
-        "vfs_mkdir",
-        "vfs_move",
-        "vfs_delete",
-        "vfs_glob",
-        "vfs_grep",
-      );
+      hostTools.push(...VFS_TOOL_NAMES);
     }
     if (capabilities["github-workspace"]) {
       hostTools.push("github_snapshot", "github_pr_detail", "github_issue_detail");
@@ -1090,6 +906,35 @@ export class AppCapabilitiesService {
     return this.liveDrive.execute({
       ...input,
       ...(availableScreens !== undefined ? { availableScreens } : {}),
+    });
+  }
+
+  /**
+   * Unified main-process app VFS tool pipeline shared across `ai.run` (`block-all`),
+   * CLI/HTTP `/v1/apps` (`block-live-writes`), and Edit-mode chat (`block-live-writes`
+   * with staging support). Returns typed results without JSON round-trips.
+   */
+  async callAppTool(input: {
+    readonly tabId: string;
+    readonly cardId?: string;
+    readonly actor: VfsAuthor;
+    readonly tool: string;
+    readonly input: Record<string, unknown>;
+    readonly causeId?: string | null;
+    readonly pausePolicy: VfsPausePolicy;
+    readonly resolveBackend?: (turnId: string | null) => ResolvedVfsBackend;
+  }): Promise<VfsToolExecutionResult> {
+    return executeAppVfsOperation({
+      artifacts: this.deps.artifacts,
+      tabId: input.tabId,
+      actor: input.actor,
+      op: input.tool,
+      input: input.input,
+      causeId: input.causeId ?? null,
+      pausePolicy: input.pausePolicy,
+      checkPaused: () =>
+        checkAppVfsPauseReason(this.deps.workspace, this.deps.artifacts, input.tabId, input.cardId),
+      resolveBackend: input.resolveBackend,
     });
   }
 
@@ -1142,25 +987,28 @@ export class AppCapabilitiesService {
         );
       }
     }
-    await requireAppTab(this.deps.workspace, command.tabId).catch(() => {
+    const { cardId } = await requireAppTab(this.deps.workspace, command.tabId).catch(() => {
       throw new ScopeError(404, "App tab not found.");
     });
     const { op, ...rest } = command.vfs;
-    const vfsResult = await executeAppVfsOperation({
-      artifacts: this.deps.artifacts,
+    const vfsResult = await this.callAppTool({
       tabId: command.tabId,
+      cardId,
       actor: "cli",
-      op,
+      tool: op,
       input: rest as Record<string, unknown>,
+      pausePolicy: "block-live-writes",
     });
     if (!vfsResult.ok) {
-      throw new ScopeError(vfsResult.denied ? 403 : 400, vfsResult.error);
+      const status =
+        vfsResult.code === "denied" ? 403 : vfsResult.code === "app-paused" ? 409 : 400;
+      throw new ScopeError(status, vfsResult.error, vfsResult.code);
     }
     return {
       type: "vfs",
       tabId: command.tabId,
       op,
-      result: vfsResult.result as Schema.Json,
+      result: vfsResult.data as Schema.Json,
     };
   }
 
@@ -1404,41 +1252,20 @@ export class AppCapabilitiesService {
     }
   }
 
-  private async checkVfsCompatibility(tabId: string, cardId: string): Promise<string | null> {
-    const [card, dataState] = await Promise.all([
-      this.deps.artifacts.canvases.card(tabId, cardId),
-      this.deps.artifacts.appMigrations.readDataState(tabId),
-    ]);
-    if (!card) {
-      return "This app card is no longer available.";
-    }
-    return evaluateAppCompatibility(card.content, dataState.dataVersion).vfsPauseReason;
-  }
-
-  private async checkVfsCompatibilityForTab(tabId: string): Promise<string | null> {
-    let cardId: string;
-    try {
-      ({ cardId } = await requireAppTab(this.deps.workspace, tabId));
-    } catch {
-      return "This app tab is no longer open.";
-    }
-    return this.checkVfsCompatibility(tabId, cardId);
-  }
-
   private async invokeVfs(
     input: InvokeAppCapabilityRequest,
     meta: { cardId: string; started: number; actor: string; causeId: string | null },
   ): Promise<InvokeAppCapabilityResult> {
-    const vfs = this.deps.artifacts.appVfs;
-    const args =
-      input.args && typeof input.args === "object" && !Array.isArray(input.args)
-        ? (input.args as Record<string, unknown>)
-        : {};
-    const loggedArgs = summarizeVfsArgsForLog(input.method, args);
+    const loggedArgs = summarizeVfsArgsForLog(input.method, input.args);
 
     // Main-process guard: never let an app frame read or write live VFS while its code's
     // API version is unsupported or its dataVersion disagrees with host app_data_state.
-    const compatError = await this.checkVfsCompatibility(input.tabId, meta.cardId);
+    const compatError = await checkAppVfsPauseReason(
+      this.deps.workspace,
+      this.deps.artifacts,
+      input.tabId,
+      meta.cardId,
+    );
     if (compatError) {
       await this.recordLog({
         tabId: input.tabId,
@@ -1455,152 +1282,12 @@ export class AppCapabilitiesService {
     }
 
     try {
-      let result: unknown;
-      switch (input.method) {
-        case "stat":
-          result = await vfs.stat(input.tabId, parseVfsRef(args.ref));
-          break;
-        case "list":
-          result = await vfs.list(
-            input.tabId,
-            args.ref === undefined ? "/" : parseVfsRef(args.ref),
-          );
-          break;
-        case "walk":
-          result = await vfs.walk(
-            input.tabId,
-            args.ref === undefined ? "/" : parseVfsRef(args.ref),
-          );
-          break;
-        case "read": {
-          const limit =
-            args.limit === undefined
-              ? undefined
-              : typeof args.limit === "number"
-                ? args.limit
-                : (() => {
-                    throw new FileError("InvalidOperation", "", "limit must be a number.");
-                  })();
-          result = await vfs.read(input.tabId, parseVfsRef(args.ref), limit);
-          break;
-        }
-        case "readRange": {
-          if (typeof args.start !== "number" || typeof args.length !== "number") {
-            throw new FileError(
-              "InvalidOperation",
-              "",
-              "readRange requires numeric start and length.",
-            );
-          }
-          result = await vfs.readRange(input.tabId, parseVfsRef(args.ref), args.start, args.length);
-          break;
-        }
-        case "history":
-          result = await vfs.history(input.tabId, parseVfsRef(args.ref));
-          break;
-        case "snapshot":
-          result = await vfs.snapshot(input.tabId);
-          break;
-        case "mkdir": {
-          const op = parseAppVfsOp({ op: "mkdir", path: args.path, parents: args.parents });
-          const applied = await vfs.apply(input.tabId, [op], "app");
-          result = applied.results[0];
-          break;
-        }
-        case "write": {
-          const op = parseAppVfsOp({
-            op: "write",
-            ref: args.ref,
-            bytes: args.bytes,
-            ifVersion: args.ifVersion,
-            parents: args.parents,
-          });
-          const applied = await vfs.apply(input.tabId, [op], "app");
-          result = applied.results[0];
-          break;
-        }
-        case "rename": {
-          const op = parseAppVfsOp({ op: "rename", ref: args.ref, name: args.name });
-          const applied = await vfs.apply(input.tabId, [op], "app");
-          result = applied.results[0];
-          break;
-        }
-        case "move": {
-          const op = parseAppVfsOp({
-            op: "move",
-            ref: args.ref,
-            to: args.to,
-            overwrite: args.overwrite,
-            parents: args.parents,
-          });
-          const applied = await vfs.apply(input.tabId, [op], "app");
-          result = applied.results[0];
-          break;
-        }
-        case "copy": {
-          const op = parseAppVfsOp({
-            op: "copy",
-            ref: args.ref,
-            to: args.to,
-            overwrite: args.overwrite,
-            parents: args.parents,
-          });
-          const applied = await vfs.apply(input.tabId, [op], "app");
-          result = applied.results[0];
-          break;
-        }
-        case "remove": {
-          const op = parseAppVfsOp({
-            op: "remove",
-            ref: args.ref,
-            recursive: args.recursive,
-            ifVersion: args.ifVersion,
-          });
-          await vfs.apply(input.tabId, [op], "app");
-          result = null;
-          break;
-        }
-        case "apply": {
-          if (!Array.isArray(args.ops) || args.ops.length > MAX_VFS_BATCH_OPS) {
-            throw new FileError(
-              "InvalidOperation",
-              "",
-              `apply requires an array of at most ${MAX_VFS_BATCH_OPS} operations.`,
-            );
-          }
-          const ops = args.ops.map(parseAppVfsOp);
-          let totalBytes = 0;
-          for (const op of ops) {
-            if (op.op === "write") {
-              totalBytes += op.bytes.byteLength;
-              if (totalBytes > MAX_VFS_BATCH_BYTES) {
-                throw new FileError(
-                  "FileTooLarge",
-                  "/",
-                  `Batch payload (${totalBytes} bytes) exceeds max batch size of ${MAX_VFS_BATCH_BYTES} bytes.`,
-                );
-              }
-            }
-          }
-          result = await vfs.apply(input.tabId, ops, "app");
-          break;
-        }
-        default: {
-          const error = `Unknown vfs method: ${input.method}`;
-          await this.recordLog({
-            tabId: input.tabId,
-            actor: meta.actor,
-            capability: "vfs",
-            method: input.method,
-            args: loggedArgs,
-            durationMs: Date.now() - meta.started,
-            status: "error",
-            detail: error,
-            causeId: meta.causeId,
-          });
-          return { ok: false, error };
-        }
-      }
+      const result = await dispatchVfsMethod(
+        bindVfsBackend(this.deps.artifacts.appVfs, input.tabId),
+        input.method,
+        input.args,
+        { author: "app", allowRestore: false },
+      );
 
       await this.recordLog({
         tabId: input.tabId,
