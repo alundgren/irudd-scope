@@ -1,7 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { ArrowLeft, GripVertical, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { Button } from "../../renderer/components/ui/button.tsx";
-import { FloatingOverlay } from "../../renderer/components/ui/floating-overlay.tsx";
 import {
   createResizableController,
   Resizable,
@@ -10,6 +9,7 @@ import {
 } from "../../renderer/components/ui/resizable.tsx";
 import { SettingsContext } from "../../renderer/settings-context.tsx";
 import { HistoryButtons } from "./board-toolbar.tsx";
+import { CanvasDock, ChatLatch } from "./canvas-dock.tsx";
 import {
   CHAT_PANEL_DEFAULT_WIDTH,
   CHAT_PANEL_MAX_WIDTH,
@@ -26,7 +26,7 @@ import type {
   CanvasHistoryState,
   CanvasOp,
 } from "./contract.ts";
-import { useToolbarPosition } from "./toolbar-position.ts";
+import { useToolbarState } from "./toolbar-state.ts";
 import type { CanvasWrite } from "./use-canvas.ts";
 
 /** Hands out IDs main reserved for the canvas, and asks for more before they run out. */
@@ -95,8 +95,8 @@ function isPlainHomeKey(event: {
 }
 
 /**
- * A card's editor filling the tab. A small toolbar floating over it holds the way back to the
- * board, the title, the card's own undo, and the card type's tools.
+ * A card's editor filling the tab, with a top-right brass latch for Card Chat and a
+ * bottom-right telescoping toolbar holding Board, card tools, and view controls.
  */
 export function CardEditor({
   tabId,
@@ -148,8 +148,14 @@ export function CardEditor({
     (label: string, ops: CanvasOp[]) => void write({ card: cardId }, label, ops),
     [write, cardId],
   );
-  const toolbar = useToolbarPosition();
+  const {
+    toolbar,
+    loaded: toolbarLoaded,
+    save: saveToolbar,
+    open: openToolbar,
+  } = useToolbarState();
   const [tools, setTools] = useState<HTMLDivElement | null>(null);
+  const [viewTools, setViewTools] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!chatOpen) return;
@@ -192,60 +198,45 @@ export function CardEditor({
             newId={newId}
             onFlush={onFlush}
             tools={tools}
+            viewTools={viewTools}
+            onOpenToolbar={openToolbar}
           />
         ) : (
           <p className="content-notice" role="status">
             This card needs a newer Scope. Its content is kept as it is.
           </p>
         )}
-        {/* Shown once the saved place is known, so it never jumps after opening. */}
-        {toolbar.loaded && (
-          <FloatingOverlay
-            className="canvas-card-toolbar fm-light"
-            label="card toolbar"
-            position={toolbar.position}
-            onPosition={toolbar.save}
-          >
-            <GripVertical className="canvas-card-grip" aria-hidden="true" />
-            <div className="canvas-card-tools" role="toolbar" aria-label="Card">
-              <Button
-                size="sm"
-                variant="ghost"
-                title={view?.keepsEscape ? "Back to board" : "Back to board · Escape"}
-                onClick={onBack}
-              >
-                <ArrowLeft /> Board
-              </Button>
-              {view?.directEdits !== false && (
-                <>
-                  <h2 className="canvas-card-heading" title={card.title}>
-                    {card.title}
-                  </h2>
-                  {editable && <HistoryButtons history={history} onStep={step} />}
-                </>
-              )}
-              <div ref={setTools} className="canvas-card-type-tools" />
-              {chatEnabled && (
-                <Button
-                  size={chatOpen ? "icon-sm" : "sm"}
-                  variant="ghost"
-                  aria-label={chatOpen ? "Hide chat" : "Show chat"}
-                  aria-pressed={chatOpen}
-                  title={chatOpen ? "Hide chat" : "Show chat"}
-                  onClick={() => saveChatPanel({ ...chatPanel, hidden: !chatPanel.hidden })}
-                >
-                  {chatOpen ? (
-                    <PanelRightClose />
-                  ) : (
-                    <>
-                      <PanelRightOpen /> Chat
-                    </>
-                  )}
-                </Button>
-              )}
-            </div>
-          </FloatingOverlay>
+        {chatEnabled && (
+          <ChatLatch
+            open={chatOpen}
+            onOpenChange={(nextOpen) => saveChatPanel({ ...chatPanel, hidden: !nextOpen })}
+          />
         )}
+        <CanvasDock
+          label="Card"
+          stowed={toolbar.stowed}
+          ready={toolbarLoaded}
+          onStowedChange={(stowed) => saveToolbar({ stowed })}
+        >
+          <Button
+            size="xs"
+            variant="ghost"
+            title={view?.keepsEscape ? "Back to board" : "Back to board · Escape"}
+            onClick={onBack}
+          >
+            <ArrowLeft /> Board
+          </Button>
+          {view?.directEdits !== false && (
+            <>
+              <h2 className="canvas-card-heading" title={card.title}>
+                {card.title}
+              </h2>
+              {editable && <HistoryButtons history={history} onStep={step} />}
+            </>
+          )}
+          <div ref={setTools} className="canvas-card-type-tools" />
+          <div ref={setViewTools} className="canvas-card-type-tools" />
+        </CanvasDock>
       </ResizablePanel>
       {chatOpen && (
         <>

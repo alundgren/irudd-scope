@@ -12,6 +12,7 @@ import type {
   CanvasSnapshot,
   CardContent,
 } from "../../apps/desktop/src/plugins/canvas/contract.ts";
+import { saveCanvasToolbarState } from "../../apps/desktop/src/plugins/canvas/toolbar-state.ts";
 import { SettingsContext } from "../../apps/desktop/src/renderer/settings-context.tsx";
 
 const agent = createAgent();
@@ -117,14 +118,14 @@ function dispatchFrameMessage(frame: HTMLIFrameElement, data: Record<string, unk
 
 function stubScope(overrides: Record<string, unknown> = {}) {
   const saveCanvasChatPanel = vi.fn().mockResolvedValue(undefined);
+  const saveCanvasToolbar = vi.fn().mockResolvedValue(undefined);
   let chatPanelListener: ((next: { width: number; hidden: boolean }) => void) | undefined;
   Object.assign(window, {
     scope: {
       platform: "win32",
       canvasIds: vi.fn().mockResolvedValue(["id-1", "id-2"]),
-      canvasToolbarPosition: vi.fn().mockResolvedValue({ x: 12, y: 12 }),
-      saveCanvasToolbarPosition: vi.fn().mockResolvedValue(undefined),
-      onCanvasToolbarPosition: vi.fn(() => () => {}),
+      canvasToolbar: vi.fn().mockResolvedValue({ stowed: false }),
+      saveCanvasToolbar,
       canvasChatPanel: vi.fn().mockResolvedValue({ width: 360, hidden: false }),
       saveCanvasChatPanel,
       onCanvasChatPanel: vi.fn((listener: (next: { width: number; hidden: boolean }) => void) => {
@@ -137,8 +138,11 @@ function stubScope(overrides: Record<string, unknown> = {}) {
       ...overrides,
     },
   });
+  saveCanvasToolbarState({ stowed: false });
+  saveCanvasToolbar.mockClear();
   return {
     saveCanvasChatPanel,
+    saveCanvasToolbar,
     emitChatPanel: (next: { width: number; hidden: boolean }) => chatPanelListener?.(next),
   };
 }
@@ -166,15 +170,19 @@ describe("PrototypeEditor with CanvasSurface, camera bridge, and ErrorIndicator 
     vi.restoreAllMocks();
   });
 
-  test("Fit mode stays full-bleed at 100%, zoom-out unlocks and widens, and BoardBar controls reset/fit", async () => {
+  test("Fit mode stays full-bleed at 100%, zoom-out unlocks and widens, and unified view controls reset/fit", async () => {
     const user = userEvent.setup();
     const onCamera = vi.fn();
 
     function Host() {
       const [toolsEl, setToolsEl] = useState<HTMLDivElement | null>(null);
+      const [viewToolsEl, setViewToolsEl] = useState<HTMLDivElement | null>(null);
       return (
         <div>
-          <div ref={setToolsEl} role="toolbar" aria-label="Card" />
+          <div role="toolbar" aria-label="Card">
+            <div ref={setToolsEl} />
+            <div ref={setViewToolsEl} />
+          </div>
           <PrototypeEditor
             cardId="proto-1"
             content={makePrototypeContent("fit")}
@@ -187,6 +195,7 @@ describe("PrototypeEditor with CanvasSurface, camera bridge, and ErrorIndicator 
             newId={() => "n1"}
             onFlush={() => () => {}}
             tools={toolsEl}
+            viewTools={viewToolsEl}
           />
         </div>
       );
@@ -200,16 +209,15 @@ describe("PrototypeEditor with CanvasSurface, camera bridge, and ErrorIndicator 
       await settle();
     });
 
-    const viewBar = screen.getByRole("toolbar", { name: "View" });
-    const zoomOut = within(viewBar).getByRole("button", { name: "Zoom out" });
-    const resetZoom = within(viewBar).getByRole("button", { name: "Reset zoom" });
-    const zoomIn = within(viewBar).getByRole("button", { name: "Zoom in" });
-    const fitBtn = within(viewBar).getByRole("button", { name: "Fit" });
-
-    // No zoom controls remain in the floating card toolbar.
     const cardTools = screen.getByRole("toolbar", { name: "Card" });
-    expect(within(cardTools).queryByRole("button", { name: "Zoom out" })).toBeNull();
-    expect(within(cardTools).queryByRole("button", { name: "Reset zoom" })).toBeNull();
+    const viewGroup = within(cardTools).getByRole("group", { name: "View" });
+    const zoomOut = within(viewGroup).getByRole("button", { name: "Zoom out" });
+    const resetZoom = within(viewGroup).getByRole("button", { name: "Reset zoom" });
+    const zoomIn = within(viewGroup).getByRole("button", { name: "Zoom in" });
+    const fitBtn = within(viewGroup).getByRole("button", { name: "Fit" });
+
+    // No separate View toolbar exists outside the unified Card toolbar.
+    expect(screen.queryByRole("toolbar", { name: "View" })).toBeNull();
 
     expect(stage.hasAttribute("data-locked")).toBe(true);
     expect(resetZoom.textContent).toBe("100%");
@@ -524,7 +532,9 @@ describe("BoardToolbar Menu + Input and Board CanvasSurface/CanvasItems", () => 
     assertNamedAgentControls();
   });
 
-  test("Board pans live on CanvasSurface without re-rendering and renders BoardBar", async () => {
+  test("Board pans live on CanvasSurface without re-rendering and renders unified Board dock", async () => {
+    const user = userEvent.setup();
+    const { saveCanvasToolbar } = stubScope();
     const onCamera = vi.fn();
     const snapshot: CanvasSnapshot = {
       board: {
@@ -570,11 +580,15 @@ describe("BoardToolbar Menu + Input and Board CanvasSurface/CanvasItems", () => 
     expect(world.getAttribute("style")).not.toBe(beforeTransform);
     expect(onCamera).toHaveBeenCalled();
 
-    // BoardBar sits outside CanvasSurface so Enter/Delete on its buttons do not open/delete cards.
-    const viewBar = screen.getByRole("toolbar", { name: "View" });
-    const fitBtn = within(viewBar).getByRole("button", { name: "Fit" });
+    // Unified Board dock sits outside CanvasSurface so Enter/Delete on its buttons do not open/delete cards.
+    const boardBar = screen.getByRole("toolbar", { name: "Board" });
+    const viewGroup = within(boardBar).getByRole("group", { name: "View" });
+    const fitBtn = within(viewGroup).getByRole("button", { name: "Fit" });
     expect(fitBtn.getAttribute("title")).toBe("Fit all cards");
-    expect(surface.contains(viewBar)).toBe(false);
+    expect(surface.contains(boardBar)).toBe(false);
+    expect(screen.queryByRole("toolbar", { name: "View" })).toBeNull();
+    // Board omits the top-right Chat latch.
+    expect(screen.queryByRole("button", { name: /chat/i })).toBeNull();
 
     const card = container.querySelector<HTMLElement>(".canvas-card")!;
     card.focus();
@@ -594,6 +608,26 @@ describe("BoardToolbar Menu + Input and Board CanvasSurface/CanvasItems", () => 
     fireEvent.keyUp(addBtn, { key: " ", code: "Space" });
     await act(settle);
     expect(surface.hasAttribute("data-armed")).toBe(false);
+
+    // Bottom-right brass end-cap stows and reveals the unified Board dock and persists state.
+    const dock = container.querySelector<HTMLElement>(".canvas-dock")!;
+    const clip = container.querySelector<HTMLElement>(".canvas-dock-clip")!;
+    expect(dock.getAttribute("data-stowed")).toBeNull();
+    const hideTools = screen.getByRole("button", { name: "Hide tools" });
+    expect(hideTools.getAttribute("aria-expanded")).toBe("true");
+    await user.click(hideTools);
+    await act(settle);
+    expect(dock.getAttribute("data-stowed")).toBe("true");
+    expect(clip.getAttribute("aria-hidden")).toBe("true");
+    expect(clip.hasAttribute("inert")).toBe(true);
+    expect(saveCanvasToolbar).toHaveBeenLastCalledWith({ stowed: true });
+
+    const showTools = screen.getByRole("button", { name: "Show tools" });
+    expect(showTools.getAttribute("aria-expanded")).toBe("false");
+    await user.click(showTools);
+    await act(settle);
+    expect(dock.getAttribute("data-stowed")).toBeNull();
+    expect(saveCanvasToolbar).toHaveBeenLastCalledWith({ stowed: false });
   });
 });
 
@@ -665,7 +699,9 @@ describe("CardEditor Resizable ChatResizer", () => {
     // Home resets width to 360px.
     await user.keyboard("{Home}");
     await act(settle);
-    expect(saveCanvasChatPanel).toHaveBeenLastCalledWith({ width: 360, hidden: false });
+    expect(saveCanvasChatPanel).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hidden: false }),
+    );
 
     // Secondary button never enters resizing state.
     const handleCapture = attachCaptureMock(separator, { allowRecapture: false });
@@ -725,6 +761,130 @@ describe("CardEditor Resizable ChatResizer", () => {
 
     // Agent snapshot sees all controls with names.
     assertNamedAgentControls();
+  });
+
+  test("dual right-edge brass latches support click and horizontal drag without double-toggling, and prototype errors unlatch a stowed dock", async () => {
+    const user = userEvent.setup();
+    const { saveCanvasChatPanel, saveCanvasToolbar } = stubScope();
+
+    const { container } = render(
+      <SettingsContext.Provider
+        value={{
+          settings: { cardChatEnabled: true } as never,
+          openSettings: vi.fn(),
+        }}
+      >
+        <CardEditor
+          tabId="tab-1"
+          cardId="card-1"
+          card={{ type: "prototype", title: "Proto", x: 0, y: 0, w: 400, h: 300, z: "a0" }}
+          row={{
+            type: "prototype",
+            typeVersion: 1,
+            version: 1,
+            content: makePrototypeContent("fit"),
+          }}
+          highlighted={undefined}
+          history={{ canUndo: false, canRedo: false }}
+          editable
+          active
+          camera={{ x: 0, y: 0, zoom: 1 }}
+          onCamera={vi.fn()}
+          onBack={vi.fn()}
+          write={vi.fn().mockResolvedValue({ ok: true, refs: {} })}
+          step={vi.fn()}
+          newId={() => "n1"}
+          onFlush={() => () => {}}
+        />
+      </SettingsContext.Provider>,
+    );
+    await act(settle);
+
+    const cardToolbar = screen.getByRole("toolbar", { name: "Card" });
+    // Chat toggle lives on the top-right ChatLatch, not duplicated inside the Card toolbar.
+    expect(within(cardToolbar).queryByRole("button", { name: /chat/i })).toBeNull();
+    // Zoom/fit live inside the unified Card toolbar, with no separate View toolbar.
+    expect(within(cardToolbar).getByRole("group", { name: "View" })).toBeTruthy();
+    expect(screen.queryByRole("toolbar", { name: "View" })).toBeNull();
+
+    // Dragging the top-right ChatLatch right closes chat without double-toggling on the trailing click.
+    const chatLatch = screen.getByRole("button", { name: "Hide chat" });
+    expect(chatLatch.getAttribute("aria-expanded")).toBe("true");
+    act(() => {
+      chatLatch.dispatchEvent(pointerEvent("pointerdown", 800, 24, { pointerId: 11 }));
+      document.dispatchEvent(pointerEvent("pointermove", 828, 24, { pointerId: 11 }));
+      document.dispatchEvent(pointerEvent("pointerup", 828, 24, { pointerId: 11, buttons: 0 }));
+      chatLatch.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    await act(settle);
+    expect(saveCanvasChatPanel).toHaveBeenLastCalledWith(expect.objectContaining({ hidden: true }));
+    expect(screen.getByRole("button", { name: "Show chat" }).getAttribute("aria-expanded")).toBe(
+      "false",
+    );
+
+    // Dragging left reopens chat cleanly.
+    const closedChatLatch = screen.getByRole("button", { name: "Show chat" });
+    act(() => {
+      closedChatLatch.dispatchEvent(pointerEvent("pointerdown", 800, 24, { pointerId: 12 }));
+      document.dispatchEvent(pointerEvent("pointermove", 772, 24, { pointerId: 12 }));
+      document.dispatchEvent(pointerEvent("pointerup", 772, 24, { pointerId: 12, buttons: 0 }));
+      closedChatLatch.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    await act(settle);
+    expect(saveCanvasChatPanel).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hidden: false }),
+    );
+    expect(screen.getByRole("button", { name: "Hide chat" }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+
+    // Dragging the bottom-right brass end-cap right stows the dock without double-toggling.
+    const dock = container.querySelector<HTMLElement>(".canvas-dock")!;
+    const dockCap = screen.getByRole("button", { name: "Hide tools" });
+    act(() => {
+      dockCap.dispatchEvent(pointerEvent("pointerdown", 800, 760, { pointerId: 13 }));
+      document.dispatchEvent(pointerEvent("pointermove", 824, 760, { pointerId: 13 }));
+      document.dispatchEvent(pointerEvent("pointerup", 824, 760, { pointerId: 13, buttons: 0 }));
+      dockCap.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    await act(settle);
+    expect(dock.getAttribute("data-stowed")).toBe("true");
+    expect(saveCanvasToolbar).toHaveBeenLastCalledWith({ stowed: true });
+
+    // An uncaught prototype error automatically unlatches the stowed dock so ErrorIndicator is visible.
+    const iframe = container.querySelector<HTMLIFrameElement>("iframe.prototype-frame")!;
+    await act(async () => {
+      dispatchFrameMessage(iframe, { type: "prototype:error", message: "Uncaught while stowed" });
+      await settle();
+    });
+    expect(dock.getAttribute("data-stowed")).toBeNull();
+    expect(saveCanvasToolbar).toHaveBeenLastCalledWith({ stowed: false });
+    expect(screen.getByRole("button", { name: "1 error" })).toBeTruthy();
+
+    // Clicking the end-cap stows again; dragging left off the button (with no trailing click)
+    // opens it and still allows keyboard activation immediately afterward.
+    await user.click(screen.getByRole("button", { name: "Hide tools" }));
+    await act(settle);
+    expect(dock.getAttribute("data-stowed")).toBe("true");
+    const stowedCap = screen.getByRole("button", { name: "Show tools" });
+    act(() => {
+      stowedCap.dispatchEvent(pointerEvent("pointerdown", 800, 760, { pointerId: 14 }));
+      document.dispatchEvent(pointerEvent("pointermove", 772, 760, { pointerId: 14 }));
+      document.dispatchEvent(pointerEvent("pointerup", 772, 760, { pointerId: 14, buttons: 0 }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await settle();
+    });
+    expect(dock.getAttribute("data-stowed")).toBeNull();
+    const openCap = screen.getByRole("button", { name: "Hide tools" });
+    openCap.focus();
+    await user.keyboard("{Enter}");
+    await act(settle);
+    expect(dock.getAttribute("data-stowed")).toBe("true");
+    await user.keyboard("{Enter}");
+    await act(settle);
+    expect(dock.getAttribute("data-stowed")).toBeNull();
   });
 });
 

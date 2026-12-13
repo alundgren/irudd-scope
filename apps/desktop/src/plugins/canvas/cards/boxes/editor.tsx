@@ -9,6 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import { bindDrag } from "@ui-sdk/core";
 import { usePart, usePrimitive } from "@ui-sdk/react/primitive";
+import { Trash2 } from "lucide-react";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
 import {
   anchorConnect,
@@ -30,7 +31,7 @@ import {
   useCanvasSurfaceController,
   viewportToCamera,
 } from "../../../../renderer/primitives/canvas-surface-react.tsx";
-import { BoardBar } from "../../board-bar.tsx";
+import { CanvasViewControls } from "../../board-bar.tsx";
 import type { CardEditorProps } from "../views.ts";
 import {
   BOX_HANDLES,
@@ -97,6 +98,7 @@ export function BoxesEditor({
   newId,
   onFlush,
   tools,
+  viewTools,
 }: CardEditorProps) {
   const content = raw as BoxesContent;
   const surface = useRef<HTMLDivElement>(null);
@@ -612,6 +614,17 @@ export function BoxesEditor({
     "div",
   );
 
+  const viewControls = (
+    <CanvasViewControls
+      separated={viewTools !== undefined}
+      zoom={camera.zoom}
+      fitTitle="Fit diagram"
+      onZoom={(direction) => surfaceController.zoomStep(direction, { reason: "trigger-press" })}
+      onResetZoom={() => surfaceController.resetZoom({ reason: "trigger-press" })}
+      onFit={handleFit}
+    />
+  );
+
   return (
     <div className="boxes-editor" style={{ "--boxes-zoom": camera.zoom } as CSSProperties}>
       {editable &&
@@ -619,7 +632,7 @@ export function BoxesEditor({
         createPortal(
           <div className="boxes-tools" role="group" aria-label="Diagram">
             <Button
-              size="sm"
+              size="xs"
               variant={drawingSection ? "default" : "ghost"}
               aria-pressed={drawingSection}
               title="Draw a section"
@@ -631,12 +644,20 @@ export function BoxesEditor({
             >
               Section
             </Button>
-            <Button size="sm" variant="ghost" disabled={!chosen} onClick={remove}>
-              Delete selected
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Delete selected"
+              title="Delete selected"
+              disabled={!chosen}
+              onClick={remove}
+            >
+              <Trash2 />
             </Button>
           </div>,
           tools,
         )}
+      {viewTools !== undefined ? viewTools && createPortal(viewControls, viewTools) : null}
       <CanvasSurface
         ref={surface}
         className={`boxes-surface${editable ? " boxes-surface-edit" : ""}`}
@@ -680,13 +701,7 @@ export function BoxesEditor({
       {undoBar && (
         <UndoBar text={undoBar} onUndo={() => step("undo")} onClose={() => setUndoBar(undefined)} />
       )}
-      <BoardBar
-        zoom={camera.zoom}
-        fitTitle="Fit diagram"
-        onZoom={(direction) => surfaceController.zoomStep(direction, { reason: "trigger-press" })}
-        onResetZoom={() => surfaceController.resetZoom({ reason: "trigger-press" })}
-        onFit={handleFit}
-      />
+      {viewTools === undefined && viewControls}
     </div>
   );
 }

@@ -16,11 +16,12 @@
 
 - **Search offers New canvas;** each opens a separate permanent tab named Untitled canvas. The
   name field starts the board toolbar.
-- **The board and card contents are borrowed surfaces.** The board is the gridded green mat; toolbars
-  and the zoom bar are Scope's compact tool controls. _Why:_ drawings are the person's
+- **The board and card contents are borrowed surfaces.** The board is the gridded green mat; the
+  unified right-edge toolbar uses Scope's compact tool controls. _Why:_ drawings are the person's
   content.
-- **The toolbar holds name, Add card, Undo, Redo and, for a selection, Open card when it is one card, Bring to
-  front, Send to back and Delete card.** A new card appears in the middle of the view, selected.
+- **The board toolbar holds name, Add card, Undo, Redo, selection actions (Open card labelled;
+  Bring to front, Send to back and Delete card as icon buttons), and zoom, Fit and Arrange.** A new
+  card appears in the middle of the view, selected.
 - **Navigation works like a design tool:** two-finger scroll pans, wheel scrolls, Shift+wheel
   goes sideways, pinch or Ctrl/Command+scroll zooms at the pointer, Space+drag and middle
   button pan. Zoom stays between 5% and 400%. The camera is saved with the tab and never enters
@@ -35,18 +36,20 @@
 
 ### Card editor
 
-- **The editor fills the tab with one small floating toolbar** at top left: Board, the title,
-  the card's own Undo and Redo, and its tools. The toolbar can be dragged or moved with arrow
-  keys, Home to reset; its place is shared by every card and survives restart.
+- **The board, boxes editor and UI prototype editor share one single-row telescoping toolbar**
+  docked at bottom right, mated flush to a full-height solid brass end-cap against the right edge
+  (or the left face of the Card chat divider when chat is open). Clicking or horizontally dragging
+  the brass end-cap stows or reveals the toolbar; it starts expanded and its open or stowed state
+  persists across boards, cards and restarts.
 - **Boxes cards:** drag on empty space draws a box; Section makes the next drag a section.
   Boxes snap to a 20-unit grid. Dragging from an edge strip connects boxes or creates a
-  connected box. Deleting offers Undo for six seconds.
+  connected box. Its unified toolbar holds Board, the title, the card's own Undo and Redo, Section,
+  a compact Delete selected icon button, and zoom and Fit. Deleting offers Undo for six seconds.
 - **UI prototype cards run live in a sandboxed frame** and are not edited by hand, so their
-  toolbar omits the title and hand-edit Undo and Redo. Tools: Screen, Viewport (Fit, Desktop
-  1280×800, Mobile 390×844), and an error count shown only after an uncaught error.
-- **Zoom and Fit unify onto the shared bottom-center view bar** across the board, boxes editor,
-  and UI prototype editor, instead of duplicating zoom buttons in the prototype card's floating
-  toolbar.
+  unified toolbar omits the title and hand-edit Undo and Redo. Tools: Board, Screen (when more than
+  one), Viewport (Fit, Desktop 1280×800, Mobile 390×844), an error count shown only after an
+  uncaught error, and zoom and Fit. If an uncaught error arrives while the toolbar is stowed, the
+  toolbar opens automatically so the error indicator stays visible.
 - **Fit viewport mode stays responsive full-bleed at 100%,** filling the card area; pan and zoom
   activate in Desktop 1280×800, Mobile 390×844, or whenever zoomed away from 100%.
 - **Plain wheel over a live prototype frame scrolls inside the prototype,** while
@@ -58,9 +61,11 @@
 
 ### Card chat
 
-- **Off until its lever in Settings is on.** Then each card editor keeps a resizable column on
-  its right: 360 px by default, 260 to 720, arrow keys to adjust and Home to reset. Width and
-  visibility persist across cards and restarts.
+- **Off until its lever in Settings is on.** Then each card editor shows a top-right brass latch
+  in a cast-iron pocket (flush against the right edge when chat is closed, or against the left face
+  of the chat divider when open) that clicks or horizontally drags to open and hide the resizable
+  column on its right: 360 px by default, 260 to 720, arrow keys to adjust and Home to reset. Width
+  and visibility persist across cards and restarts. The board omits the top-right latch.
 - **Hiding the column never stops a running turn.** Closing the card's editor does, ending
   with "Stopped"; switching tabs does not. A turn cut off by quitting ends with "Interrupted
   when Scope quit" and does not continue by itself.

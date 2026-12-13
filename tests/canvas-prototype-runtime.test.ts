@@ -175,12 +175,7 @@ async function idOf(page: Page, tabId: string, cardId: string, name: string) {
   )?.[0];
 }
 
-async function verifyResizerRecovery(
-  page: Page,
-  editor: ReturnType<Page["locator"]>,
-  chat: Page,
-  tools: ReturnType<Page["locator"]>,
-) {
+async function verifyResizerRecovery(page: Page, editor: ReturnType<Page["locator"]>, chat: Page) {
   const cardEditor = editor.locator(".canvas-card-editor");
   const resizer = editor.getByRole("separator", { name: "Resize chat panel" });
   const slot = editor.locator(".canvas-chat-slot");
@@ -241,7 +236,7 @@ async function verifyResizerRecovery(
   await chat.getByRole("button", { name: "Hide chat" }).click();
   await expect.poll(() => cardEditor.getAttribute("data-resizing")).toBeNull();
   await page.mouse.up();
-  await tools.getByRole("button", { name: "Show chat" }).click();
+  await editor.getByRole("button", { name: "Show chat" }).click();
   await resizer.waitFor();
 
   // Normal pointer drag commits the updated width and leaves resizing cleared.
@@ -448,7 +443,7 @@ test(
 
       // Zooming out in Fit widens the frame's logical viewport to fit more of the screen, and
       // resetting returns to 100%.
-      const viewBar = editor.getByRole("toolbar", { name: "View" });
+      const viewBar = tools.getByRole("group", { name: "View" });
       const zoomOut = viewBar.getByRole("button", { name: "Zoom out" });
       const resetZoom = viewBar.getByRole("button", { name: "Reset zoom" });
       const fitInnerWidth = (await inner())[0];
@@ -462,8 +457,12 @@ test(
       await expect.poll(async () => (await iframe.boundingBox())!.width).toBeCloseTo(fit.width, 0);
       await shows({ frame: true, chat: false });
 
-      // Uncaught errors show in a compact indicator until the prototype starts over.
+      // Stowing the unified toolbar hides it into the brass end-cap, and an uncaught prototype
+      // error automatically opens it again so the error indicator stays visible.
+      await editor.getByRole("button", { name: "Hide tools" }).click();
+      await editor.getByRole("button", { name: "Show tools" }).waitFor();
       await prototype.getByRole("button", { name: "Break" }).dispatchEvent("click");
+      await editor.getByRole("button", { name: "Hide tools" }).waitFor();
       const errors = tools.getByRole("button", { name: "1 error" });
       const errorLog = tools.getByRole("log", { name: "Prototype errors" });
       await errors.click();
@@ -614,13 +613,13 @@ test(
       const resizedChatWidth = (await editor.locator(".canvas-chat-slot").boundingBox())!.width;
       await chat.getByRole("button", { name: "Hide chat" }).click();
       await shows({ frame: true, chat: false });
-      await tools.getByRole("button", { name: "Show chat" }).click();
+      await editor.getByRole("button", { name: "Show chat" }).click();
       await shows({ frame: true, chat: true });
       expect((await editor.locator(".canvas-chat-slot").boundingBox())!.width).toBeCloseTo(
         resizedChatWidth,
         0,
       );
-      await verifyResizerRecovery(page, editor, chat, tools);
+      await verifyResizerRecovery(page, editor, chat);
       await shows({ frame: true, chat: true });
 
       await fixed.getByRole("button", { name: "Undo turn" }).click();

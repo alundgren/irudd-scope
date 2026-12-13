@@ -19,12 +19,14 @@ import {
   type Bounds,
 } from "../../renderer/primitives/canvas-surface-react.tsx";
 import { boardActions } from "./board-actions.ts";
-import { BoardBar } from "./board-bar.tsx";
+import { CanvasViewControls } from "./board-bar.tsx";
 import { BoardToolbar } from "./board-toolbar.tsx";
+import { CanvasDock } from "./canvas-dock.tsx";
 import { CardFrame, CORNERS, type Corner, type Frame } from "./card-frame.tsx";
 import { CARD_SIZE, type CanvasCamera, type CanvasOp, type CanvasSnapshot } from "./contract.ts";
 import { byOrder } from "./order.ts";
 import { snapFrame, type Guide } from "./snap.ts";
+import { useToolbarState } from "./toolbar-state.ts";
 import type { CanvasWrite } from "./use-canvas.ts";
 
 const BOARD = { board: true } as const;
@@ -244,22 +246,10 @@ export function Board({
   });
 
   const boardHistory = snapshot.history[""];
+  const { toolbar, loaded: toolbarLoaded, save: saveToolbar } = useToolbarState();
 
   return (
     <div className="canvas-board-view">
-      {editable && (
-        <BoardToolbar
-          name={name}
-          onRename={onRename}
-          history={boardHistory}
-          selected={activeSelected.length}
-          onAdd={actions.addCard}
-          onStep={step}
-          onOpen={() => onOpen(activeSelected[0])}
-          onRestack={actions.restack}
-          onDelete={actions.remove}
-        />
-      )}
       <CanvasSurface
         ref={surface}
         className="canvas-surface"
@@ -372,23 +362,44 @@ export function Board({
           );
         }}
       </CanvasSurface>
-      <BoardBar
-        zoom={zoomPercent / 100}
-        editable={editable && ordered.length > 0}
-        fitTitle="Fit all cards"
-        onZoom={(direction) => controller.zoomStep(direction, { reason: "trigger-press" })}
-        onResetZoom={() => controller.resetZoom({ reason: "trigger-press" })}
-        onFit={() => {
-          const bounds = boundsOf(ordered.map(([, card]) => card));
-          if (bounds) controller.fitTo(boundsToRect(bounds), undefined, { reason: "fit" });
-          else
-            controller.setViewport(
-              cameraToViewport({ x: -FIT_PADDING, y: -FIT_PADDING, zoom: 1 }),
-              { reason: "fit" },
-            );
-        }}
-        onArrange={actions.tidy}
-      />
+      <CanvasDock
+        label="Board"
+        stowed={toolbar.stowed}
+        ready={toolbarLoaded}
+        onStowedChange={(stowed) => saveToolbar({ stowed })}
+      >
+        {editable && (
+          <BoardToolbar
+            name={name}
+            onRename={onRename}
+            history={boardHistory}
+            selected={activeSelected.length}
+            onAdd={actions.addCard}
+            onStep={step}
+            onOpen={() => onOpen(activeSelected[0])}
+            onRestack={actions.restack}
+            onDelete={actions.remove}
+          />
+        )}
+        <CanvasViewControls
+          separated={editable}
+          zoom={zoomPercent / 100}
+          editable={editable && ordered.length > 0}
+          fitTitle="Fit all cards"
+          onZoom={(direction) => controller.zoomStep(direction, { reason: "trigger-press" })}
+          onResetZoom={() => controller.resetZoom({ reason: "trigger-press" })}
+          onFit={() => {
+            const bounds = boundsOf(ordered.map(([, card]) => card));
+            if (bounds) controller.fitTo(boundsToRect(bounds), undefined, { reason: "fit" });
+            else
+              controller.setViewport(
+                cameraToViewport({ x: -FIT_PADDING, y: -FIT_PADDING, zoom: 1 }),
+                { reason: "fit" },
+              );
+          }}
+          onArrange={actions.tidy}
+        />
+      </CanvasDock>
     </div>
   );
 }

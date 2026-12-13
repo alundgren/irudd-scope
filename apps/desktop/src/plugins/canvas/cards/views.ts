@@ -25,8 +25,12 @@ export type CardEditorProps = {
    * runs it before it closes or Scope quits, then waits for the writes. Returns the cleanup.
    */
   onFlush: (flush: () => void) => () => void;
-  /** Where the editor puts its own tools, inside the card's floating toolbar. Null until shown. */
+  /** Where the editor puts its own tools, inside the unified canvas toolbar. Null until shown. */
   tools: HTMLElement | null;
+  /** Where the editor puts its zoom and fit controls, inside the unified toolbar. Null until shown. */
+  viewTools?: HTMLElement | null;
+  /** Opens the unified toolbar if it is currently stowed (for example, on an uncaught prototype error). */
+  onOpenToolbar?: () => void;
 };
 
 /** What a card type's board picture gets: the content, and which saved card version it shows. */
@@ -54,7 +58,7 @@ export type CardView = {
   /**
    * False for card types that the person never edits by hand in the editor (such as UI
    * prototypes), omitting the redundant card title and hand-edit Undo/Redo buttons from the
-   * floating toolbar.
+   * unified toolbar.
    */
   directEdits?: boolean;
 };

@@ -45,7 +45,7 @@ function AddCard({ onAdd }: { onAdd: (type: string, label: string) => void }) {
         if (chosen) onAdd(chosen.type, chosen.label);
       }}
     >
-      <MenuTrigger render={<Button size="sm" />}>
+      <MenuTrigger render={<Button size="xs" />}>
         <Plus aria-hidden="true" /> Add card
       </MenuTrigger>
       <MenuContent align="start" aria-label="Card types">
@@ -70,7 +70,7 @@ export function HistoryButtons({
   return (
     <>
       <Button
-        size="icon-sm"
+        size="icon-xs"
         variant="ghost"
         aria-label={history?.undoLabel ? `Undo ${history.undoLabel}` : "Undo"}
         title="Undo · Ctrl+Z"
@@ -80,7 +80,7 @@ export function HistoryButtons({
         <Undo2 />
       </Button>
       <Button
-        size="icon-sm"
+        size="icon-xs"
         variant="ghost"
         aria-label={history?.redoLabel ? `Redo ${history.redoLabel}` : "Redo"}
         title="Redo · Ctrl+Shift+Z"
@@ -116,28 +116,46 @@ export function BoardToolbar({
   onDelete: () => void;
 }) {
   return (
-    <div className="canvas-toolbar fm-light" role="toolbar" aria-label="Board">
+    <>
       <CanvasName name={name} onRename={onRename} />
       <AddCard onAdd={onAdd} />
       <HistoryButtons history={history} onStep={onStep} />
       {selected === 1 && (
-        <Button size="sm" variant="ghost" title="Open · Enter" onClick={onOpen}>
+        <Button size="xs" variant="ghost" title="Open · Enter" onClick={onOpen}>
           <SquarePen /> Open card
         </Button>
       )}
       {selected > 0 && (
         <>
-          <Button size="sm" variant="ghost" onClick={() => onRestack(true)}>
-            <ArrowUpToLine /> Bring to front
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Bring to front"
+            title="Bring to front"
+            onClick={() => onRestack(true)}
+          >
+            <ArrowUpToLine />
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => onRestack(false)}>
-            <ArrowDownToLine /> Send to back
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Send to back"
+            title="Send to back"
+            onClick={() => onRestack(false)}
+          >
+            <ArrowDownToLine />
           </Button>
-          <Button size="sm" variant="ghost" onClick={onDelete}>
-            <Trash2 /> Delete card
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Delete card"
+            title="Delete card"
+            onClick={onDelete}
+          >
+            <Trash2 />
           </Button>
         </>
       )}
-    </div>
+    </>
   );
 }

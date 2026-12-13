@@ -32,7 +32,7 @@ import {
   viewportToCamera,
   type CanvasSurfaceController,
 } from "../../../../renderer/primitives/canvas-surface-react.tsx";
-import { BoardBar } from "../../board-bar.tsx";
+import { CanvasViewControls } from "../../board-bar.tsx";
 import type { CanvasCamera, CardContent } from "../../contract.ts";
 import type { CardEditorProps } from "../views.ts";
 import { assemblePrototypeHtml, prototypeParts, startScreen } from "./assemble.ts";
@@ -101,11 +101,12 @@ function useFrameReports(
   frame: RefObject<HTMLIFrameElement | null>,
   onScreen: (name: string) => void,
   onReady: () => void,
+  onError?: () => void,
 ) {
   const [errors, setErrors] = useState<string[]>([]);
   const ready = useRef(false);
-  const callbacks = useRef({ onScreen, onReady });
-  callbacks.current = { onScreen, onReady };
+  const callbacks = useRef({ onScreen, onReady, onError });
+  callbacks.current = { onScreen, onReady, onError };
   useEffect(() => {
     const listener = (event: MessageEvent) => {
       if (!frame.current || event.source !== frame.current.contentWindow) return;
@@ -116,8 +117,10 @@ function useFrameReports(
       }
       if (data.type === "prototype:navigate" && typeof data.screen === "string")
         callbacks.current.onScreen(data.screen);
-      if (data.type === "prototype:error")
+      if (data.type === "prototype:error") {
         setErrors((errors) => [...errors, String(data.message)].slice(-ERROR_LIMIT));
+        callbacks.current.onError?.();
+      }
     };
     window.addEventListener("message", listener);
     return () => window.removeEventListener("message", listener);
@@ -246,7 +249,7 @@ function ErrorIndicator({ errors, onClear }: { errors: string[]; onClear: () => 
       <PopoverTrigger
         render={
           <Button
-            size="sm"
+            size="xs"
             variant="ghost"
             className="prototype-error-button"
             title={errors.at(-1)}
@@ -303,6 +306,8 @@ function viewportStyleFor(
 export function PrototypeEditor({
   content,
   tools,
+  viewTools,
+  onOpenToolbar,
   active,
   camera,
   onCamera,
@@ -349,7 +354,7 @@ export function PrototypeEditor({
     shownScreen.current = name;
     setScreen(name);
   };
-  const reports = useFrameReports(frame, show, () => controller.bridge.release());
+  const reports = useFrameReports(frame, show, () => controller.bridge.release(), onOpenToolbar);
   useCameraBridge(frame, controller, active, () => setFitUnlocked(false));
 
   // Remount the sandboxed frame whenever the document rebuilds; updating srcDoc in place on a
@@ -394,6 +399,28 @@ export function PrototypeEditor({
     show(name);
     setReloads((reloads) => reloads + 1);
   }
+
+  const viewControls = (
+    <CanvasViewControls
+      separated={viewTools !== undefined}
+      zoom={zoomPercent / 100}
+      minZoom={MIN_ZOOM}
+      maxZoom={MAX_ZOOM}
+      fitTitle="Fit viewport"
+      resetDisabled={size ? resting : !fitUnlocked}
+      onZoom={(direction) => controller.zoomStep(direction, { reason: "trigger-press" })}
+      onResetZoom={() => {
+        setFitUnlocked(false);
+        setResting(true);
+        controller.resetZoom({ reason: "reset" });
+      }}
+      onFit={() => {
+        setFitUnlocked(false);
+        setResting(true);
+        controller.rest({ reason: "fit" });
+      }}
+    />
+  );
 
   return (
     <div className="prototype-editor">
@@ -450,6 +477,7 @@ export function PrototypeEditor({
           </div>,
           tools,
         )}
+      {viewTools !== undefined ? viewTools && createPortal(viewControls, viewTools) : null}
       <CanvasSurface
         className={`prototype-stage${size ? " prototype-stage-framed" : ""}`}
         aria-label="Prototype stage"
@@ -535,24 +563,7 @@ export function PrototypeEditor({
           );
         }}
       </CanvasSurface>
-      <BoardBar
-        zoom={zoomPercent / 100}
-        minZoom={MIN_ZOOM}
-        maxZoom={MAX_ZOOM}
-        fitTitle="Fit viewport"
-        resetDisabled={size ? resting : !fitUnlocked}
-        onZoom={(direction) => controller.zoomStep(direction, { reason: "trigger-press" })}
-        onResetZoom={() => {
-          setFitUnlocked(false);
-          setResting(true);
-          controller.resetZoom({ reason: "reset" });
-        }}
-        onFit={() => {
-          setFitUnlocked(false);
-          setResting(true);
-          controller.rest({ reason: "fit" });
-        }}
-      />
+      {viewTools === undefined && viewControls}
     </div>
   );
 }
