@@ -16,7 +16,11 @@ import type {
   AppLiveDriveTraceEntry,
   PendingDriveConfirmation,
 } from "../../capabilities/contract.ts";
-import { inspectExternalLinkUrl } from "../../capabilities/external-links-config.ts";
+import {
+  formatLinkPreviewHost,
+  inspectExternalLinkUrl,
+  stripBidiControlChars,
+} from "../../capabilities/external-links-config.ts";
 import type {
   AppCheckpointSummary,
   AppMigrationStatus,
@@ -170,6 +174,35 @@ function AppFloatingWindowView({
       onClose={onClose}
       label="app window"
     />
+  );
+}
+
+export function AppLinkPreviewPill({ preview }: { preview: AppLinkPreview }) {
+  const displayHost = formatLinkPreviewHost(preview.host);
+  return (
+    <div
+      className="app-link-preview"
+      data-testid="app-link-preview"
+      data-outside-allowlist={preview.outsideAllowlist ? "true" : undefined}
+      aria-live="polite"
+    >
+      <span className="app-link-preview-origin fm-mono" data-testid="app-link-preview-origin">
+        <span className="app-link-preview-scheme">{preview.scheme}</span>
+        <span className="app-link-preview-host" data-testid="app-link-preview-host">
+          <bdi dir="ltr">{displayHost}</bdi>
+        </span>
+      </span>
+      {preview.pathAndQuery && preview.pathAndQuery !== "/" && (
+        <span className="app-link-preview-path fm-mono" data-testid="app-link-preview-path">
+          {preview.pathAndQuery}
+        </span>
+      )}
+      {preview.outsideAllowlist && (
+        <span className="app-link-preview-badge" data-testid="app-link-preview-badge">
+          Outside allowlist
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -513,22 +546,7 @@ function AppStage({
                   onCloseWindow={onCloseWindow}
                 />
               ))}
-            {!safeReadOnly && linkPreview && (
-              <div
-                className="app-link-preview"
-                data-testid="app-link-preview"
-                data-outside-allowlist={linkPreview.outsideAllowlist ? "true" : undefined}
-                aria-live="polite"
-              >
-                <span className="app-link-preview-origin fm-mono">{linkPreview.origin}</span>
-                {linkPreview.pathAndQuery && linkPreview.pathAndQuery !== "/" && (
-                  <span className="app-link-preview-path fm-mono">{linkPreview.pathAndQuery}</span>
-                )}
-                {linkPreview.outsideAllowlist && (
-                  <span className="app-link-preview-badge">Outside allowlist</span>
-                )}
-              </div>
-            )}
+            {!safeReadOnly && linkPreview && <AppLinkPreviewPill preview={linkPreview} />}
             {linkToast && (
               <div className="app-link-toast" role="status" aria-live="polite">
                 <span className="app-link-toast-text">{linkToast}</span>
@@ -1373,7 +1391,7 @@ export function AppView({
               const confirmation = capabilitiesHost.confirmation;
               const inspected = inspectExternalLinkUrl(confirmation.url);
               if (!inspected) {
-                return <p className="app-confirm-url">{confirmation.url}</p>;
+                return <p className="app-confirm-url">{stripBidiControlChars(confirmation.url)}</p>;
               }
               return (
                 <div className="app-confirm-url-card" data-testid="app-confirm-url-card">

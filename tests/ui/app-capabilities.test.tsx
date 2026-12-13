@@ -7,11 +7,13 @@ import type { AppCapabilitiesSnapshot } from "../../apps/desktop/src/capabilitie
 import {
   createBurstRateLimiter,
   evaluateExternalLinkPolicy,
+  formatLinkPreviewHost,
   inspectExternalLinkUrl,
   matchesAllowedDomain,
   parseAllowedDomainsText,
   parseExternalLinksConfig,
   readExternalLinksConfig,
+  stripBidiControlChars,
   validateExternalUrl,
 } from "../../apps/desktop/src/capabilities/external-links.ts";
 import {
@@ -32,6 +34,7 @@ import {
 } from "../../apps/desktop/src/library/app-capability-store.ts";
 import { AppCapabilitiesPopover } from "../../apps/desktop/src/plugins/app/capabilities-popover.tsx";
 import { useAppCapabilitiesHost } from "../../apps/desktop/src/plugins/app/frame-host.ts";
+import { AppLinkPreviewPill } from "../../apps/desktop/src/plugins/app/view.tsx";
 import {
   assemblePrototypeHtml,
   prototypeParts,
@@ -115,6 +118,23 @@ describe("external-links and floating window validators", () => {
   test("validates external-link policy, allowed domains, subdomain matching, and URL display inspection", () => {
     expect(readExternalLinksConfig({})).toEqual({
       policy: "agent-confirm",
+      allowedDomains: [],
+    });
+    expect(readExternalLinksConfig(undefined)).toEqual({
+      policy: "agent-confirm",
+      allowedDomains: [],
+    });
+    // Malformed stored config fails closed to "always-confirm".
+    expect(readExternalLinksConfig({ policy: "bogus" })).toEqual({
+      policy: "always-confirm",
+      allowedDomains: [],
+    });
+    expect(readExternalLinksConfig({ allowedDomains: ["https://bad.example/path"] })).toEqual({
+      policy: "always-confirm",
+      allowedDomains: [],
+    });
+    expect(readExternalLinksConfig(["invalid"] as unknown as Record<string, unknown>)).toEqual({
+      policy: "always-confirm",
       allowedDomains: [],
     });
     expect(
@@ -206,6 +226,7 @@ describe("external-links and floating window validators", () => {
       "https://evil.example/exfil?secret=abc&extra=" + "x".repeat(120),
     );
     expect(inspected).toMatchObject({
+      scheme: "https://",
       origin: "https://evil.example",
       host: "evil.example",
       hasQuery: true,
@@ -213,6 +234,17 @@ describe("external-links and floating window validators", () => {
     });
     expect(inspectExternalLinkUrl("javascript:alert(1)")).toBeNull();
     expect(inspectExternalLinkUrl("https://user:pass@example.com/")).toBeNull();
+
+    // Bidi control characters are stripped and long hosts left-truncate to keep the trailing site visible.
+    expect(stripBidiControlChars("safe\u202Eevil\u202C\u2066iso\u2069\u200E\u200F\u061C.io")).toBe(
+      "safeeviliso.io",
+    );
+    const longHost = `accounts.google.com.${"a".repeat(55)}.${"b".repeat(55)}.${"c".repeat(55)}.evil.io:8443`;
+    const formattedHost = formatLinkPreviewHost(longHost);
+    expect(formattedHost.startsWith("…")).toBe(true);
+    expect(formattedHost.endsWith(".evil.io:8443")).toBe(true);
+    expect(formattedHost).not.toContain("accounts.google.com");
+    expect(formattedHost.length).toBeLessThanOrEqual(64);
   });
 
   test("enforces burst rate limits per key", () => {
@@ -1110,13 +1142,7 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
             }}
             title="Preview frame"
           />
-          {host.linkPreview && (
-            <div data-testid="pill">
-              {host.linkPreview.origin}
-              {host.linkPreview.pathAndQuery}|
-              {host.linkPreview.outsideAllowlist ? "outside" : "allowed"}
-            </div>
-          )}
+          {host.linkPreview && <AppLinkPreviewPill preview={host.linkPreview} />}
         </div>
       );
     }
@@ -1138,7 +1164,7 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
       );
       await settle();
     });
-    expect(screen.queryByTestId("pill")).toBeNull();
+    expect(screen.queryByTestId("app-link-preview")).toBeNull();
 
     // Valid nonce to allowed subdomain.
     await act(async () => {
@@ -1154,7 +1180,11 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
       );
       await settle();
     });
-    expect(screen.getByTestId("pill").textContent).toBe("https://api.github.com/repos|allowed");
+    expect(screen.getByTestId("app-link-preview-origin").textContent).toBe(
+      "https://api.github.com",
+    );
+    expect(screen.getByTestId("app-link-preview-path").textContent).toBe("/repos");
+    expect(screen.queryByTestId("app-link-preview-badge")).toBeNull();
 
     // Valid nonce to outside-allowlist host.
     await act(async () => {
@@ -1170,7 +1200,35 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
       );
       await settle();
     });
-    expect(screen.getByTestId("pill").textContent).toBe("https://evil.example/collect?x=1|outside");
+    expect(screen.getByTestId("app-link-preview-origin").textContent).toBe("https://evil.example");
+    expect(screen.getByTestId("app-link-preview-path").textContent).toBe("/collect?x=1");
+    expect(screen.getByTestId("app-link-preview-badge").textContent).toBe("Outside allowlist");
+
+    // 200+ char deceptive hostname left-truncates to preserve trailing evil.io and keeps badge rendered.
+    const deceptiveUrl = `https://accounts.google.com.${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.evil.io/login`;
+    expect(new URL(deceptiveUrl).hostname.length).toBeGreaterThanOrEqual(200);
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "scope:link-preview",
+            channel: mainChannel,
+            href: deceptiveUrl,
+          },
+          source: fakeFrameWindow as unknown as MessageEventSource,
+        }),
+      );
+      await settle();
+    });
+    const deceptivePill = screen.getByTestId("app-link-preview");
+    expect(deceptivePill.getAttribute("data-outside-allowlist")).toBe("true");
+    const deceptiveOrigin = screen.getByTestId("app-link-preview-origin").textContent ?? "";
+    expect(deceptiveOrigin.startsWith("https://…")).toBe(true);
+    expect(deceptiveOrigin.endsWith(".evil.io")).toBe(true);
+    expect(deceptiveOrigin).not.toContain("accounts.google.com");
+    const hostBdi = screen.getByTestId("app-link-preview-host").querySelector("bdi");
+    expect(hostBdi?.getAttribute("dir")).toBe("ltr");
+    expect(screen.getByTestId("app-link-preview-badge").textContent).toBe("Outside allowlist");
 
     // Invalid URL (credentials or javascript:) clears preview.
     await act(async () => {
@@ -1186,6 +1244,75 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
       );
       await settle();
     });
-    expect(screen.queryByTestId("pill")).toBeNull();
+    expect(screen.queryByTestId("app-link-preview")).toBeNull();
+  });
+
+  test("ignores scope:link-preview when external-links capability is disabled", async () => {
+    const tabId = "00000000-0000-4000-8000-000000000057";
+    const mainChannel = "chan-preview-disabled";
+    const fakeFrameWindow = { postMessage: vi.fn() };
+
+    Object.assign(window, {
+      scope: {
+        appCapabilities: vi.fn(async () => ({
+          tabId,
+          grants: {
+            "external-links": { enabled: false, config: {}, updatedAt: 1000 },
+            windows: { enabled: true, config: {}, updatedAt: null },
+            vfs: { enabled: false, config: {}, updatedAt: null },
+            "github-workspace": { enabled: false, config: {}, updatedAt: null },
+            ai: { enabled: false, config: {}, updatedAt: null },
+            "web-search": { enabled: false, config: {}, updatedAt: null },
+          },
+        })),
+        onAppCapabilitiesChanged: vi.fn(() => () => {}),
+        onAppVfsChanged: vi.fn(() => () => {}),
+        onAppGitHubWorkspaceChanged: vi.fn(() => () => {}),
+        registerAppFrame: vi.fn().mockResolvedValue(undefined),
+        unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
+        invokeAppCapability: vi.fn(),
+        confirmAppCapability: vi.fn(),
+      },
+    });
+
+    function DisabledPreviewHarness() {
+      const frameRef = useRef<HTMLIFrameElement | null>(null);
+      const host = useAppCapabilitiesHost({ tabId, mainFrame: frameRef, mainChannel });
+      return (
+        <div>
+          <iframe
+            ref={(el) => {
+              if (el) {
+                Object.defineProperty(el, "contentWindow", {
+                  configurable: true,
+                  value: fakeFrameWindow,
+                });
+              }
+              frameRef.current = el;
+            }}
+            title="Disabled preview frame"
+          />
+          {host.linkPreview && <AppLinkPreviewPill preview={host.linkPreview} />}
+        </div>
+      );
+    }
+
+    render(<DisabledPreviewHarness />);
+    await act(settle);
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "scope:link-preview",
+            channel: mainChannel,
+            href: "https://evil.example/should-not-show",
+          },
+          source: fakeFrameWindow as unknown as MessageEventSource,
+        }),
+      );
+      await settle();
+    });
+    expect(screen.queryByTestId("app-link-preview")).toBeNull();
   });
 });

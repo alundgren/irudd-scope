@@ -35,11 +35,24 @@ function safeSliceEnd(text: string, end: number): number {
   return end;
 }
 
+function isBidiControlCode(code: number): boolean {
+  return (
+    code === 0x061c ||
+    code === 0x200e ||
+    code === 0x200f ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2066 && code <= 0x2069)
+  );
+}
+
 function stripControlChars(text: string, preserveNewlines: boolean): string {
   let out = "";
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
-    if (code === 0x09 || code === 0x20 || (code >= 0x20 && code !== 0x7f)) {
+    if (isBidiControlCode(code)) {
+      continue;
+    }
+    if (code === 0x09 || (code >= 0x20 && code !== 0x7f)) {
       out += text[i]!;
     } else if (preserveNewlines && (code === 0x0a || code === 0x0d)) {
       out += "\n";
@@ -182,8 +195,8 @@ export function canonicalizeSearchUrl(rawUrl: string): CanonicalSearchUrl {
   }
   return {
     ok: true,
-    url: parsed.href,
-    host: parsed.hostname.toLowerCase(),
+    url: stripControlChars(parsed.href, false),
+    host: stripControlChars(parsed.hostname.toLowerCase(), false),
     truncated,
     credentialsStripped,
   };
@@ -238,6 +251,7 @@ export type WebSearchToolReply = {
   readonly results?: readonly WebSearchResultItem[];
   readonly detail?: WebSearchDetailItem;
   readonly totalResults: number;
+  readonly offset: number;
   readonly page: number;
   readonly pageSize: number;
   readonly returnedCount: number;
@@ -258,7 +272,7 @@ export type ParsedWebSearchInput =
       readonly mode: "page";
       readonly cursor: string;
       readonly searchId: string;
-      readonly page: number;
+      readonly offset: number;
       readonly pageSize: number;
     }
   | {
@@ -268,21 +282,21 @@ export type ParsedWebSearchInput =
       readonly cursor?: string;
     };
 
-export function encodeWebSearchCursor(searchId: string, page: number): string {
-  return `${searchId}:${page}`;
+export function encodeWebSearchCursor(searchId: string, offset: number): string {
+  return `${searchId}:${Math.max(0, Math.floor(offset))}`;
 }
 
-export function decodeWebSearchCursor(cursor: string): { searchId: string; page: number } | null {
+export function decodeWebSearchCursor(cursor: string): { searchId: string; offset: number } | null {
   const trimmed = cursor.trim();
   const colon = trimmed.lastIndexOf(":");
   if (colon <= 0 || colon === trimmed.length - 1) return null;
   const searchId = trimmed.slice(0, colon);
-  const pageRaw = trimmed.slice(colon + 1);
+  const offsetRaw = trimmed.slice(colon + 1);
   if (!/^[A-Za-z0-9_-]{4,64}$/.test(searchId)) return null;
-  if (!/^\d+$/.test(pageRaw)) return null;
-  const page = Number(pageRaw);
-  if (!Number.isSafeInteger(page) || page < 1 || page > 100) return null;
-  return { searchId, page };
+  if (!/^\d+$/.test(offsetRaw)) return null;
+  const offset = Number(offsetRaw);
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1000) return null;
+  return { searchId, offset };
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
@@ -344,7 +358,7 @@ export function parseWebSearchInput(
         mode: "page",
         cursor: rawCursor,
         searchId: decoded.searchId,
-        page: decoded.page,
+        offset: decoded.offset,
         pageSize,
       },
     };
@@ -524,16 +538,18 @@ export function formatWebSearchPageReply(
   cached: CachedWebSearch,
   options: {
     mode: "search" | "page";
-    page: number;
+    offset: number;
     pageSize: number;
     costUsd: number;
   },
 ): WebSearchToolReply {
   const totalResults = cached.results.length;
-  const startIndex = (options.page - 1) * options.pageSize;
-  const slice = cached.results.slice(startIndex, startIndex + options.pageSize);
-  const hasMore = startIndex + slice.length < totalResults;
-  const nextCursor = hasMore ? encodeWebSearchCursor(cached.searchId, options.page + 1) : null;
+  const offset = Math.max(0, Math.floor(options.offset));
+  const slice = cached.results.slice(offset, offset + options.pageSize);
+  const nextOffset = offset + slice.length;
+  const hasMore = nextOffset < totalResults;
+  const nextCursor = hasMore ? encodeWebSearchCursor(cached.searchId, nextOffset) : null;
+  const page = Math.floor(offset / options.pageSize) + 1;
   const anyPageItemTruncated = slice.some((item) => item.snippetTruncated);
   const truncated =
     cached.resultsTruncated ||
@@ -547,7 +563,8 @@ export function formatWebSearchPageReply(
     ...(options.mode === "search" && cached.summary ? { summary: cached.summary } : {}),
     results: slice.map(toCompactResultItem),
     totalResults,
-    page: options.page,
+    offset,
+    page,
     pageSize: options.pageSize,
     returnedCount: slice.length,
     hasMore,
@@ -569,8 +586,9 @@ export function formatWebSearchDetailReply(
   const item = cached.results[idx]!;
   const pageSize = DEFAULT_WEB_SEARCH_PAGE_SIZE;
   const page = Math.floor(idx / pageSize) + 1;
-  const hasMore = idx + 1 < cached.results.length;
-  const nextCursor = hasMore ? encodeWebSearchCursor(cached.searchId, page + 1) : null;
+  const nextOffset = idx + 1;
+  const hasMore = nextOffset < cached.results.length;
+  const nextCursor = hasMore ? encodeWebSearchCursor(cached.searchId, nextOffset) : null;
 
   return {
     mode: "detail",
@@ -585,6 +603,7 @@ export function formatWebSearchDetailReply(
       originalChars: item.originalChars,
     },
     totalResults: cached.results.length,
+    offset: idx,
     page,
     pageSize,
     returnedCount: 1,
@@ -654,14 +673,14 @@ export function serializeBoundedWebSearchReply(
     const trimmedItems = [...current.results];
     while (trimmedItems.length > 0) {
       trimmedItems.pop();
-      const startIndex = (current.page - 1) * current.pageSize;
-      const hasMore = startIndex + trimmedItems.length < current.totalResults;
+      const nextOffset = current.offset + trimmedItems.length;
+      const hasMore = nextOffset < current.totalResults;
       current = {
         ...current,
         results: trimmedItems,
         returnedCount: trimmedItems.length,
         hasMore,
-        nextCursor: hasMore ? encodeWebSearchCursor(current.searchId, current.page + 1) : null,
+        nextCursor: hasMore ? encodeWebSearchCursor(current.searchId, nextOffset) : null,
         truncated: true,
       };
       const next = fits(current);
@@ -674,6 +693,7 @@ export function serializeBoundedWebSearchReply(
     searchId: current.searchId,
     query: clampText(current.query, 80).text,
     totalResults: current.totalResults,
+    offset: current.offset,
     page: current.page,
     pageSize: current.pageSize,
     returnedCount: 0,

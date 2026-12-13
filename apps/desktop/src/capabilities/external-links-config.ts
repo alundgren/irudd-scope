@@ -7,6 +7,32 @@ export const DEFAULT_EXTERNAL_LINK_POLICY: ExternalLinkPolicy = "agent-confirm";
 export const MAX_ALLOWED_LINK_DOMAINS = 50;
 export const MAX_DOMAIN_LENGTH = 253;
 export const LONG_URL_WARNING_CHARS = 120;
+export const MAX_LINK_PREVIEW_HOST_CHARS = 64;
+
+const BIDI_CONTROL_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+/**
+ * Strips Unicode bidirectional control characters (overrides, isolates, and directional marks)
+ * so hostile URLs or text cannot spoof displayed hostnames or paths.
+ */
+export function stripBidiControlChars(text: string): string {
+  return text.replace(BIDI_CONTROL_RE, "");
+}
+
+/**
+ * Formats a host (with optional port) for the compact hover preview pill,
+ * stripping bidi control characters and truncating long hosts from the left
+ * so the trailing domain always stays visible.
+ */
+export function formatLinkPreviewHost(
+  rawHost: string,
+  maxChars = MAX_LINK_PREVIEW_HOST_CHARS,
+): string {
+  const clean = stripBidiControlChars(rawHost);
+  if (clean.length <= maxChars) return clean;
+  if (maxChars <= 1) return clean.slice(-Math.max(0, maxChars));
+  return `…${clean.slice(-(maxChars - 1))}`;
+}
 
 export type AppExternalLinksConfig = {
   readonly policy?: ExternalLinkPolicy;
@@ -29,6 +55,7 @@ export type ExternalLinkPolicyDecision = {
 
 export type ParsedExternalLinkDisplay = {
   readonly href: string;
+  readonly scheme: string;
   readonly origin: string;
   readonly host: string;
   readonly pathAndQuery: string;
@@ -186,13 +213,17 @@ export function parseExternalLinksConfig(raw: unknown): AppExternalLinksConfig {
 }
 
 /**
- * Safely reads persisted host `external-links` capability config, falling back to defaults if malformed.
+ * Safely reads persisted host `external-links` capability config. Unset config uses the
+ * default policy; malformed stored config fails closed to `"always-confirm"`.
  */
 export function readExternalLinksConfig(
   raw: Record<string, unknown> | undefined | null,
 ): EffectiveExternalLinksConfig {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+  if (raw === undefined || raw === null) {
     return { policy: DEFAULT_EXTERNAL_LINK_POLICY, allowedDomains: [] };
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { policy: "always-confirm", allowedDomains: [] };
   }
   try {
     const parsed = parseExternalLinksConfig(raw);
@@ -201,7 +232,7 @@ export function readExternalLinksConfig(
       allowedDomains: parsed.allowedDomains ?? [],
     };
   } catch {
-    return { policy: DEFAULT_EXTERNAL_LINK_POLICY, allowedDomains: [] };
+    return { policy: "always-confirm", allowedDomains: [] };
   }
 }
 
@@ -277,13 +308,18 @@ export function inspectExternalLinkUrl(rawUrl: string): ParsedExternalLinkDispla
   } catch {
     return null;
   }
-  const pathAndQuery = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  const href = stripBidiControlChars(parsed.href);
+  const scheme = `${parsed.protocol}//`;
+  const origin = stripBidiControlChars(parsed.origin);
+  const host = stripBidiControlChars(parsed.host);
+  const pathAndQuery = stripBidiControlChars(`${parsed.pathname}${parsed.search}${parsed.hash}`);
   const hasQuery = parsed.search.length > 0;
-  const isLongUrl = parsed.href.length > LONG_URL_WARNING_CHARS || parsed.search.length > 60;
+  const isLongUrl = href.length > LONG_URL_WARNING_CHARS || parsed.search.length > 60;
   return {
-    href: parsed.href,
-    origin: parsed.origin,
-    host: parsed.host,
+    href,
+    scheme,
+    origin,
+    host,
     pathAndQuery,
     hasQuery,
     isLongUrl,

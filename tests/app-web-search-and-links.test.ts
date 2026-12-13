@@ -8,11 +8,16 @@ import type { ElectronApplication, Page } from "@playwright/test";
 import { utcDayKey } from "../apps/desktop/src/capabilities/ai/config.ts";
 import { createOpenRouterAiClient } from "../apps/desktop/src/capabilities/ai/openrouter.ts";
 import {
+  buildCachedWebSearch,
+  decodeWebSearchCursor,
+  formatWebSearchDetailReply,
+  formatWebSearchPageReply,
   MAX_WEB_SEARCH_DETAIL_CHARS,
   MAX_WEB_SEARCH_SNIPPET_CHARS,
   MAX_WEB_SEARCH_SUMMARY_CHARS,
   MAX_WEB_SEARCH_TITLE_CHARS,
   MAX_WEB_SEARCH_URL_CHARS,
+  parseWebSearchInput,
   serializeBoundedWebSearchReply,
   type WebSearchToolReply,
 } from "../apps/desktop/src/capabilities/ai/web-search.ts";
@@ -485,10 +490,11 @@ test("web-search capability: dependency enforcement, ungranted rejection before 
     expect(p1.mode).toBe("search");
     expect(p1.totalResults).toBe(20);
     expect(p1.page).toBe(1);
+    expect(p1.offset).toBe(0);
     expect(p1.pageSize).toBe(5);
     expect(p1.returnedCount).toBe(5);
     expect(p1.hasMore).toBe(true);
-    expect(p1.nextCursor).toBe(`${p1.searchId}:2`);
+    expect(p1.nextCursor).toBe(`${p1.searchId}:5`);
     expect(p1.truncated).toBe(true);
     expect(p1.costUsd).toBe(0.004);
     expect((p1.summary ?? "").length).toBeLessThanOrEqual(MAX_WEB_SEARCH_SUMMARY_CHARS);
@@ -513,10 +519,11 @@ test("web-search capability: dependency enforcement, ungranted rejection before 
     expect(parsedPage2).not.toBeNull();
     const p2 = parsedPage2!;
     expect(p2.mode).toBe("page");
+    expect(p2.offset).toBe(5);
     expect(p2.page).toBe(2);
     expect(p2.returnedCount).toBe(5);
     expect(p2.hasMore).toBe(true);
-    expect(p2.nextCursor).toBe(`${p1.searchId}:3`);
+    expect(p2.nextCursor).toBe(`${p1.searchId}:10`);
     expect(p2.costUsd).toBe(0);
     expect(p2.results![0]!.resultId).toBe("r6");
 
@@ -732,6 +739,332 @@ test("web-search capability: dependency enforcement, ungranted rejection before 
     const abortedOutcome = await pendingRun;
     expect(abortedOutcome).toMatchObject({ ok: false, code: "aborted" });
     await expect.poll(() => webSearchAborted, { timeout: 3000 }).toBe(true);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("web_search offset cursors handle mixed pageSize, byte-cap trimming, detail cursors, and bidi stripping without skipping or repeating items", () => {
+  const citations = Array.from({ length: 12 }, (_, idx) => {
+    const n = idx + 1;
+    return {
+      url: `https://site-${n}.example.org/item/${n}`,
+      title: `\u202EResult ${n}\u2066 title\u2069\u200E\u200F\u061C`,
+      content: `Snippet body for item ${n} with \u202Ebidi\u202C control chars and enough text to exercise byte caps. ${"details ".repeat(18)}`,
+    };
+  });
+
+  const cached = buildCachedWebSearch({
+    query: "offset cursor verification",
+    summaryText: "Lead \u202Esummary\u2069 text",
+    citations,
+    nowMs: 1_000,
+    searchId: "ws_offsettest",
+  });
+
+  // Bidi override/isolate/directional marks are stripped from summary, titles, snippets, and details.
+  const bidiRe = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
+  expect(bidiRe.test(cached.summary)).toBe(false);
+  expect(cached.summary).toBe("Lead summary text");
+  for (const item of cached.results) {
+    expect(bidiRe.test(item.title)).toBe(false);
+    expect(bidiRe.test(item.snippet)).toBe(false);
+    expect(bidiRe.test(item.detailExcerpt)).toBe(false);
+  }
+
+  // Mixed pageSize sequence 1: pageSize 3 -> default (5) -> 4 covers r1..r12 with zero skips/repeats.
+  const collectedA: string[] = [];
+  const firstA = formatWebSearchPageReply(cached, {
+    mode: "search",
+    offset: 0,
+    pageSize: 3,
+    costUsd: 0.002,
+  });
+  expect(firstA.nextCursor).toBe("ws_offsettest:3");
+  collectedA.push(...(firstA.results ?? []).map((r) => r.resultId));
+
+  const parsedSecondA = parseWebSearchInput({ cursor: firstA.nextCursor });
+  expect(parsedSecondA.ok).toBe(true);
+  if (!parsedSecondA.ok || parsedSecondA.value.mode !== "page") throw new Error("Expected page");
+  expect(parsedSecondA.value.offset).toBe(3);
+  expect(parsedSecondA.value.pageSize).toBe(5);
+  const secondA = formatWebSearchPageReply(cached, {
+    mode: "page",
+    offset: parsedSecondA.value.offset,
+    pageSize: parsedSecondA.value.pageSize,
+    costUsd: 0,
+  });
+  expect(secondA.nextCursor).toBe("ws_offsettest:8");
+  collectedA.push(...(secondA.results ?? []).map((r) => r.resultId));
+
+  const parsedThirdA = parseWebSearchInput({ cursor: secondA.nextCursor, pageSize: 4 });
+  expect(parsedThirdA.ok).toBe(true);
+  if (!parsedThirdA.ok || parsedThirdA.value.mode !== "page") throw new Error("Expected page");
+  const thirdA = formatWebSearchPageReply(cached, {
+    mode: "page",
+    offset: parsedThirdA.value.offset,
+    pageSize: parsedThirdA.value.pageSize,
+    costUsd: 0,
+  });
+  expect(thirdA.hasMore).toBe(false);
+  expect(thirdA.nextCursor).toBeNull();
+  collectedA.push(...(thirdA.results ?? []).map((r) => r.resultId));
+  expect(collectedA).toEqual(Array.from({ length: 12 }, (_, i) => `r${i + 1}`));
+
+  // Mixed pageSize sequence 2: pageSize 7 -> 3 -> 5 covers r1..r12 with zero skips/repeats.
+  const collectedB: string[] = [];
+  let cursorB: string | null = null;
+  for (const requestedSize of [7, 3, 5]) {
+    const offset = cursorB ? decodeWebSearchCursor(cursorB)!.offset : 0;
+    const reply = formatWebSearchPageReply(cached, {
+      mode: cursorB ? "page" : "search",
+      offset,
+      pageSize: requestedSize,
+      costUsd: 0,
+    });
+    collectedB.push(...(reply.results ?? []).map((r) => r.resultId));
+    cursorB = reply.nextCursor;
+  }
+  expect(cursorB).toBeNull();
+  expect(collectedB).toEqual(Array.from({ length: 12 }, (_, i) => `r${i + 1}`));
+
+  // Detail reply uses offset-based nextCursor pointing directly to the next item.
+  const detailR1 = formatWebSearchDetailReply(cached, "r1")!;
+  expect(detailR1.offset).toBe(0);
+  expect(detailR1.hasMore).toBe(true);
+  expect(detailR1.nextCursor).toBe("ws_offsettest:1");
+  const detailR12 = formatWebSearchDetailReply(cached, "r12")!;
+  expect(detailR12.offset).toBe(11);
+  expect(detailR12.hasMore).toBe(false);
+  expect(detailR12.nextCursor).toBeNull();
+
+  // Byte-cap trimming recomputes hasMore and nextCursor from offset + returnedItems.length so popped items are delivered next.
+  const capBytes = 1050;
+  const collectedTrimmed: string[] = [];
+  let nextOffset = 0;
+  let sawTrimmedPage = false;
+  for (let guard = 0; guard < 20; guard++) {
+    const rawPage = formatWebSearchPageReply(cached, {
+      mode: guard === 0 ? "search" : "page",
+      offset: nextOffset,
+      pageSize: 5,
+      costUsd: 0,
+    });
+    const serialized = serializeBoundedWebSearchReply(rawPage, capBytes);
+    expect(new TextEncoder().encode(JSON.stringify(serialized)).byteLength).toBeLessThanOrEqual(
+      capBytes,
+    );
+    const parsed = JSON.parse(serialized) as WebSearchToolReply;
+    const ids = (parsed.results ?? []).map((r) => r.resultId);
+    expect(ids.length).toBeGreaterThan(0);
+    if (ids.length < (rawPage.results?.length ?? 0)) {
+      sawTrimmedPage = true;
+      expect(parsed.truncated).toBe(true);
+    }
+    collectedTrimmed.push(...ids);
+    if (!parsed.hasMore) {
+      expect(parsed.nextCursor).toBeNull();
+      break;
+    }
+    expect(parsed.nextCursor).toBe(`ws_offsettest:${nextOffset + ids.length}`);
+    nextOffset = decodeWebSearchCursor(parsed.nextCursor!)!.offset;
+  }
+  expect(sawTrimmedPage).toBe(true);
+  expect(collectedTrimmed).toEqual(Array.from({ length: 12 }, (_, i) => `r${i + 1}`));
+});
+
+test("web_search does not populate cache after mid-search revoke and propagates recordSpend failure as fatal", async () => {
+  const h = await createServiceHarness();
+  try {
+    await h.service.setGrant({ tabId: h.tabA.id, capability: "web-search", enabled: true });
+
+    // 1. Mid-search revoke: allow OpenRouter search HTTP to finish AFTER web-search is revoked.
+    let releaseSearch!: () => void;
+    const releaseSearchPromise = new Promise<void>((resolve) => {
+      releaseSearch = resolve;
+    });
+    let searchInFlight!: () => void;
+    const searchInFlightPromise = new Promise<void>((resolve) => {
+      searchInFlight = resolve;
+    });
+
+    h.fake.setChatHandler(async (body, _req, res, idx) => {
+      if (Array.isArray(body.plugins) && body.plugins.some((p) => p.id === "web")) {
+        searchInFlight();
+        await releaseSearchPromise;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            id: "gen-revoked-search",
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: "assistant",
+                  content: "Late summary",
+                  annotations: [
+                    {
+                      type: "url_citation",
+                      url_citation: {
+                        url: "https://late.example.org/1",
+                        title: "Late Result",
+                        content: "Late content",
+                      },
+                    },
+                  ],
+                },
+                finish_reason: "stop",
+              },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20, cost: 0.001 },
+          }),
+        );
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(
+        sseChunk({
+          id: `gen-revoke-step-${idx}`,
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call-revoke-ws",
+                    type: "function",
+                    function: {
+                      name: "web_search",
+                      arguments: JSON.stringify({ query: "revoked mid-flight" }),
+                    },
+                  },
+                ],
+              },
+              finish_reason: "tool_calls",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.001 },
+        }),
+      );
+      res.end("data: [DONE]\n\n");
+    });
+
+    const revokedRunPromise = h.service.invoke({
+      tabId: h.tabA.id,
+      channel: h.channel,
+      capability: "ai",
+      method: "run",
+      args: { prompt: "Search then revoke", tools: ["web_search"] },
+    });
+    await searchInFlightPromise;
+    await h.service.setGrant({ tabId: h.tabA.id, capability: "web-search", enabled: false });
+    releaseSearch();
+    const revokedRun = await revokedRunPromise;
+    expect(revokedRun).toMatchObject({ ok: false, denied: true, code: "revoked" });
+
+    // Confirm no search log with a cached searchId was written for the revoked search.
+    const logs = await h.artifacts.appCapabilities.readLog(h.tabA.id, 20);
+    const revokedLog = logs.find(
+      (entry) =>
+        entry.capability === "web-search" && entry.method === "search" && entry.status === "denied",
+    );
+    expect(revokedLog).toBeTruthy();
+
+    // 2. recordSpend failure after a paid web_search stops the run fatally rather than returning a non-fatal tool error.
+    await h.service.setGrant({ tabId: h.tabA.id, capability: "web-search", enabled: true });
+    let modelStepsAfterSearch = 0;
+    h.fake.setChatHandler((body, _req, res, idx) => {
+      if (Array.isArray(body.plugins) && body.plugins.some((p) => p.id === "web")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            id: "gen-spend-fail",
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: "assistant",
+                  content: "Paid search result",
+                  annotations: [
+                    {
+                      type: "url_citation",
+                      url_citation: {
+                        url: "https://paid.example.org/1",
+                        title: "Paid Result",
+                        content: "Paid content",
+                      },
+                    },
+                  ],
+                },
+                finish_reason: "stop",
+              },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20, cost: 0.003 },
+          }),
+        );
+        return;
+      }
+      const toolMsgs = body.messages.filter((m) => m.role === "tool");
+      if (toolMsgs.length > 0) {
+        modelStepsAfterSearch += 1;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(
+        sseChunk({
+          id: `gen-spend-step-${idx}`,
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call-spend-ws",
+                    type: "function",
+                    function: {
+                      name: "web_search",
+                      arguments: JSON.stringify({ query: "spend write fails" }),
+                    },
+                  },
+                ],
+              },
+              finish_reason: "tool_calls",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.001 },
+        }),
+      );
+      res.end("data: [DONE]\n\n");
+    });
+
+    const originalRecordSpend = h.store.recordAppAiSpend.bind(h.store);
+    let spendCalls = 0;
+    const spendSpy = vi.spyOn(h.store, "recordAppAiSpend").mockImplementation(async (entry) => {
+      spendCalls += 1;
+      // First spend write is the initial model step; second spend write is the paid web_search.
+      if (spendCalls === 2) {
+        throw new Error("Simulated SQLite spend write failure");
+      }
+      return originalRecordSpend(entry);
+    });
+    try {
+      const spendFailRun = await h.service.invoke({
+        tabId: h.tabA.id,
+        channel: h.channel,
+        capability: "ai",
+        method: "run",
+        args: { prompt: "Trigger spend failure", tools: ["web_search"] },
+      });
+      expect(spendFailRun).toMatchObject({
+        ok: false,
+        code: "provider-error",
+        error: "Simulated SQLite spend write failure",
+      });
+      expect(modelStepsAfterSearch).toBe(0);
+    } finally {
+      spendSpy.mockRestore();
+    }
   } finally {
     await h.cleanup();
   }
@@ -1068,6 +1401,7 @@ test("Electron E2E: web_search tool loop, preview lock, link preview pill, and e
       <div id="status">idle</div>
       <button id="search-btn" type="button">Run Web Search</button>
       <a id="disguised-link" href="https://evil.example/collect?secret=topsecret&pad=${"z".repeat(120)}">https://github.com/safe-repo</a>
+      <a id="long-host-link" href="https://accounts.google.com.${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.evil.io/login">Google Account</a>
       <a id="allowed-link" href="https://api.github.com/repos/alundgren/irudd-scope">GitHub API</a>
     `;
     const e2eJs = `
@@ -1165,6 +1499,21 @@ test("Electron E2E: web_search tool loop, preview lock, link preview pill, and e
     await previewPill.waitFor({ timeout: 5_000 });
     expect(await previewPill.textContent()).toContain("https://evil.example");
     expect(await previewPill.textContent()).toContain("Outside allowlist");
+
+    // Hover a 200-char deceptive hostname and verify trailing `evil.io` and `Outside allowlist` badge stay visible without overflowing.
+    await mainFrame.locator("#long-host-link").hover();
+    await expect.poll(() => previewPill.textContent(), { timeout: 5_000 }).toContain("evil.io");
+    expect(await previewPill.textContent()).toContain("Outside allowlist");
+    expect(await previewPill.textContent()).not.toContain("accounts.google.com");
+    const stageBox = await pane(page).locator(".app-stage").boundingBox();
+    const pillBox = await previewPill.boundingBox();
+    const badgeBox = await previewPill.getByTestId("app-link-preview-badge").boundingBox();
+    expect(stageBox).not.toBeNull();
+    expect(pillBox).not.toBeNull();
+    expect(badgeBox).not.toBeNull();
+    expect(pillBox!.x + pillBox!.width).toBeLessThanOrEqual(stageBox!.x + stageBox!.width + 1);
+    expect(badgeBox!.width).toBeGreaterThan(0);
+    expect(badgeBox!.x + badgeBox!.width).toBeLessThanOrEqual(pillBox!.x + pillBox!.width + 1);
 
     // Moving away clears the pill; keyboard focusing the allowed link shows it without the outside-allowlist badge.
     await mainFrame.locator("#status").hover();

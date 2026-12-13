@@ -794,6 +794,10 @@ export function useAppCapabilitiesHost({
         return;
       }
       if (data.type === "scope:link-preview") {
+        if (!snapshotRef.current?.grants["external-links"].enabled) {
+          setLinkPreviewState((prev) => (prev?.channel === entry.channel ? null : prev));
+          return;
+        }
         if (data.href === null || data.href === "") {
           setLinkPreviewState((prev) => (prev?.channel === entry.channel ? null : prev));
           return;

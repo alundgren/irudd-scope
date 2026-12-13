@@ -1163,7 +1163,7 @@ export class AppAiRunner {
         }
         const reply = formatWebSearchPageReply(cached, {
           mode: "page",
-          page: parsed.value.page,
+          offset: parsed.value.offset,
           pageSize: parsed.value.pageSize,
           costUsd: 0,
         });
@@ -1175,6 +1175,7 @@ export class AppAiRunner {
             query: cached.query,
             searchId: cached.searchId,
             cursor: parsed.value.cursor,
+            offset: reply.offset,
             page: reply.page,
             pageSize: reply.pageSize,
             totalResults: reply.totalResults,
@@ -1392,8 +1393,49 @@ export class AppAiRunner {
             completionTokens: searchResponse.completionTokens,
             createdAt: this.now(),
           });
+        } catch (spendFailure) {
+          const detail =
+            spendFailure instanceof Error ? spendFailure.message : String(spendFailure);
+          await recordSearchLog({
+            method: "search",
+            args: {
+              mode: "search",
+              query: parsed.value.query,
+              model: searchModel,
+              costUsd: billedUsd,
+            },
+            status: "error",
+            detail,
+          });
+          throw new FatalRunError(detail, "provider-error", false);
         } finally {
           this.pendingSpend.delete(spendToken);
+        }
+
+        if (signal.aborted) {
+          throw new Error("Aborted");
+        }
+        const postSearchGrants = (await this.deps.artifacts.appCapabilities.readGrants(tabId))
+          .grants;
+        if (signal.aborted) {
+          throw new Error("Aborted");
+        }
+        if (!postSearchGrants.ai.enabled || !postSearchGrants["web-search"].enabled) {
+          const detail = !postSearchGrants.ai.enabled
+            ? `Capability "ai" was revoked (${INTERRUPTED_DETAIL}).`
+            : `Capability "web-search" was revoked (${INTERRUPTED_DETAIL}).`;
+          await recordSearchLog({
+            method: "search",
+            args: {
+              mode: "search",
+              query: parsed.value.query,
+              model: searchModel,
+              costUsd: billedUsd,
+            },
+            status: "denied",
+            detail,
+          });
+          throw new FatalRunError(detail, "revoked", true);
         }
 
         const cached = buildCachedWebSearch({
@@ -1406,7 +1448,7 @@ export class AppAiRunner {
 
         const reply = formatWebSearchPageReply(cached, {
           mode: "search",
-          page: 1,
+          offset: 0,
           pageSize: parsed.value.pageSize,
           costUsd: billedUsd,
         });
@@ -1419,6 +1461,7 @@ export class AppAiRunner {
             query: parsed.value.query,
             searchId: cached.searchId,
             model: searchModel,
+            offset: reply.offset,
             page: reply.page,
             pageSize: reply.pageSize,
             totalResults: reply.totalResults,
