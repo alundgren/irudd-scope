@@ -1,6 +1,22 @@
 // Runtime SDK imported as `@scope/app` through the sandboxed frame's import map.
 // Communicates with the host over postMessage stamped with the per-mount `channel` nonce.
 
+import {
+  createPreviewGitHubWorkspaceSnapshot,
+  type AppGitHubWorkspaceSnapshot,
+  type AppGitHubWorkspaceSyncStatus,
+  type WorkspaceBoard,
+  type WorkspaceBoardRef,
+  type WorkspaceCommitPair,
+  type WorkspaceIssueDetail,
+  type WorkspaceIssueFacts,
+  type WorkspaceMilestone,
+  type WorkspacePullRequestDetail,
+  type WorkspacePullRequestDetailResult,
+  type WorkspacePullRequestFacts,
+  type WorkspaceRepository,
+  type WorkspaceTransition,
+} from "./github-workspace/types.ts";
 import { MemoryVfs } from "./vfs/memory.ts";
 import { FileError, isFileErrorReason } from "./vfs/paths.ts";
 import type {
@@ -17,6 +33,8 @@ import type {
 
 export { FileError };
 export type {
+  AppGitHubWorkspaceSnapshot,
+  AppGitHubWorkspaceSyncStatus,
   VfsApplyResult,
   VfsChangeEvent,
   VfsEntry,
@@ -26,6 +44,17 @@ export type {
   VfsRef,
   VfsRevision,
   VfsSnapshot,
+  WorkspaceBoard,
+  WorkspaceBoardRef,
+  WorkspaceCommitPair,
+  WorkspaceIssueDetail,
+  WorkspaceIssueFacts,
+  WorkspaceMilestone,
+  WorkspacePullRequestDetail,
+  WorkspacePullRequestDetailResult,
+  WorkspacePullRequestFacts,
+  WorkspaceRepository,
+  WorkspaceTransition,
 };
 
 export type AppWindowContext = {
@@ -132,6 +161,32 @@ const pending = new Map<
 const messageWatchers = new Set<(message: AppWindowMessage) => void>();
 const grantWatchers = new Set<(grants: Record<string, boolean>) => void>();
 const vfsWatchers = new Set<(event: VfsChangeEvent) => void>();
+const githubWatchers = new Set<(snapshot: AppGitHubWorkspaceSnapshot) => void>();
+let latestGitHubSnapshot: AppGitHubWorkspaceSnapshot | null = null;
+let latestGitHubGeneration = -1;
+
+function deliverGitHubSnapshot(
+  raw: AppGitHubWorkspaceSnapshot,
+  fromCall = false,
+): AppGitHubWorkspaceSnapshot {
+  const frozen = deepFreeze(raw);
+  if (!fromCall && frozen.generation < latestGitHubGeneration) {
+    return latestGitHubSnapshot ?? frozen;
+  }
+  const changed = latestGitHubSnapshot === null || frozen.generation !== latestGitHubGeneration;
+  latestGitHubGeneration = Math.max(latestGitHubGeneration, frozen.generation);
+  latestGitHubSnapshot = frozen;
+  if (changed) {
+    for (const watcher of githubWatchers) {
+      try {
+        watcher(frozen);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+  }
+  return frozen;
+}
 
 function post(message: Record<string, unknown>) {
   if (window.parent !== window && channel) {
@@ -191,7 +246,15 @@ function handleHostMessage(event: MessageEvent) {
   }
 
   if (data.type === "scope:capability-grants" && data.grants && typeof data.grants === "object") {
+    const prevGitHubEnabled = Boolean(currentGrants["github-workspace"]);
     currentGrants = { ...(data.grants as Record<string, boolean>) };
+    const nextGitHubEnabled = Boolean(currentGrants["github-workspace"]);
+    if (!nextGitHubEnabled) {
+      latestGitHubSnapshot = null;
+      latestGitHubGeneration = -1;
+    } else if (!prevGitHubEnabled && githubWatchers.size > 0) {
+      void githubWorkspace.snapshot().catch(() => {});
+    }
     const snapshot = { ...currentGrants };
     for (const watcher of grantWatchers) {
       try {
@@ -212,6 +275,15 @@ function handleHostMessage(event: MessageEvent) {
         console.error(error);
       }
     }
+    return;
+  }
+
+  if (
+    data.type === "scope:github-workspace-snapshot" &&
+    data.snapshot &&
+    typeof data.snapshot === "object"
+  ) {
+    deliverGitHubSnapshot(data.snapshot as AppGitHubWorkspaceSnapshot);
   }
 }
 
@@ -497,6 +569,78 @@ export const vfs = Object.freeze({
         }
       },
     };
+  },
+});
+
+let previewGitHubSnapshotCache: AppGitHubWorkspaceSnapshot | null = null;
+function previewGitHubSnapshot(): AppGitHubWorkspaceSnapshot {
+  if (!previewGitHubSnapshotCache) {
+    previewGitHubSnapshotCache = deepFreeze(
+      createPreviewGitHubWorkspaceSnapshot(readPrototypeData("githubWorkspace")),
+    );
+  }
+  return previewGitHubSnapshotCache;
+}
+
+const PREVIEW_GITHUB_ERROR = "GitHub workspace is not connected in preview.";
+
+export const githubWorkspace = Object.freeze({
+  async snapshot(): Promise<AppGitHubWorkspaceSnapshot> {
+    if (isPreview) return previewGitHubSnapshot();
+    const res = await callCapability<AppGitHubWorkspaceSnapshot>(
+      "github-workspace",
+      "snapshot",
+      {},
+    );
+    return deliverGitHubSnapshot(res, true);
+  },
+  watch(listener: (snapshot: AppGitHubWorkspaceSnapshot) => void): () => void {
+    if (isPreview) {
+      try {
+        listener(previewGitHubSnapshot());
+      } catch (error) {
+        console.error(error);
+      }
+      return () => {};
+    }
+    githubWatchers.add(listener);
+    if (latestGitHubSnapshot) {
+      try {
+        listener(latestGitHubSnapshot);
+      } catch (error) {
+        console.error(error);
+      }
+    } else if (currentGrants["github-workspace"]) {
+      void githubWorkspace.snapshot().catch(() => {});
+    }
+    return () => {
+      githubWatchers.delete(listener);
+    };
+  },
+  async sync(): Promise<AppGitHubWorkspaceSnapshot> {
+    if (isPreview) throw new Error(PREVIEW_GITHUB_ERROR);
+    const res = await callCapability<AppGitHubWorkspaceSnapshot>("github-workspace", "sync", {});
+    return deliverGitHubSnapshot(res, true);
+  },
+  async prDetail(
+    nodeId: string,
+    captured?: WorkspaceCommitPair,
+  ): Promise<WorkspacePullRequestDetail> {
+    if (isPreview) throw new Error(PREVIEW_GITHUB_ERROR);
+    return callCapability<WorkspacePullRequestDetail>("github-workspace", "prDetail", {
+      nodeId,
+      ...(captured !== undefined ? { captured } : {}),
+    });
+  },
+  async loadPrDetails(nodeIds: readonly string[]): Promise<WorkspacePullRequestDetailResult[]> {
+    if (isPreview) throw new Error(PREVIEW_GITHUB_ERROR);
+    return callCapability<WorkspacePullRequestDetailResult[]>("github-workspace", "loadPrDetails", {
+      nodeIds,
+    });
+  },
+  async issueDetail(nodeId: string): Promise<WorkspaceIssueDetail> {
+    if (isPreview) throw new Error(PREVIEW_GITHUB_ERROR);
+    return callCapability<WorkspaceIssueDetail>("github-workspace", "issueDetail", { nodeId });
   },
 });
 

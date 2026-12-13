@@ -10,9 +10,11 @@ import {
   type WorkspacePullRequestDetail,
   type WorkspacePullRequestFacts,
   type WorkspaceRepository,
-  type WorkspaceSnapshot,
 } from "@irudd-scope/protocol/github-workspace";
-import type { GitHubWorkspaceStore } from "../../library/github-workspace-store.ts";
+import type {
+  GitHubWorkspaceStore,
+  WorkspaceTabSnapshot,
+} from "../../library/github-workspace-store.ts";
 import { WorkspaceGitHubClient, type SlimIssueRecord } from "./gh.ts";
 import { WorkspaceGitHubError } from "./transport.ts";
 
@@ -347,7 +349,7 @@ export class GitHubWorkspaceSync {
     return group.run;
   }
 
-  async sync(tabId: string): Promise<WorkspaceSnapshot> {
+  async sync(tabId: string): Promise<WorkspaceTabSnapshot> {
     await this.reconcile();
     const group = [...this.groups.values()].find((entry) => entry.tabs.has(tabId));
     if (!group)
@@ -549,7 +551,7 @@ export class GitHubWorkspaceSync {
         },
       };
 
-      let committed: WorkspaceSnapshot | undefined;
+      let committed: WorkspaceTabSnapshot | undefined;
       for (const tabId of [...group.tabs]) {
         signal.throwIfAborted();
         committed = await this.store.commitSync(tabId, commitPayload, signal);

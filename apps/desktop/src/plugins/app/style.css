@@ -160,8 +160,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--fm-space-3);
-  width: 340px;
-  max-width: min(340px, 90vw);
+  width: 360px;
+  max-width: min(360px, 90vw);
+  max-height: min(80vh, 580px);
+  overflow-y: auto;
   padding: var(--fm-space-3);
 }
 .app-capabilities-head {
@@ -230,6 +232,55 @@
 }
 .app-capability-dep {
   color: var(--fm-bone-quiet);
+}
+.app-capability-config {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fm-space-2);
+  margin-top: var(--fm-space-1);
+  padding: var(--fm-space-2);
+  border: 1px solid var(--fm-steel-700);
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-steel-900);
+}
+.app-capability-config-status {
+  margin: 0;
+  color: var(--fm-bone-dim);
+  font-size: var(--fm-text-detail);
+}
+.app-capability-field,
+.app-capability-board-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fm-space-1);
+}
+.app-capability-field > span,
+.app-capability-field-label {
+  color: var(--fm-bone-dim);
+  font-size: var(--fm-text-detail);
+  font-weight: var(--fm-weight-strong);
+}
+.app-capability-board-row {
+  display: flex;
+  gap: var(--fm-space-1);
+}
+.app-capability-board-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.app-capability-board-number {
+  width: 64px;
+  flex: none;
+}
+.app-capability-config-error {
+  margin: 0;
+  color: var(--fm-danger-text);
+  font-size: var(--fm-text-detail);
+}
+.app-capability-config-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--fm-space-2);
 }
 .app-link-toast {
   position: absolute;

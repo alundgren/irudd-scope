@@ -9,18 +9,21 @@ import {
   SetAppCapabilityRequest,
   UnregisterAppFrameRequest,
 } from "../../capabilities/contract.ts";
+import type { GitHubWorkspaceSync } from "../../capabilities/github-workspace/sync.ts";
 import { AppCapabilitiesService } from "../../capabilities/service.ts";
 import type { MainPluginContext } from "../main-api.ts";
 import { CreateAppRequest, PromotePrototypeRequest } from "./contract.ts";
 
-export function registerAppIpc({
-  window,
-  handle,
-  lifecycle,
-  artifacts,
-  workspace,
-}: MainPluginContext) {
-  const capabilities = new AppCapabilitiesService({ window, artifacts, workspace });
+export function registerAppIpc(
+  { window, handle, lifecycle, artifacts, workspace }: MainPluginContext,
+  options?: { githubWorkspaceSync?: GitHubWorkspaceSync },
+) {
+  const capabilities = new AppCapabilitiesService({
+    window,
+    artifacts,
+    workspace,
+    githubWorkspaceSync: options?.githubWorkspaceSync,
+  });
 
   handle("scope:create-app", (input) => lifecycle.createAppTab(decode(CreateAppRequest, input)));
   handle("scope:promote-prototype-to-app", (input) =>

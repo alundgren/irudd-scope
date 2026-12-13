@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { shell, type BrowserWindow } from "electron";
 import { Schema } from "effect";
+import { decode } from "@irudd-scope/protocol";
+import {
+  MAX_WORKSPACE_DETAIL_IDS,
+  WorkspaceCommitPair,
+  WorkspaceNodeId,
+} from "@irudd-scope/protocol/github-workspace";
 import { APP_TAB_TYPE } from "../canvas-records/contract.ts";
 import { sanitizeUrlForLog } from "../library/app-capability-store.ts";
 import type { ArtifactStore } from "../library/store.ts";
@@ -28,6 +34,12 @@ import {
   validateExternalUrl,
   type DirectChildFrameTracker,
 } from "./external-links.ts";
+import {
+  parseAppGitHubWorkspaceConfig,
+  readAppGitHubWorkspaceConfig,
+} from "./github-workspace/config.ts";
+import type { GitHubWorkspaceSync } from "./github-workspace/sync.ts";
+import { toAppGitHubWorkspaceSnapshot } from "./github-workspace/types.ts";
 import { CAPABILITIES } from "./registry.ts";
 import { FileError, MAX_VFS_BATCH_BYTES } from "./vfs/paths.ts";
 import type { VfsOp, VfsRef } from "./vfs/types.ts";
@@ -179,6 +191,31 @@ function summarizeVfsArgsForLog(method: string, args: unknown): unknown {
   return args;
 }
 
+function summarizeGitHubWorkspaceArgsForLog(method: string, args: unknown): unknown {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return {};
+  const obj = args as Record<string, unknown>;
+  if (method === "prDetail") {
+    const captured =
+      obj.captured && typeof obj.captured === "object" && !Array.isArray(obj.captured)
+        ? (obj.captured as Record<string, unknown>)
+        : null;
+    return {
+      nodeId: typeof obj.nodeId === "string" ? obj.nodeId : undefined,
+      ...(typeof captured?.headOid === "string" ? { headOid: captured.headOid.slice(0, 12) } : {}),
+    };
+  }
+  if (method === "loadPrDetails") {
+    const nodeIds = Array.isArray(obj.nodeIds)
+      ? obj.nodeIds.filter((entry): entry is string => typeof entry === "string")
+      : [];
+    return { count: nodeIds.length, nodeIds: nodeIds.slice(0, 10) };
+  }
+  if (method === "issueDetail") {
+    return { nodeId: typeof obj.nodeId === "string" ? obj.nodeId : undefined };
+  }
+  return {};
+}
+
 const EXTERNAL_LINK_BURST_MAX = 5;
 const EXTERNAL_LINK_BURST_WINDOW_MS = 10_000;
 const FAILURE_LOG_BURST_MAX = 20;
@@ -220,6 +257,7 @@ export type AppCapabilitiesServiceDeps = {
   readonly window: BrowserWindow;
   readonly artifacts: ArtifactStore;
   readonly workspace: () => Promise<Workspace>;
+  readonly githubWorkspaceSync?: GitHubWorkspaceSync;
   readonly openExternal?: (url: string) => Promise<void>;
 };
 
@@ -243,6 +281,7 @@ export class AppCapabilitiesService {
   private readonly frameTracker: DirectChildFrameTracker;
   private readonly navWatcher: { dispose: () => void };
   private readonly stopVfsWatch: () => void;
+  private readonly stopGitHubWorkspaceWatch: () => void;
   private readonly openUrl: (url: string) => Promise<void>;
 
   constructor(private readonly deps: AppCapabilitiesServiceDeps) {
@@ -264,6 +303,24 @@ export class AppCapabilitiesService {
       if (!this.hasRegisteredTabFrame(tabId)) return;
       this.deps.window.webContents.send("scope:app-vfs-changed", { tabId, event });
     });
+    this.stopGitHubWorkspaceWatch = deps.artifacts.githubWorkspaces.onTabChange(
+      (tabId, tabSnapshot) => {
+        if (this.deps.window.isDestroyed()) return;
+        if (!this.hasRegisteredTabFrame(tabId)) return;
+        void this.deps.artifacts.appCapabilities
+          .isEnabled(tabId, "github-workspace")
+          .then((enabled) => {
+            if (!enabled || this.deps.window.isDestroyed() || !this.hasRegisteredTabFrame(tabId)) {
+              return;
+            }
+            this.deps.window.webContents.send("scope:app-github-workspace-changed", {
+              tabId,
+              snapshot: toAppGitHubWorkspaceSnapshot(tabSnapshot),
+            });
+          })
+          .catch(() => {});
+      },
+    );
   }
 
   private hasRegisteredTabFrame(tabId: string): boolean {
@@ -343,23 +400,65 @@ export class AppCapabilitiesService {
   async setGrant(input: SetAppCapabilityRequest): Promise<SetAppCapabilityResult> {
     const started = Date.now();
     await this.requireAppTab(input.tabId);
+    const normalizedConfig =
+      input.capability === "github-workspace" && input.config !== undefined
+        ? (parseAppGitHubWorkspaceConfig(input.config) as Record<string, unknown>)
+        : input.config;
     const result = await this.deps.artifacts.appCapabilities.setGrant({
       tabId: input.tabId,
       capability: input.capability,
       enabled: input.enabled,
-      ...(input.config !== undefined ? { config: input.config } : {}),
+      ...(normalizedConfig !== undefined ? { config: normalizedConfig } : {}),
       ...(input.cascade !== undefined ? { cascade: input.cascade } : {}),
     });
     if (result.ok) {
       if (!result.snapshot.grants.windows.enabled) {
         this.clearFloatingWindows(input.tabId);
       }
+      const ghGrant = result.snapshot.grants["github-workspace"];
+      const ghConfig = readAppGitHubWorkspaceConfig(ghGrant.config);
+      if (ghGrant.enabled) {
+        if (input.capability === "github-workspace") {
+          await this.deps.artifacts.githubWorkspaces.configureTab(input.tabId, {
+            repository: ghConfig.repository ?? null,
+            board: ghConfig.board ?? null,
+          });
+          await this.deps.githubWorkspaceSync?.reconcile().catch(() => {});
+          if (ghConfig.repository && this.hasRegisteredTabFrame(input.tabId)) {
+            void this.deps.githubWorkspaceSync
+              ?.interest({ tabId: input.tabId, active: true, refresh: true })
+              .catch(() => {});
+          }
+        }
+      } else if (
+        input.capability === "github-workspace" ||
+        result.disabled.includes("github-workspace")
+      ) {
+        this.deps.githubWorkspaceSync?.cancelTabs([input.tabId]);
+      }
+      const logArgs: Record<string, unknown> = {
+        enabled: input.enabled,
+        cascade: Boolean(input.cascade),
+      };
+      if (input.capability === "github-workspace" && normalizedConfig !== undefined) {
+        logArgs.repository = ghConfig.repository
+          ? `${ghConfig.repository.owner}/${ghConfig.repository.name}`
+          : null;
+        if (ghConfig.board) {
+          logArgs.board = `${ghConfig.board.ownerType}:${ghConfig.board.owner}#${ghConfig.board.number}`;
+        }
+      }
       await this.deps.artifacts.appCapabilities.recordLog({
         tabId: input.tabId,
         actor: "person",
         capability: input.capability,
-        method: input.enabled ? "grant" : "revoke",
-        args: { enabled: input.enabled, cascade: Boolean(input.cascade) },
+        method:
+          input.capability === "github-workspace" && input.enabled && normalizedConfig !== undefined
+            ? "configure"
+            : input.enabled
+              ? "grant"
+              : "revoke",
+        args: logArgs,
         durationMs: Date.now() - started,
         status: "ok",
         detail: result.autoEnabled.length
@@ -459,7 +558,10 @@ export class AppCapabilitiesService {
 
     const turn = this.agentTurns.get(input.tabId);
     const causeId = input.causeId ?? turn?.causeId ?? null;
-    const actor = input.capability === "vfs" ? "app" : (turn?.actor ?? "app");
+    const actor =
+      input.capability === "vfs" || input.capability === "github-workspace"
+        ? "app"
+        : (turn?.actor ?? "app");
     const enabled = await this.deps.artifacts.appCapabilities.isEnabled(
       input.tabId,
       input.capability,
@@ -474,7 +576,9 @@ export class AppCapabilitiesService {
         args:
           input.capability === "vfs"
             ? summarizeVfsArgsForLog(input.method, input.args)
-            : input.args,
+            : input.capability === "github-workspace"
+              ? summarizeGitHubWorkspaceArgsForLog(input.method, input.args)
+              : input.args,
         durationMs: Date.now() - started,
         status: "denied",
         detail: error,
@@ -489,6 +593,9 @@ export class AppCapabilitiesService {
     if (input.capability === "vfs") {
       return this.invokeVfs(input, { started, actor, causeId });
     }
+    if (input.capability === "github-workspace") {
+      return this.invokeGitHubWorkspace(input, { started, actor, causeId });
+    }
     return this.invokeWindows(input, {
       cardId,
       windowId: registered.windowId,
@@ -496,6 +603,100 @@ export class AppCapabilitiesService {
       actor,
       causeId,
     });
+  }
+
+  private async invokeGitHubWorkspace(
+    input: InvokeAppCapabilityRequest,
+    meta: { started: number; actor: string; causeId: string | null },
+  ): Promise<InvokeAppCapabilityResult> {
+    const store = this.deps.artifacts.githubWorkspaces;
+    const args =
+      input.args && typeof input.args === "object" && !Array.isArray(input.args)
+        ? (input.args as Record<string, unknown>)
+        : {};
+    const loggedArgs = summarizeGitHubWorkspaceArgsForLog(input.method, args);
+
+    try {
+      let result: unknown;
+      switch (input.method) {
+        case "snapshot": {
+          const snapshot = await store.snapshotByTab(input.tabId);
+          result = toAppGitHubWorkspaceSnapshot(snapshot);
+          break;
+        }
+        case "sync": {
+          const snapshot = await store.syncTab(input.tabId);
+          result = toAppGitHubWorkspaceSnapshot(snapshot);
+          break;
+        }
+        case "prDetail": {
+          const nodeId = decode(WorkspaceNodeId, args.nodeId);
+          const captured =
+            args.captured === undefined ? undefined : decode(WorkspaceCommitPair, args.captured);
+          result = await store.prDetailByTab(input.tabId, nodeId, captured);
+          break;
+        }
+        case "loadPrDetails": {
+          const nodeIds = decode(
+            Schema.Array(WorkspaceNodeId).check(
+              Schema.isMinLength(1),
+              Schema.isMaxLength(MAX_WORKSPACE_DETAIL_IDS),
+              Schema.makeFilter((ids) => new Set(ids).size === ids.length),
+            ),
+            args.nodeIds,
+          );
+          result = await store.prDetailsByTab(input.tabId, nodeIds);
+          break;
+        }
+        case "issueDetail": {
+          const nodeId = decode(WorkspaceNodeId, args.nodeId);
+          result = await store.issueDetailByTab(input.tabId, nodeId);
+          break;
+        }
+        default: {
+          const error = `Unknown github-workspace method: ${input.method}`;
+          await this.recordLog({
+            tabId: input.tabId,
+            actor: meta.actor,
+            capability: "github-workspace",
+            method: input.method,
+            args: loggedArgs,
+            durationMs: Date.now() - meta.started,
+            status: "error",
+            detail: error,
+            causeId: meta.causeId,
+          });
+          return { ok: false, error };
+        }
+      }
+
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: meta.actor,
+        capability: "github-workspace",
+        method: input.method,
+        args: loggedArgs,
+        durationMs: Date.now() - meta.started,
+        status: "ok",
+        causeId: meta.causeId,
+      });
+      return { ok: true, result };
+    } catch (failure) {
+      const error =
+        failure instanceof Error ? failure.message : "GitHub workspace operation failed.";
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: meta.actor,
+        capability: "github-workspace",
+        method: input.method,
+        args: loggedArgs,
+        durationMs: Date.now() - meta.started,
+        status: "error",
+        detail: error,
+        causeId: meta.causeId,
+      });
+      return { ok: false, error };
+    }
   }
 
   private async invokeVfs(
@@ -1046,10 +1247,12 @@ export class AppCapabilitiesService {
         this.okLogLimiter.clear(`${id}:${cap.id}`);
       }
     }
+    this.deps.githubWorkspaceSync?.cancelTabs(ids);
     this.frameTracker.prune();
   }
 
   dispose(): void {
+    this.stopGitHubWorkspaceWatch();
     this.stopVfsWatch();
     this.navWatcher.dispose();
     this.frameTracker.dispose();

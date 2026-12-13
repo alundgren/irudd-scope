@@ -50,13 +50,18 @@ describe("capability registry and dependency helpers", () => {
     { id: "cycle-b", label: "B", description: "B", defaultOn: false, requires: ["cycle-a"] },
   ];
 
-  test("registers default-on external-links and windows plus opt-in vfs", () => {
-    expect(CAPABILITIES.map((c) => c.id)).toEqual(["external-links", "windows", "vfs"]);
+  test("registers default-on external-links and windows plus opt-in vfs and github-workspace", () => {
+    expect(CAPABILITIES.map((c) => c.id)).toEqual([
+      "external-links",
+      "windows",
+      "vfs",
+      "github-workspace",
+    ]);
     expect(CAPABILITIES.filter((c) => c.defaultOn).map((c) => c.id)).toEqual([
       "external-links",
       "windows",
     ]);
-    expect(CAPABILITIES.every((c) => c.requires.length === 0)).toBe(true);
+    expect(resolveTransitiveRequires("github-workspace")).toEqual(["external-links", "vfs"]);
   });
 
   test("resolves transitive requires in dependency-first order and handles cycles", () => {
@@ -190,6 +195,7 @@ describe("AppCapabilitiesPopover UI", () => {
         "external-links": { enabled: true, config: {}, updatedAt: null },
         windows: { enabled: false, config: {}, updatedAt: 1000 },
         vfs: { enabled: false, config: {}, updatedAt: null },
+        "github-workspace": { enabled: false, config: {}, updatedAt: null },
       },
     };
     const setAppCapability = vi
@@ -207,6 +213,7 @@ describe("AppCapabilitiesPopover UI", () => {
             "external-links": { enabled: false, config: {}, updatedAt: 2000 },
             windows: { enabled: false, config: {}, updatedAt: 2000 },
             vfs: { enabled: false, config: {}, updatedAt: null },
+            "github-workspace": { enabled: false, config: {}, updatedAt: null },
           },
         },
         autoEnabled: [],
@@ -242,6 +249,75 @@ describe("AppCapabilitiesPopover UI", () => {
       capability: "external-links",
       enabled: false,
       cascade: true,
+    });
+    expect(onSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  test("validates and saves host-owned GitHub repository and optional Project v2 board config", async () => {
+    const user = userEvent.setup();
+    const tabId = "00000000-0000-4000-8000-000000000043";
+    const enabledSnapshot: AppCapabilitiesSnapshot = {
+      tabId,
+      grants: {
+        "external-links": { enabled: true, config: {}, updatedAt: 1000 },
+        windows: { enabled: true, config: {}, updatedAt: null },
+        vfs: { enabled: true, config: {}, updatedAt: 1000 },
+        "github-workspace": { enabled: true, config: {}, updatedAt: 1000 },
+      },
+    };
+    const setAppCapability = vi.fn().mockResolvedValue({
+      ok: true,
+      snapshot: {
+        tabId,
+        grants: {
+          ...enabledSnapshot.grants,
+          "github-workspace": {
+            enabled: true,
+            config: {
+              repository: { owner: "acme", name: "widgets" },
+              board: { owner: "acme", ownerType: "organization", number: 7 },
+            },
+            updatedAt: 2000,
+          },
+        },
+      },
+      autoEnabled: [],
+      disabled: [],
+    });
+    Object.assign(window, { scope: { setAppCapability } });
+
+    const onSnapshot = vi.fn();
+    render(
+      <AppCapabilitiesPopover
+        tabId={tabId}
+        snapshot={enabledSnapshot}
+        requested={["github-workspace"]}
+        open
+        onOpenChange={() => {}}
+        onSnapshot={onSnapshot}
+      />,
+    );
+
+    const popover = screen.getByLabelText("App capabilities");
+    const repoInput = within(popover).getByLabelText("GitHub repository");
+    await user.type(repoInput, "bad-slug");
+    await user.click(within(popover).getByRole("button", { name: "Save" }));
+    expect(await within(popover).findByText(/Enter a repository as owner\/name/)).toBeTruthy();
+    expect(setAppCapability).not.toHaveBeenCalled();
+
+    await user.clear(repoInput);
+    await user.type(repoInput, "acme/widgets");
+    await user.type(within(popover).getByLabelText("Project board number"), "7");
+    await user.click(within(popover).getByRole("button", { name: "Save" }));
+
+    expect(setAppCapability).toHaveBeenCalledWith({
+      tabId,
+      capability: "github-workspace",
+      enabled: true,
+      config: {
+        repository: { owner: "acme", name: "widgets" },
+        board: { owner: "acme", ownerType: "organization", number: 7 },
+      },
     });
     expect(onSnapshot).toHaveBeenCalledTimes(1);
   });
@@ -294,6 +370,25 @@ describe("@scope/app SDK preview mode and in-frame hash scrolling", () => {
       await sdk.windows.broadcast({ hello: "world" });
       stop();
       expect(received).toEqual([{ senderId: "main", value: { hello: "world" } }]);
+
+      const previewGitHub = await sdk.githubWorkspace.snapshot();
+      expect(previewGitHub.preview).toBe(true);
+      expect(previewGitHub.sync.state).toBe("preview");
+      expect(previewGitHub.repository).toEqual({ owner: "example", name: "preview-repo" });
+      const watchedGitHub: unknown[] = [];
+      const stopGitHub = sdk.githubWorkspace.watch((snap) => watchedGitHub.push(snap));
+      stopGitHub();
+      expect(watchedGitHub).toEqual([previewGitHub]);
+      await expect(sdk.githubWorkspace.sync()).rejects.toThrow(/not connected in preview/);
+      await expect(sdk.githubWorkspace.prDetail("PR_1")).rejects.toThrow(
+        /not connected in preview/,
+      );
+      await expect(sdk.githubWorkspace.loadPrDetails(["PR_1"])).rejects.toThrow(
+        /not connected in preview/,
+      );
+      await expect(sdk.githubWorkspace.issueDetail("I_1")).rejects.toThrow(
+        /not connected in preview/,
+      );
 
       const clickEvent = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
       anchor.dispatchEvent(clickEvent);
@@ -374,10 +469,12 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
             "external-links": { enabled: true, config: {}, updatedAt: null },
             windows: { enabled: true, config: {}, updatedAt: null },
             vfs: { enabled: false, config: {}, updatedAt: null },
+            "github-workspace": { enabled: false, config: {}, updatedAt: null },
           },
         })),
         onAppCapabilitiesChanged: vi.fn(() => () => {}),
         onAppVfsChanged: vi.fn(() => () => {}),
+        onAppGitHubWorkspaceChanged: vi.fn(() => () => {}),
         registerAppFrame: vi.fn().mockResolvedValue(undefined),
         unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
         invokeAppCapability,
