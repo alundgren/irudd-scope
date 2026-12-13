@@ -154,9 +154,17 @@ export async function showing(application: ElectronApplication, page: Page) {
   return seen;
 }
 
-export type ChatStep = { say: string } | { call: string; input?: Record<string, unknown> };
+export type ChatStep =
+  | { say: string }
+  | { call: string; input?: Record<string, unknown> }
+  | { wait: string };
 export type ChatAnswer = { tool: string; ok: boolean; text: string; png?: string };
-type Scripted = { turns: Record<string, ChatStep[]>; tools: string[]; answers: ChatAnswer[] };
+type Scripted = {
+  turns: Record<string, ChatStep[]>;
+  tools: string[];
+  answers: ChatAnswer[];
+  release: (name: string) => void;
+};
 type Main = { scopeScriptedChat: Scripted };
 
 /** Tells the scripted agent in main which steps answer each message. */
@@ -164,6 +172,12 @@ export const scriptChat = (application: ElectronApplication, turns: Record<strin
   application.evaluate((_electron, turns) => {
     (globalThis as unknown as Main).scopeScriptedChat.turns = turns;
   }, turns);
+
+/** Releases a scripted agent turn paused at `{ wait: name }`. */
+export const releaseChatWait = (application: ElectronApplication, name: string) =>
+  application.evaluate((_electron, waitName) => {
+    (globalThis as unknown as Main).scopeScriptedChat.release(waitName);
+  }, name);
 
 /** The tools the agent was offered and every tool answer it has received. */
 export const chatSeen = (application: ElectronApplication) =>

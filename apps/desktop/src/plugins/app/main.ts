@@ -1,11 +1,11 @@
 import { decode } from "@irudd-scope/protocol";
 import {
+  type AppAgentTurnUpdate,
   ConfirmAppCapabilityRequest,
   InvokeAppCapabilityRequest,
   ReadAppCapabilitiesRequest,
   ReadAppCapabilityLogRequest,
   RegisterAppFrameRequest,
-  SetAppAgentTurnRequest,
   SetAppCapabilityRequest,
   UnregisterAppFrameRequest,
 } from "../../capabilities/contract.ts";
@@ -48,11 +48,9 @@ export function registerAppIpc({
   handle("scope:app-capability-confirm", (input) =>
     capabilities.confirmExternalLink(decode(ConfirmAppCapabilityRequest, input)),
   );
-  handle("scope:app-set-agent-turn", (input) => {
-    capabilities.setAgentTurn(decode(SetAppAgentTurnRequest, input));
-  });
 
   return {
+    setAgentTurn: (input: AppAgentTurnUpdate) => capabilities.setAgentTurn(input),
     cancelTabs: (ids: string[]) => capabilities.cancelTabs(ids),
     dispose: () => capabilities.dispose(),
   };

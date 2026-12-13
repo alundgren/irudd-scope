@@ -2,20 +2,24 @@ import { randomUUID } from "node:crypto";
 import { shell, type BrowserWindow } from "electron";
 import { Schema } from "effect";
 import { APP_TAB_TYPE } from "../canvas-records/contract.ts";
+import { sanitizeUrlForLog } from "../library/app-capability-store.ts";
 import type { ArtifactStore } from "../library/store.ts";
 import { prototypeParts } from "../prototype/assemble.ts";
 import type { Tab, Workspace } from "../workspace/contract.ts";
-import type {
-  AppCapabilitiesSnapshot,
-  AppCapabilityLogEntry,
-  ConfirmAppCapabilityRequest,
-  InvokeAppCapabilityRequest,
-  InvokeAppCapabilityResult,
-  RegisterAppFrameRequest,
-  SetAppAgentTurnRequest,
-  SetAppCapabilityRequest,
-  SetAppCapabilityResult,
-  UnregisterAppFrameRequest,
+import {
+  APP_FRAME_PREFIX,
+  appFrameName,
+  type AppAgentTurnUpdate,
+  type AppCapabilitiesSnapshot,
+  type AppCapabilityLogEntry,
+  type CapabilityLogStatus,
+  type ConfirmAppCapabilityRequest,
+  type InvokeAppCapabilityRequest,
+  type InvokeAppCapabilityResult,
+  type RegisterAppFrameRequest,
+  type SetAppCapabilityRequest,
+  type SetAppCapabilityResult,
+  type UnregisterAppFrameRequest,
 } from "./contract.ts";
 import {
   createBurstRateLimiter,
@@ -27,7 +31,11 @@ import { appWindowRequest, MAX_FLOATING_WINDOWS, windowJSON } from "./window-con
 
 const EXTERNAL_LINK_BURST_MAX = 5;
 const EXTERNAL_LINK_BURST_WINDOW_MS = 10_000;
+const FAILURE_LOG_BURST_MAX = 20;
+const FAILURE_LOG_BURST_WINDOW_MS = 60_000;
 const CONFIRMATION_TTL_MS = 60_000;
+const APP_FRAME_TAB_RE =
+  /^scope-app-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-/i;
 
 const AppTabCardState = Schema.Struct({
   version: Schema.Literal(1),
@@ -72,6 +80,10 @@ export class AppCapabilitiesService {
     maxBurst: EXTERNAL_LINK_BURST_MAX,
     windowMs: EXTERNAL_LINK_BURST_WINDOW_MS,
   });
+  private readonly failureLogLimiter = createBurstRateLimiter({
+    maxBurst: FAILURE_LOG_BURST_MAX,
+    windowMs: FAILURE_LOG_BURST_WINDOW_MS,
+  });
   private readonly navWatcher: { dispose: () => void };
   private readonly openUrl: (url: string) => Promise<void>;
 
@@ -79,23 +91,51 @@ export class AppCapabilitiesService {
     this.openUrl = deps.openExternal ?? ((url) => shell.openExternal(url));
     this.navWatcher = createFrameNavigationWatcher(deps.window, this.frames, {
       mode: "block-all",
+      frameNamePrefix: APP_FRAME_PREFIX,
       onBlockedNavigation: (registered, rawUrl) => {
-        const turn = this.agentTurns.get(registered.tabId);
-        void this.deps.artifacts.appCapabilities
-          .recordLog({
-            tabId: registered.tabId,
-            actor: turn?.actor ?? "app",
-            capability: "external-links",
-            method: "navigate",
-            args: { url: rawUrl },
-            durationMs: 0,
-            status: "denied",
-            detail: "Blocked unintercepted frame navigation.",
-            causeId: turn?.causeId ?? null,
-          })
-          .catch(() => {});
+        this.logBlockedNavigation(registered.tabId, rawUrl);
+      },
+      onBlockedUnregistered: (frameName, rawUrl) => {
+        const tabId = APP_FRAME_TAB_RE.exec(frameName)?.[1];
+        if (tabId) this.logBlockedNavigation(tabId, rawUrl);
       },
     });
+  }
+
+  private logBlockedNavigation(tabId: string, rawUrl: string): void {
+    const turn = this.agentTurns.get(tabId);
+    void this.recordLog({
+      tabId,
+      actor: turn?.actor ?? "app",
+      capability: "external-links",
+      method: "navigate",
+      args: { url: sanitizeUrlForLog(rawUrl) },
+      durationMs: 0,
+      status: "denied",
+      detail: "Blocked unintercepted frame navigation.",
+      causeId: turn?.causeId ?? null,
+    }).catch(() => {});
+  }
+
+  private async recordLog(entry: {
+    tabId: string;
+    actor: string;
+    capability: string;
+    method: string;
+    args?: unknown;
+    durationMs: number;
+    status: CapabilityLogStatus;
+    detail?: string | null;
+    causeId?: string | null;
+  }): Promise<void> {
+    if (
+      (entry.status === "denied" || entry.status === "error") &&
+      entry.actor !== "person" &&
+      !this.failureLogLimiter.allow(entry.tabId)
+    ) {
+      return;
+    }
+    await this.deps.artifacts.appCapabilities.recordLog(entry);
   }
 
   private async requireAppTab(tabId: string): Promise<{ tab: Tab; cardId: string }> {
@@ -174,9 +214,22 @@ export class AppCapabilitiesService {
 
   async registerFrame(input: RegisterAppFrameRequest): Promise<void> {
     await this.requireAppTab(input.tabId);
-    const target = findSrcdocFrame(this.deps.window, input.frameName);
+    if (input.windowId !== "main") {
+      const enabled = await this.deps.artifacts.appCapabilities.isEnabled(input.tabId, "windows");
+      if (!enabled) {
+        throw new Error('Capability "windows" is turned off for this app.');
+      }
+      if (!this.openWindows.get(input.tabId)?.has(input.windowId)) {
+        throw new Error("Unknown floating window.");
+      }
+    }
+    const frameName = appFrameName(input.tabId, input.channel);
+    const target = findSrcdocFrame(this.deps.window, frameName);
     if (!target) {
       throw new Error("The app document frame is not ready.");
+    }
+    if (input.windowId !== "main" && !this.openWindows.get(input.tabId)?.has(input.windowId)) {
+      throw new Error("Unknown floating window.");
     }
     for (const [id, existing] of this.frames) {
       if (existing.tabId === input.tabId && existing.channel === input.channel) {
@@ -187,11 +240,8 @@ export class AppCapabilitiesService {
       tabId: input.tabId,
       channel: input.channel,
       windowId: input.windowId,
-      frameName: input.frameName,
+      frameName,
     });
-    if (input.windowId !== "main") {
-      this.windowSet(input.tabId).add(input.windowId);
-    }
   }
 
   unregisterFrame(input: UnregisterAppFrameRequest): void {
@@ -208,7 +258,7 @@ export class AppCapabilitiesService {
     }
   }
 
-  setAgentTurn(input: SetAppAgentTurnRequest): void {
+  setAgentTurn(input: AppAgentTurnUpdate): void {
     if (input.active) {
       this.agentTurns.set(input.tabId, {
         causeId: input.causeId ?? null,
@@ -245,7 +295,7 @@ export class AppCapabilitiesService {
     );
     if (!enabled) {
       const error = `Capability "${input.capability}" is turned off for this app.`;
-      await this.deps.artifacts.appCapabilities.recordLog({
+      await this.recordLog({
         tabId: input.tabId,
         actor,
         capability: input.capability,
@@ -286,14 +336,15 @@ export class AppCapabilitiesService {
       await this.logError(input, meta, error);
       return { ok: false, error };
     }
+    const safeLoggedUrl = sanitizeUrlForLog(parsed.href);
     if (!this.linkLimiter.allow(input.tabId)) {
       const error = "Too many external links opened at once. Try again in a moment.";
-      await this.deps.artifacts.appCapabilities.recordLog({
+      await this.recordLog({
         tabId: input.tabId,
         actor: meta.actor,
         capability: "external-links",
         method: "open",
-        args: { url: parsed.href },
+        args: { url: safeLoggedUrl },
         durationMs: Date.now() - meta.started,
         status: "denied",
         detail: "External link rate limit exceeded.",
@@ -303,7 +354,7 @@ export class AppCapabilitiesService {
     }
 
     // Option A policy: prompt the person only when an agent turn or cause is active.
-    if (meta.agentTurn || input.agentTurnActive || meta.causeId !== null) {
+    if (meta.agentTurn || meta.causeId !== null) {
       this.pruneExpiredConfirmations();
       const token = randomUUID();
       this.confirmations.set(token, {
@@ -322,12 +373,12 @@ export class AppCapabilitiesService {
 
     try {
       await this.openUrl(parsed.href);
-      await this.deps.artifacts.appCapabilities.recordLog({
+      await this.recordLog({
         tabId: input.tabId,
         actor: meta.actor,
         capability: "external-links",
         method: "open",
-        args: { url: parsed.href },
+        args: { url: safeLoggedUrl },
         durationMs: Date.now() - meta.started,
         status: "ok",
         causeId: meta.causeId,
@@ -351,14 +402,15 @@ export class AppCapabilitiesService {
     }
     this.confirmations.delete(input.token);
 
+    const safeLoggedUrl = sanitizeUrlForLog(pending.url);
     if (!input.allow) {
       const error = "Opening external link was denied.";
-      await this.deps.artifacts.appCapabilities.recordLog({
+      await this.recordLog({
         tabId: input.tabId,
         actor: "person",
         capability: "external-links",
         method: "open",
-        args: { url: pending.url },
+        args: { url: safeLoggedUrl },
         durationMs: Date.now() - started,
         status: "denied",
         detail: "Denied by person.",
@@ -373,12 +425,12 @@ export class AppCapabilitiesService {
     );
     if (!enabled) {
       const error = 'Capability "external-links" is turned off for this app.';
-      await this.deps.artifacts.appCapabilities.recordLog({
+      await this.recordLog({
         tabId: input.tabId,
         actor: "person",
         capability: "external-links",
         method: "open",
-        args: { url: pending.url },
+        args: { url: safeLoggedUrl },
         durationMs: Date.now() - started,
         status: "denied",
         detail: error,
@@ -389,12 +441,12 @@ export class AppCapabilitiesService {
 
     try {
       await this.openUrl(pending.url);
-      await this.deps.artifacts.appCapabilities.recordLog({
+      await this.recordLog({
         tabId: input.tabId,
         actor: "person",
         capability: "external-links",
         method: "open",
-        args: { url: pending.url },
+        args: { url: safeLoggedUrl },
         durationMs: Date.now() - started,
         status: "ok",
         detail: "Confirmed by person.",
@@ -403,12 +455,12 @@ export class AppCapabilitiesService {
       return { ok: true, result: { url: pending.url } };
     } catch (failure) {
       const error = failure instanceof Error ? failure.message : "Could not open external link.";
-      await this.deps.artifacts.appCapabilities.recordLog({
+      await this.recordLog({
         tabId: input.tabId,
         actor: "person",
         capability: "external-links",
         method: "open",
-        args: { url: pending.url },
+        args: { url: safeLoggedUrl },
         durationMs: Date.now() - started,
         status: "error",
         detail: error,
@@ -449,26 +501,59 @@ export class AppCapabilitiesService {
       return { ok: false, error };
     }
 
+    // Reserve the slot synchronously before awaiting so concurrent open calls cannot exceed the cap.
     const open = this.windowSet(input.tabId);
     if (open.size >= MAX_FLOATING_WINDOWS) {
       const error = `Close a window before opening another. Up to ${MAX_FLOATING_WINDOWS} windows are supported.`;
       await this.logError(input, meta, error);
       return { ok: false, error };
     }
+    const id = randomUUID();
+    open.add(id);
+    const releaseSlot = () => {
+      open.delete(id);
+      this.openWindows.get(input.tabId)?.delete(id);
+    };
 
-    const card = await this.deps.artifacts.canvases.card(input.tabId, meta.cardId);
+    let card;
+    try {
+      card = await this.deps.artifacts.canvases.card(input.tabId, meta.cardId);
+      const stillEnabled = await this.deps.artifacts.appCapabilities.isEnabled(
+        input.tabId,
+        "windows",
+      );
+      if (!stillEnabled || !this.openWindows.get(input.tabId)?.has(id)) {
+        releaseSlot();
+        const error = 'Capability "windows" is turned off for this app.';
+        await this.recordLog({
+          tabId: input.tabId,
+          actor: meta.actor,
+          capability: "windows",
+          method: "open",
+          args: { screen: params.screen },
+          durationMs: Date.now() - meta.started,
+          status: "denied",
+          detail: error,
+          causeId: meta.causeId,
+        });
+        return { ok: false, denied: true, error };
+      }
+    } catch (failure) {
+      releaseSlot();
+      throw failure;
+    }
+
     const parts = card ? prototypeParts(card.content) : null;
     const screenRecord = parts?.screens.find((entry) => entry.name === params.screen);
     if (!screenRecord) {
+      releaseSlot();
       const error = `There is no saved screen named "${params.screen}".`;
       await this.logError(input, meta, error);
       return { ok: false, error };
     }
 
-    const id = randomUUID();
-    open.add(id);
     const title = params.title ?? screenRecord.title ?? screenRecord.name;
-    await this.deps.artifacts.appCapabilities.recordLog({
+    await this.recordLog({
       tabId: input.tabId,
       actor: meta.actor,
       capability: "windows",
@@ -500,7 +585,7 @@ export class AppCapabilitiesService {
     if (id && id !== "main") {
       this.openWindows.get(input.tabId)?.delete(id);
     }
-    await this.deps.artifacts.appCapabilities.recordLog({
+    await this.recordLog({
       tabId: input.tabId,
       actor: meta.actor,
       capability: "windows",
@@ -529,16 +614,6 @@ export class AppCapabilitiesService {
       await this.logError(input, meta, error);
       return { ok: false, error };
     }
-    await this.deps.artifacts.appCapabilities.recordLog({
-      tabId: input.tabId,
-      actor: meta.actor,
-      capability: "windows",
-      method: "broadcast",
-      args: payload,
-      durationMs: Date.now() - meta.started,
-      status: "ok",
-      causeId: meta.causeId,
-    });
     return { ok: true, result: payload };
   }
 
@@ -547,7 +622,7 @@ export class AppCapabilitiesService {
     meta: { started: number; actor: string; causeId: string | null },
     detail: string,
   ): Promise<void> {
-    await this.deps.artifacts.appCapabilities.recordLog({
+    await this.recordLog({
       tabId: input.tabId,
       actor: meta.actor,
       capability: input.capability,
@@ -579,6 +654,7 @@ export class AppCapabilitiesService {
       this.openWindows.delete(id);
       this.agentTurns.delete(id);
       this.linkLimiter.clear(id);
+      this.failureLogLimiter.clear(id);
     }
   }
 
@@ -589,5 +665,6 @@ export class AppCapabilitiesService {
     this.agentTurns.clear();
     this.confirmations.clear();
     this.linkLimiter.clearAll();
+    this.failureLogLimiter.clearAll();
   }
 }

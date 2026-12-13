@@ -19,8 +19,17 @@ export function registerMainPlugins(context: MainPluginContext) {
   registerPlanIpc(context);
   const retros = registerRetroIpc(context);
   registerSketchpadIpc(context);
-  const canvases = registerCanvasIpc(context);
   const apps = registerAppIpc(context);
+  const canvases = registerCanvasIpc(context, {
+    onTurnChange: (event) => {
+      apps.setAgentTurn({
+        tabId: event.tabId,
+        active: event.active,
+        ...(event.turnId ? { causeId: event.turnId } : {}),
+        ...(event.harness ? { actor: `agent:${event.harness}` } : {}),
+      });
+    },
+  });
   registerHarnessesIpc(context);
   const sessions = registerSessionsIpc(context);
   const pullRequests = registerPullRequestsIpc(context);

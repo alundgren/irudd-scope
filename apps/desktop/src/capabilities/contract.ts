@@ -2,9 +2,14 @@ import { Schema } from "effect";
 import { Uuid } from "../workspace/contract.ts";
 import { CapabilityIdSchema, type CapabilityId } from "./registry.ts";
 
+export const APP_FRAME_PREFIX = "scope-app-";
+
+export function appFrameName(tabId: string, channel: string): string {
+  return `${APP_FRAME_PREFIX}${tabId}-${channel}`;
+}
+
 export const ChannelNonce = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
 export const WindowId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
-export const FrameName = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 export const CapabilityMethod = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
 export const CauseId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
 
@@ -81,7 +86,6 @@ export const RegisterAppFrameRequest = Schema.Struct({
   tabId: Uuid,
   channel: ChannelNonce,
   windowId: WindowId,
-  frameName: FrameName,
 });
 export type RegisterAppFrameRequest = typeof RegisterAppFrameRequest.Type;
 
@@ -99,7 +103,6 @@ export const InvokeAppCapabilityRequest = Schema.Struct({
   method: CapabilityMethod,
   args: Schema.Unknown,
   causeId: Schema.optionalKey(CauseId),
-  agentTurnActive: Schema.optionalKey(Schema.Boolean),
 });
 export type InvokeAppCapabilityRequest = typeof InvokeAppCapabilityRequest.Type;
 
@@ -125,13 +128,12 @@ export const ConfirmAppCapabilityRequest = Schema.Struct({
 });
 export type ConfirmAppCapabilityRequest = typeof ConfirmAppCapabilityRequest.Type;
 
-export const SetAppAgentTurnRequest = Schema.Struct({
-  tabId: Uuid,
-  active: Schema.Boolean,
-  causeId: Schema.optionalKey(CauseId),
-  actor: Schema.optionalKey(CapabilityActor),
-});
-export type SetAppAgentTurnRequest = typeof SetAppAgentTurnRequest.Type;
+export type AppAgentTurnUpdate = {
+  readonly tabId: string;
+  readonly active: boolean;
+  readonly causeId?: string;
+  readonly actor?: CapabilityActor;
+};
 
 export type AppCapabilityChangedEvent = {
   readonly tabId: string;

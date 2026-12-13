@@ -60,7 +60,7 @@ export function ChatSlot({
     sizes.observe(element);
     sizes.observe(document.documentElement);
     const portals = new MutationObserver(schedule);
-    portals.observe(document.body, { childList: true });
+    portals.observe(document.body, { childList: true, subtree: true });
     const controlsMoves = new MutationObserver(schedule);
     const watchControls = () => {
       controlsMoves.disconnect();

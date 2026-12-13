@@ -18,6 +18,7 @@ export type ContentWindowProps = {
   title: string;
   srcDoc: string;
   frameName: string;
+  frameKey?: string;
   sandbox?: string;
   csp?: string;
   zIndex: number;
@@ -66,8 +67,19 @@ function isEscapeToClose(event: KeyboardEvent<HTMLElement>): boolean {
 }
 
 export function ContentWindow(props: ContentWindowProps) {
-  const { title, srcDoc, frameName, sandbox, csp, zIndex, attach, onActivate, onClose, onError } =
-    props;
+  const {
+    title,
+    srcDoc,
+    frameName,
+    frameKey,
+    sandbox,
+    csp,
+    zIndex,
+    attach,
+    onActivate,
+    onClose,
+    onError,
+  } = props;
   const labels = resolveLabels(props);
   const classes = resolveClasses(props);
   const [maximized, setMaximized] = useState(false);
@@ -136,6 +148,7 @@ export function ContentWindow(props: ContentWindowProps) {
         </FloatingWindowTitlebar>
         <FloatingWindowContent className="scope-content-body">
           <iframe
+            key={frameKey}
             ref={attach}
             name={frameName}
             title={title}

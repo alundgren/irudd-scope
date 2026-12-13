@@ -287,7 +287,6 @@ const bridge: ScopeBridge = {
   unregisterAppFrame: (input) => ipcRenderer.invoke("scope:app-unregister-frame", input),
   invokeAppCapability: (input) => ipcRenderer.invoke("scope:app-capability-invoke", input),
   confirmAppCapability: (input) => ipcRenderer.invoke("scope:app-capability-confirm", input),
-  setAppAgentTurn: (input) => ipcRenderer.invoke("scope:app-set-agent-turn", input),
   onAppCapabilitiesChanged: (listener) => subscribe("scope:app-capabilities-changed", listener),
   canvasRead: (tabId) => ipcRenderer.invoke("scope:canvas-read", tabId),
   canvasChange: (change) => ipcRenderer.invoke("scope:canvas-change", change),

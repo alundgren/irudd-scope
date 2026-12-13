@@ -28,7 +28,6 @@ import type {
   InvokeAppCapabilityResult,
   ReadAppCapabilityLogRequest,
   RegisterAppFrameRequest,
-  SetAppAgentTurnRequest,
   SetAppCapabilityRequest,
   SetAppCapabilityResult,
   UnregisterAppFrameRequest,
@@ -313,7 +312,6 @@ export type ScopeBridge = {
   unregisterAppFrame: (input: UnregisterAppFrameRequest) => Promise<void>;
   invokeAppCapability: (input: InvokeAppCapabilityRequest) => Promise<InvokeAppCapabilityResult>;
   confirmAppCapability: (input: ConfirmAppCapabilityRequest) => Promise<InvokeAppCapabilityResult>;
-  setAppAgentTurn: (input: SetAppAgentTurnRequest) => Promise<void>;
   onAppCapabilitiesChanged: (listener: (event: AppCapabilityChangedEvent) => void) => () => void;
   canvasRead: (tabId: string) => Promise<CanvasSnapshot | null>;
   canvasChange: (change: CanvasChange) => Promise<CanvasWriteResult>;

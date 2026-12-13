@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type {
-  AppCapabilitiesSnapshot,
-  InvokeAppCapabilityResult,
-  PendingLinkConfirmation,
+import {
+  appFrameName,
+  type AppCapabilitiesSnapshot,
+  type InvokeAppCapabilityResult,
+  type PendingLinkConfirmation,
 } from "../../capabilities/contract.ts";
 import { defaultCapabilityGrants, isCapabilityId } from "../../capabilities/registry.ts";
+
+export { appFrameName };
 
 export type AppFloatingWindow = {
   readonly id: string;
@@ -35,10 +38,6 @@ export function grantBooleanMap(snapshot: AppCapabilitiesSnapshot | null): Recor
     "external-links": snapshot.grants["external-links"].enabled,
     windows: snapshot.grants.windows.enabled,
   };
-}
-
-export function appFrameName(tabId: string, channel: string): string {
-  return `scope-app-${tabId}-${channel}`;
 }
 
 function postReply(
@@ -142,11 +141,12 @@ export function useAppCapabilitiesHost({
   const [snapshot, setSnapshot] = useState<AppCapabilitiesSnapshot | null>(null);
   const [windows, setWindows] = useState<AppFloatingWindow[]>([]);
   const [linkToast, setLinkToast] = useState("");
-  const [confirmation, setConfirmation] = useState<ConfirmationPrompt | null>(null);
+  const [confirmations, setConfirmations] = useState<ConfirmationPrompt[]>([]);
 
   const framesRef = useRef(new Map<string, FrameEntry>());
   const windowsRef = useRef<AppFloatingWindow[]>([]);
   const snapshotRef = useRef<AppCapabilitiesSnapshot | null>(null);
+  const confirmationsRef = useRef<ConfirmationPrompt[]>([]);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const zCounterRef = useRef(20);
   windowsRef.current = windows;
@@ -171,7 +171,6 @@ export function useAppCapabilitiesHost({
           tabId,
           channel: entry.channel,
           windowId: entry.windowId,
-          frameName: entry.frameName,
         })
         .catch(() => {
           if (entry.registration === promise) entry.registration = undefined;
@@ -239,6 +238,11 @@ export function useAppCapabilitiesHost({
   useEffect(() => {
     return () => {
       clearTimeout(toastTimerRef.current);
+      const pending = confirmationsRef.current;
+      confirmationsRef.current = [];
+      for (const item of pending) {
+        item.resolve({ ok: false, denied: true, error: "Opening external link was denied." });
+      }
       closeAllWindows();
     };
   }, [closeAllWindows]);
@@ -254,12 +258,14 @@ export function useAppCapabilitiesHost({
   const attachWindowFrame = useCallback(
     (windowId: string, element: HTMLIFrameElement | null) => {
       const entry = framesRef.current.get(windowId);
-      if (!entry) return;
+      if (!entry || entry.element === element) return;
       entry.element = element;
+      entry.registration = undefined;
       if (element) {
         element.addEventListener(
           "load",
           () => {
+            if (entry.element !== element) return;
             postGrants(entry, grantBooleanMap(snapshotRef.current));
             void ensureRegistered(entry);
           },
@@ -294,10 +300,16 @@ export function useAppCapabilitiesHost({
   );
 
   const resolveConfirmation = useCallback(
-    async (allow: boolean) => {
-      const activePrompt = confirmation;
-      if (!activePrompt) return;
-      setConfirmation(null);
+    async (token: string, allow: boolean) => {
+      const index = confirmationsRef.current.findIndex((item) => item.token === token);
+      if (index === -1) return;
+      const activePrompt = confirmationsRef.current[index]!;
+      const nextQueue = [
+        ...confirmationsRef.current.slice(0, index),
+        ...confirmationsRef.current.slice(index + 1),
+      ];
+      confirmationsRef.current = nextQueue;
+      setConfirmations(nextQueue);
       try {
         const finalResult = await window.scope.confirmAppCapability({
           tabId,
@@ -312,13 +324,16 @@ export function useAppCapabilitiesHost({
         });
       }
     },
-    [confirmation, tabId],
+    [tabId],
   );
 
   useEffect(() => {
     const requestConfirmation = (pending: PendingLinkConfirmation) =>
       new Promise<InvokeAppCapabilityResult>((resolve) => {
-        setConfirmation({ ...pending, resolve });
+        const entry: ConfirmationPrompt = { ...pending, resolve };
+        const nextQueue = [...confirmationsRef.current, entry];
+        confirmationsRef.current = nextQueue;
+        setConfirmations(nextQueue);
       });
 
     const handleCapabilityCall = async (
@@ -409,7 +424,7 @@ export function useAppCapabilitiesHost({
     windows,
     linkToast,
     dismissLinkToast,
-    confirmation,
+    confirmation: confirmations[0] ?? null,
     resolveConfirmation,
     onMainFrameLoad,
     attachWindowFrame,

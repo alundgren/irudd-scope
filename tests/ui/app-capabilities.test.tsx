@@ -1,5 +1,7 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { settle } from "@ui-sdk/core/testing";
+import { useRef } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { AppCapabilitiesSnapshot } from "../../apps/desktop/src/capabilities/contract.ts";
 import {
@@ -18,7 +20,12 @@ import {
   appWindowRequest,
   windowJSON,
 } from "../../apps/desktop/src/capabilities/window-content.ts";
+import {
+  sanitizeCapabilityArgs,
+  sanitizeUrlForLog,
+} from "../../apps/desktop/src/library/app-capability-store.ts";
 import { AppCapabilitiesPopover } from "../../apps/desktop/src/plugins/app/capabilities-popover.tsx";
+import { useAppCapabilitiesHost } from "../../apps/desktop/src/plugins/app/frame-host.ts";
 import {
   assemblePrototypeHtml,
   prototypeParts,
@@ -113,6 +120,30 @@ describe("external-links and floating window validators", () => {
       cursor = cursor.next as Record<string, unknown>;
     }
     expect(() => windowJSON(deep)).toThrow(/too deeply/);
+  });
+
+  test("sanitizes logged URLs by stripping userinfo, query strings, fragments, and opaque payloads", () => {
+    expect(sanitizeUrlForLog("https://alice:secret@example.com/docs?token=abc#frag")).toBe(
+      "https://example.com/docs",
+    );
+    expect(sanitizeUrlForLog("http://example.com:8080/a/b?code=123")).toBe(
+      "http://example.com:8080/a/b",
+    );
+    expect(sanitizeUrlForLog("scope://app/index.html?x=1#y")).toBe("scope://app/index.html");
+    expect(sanitizeUrlForLog("javascript:alert('secret')")).toBe("javascript:[redacted]");
+    expect(sanitizeUrlForLog("data:text/html,secret")).toBe("data:[redacted]");
+    expect(sanitizeUrlForLog("https://user:pass@bad host/p?k=v#h")).toBe("https://bad host/p");
+
+    const serialized = sanitizeCapabilityArgs({
+      url: "https://bob:hunter2@example.com/reset?api_key=xyz#top",
+      note: "ok",
+    });
+    expect(serialized).toContain("https://example.com/reset");
+    expect(serialized).not.toContain("bob");
+    expect(serialized).not.toContain("hunter2");
+    expect(serialized).not.toContain("api_key");
+    expect(serialized).not.toContain("xyz");
+    expect(serialized).not.toContain("#top");
   });
 
   test("validates prototype meta api and capabilities requests and injects @scope/app in importmap", () => {
@@ -263,6 +294,30 @@ describe("@scope/app SDK preview mode and in-frame hash scrolling", () => {
       expect(clickEvent.defaultPrevented).toBe(true);
       expect(scrollSpy).toHaveBeenCalledTimes(1);
 
+      // Links inside open shadow DOM (such as <ui-*> components) are found via composedPath().
+      const shadowHost = document.createElement("div");
+      const shadow = shadowHost.attachShadow({ mode: "open" });
+      const shadowAnchor = document.createElement("a");
+      shadowAnchor.href = "#target-section";
+      const innerSpan = document.createElement("span");
+      innerSpan.textContent = "Shadow Jump";
+      shadowAnchor.append(innerSpan);
+      shadow.append(shadowAnchor);
+      document.body.append(shadowHost);
+      try {
+        const shadowClick = new MouseEvent("click", {
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+          button: 0,
+        });
+        innerSpan.dispatchEvent(shadowClick);
+        expect(shadowClick.defaultPrevented).toBe(true);
+        expect(scrollSpy).toHaveBeenCalledTimes(2);
+      } finally {
+        shadowHost.remove();
+      }
+
       expect(posted).toEqual([]);
     } finally {
       channelMeta.remove();
@@ -271,5 +326,152 @@ describe("@scope/app SDK preview mode and in-frame hash scrolling", () => {
       section.remove();
       if (originalParent) Object.defineProperty(window, "parent", originalParent);
     }
+  });
+});
+
+describe("useAppCapabilitiesHost confirmation queue", () => {
+  test("queues competing external-link confirmations and settles each request cleanly", async () => {
+    const user = userEvent.setup();
+    const tabId = "00000000-0000-4000-8000-000000000055";
+    const mainChannel = "chan-queue-test";
+    const posted: Record<string, unknown>[] = [];
+    const fakeFrameWindow = {
+      postMessage: vi.fn((msg: Record<string, unknown>) => posted.push(msg)),
+    };
+
+    const invokeAppCapability = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        needsConfirmation: true,
+        confirmation: { token: "tok-1", url: "https://example.com/one", causeId: "turn-1" },
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        needsConfirmation: true,
+        confirmation: { token: "tok-2", url: "https://example.com/two", causeId: "turn-1" },
+      });
+    const confirmAppCapability = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, result: { url: "https://example.com/one" } })
+      .mockResolvedValueOnce({
+        ok: false,
+        denied: true,
+        error: "Opening external link was denied.",
+      });
+
+    Object.assign(window, {
+      scope: {
+        appCapabilities: vi.fn(async () => ({
+          tabId,
+          grants: {
+            "external-links": { enabled: true, config: {}, updatedAt: null },
+            windows: { enabled: true, config: {}, updatedAt: null },
+          },
+        })),
+        onAppCapabilitiesChanged: vi.fn(() => () => {}),
+        registerAppFrame: vi.fn().mockResolvedValue(undefined),
+        unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
+        invokeAppCapability,
+        confirmAppCapability,
+      },
+    });
+
+    function QueueHarness() {
+      const frameRef = useRef<HTMLIFrameElement | null>(null);
+      const host = useAppCapabilitiesHost({ tabId, mainFrame: frameRef, mainChannel });
+      return (
+        <div>
+          <iframe
+            ref={(el) => {
+              if (el) {
+                Object.defineProperty(el, "contentWindow", {
+                  configurable: true,
+                  value: fakeFrameWindow,
+                });
+              }
+              frameRef.current = el;
+            }}
+            title="Test frame"
+          />
+          {host.confirmation && (
+            <div data-testid="confirm">
+              <span>{host.confirmation.url}</span>
+              <button
+                type="button"
+                onClick={() => void host.resolveConfirmation(host.confirmation!.token, true)}
+              >
+                Allow
+              </button>
+              <button
+                type="button"
+                onClick={() => void host.resolveConfirmation(host.confirmation!.token, false)}
+              >
+                Deny
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    render(<QueueHarness />);
+    await act(settle);
+
+    // Send two competing link open requests before resolving either.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "scope:capability-call",
+            channel: mainChannel,
+            id: "call-1",
+            capability: "external-links",
+            method: "open",
+            args: { url: "https://example.com/one" },
+          },
+          source: fakeFrameWindow as unknown as MessageEventSource,
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "scope:capability-call",
+            channel: mainChannel,
+            id: "call-2",
+            capability: "external-links",
+            method: "open",
+            args: { url: "https://example.com/two" },
+          },
+          source: fakeFrameWindow as unknown as MessageEventSource,
+        }),
+      );
+      await settle();
+    });
+
+    // First confirmation is shown; allowing it settles call-1 and advances to call-2.
+    expect(within(screen.getByTestId("confirm")).getByText("https://example.com/one")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Allow" }));
+    await act(settle);
+
+    expect(within(screen.getByTestId("confirm")).getByText("https://example.com/two")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+    await act(settle);
+
+    expect(screen.queryByTestId("confirm")).toBeNull();
+    expect(posted).toContainEqual({
+      type: "scope:capability-result",
+      channel: mainChannel,
+      id: "call-1",
+      ok: true,
+      result: { url: "https://example.com/one" },
+    });
+    expect(posted).toContainEqual({
+      type: "scope:capability-result",
+      channel: mainChannel,
+      id: "call-2",
+      ok: false,
+      error: "Opening external link was denied.",
+    });
   });
 });

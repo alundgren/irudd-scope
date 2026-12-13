@@ -97,6 +97,14 @@ const runOf = (choice: ChatProgramChoice): HarnessRun => ({
   ...(choice.speed ? { speed: choice.speed } : {}),
 });
 
+/** Turn lifecycle signal emitted when a card chat starts or finishes an active turn. */
+export type CardChatTurnEvent = {
+  readonly tabId: string;
+  readonly active: boolean;
+  readonly turnId?: string;
+  readonly harness?: ChatHarnessId | null;
+};
+
 /** Each open card's chat: what the panel shows and the harness session behind it. */
 export class CardChats {
   private readonly chats = new Map<string, Chat>();
@@ -112,7 +120,21 @@ export class CardChats {
     private readonly choice: () => ChatProgramChoice | null,
     private readonly tools?: CardToolService,
     private readonly timing: ListTiming = LIST_TIMING,
+    private readonly onTurnChange?: (event: CardChatTurnEvent) => void,
   ) {}
+
+  private hasRunningTurn(tabId: string): boolean {
+    for (const chat of this.chats.values()) {
+      if (chat.target.tabId === tabId && chat.running) return true;
+    }
+    return false;
+  }
+
+  private notifyTurnEnded(tabId: string) {
+    if (!this.hasRunningTurn(tabId)) {
+      this.onTurnChange?.({ tabId, active: false });
+    }
+  }
 
   /** The program the next message goes to: the one chosen in Settings, or the first found. */
   private harnessNow(): ChatHarness | undefined {
@@ -317,6 +339,12 @@ export class CardChats {
     chat.running = true;
     chat.turn = this.nextId("turn");
     chat.changes = [];
+    this.onTurnChange?.({
+      tabId: target.tabId,
+      active: true,
+      turnId: chat.turn,
+      harness: harnessId,
+    });
     this.changed(target);
     this.save(chat);
     try {
@@ -423,7 +451,9 @@ export class CardChats {
       case "blocked":
         chat.blocked = event.reason;
         chat.running = false;
+        chat.turn = undefined;
         this.retire(chat);
+        this.notifyTurnEnded(chat.target.tabId);
         this.save(chat);
         break;
       case "session":
@@ -512,6 +542,7 @@ export class CardChats {
     });
     chat.running = false;
     chat.resuming = false;
+    this.notifyTurnEnded(chat.target.tabId);
     this.changed(chat.target);
     this.save(chat);
   }
@@ -628,9 +659,13 @@ export class CardChats {
   removed(tabIds: readonly string[]) {
     for (const [key, chat] of this.chats)
       if (tabIds.includes(chat.target.tabId)) {
+        const wasRunning = chat.running;
+        chat.running = false;
+        chat.turn = undefined;
         clearTimeout(chat.saveTimer);
         this.retire(chat);
         this.chats.delete(key);
+        if (wasRunning) this.notifyTurnEnded(chat.target.tabId);
       }
     void this.sweep();
   }

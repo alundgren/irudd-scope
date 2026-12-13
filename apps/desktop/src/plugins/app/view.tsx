@@ -100,19 +100,22 @@ function AppFloatingWindowView({
   win,
   content,
   capabilities,
-  attach,
-  onActivate,
-  onClose,
+  onAttach,
+  onFocus,
+  onCloseWindow,
 }: {
   win: AppFloatingWindow;
   content: CardContent;
   capabilities: Record<string, boolean>;
-  attach: (element: HTMLIFrameElement | null) => void;
-  onActivate: () => void;
-  onClose: () => void;
+  onAttach: (id: string, element: HTMLIFrameElement | null) => void;
+  onFocus: (id: string) => void;
+  onCloseWindow: (id: string) => void;
 }) {
-  // Capture initial grants once per window mount; live changes push via postMessage without reloading.
+  // Capture latest grants for remounts; grant-only changes push via postMessage without reloading.
   const initialGrantsRef = useRef(capabilities);
+  initialGrantsRef.current = capabilities;
+  // Remount the sandboxed iframe when content changes instead of swapping srcDoc in place.
+  const frameKey = `${win.id}:${contentKey(content)}`;
   const srcDoc = useMemo(
     () =>
       assemblePrototypeHtml(content, {
@@ -125,11 +128,18 @@ function AppFloatingWindowView({
       }),
     [content, win.screen, win.channel, win.id, win.openerId, win.context],
   );
+  const attach = useCallback(
+    (element: HTMLIFrameElement | null) => onAttach(win.id, element),
+    [onAttach, win.id],
+  );
+  const onActivate = useCallback(() => onFocus(win.id), [onFocus, win.id]);
+  const onClose = useCallback(() => onCloseWindow(win.id), [onCloseWindow, win.id]);
   return (
     <ContentWindow
       title={win.title}
       srcDoc={srcDoc}
       frameName={win.frameName}
+      frameKey={frameKey}
       sandbox={PROTOTYPE_SANDBOX}
       csp={PROTOTYPE_FRAME_POLICY}
       zIndex={win.z}
@@ -259,9 +269,9 @@ function AppStage({
             win={win}
             content={content}
             capabilities={capabilityFlags}
-            attach={(element) => onAttachWindow(win.id, element)}
-            onActivate={() => onFocusWindow(win.id)}
-            onClose={() => onCloseWindow(win.id)}
+            onAttach={onAttachWindow}
+            onFocus={onFocusWindow}
+            onCloseWindow={onCloseWindow}
           />
         ))}
         {linkToast && (
@@ -361,19 +371,28 @@ export function AppView({
     const onOpenCapabilities = (event: Event) => {
       const detail = (event as CustomEvent<{ tabId?: string }>).detail;
       if (detail?.tabId !== context.tabId) return;
+      if (viewing) {
+        pendingCapabilitiesOpen.current = false;
+        return;
+      }
       if (editing) setCapabilitiesOpen(true);
       else pendingCapabilitiesOpen.current = true;
     };
     window.addEventListener("scope:app-open-capabilities", onOpenCapabilities);
     return () => window.removeEventListener("scope:app-open-capabilities", onOpenCapabilities);
-  }, [context.tabId, editing]);
+  }, [context.tabId, editing, viewing]);
 
   useEffect(() => {
-    if (editing && pendingCapabilitiesOpen.current) {
+    if (!editing) {
+      setCapabilitiesOpen(false);
+      if (viewing) pendingCapabilitiesOpen.current = false;
+      return;
+    }
+    if (pendingCapabilitiesOpen.current) {
       pendingCapabilitiesOpen.current = false;
       setCapabilitiesOpen(true);
     }
-  }, [editing]);
+  }, [editing, viewing]);
 
   const show = useCallback((name: string) => {
     shownScreen.current = name;
@@ -578,7 +597,9 @@ export function AppView({
       <AlertDialog
         open={capabilitiesHost.confirmation !== null}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen) void capabilitiesHost.resolveConfirmation(false);
+          if (!nextOpen && capabilitiesHost.confirmation) {
+            void capabilitiesHost.resolveConfirmation(capabilitiesHost.confirmation.token, false);
+          }
         }}
       >
         <AlertDialogContent>
@@ -592,10 +613,28 @@ export function AppView({
             <p className="app-confirm-url">{capabilitiesHost.confirmation.url}</p>
           )}
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => void capabilitiesHost.resolveConfirmation(false)}>
+            <AlertDialogCancel
+              onClick={() => {
+                if (capabilitiesHost.confirmation) {
+                  void capabilitiesHost.resolveConfirmation(
+                    capabilitiesHost.confirmation.token,
+                    false,
+                  );
+                }
+              }}
+            >
               Deny
             </AlertDialogCancel>
-            <AlertDialogAction onClick={() => void capabilitiesHost.resolveConfirmation(true)}>
+            <AlertDialogAction
+              onClick={() => {
+                if (capabilitiesHost.confirmation) {
+                  void capabilitiesHost.resolveConfirmation(
+                    capabilitiesHost.confirmation.token,
+                    true,
+                  );
+                }
+              }}
+            >
               Allow
             </AlertDialogAction>
           </AlertDialogFooter>

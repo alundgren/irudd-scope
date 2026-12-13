@@ -12,6 +12,7 @@ import { scriptedHarness } from "./chat/scripted.ts";
 import { cardImages } from "./chat/card-image.ts";
 import { cardToolService } from "./chat/card-tools.ts";
 import { ChatPanelState } from "./chat/contract.ts";
+import type { CardChatTurnEvent } from "./chat/service.ts";
 import { registerCardChat } from "./chat/view.ts";
 import { cardThumbnails } from "./thumbnails.ts";
 import {
@@ -26,7 +27,10 @@ import {
   type CanvasWriteResult,
 } from "./contract.ts";
 
-export function registerCanvasIpc(context: MainPluginContext) {
+export function registerCanvasIpc(
+  context: MainPluginContext,
+  options?: { onTurnChange?: (event: CardChatTurnEvent) => void },
+) {
   const { handle, artifacts, window, store } = context;
   const canvases = artifacts.canvases;
   // The open view applies the person's own edits first; this tells it about every committed one.
@@ -60,6 +64,7 @@ export function registerCanvasIpc(context: MainPluginContext) {
           codexHarness({ program: () => findProgram("codex", homedir(), path), path }),
         ],
     cardToolService(canvases, announce, images),
+    options?.onTurnChange,
   );
   // Trimming board history can remove a deleted card for good, and with it its chat folder.
   let swept = 0;

@@ -15,7 +15,7 @@ import {
 } from "./contract.ts";
 import type { CardToolService } from "./card-tools.ts";
 import type { ChatHarness } from "./harness.ts";
-import { CardChats, LIST_TIMING, type ListTiming } from "./service.ts";
+import { CardChats, LIST_TIMING, type CardChatTurnEvent, type ListTiming } from "./service.ts";
 
 const PAGE = "scope://app/chat.html";
 const CHANNELS = ["state", "send", "approve", "stop", "undo-turn", "hide"] as const;
@@ -41,6 +41,7 @@ export function registerCardChat(
   { window, handle, store, artifacts }: MainPluginContext,
   harnesses: ChatHarness[],
   tools?: CardToolService,
+  onTurnChange?: (event: CardChatTurnEvent) => void,
 ) {
   let view: WebContentsView | undefined;
   let target: ChatTarget | null = null;
@@ -61,6 +62,7 @@ export function registerCardChat(
     () => store.settings().cardChatProgram,
     tools,
     testTiming(),
+    onTurnChange,
   );
   void chats.sweep();
 

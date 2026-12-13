@@ -228,10 +228,17 @@ function scrollToHash(rawHref: string): void {
   if (el) el.scrollIntoView();
 }
 
+function findAnchor(event: MouseEvent): HTMLAnchorElement | null {
+  for (const node of event.composedPath()) {
+    if (node instanceof HTMLAnchorElement && node.hasAttribute("href")) return node;
+  }
+  const target = event.target instanceof Element ? event.target : null;
+  return target?.closest<HTMLAnchorElement>("a[href]") ?? null;
+}
+
 function interceptAnchorEvent(event: MouseEvent, allowedButton: number) {
   if (event.defaultPrevented || event.button !== allowedButton) return;
-  const target = event.target instanceof Element ? event.target : null;
-  const anchor = target?.closest<HTMLAnchorElement>("a[href]");
+  const anchor = findAnchor(event);
   if (!anchor) return;
   const rawHref = anchor.getAttribute("href");
   if (!rawHref) return;

@@ -22,6 +22,31 @@ const MAX_LOG_DETAIL_CHARS = 512;
 const MAX_STRING_CHARS = 256;
 const SENSITIVE_KEY =
   /(token|secret|password|passwd|apikey|api_key|authorization|cookie|credential)/i;
+const URL_KEY = /(url|href|uri|link)/i;
+const OPAQUE_URL_SCHEME = /^(javascript|data|mailto|blob|file):/i;
+
+/**
+ * Strips embedded credentials (userinfo), query strings, and fragments from URLs
+ * before persistence in `app_capability_log`.
+ */
+export function sanitizeUrlForLog(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.origin !== "null" || trimmed.includes("://")) {
+      parsed.username = "";
+      parsed.password = "";
+      parsed.search = "";
+      parsed.hash = "";
+      return parsed.href;
+    }
+    return `${parsed.protocol}[redacted]`;
+  } catch {
+    const withoutSuffix = trimmed.replace(/[?#][\s\S]*$/, "");
+    return withoutSuffix.replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@]*@/, "$1");
+  }
+}
 
 type Database = {
   sql: SqliteClient.SqliteClient;
@@ -49,13 +74,19 @@ type LogRow = {
   cause_id: string | null;
 };
 
-function sanitizeValue(value: unknown, depth: number): unknown {
+function sanitizeValue(value: unknown, depth: number, keyName?: string): unknown {
   if (depth > 6) return "[truncated]";
   if (value === null || value === undefined) return null;
   if (typeof value === "boolean") return value;
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   if (typeof value === "string") {
-    return value.length > MAX_STRING_CHARS ? `${value.slice(0, MAX_STRING_CHARS)}…` : value;
+    const cleaned =
+      (keyName && URL_KEY.test(keyName)) ||
+      value.includes("://") ||
+      OPAQUE_URL_SCHEME.test(value.trim())
+        ? sanitizeUrlForLog(value)
+        : value;
+    return cleaned.length > MAX_STRING_CHARS ? `${cleaned.slice(0, MAX_STRING_CHARS)}…` : cleaned;
   }
   if (Array.isArray(value)) {
     return value.slice(0, 20).map((item) => sanitizeValue(item, depth + 1));
@@ -63,7 +94,7 @@ function sanitizeValue(value: unknown, depth: number): unknown {
   if (typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value).slice(0, 30)) {
-      out[key] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeValue(entry, depth + 1);
+      out[key] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeValue(entry, depth + 1, key);
     }
     return out;
   }

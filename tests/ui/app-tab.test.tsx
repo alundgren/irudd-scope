@@ -110,7 +110,6 @@ function stubScope(snapshot: CanvasSnapshot) {
       unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
       invokeAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
       confirmAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
-      setAppAgentTurn: vi.fn().mockResolvedValue(undefined),
       onAppCapabilitiesChanged: vi.fn(() => () => {}),
     },
   });

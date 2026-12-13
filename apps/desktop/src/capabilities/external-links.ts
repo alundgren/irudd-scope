@@ -49,10 +49,11 @@ export function isHostHashNavigation(url: URL, mainFrameUrl: string): boolean {
 }
 
 /**
- * Finds the unique `about:srcdoc` frame inside `window` matching `frameName`.
+ * Finds the unique direct-child `about:srcdoc` frame inside `window` matching `frameName`.
+ * Searching only direct children prevents nested iframes inside an app from shadowing `window.name`.
  */
 export function findSrcdocFrame(window: BrowserWindow, frameName: string): WebFrameMain | null {
-  const candidates = window.webContents.mainFrame.framesInSubtree.filter(
+  const candidates = window.webContents.mainFrame.frames.filter(
     (frame) => frame.name === frameName && frame.url.startsWith("about:srcdoc"),
   );
   return candidates.length === 1 ? candidates[0]! : null;
@@ -116,6 +117,24 @@ function resolveRegistered<T>(
   return undefined;
 }
 
+function findDirectChildWithPrefix(
+  mainFrame: WebFrameMain,
+  frame: WebFrameMain | null | undefined,
+  prefix: string,
+): WebFrameMain | undefined {
+  let current = frame;
+  while (current) {
+    if (
+      current.parent?.frameTreeNodeId === mainFrame.frameTreeNodeId &&
+      current.name.startsWith(prefix)
+    ) {
+      return current;
+    }
+    current = current.parent;
+  }
+  return undefined;
+}
+
 export type FrameNavigationWatcherOptions<T> =
   | {
       mode: "redirect-http";
@@ -123,7 +142,9 @@ export type FrameNavigationWatcherOptions<T> =
     }
   | {
       mode: "block-all";
+      frameNamePrefix?: string;
       onBlockedNavigation: (registered: T, rawUrl: string) => void;
+      onBlockedUnregistered?: (frameName: string, rawUrl: string) => void;
     };
 
 /**
@@ -187,11 +208,24 @@ export function createFrameNavigationWatcher<T>(
       const source = event.initiator ?? event.frame;
       const registered =
         resolveRegistered(frames, event.initiator) ?? resolveRegistered(frames, event.frame);
-      if (!source || !registered) return;
-      if (options.mode === "block-all") {
-        handleBlockAll(event, contents, registered);
-      } else {
-        handleRedirectHttp(event, contents, source, registered);
+      if (registered) {
+        if (options.mode === "block-all") {
+          handleBlockAll(event, contents, registered);
+        } else if (source) {
+          handleRedirectHttp(event, contents, source, registered);
+        }
+        return;
+      }
+      if (options.mode === "block-all" && options.frameNamePrefix && !window.isDestroyed()) {
+        const mainFrame = window.webContents.mainFrame;
+        const matched =
+          findDirectChildWithPrefix(mainFrame, event.initiator, options.frameNamePrefix) ??
+          findDirectChildWithPrefix(mainFrame, event.frame, options.frameNamePrefix);
+        if (matched && !event.url.startsWith("about:srcdoc")) {
+          event.preventDefault();
+          if (contents !== window.webContents) destroyPopup(contents);
+          options.onBlockedUnregistered?.(matched.name, event.url);
+        }
       }
     };
     const cleanup = () => {
