@@ -1,7 +1,7 @@
 import { app } from "electron";
 import { Schema } from "effect";
 import { decode } from "@irudd-scope/protocol";
-import { OverlayPosition, Uuid } from "../../workspace/contract.ts";
+import { Uuid } from "../../workspace/contract.ts";
 import type { MainPluginContext } from "../main-api.ts";
 import { homedir } from "node:os";
 import { findProgram } from "@irudd-scope/harnesses";
@@ -19,6 +19,7 @@ import {
   CanvasIdRequest,
   CanvasStep,
   CanvasThumbnailRequest,
+  CanvasToolbarState,
   type CanvasActor,
   type CanvasChanged,
   type CanvasTarget,
@@ -84,9 +85,9 @@ export function registerCanvasIpc(context: MainPluginContext) {
     const { tabId, cardId } = decode(CanvasThumbnailRequest, input);
     return thumbnail(tabId, cardId);
   });
-  handle("scope:canvas-toolbar-position", () => store.canvasToolbarPosition());
-  handle("scope:save-canvas-toolbar-position", (input) =>
-    store.saveCanvasToolbarPosition(decode(Schema.NullOr(OverlayPosition), input)),
+  handle("scope:canvas-toolbar", () => store.canvasToolbar());
+  handle("scope:save-canvas-toolbar", (input) =>
+    store.saveCanvasToolbar(decode(Schema.NullOr(CanvasToolbarState), input)),
   );
   handle("scope:canvas-chat-panel", () => store.canvasChatPanel());
   handle("scope:save-canvas-chat-panel", (input) =>

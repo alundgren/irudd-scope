@@ -4,38 +4,209 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  overflow: clip;
 }
 .canvas-board-view {
   position: relative;
   flex: 1;
 }
 /*
- * Floating tool plates over the mat: brushed aluminium, like the strip. Their
- * markup names the light side, so the tools on them are lettered in ink.
+ * Unified right-edge canvas dock: a single-row brushed-aluminium toolbar mated
+ * to a full-height solid brass end-cap (Joint A), plus a top-right brass latch
+ * for Card Chat. Their markup names the light side, so tools are inked.
  */
-.canvas-toolbar,
-.canvas-bar,
-.canvas-card-toolbar {
-  /* Tools on a small plate are lettered at full strength. */
-  --fm-text-dim: var(--fm-ink);
+.canvas-chat-latch {
   position: absolute;
-  z-index: 2;
+  top: 10px;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  width: 28px;
+  height: 38px;
+  padding: 3px 0 3px 3px;
+  border: 1px solid #000;
+  border-right: 0;
+  border-radius: var(--fm-radius-plate) 0 0 var(--fm-radius-plate);
+  background: var(--fm-steel-950);
+  box-shadow:
+    inset 1px 1px 0 rgb(255 255 255 / 0.1),
+    -2px 3px 8px rgb(0 0 0 / 0.5);
+}
+.canvas-chat-plunger {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 21px;
+  height: 100%;
+  padding: 0;
+  border: 1px solid var(--fm-brass-wall);
+  border-right: 0;
+  border-radius: var(--fm-radius-well) 0 0 var(--fm-radius-well);
+  background: var(--fm-mat-brass-across);
+  box-shadow:
+    inset 1px 1px 0 rgb(255 255 255 / 0.55),
+    3px 0 0 var(--fm-brass-wall);
+  color: var(--fm-ink);
+  cursor: pointer;
+  touch-action: none;
+  transform: translateX(-3px);
+  transition:
+    transform var(--fm-dur-press) var(--fm-ease-press),
+    box-shadow var(--fm-dur-press) var(--fm-ease-press);
+}
+.canvas-chat-plunger[aria-expanded="true"] {
+  box-shadow: inset 1px 1px 2px rgb(40 30 8 / 0.45);
+  transform: translateX(0);
+}
+.canvas-chat-plunger:hover,
+.canvas-chat-plunger:focus-visible {
+  background: linear-gradient(90deg, #fff3cf, var(--fm-brass-hi) 55%, var(--fm-brass));
+  outline: none;
+}
+.canvas-chat-plunger:active {
+  box-shadow: inset 1px 1px 2px rgb(40 30 8 / 0.5);
+  transform: translateX(0);
+}
+.canvas-latch-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.8;
+}
+.canvas-latch-chevron {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  stroke-width: 1.8;
+}
+.canvas-dock {
+  position: absolute;
+  right: 0;
+  bottom: 10px;
+  z-index: 25;
   display: flex;
   align-items: center;
-  gap: var(--fm-space-1);
-  padding: var(--fm-space-1) var(--fm-space-1) 5px;
-  border-radius: var(--fm-radius-control);
+  max-width: calc(100% - var(--fm-space-3));
+  pointer-events: none;
+}
+.canvas-dock:not([data-ready="true"]) {
+  visibility: hidden;
+}
+.canvas-dock:not([data-ready="true"]) .canvas-dock-bar {
+  transition: none;
+}
+.canvas-dock-clip {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: -5px 0 -10px;
+  padding: 5px 0 10px 14px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.canvas-dock-bar {
+  /* Tools on a small plate are lettered at full strength. */
+  --fm-text-dim: var(--fm-ink);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  height: 34px;
+  padding: 0 5px 0 6px;
+  border: 1px solid #071a13;
+  border-right: 0;
+  border-radius: var(--fm-radius-control) 0 0 var(--fm-radius-control);
   background: var(--fm-mat-alu);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.8),
-    0 0 0 1px #071a13,
     0 3px 0 var(--fm-board-deep),
-    0 8px 12px rgb(5 28 20 / 0.5);
+    -4px 6px 12px rgb(0 0 0 / 0.45);
+  color: var(--fm-ink);
+  white-space: nowrap;
+  pointer-events: auto;
+  transform: translateX(0);
+  transition: transform var(--fm-dur-slide) var(--fm-ease-out);
 }
-.canvas-toolbar {
-  top: var(--fm-space-3);
-  left: var(--fm-space-3);
-  flex-wrap: wrap;
+.canvas-dock[data-stowed="true"] .canvas-dock-bar {
+  pointer-events: none;
+  transform: translateX(calc(100% + 18px));
+  transition: transform var(--fm-dur-slide) var(--fm-thud);
+}
+.canvas-dock-cap {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 24px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid #071a13;
+  border-right: 0;
+  border-radius: 0;
+  background: var(--fm-mat-brass);
+  box-shadow:
+    inset 0 1px 0 rgb(255 252 228 / 0.72),
+    inset 1px 0 0 rgb(255 252 228 / 0.35),
+    0 3px 0 var(--fm-brass-wall);
+  color: var(--fm-ink);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  transition:
+    transform var(--fm-dur-press) var(--fm-ease-press),
+    box-shadow var(--fm-dur-press) var(--fm-ease-press);
+}
+.canvas-dock[data-stowed="true"] .canvas-dock-cap {
+  border-radius: var(--fm-radius-plate) 0 0 var(--fm-radius-plate);
+  box-shadow:
+    inset 0 1px 0 rgb(255 252 228 / 0.72),
+    inset 1px 0 0 rgb(255 252 228 / 0.5),
+    0 3px 0 var(--fm-brass-wall),
+    -3px 4px 10px rgb(0 0 0 / 0.55);
+}
+.canvas-dock-cap:hover,
+.canvas-dock-cap:focus-visible {
+  background: linear-gradient(180deg, #fff3cf, var(--fm-brass-hi) 45%, var(--fm-brass));
+  outline: none;
+}
+.canvas-dock-cap:active {
+  box-shadow:
+    inset 0 1px 2px rgb(40 30 8 / 0.5),
+    0 1px 0 var(--fm-brass-wall);
+  transform: translateY(2px);
+}
+.canvas-dock-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--fm-alu-line);
+}
+.canvas-view-controls {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.canvas-dock-bar .fm-select[data-size="sm"] {
+  max-width: 12rem;
+  height: var(--fm-control-small);
+  padding: 0 28px 0 8px;
+}
+.canvas-dock-bar .fm-select[data-size="sm"] .fm-select-cap {
+  top: 2px;
+  right: 2px;
+  bottom: 4px;
+  width: 20px;
+  background-size: 11px, auto;
 }
 /*
  * The board is a green cutting mat with a faint printed grid, calm enough that
@@ -230,8 +401,8 @@
 }
 /* A name that can be edited in place: flush until hovered or focused. */
 .fm-input.canvas-name {
-  width: 14rem;
-  height: var(--fm-control-compact);
+  width: 11rem;
+  height: var(--fm-control-small);
   padding: 0 var(--fm-space-2);
   border: 1px solid transparent;
   border-radius: var(--fm-radius-well);
@@ -239,6 +410,7 @@
   box-shadow: none;
   color: var(--fm-text);
   font: inherit;
+  font-size: var(--fm-text-detail);
   font-weight: var(--fm-weight-strong);
 }
 .fm-input.canvas-name:hover {
@@ -249,11 +421,6 @@
   border-color: var(--fm-well-edge);
   background: var(--fm-well);
   outline-offset: 0;
-}
-.canvas-bar {
-  bottom: var(--fm-space-3);
-  left: 50%;
-  transform: translateX(-50%);
 }
 .canvas-zoom,
 .fm-btn.canvas-zoom {
@@ -309,6 +476,7 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  overflow: clip;
 }
 .canvas-card-area > .content-notice {
   margin: auto;
@@ -358,35 +526,15 @@
   max-width: none;
   height: 100%;
 }
-.canvas-card-toolbar {
-  top: var(--fm-space-3);
-  left: var(--fm-space-3);
-  z-index: 20;
-  max-width: calc(100% - 2 * var(--fm-space-3));
-  touch-action: none;
-}
-.canvas-card-grip {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  color: var(--fm-text-dim);
-}
-.canvas-card-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--fm-space-1);
-  min-width: 0;
-}
 .canvas-card-type-tools {
   display: contents;
 }
 .canvas-card-heading {
   min-width: 0;
-  max-width: 16rem;
+  max-width: 12rem;
   margin: 0 var(--fm-space-1);
   overflow: hidden;
-  font-size: var(--fm-text-ui);
+  font-size: var(--fm-text-detail);
   font-weight: var(--fm-weight-strong);
   text-overflow: ellipsis;
   white-space: nowrap;

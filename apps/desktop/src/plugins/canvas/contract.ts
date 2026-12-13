@@ -159,4 +159,9 @@ export type CanvasChanged = {
   actor: CanvasActor;
 };
 
+/** Whether the unified canvas toolbar is stowed into its right-edge brass end-cap. */
+export const CanvasToolbarState = Schema.Struct({ stowed: Schema.Boolean });
+export type CanvasToolbarState = typeof CanvasToolbarState.Type;
+export const defaultCanvasToolbar = (): CanvasToolbarState => ({ stowed: false });
+
 export const targetScope = (target: CanvasTarget) => ("board" in target ? "" : target.card);

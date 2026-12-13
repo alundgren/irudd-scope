@@ -143,8 +143,8 @@ const CONNECTED_BOXES: BoxesContent = {
   },
 };
 
-describe("BoxesEditor CanvasSurface, grid, and BoardBar", () => {
-  test("renders live CanvasSurfaceGrid CSS vars and shared BoardBar zoom/fit controls", async () => {
+describe("BoxesEditor CanvasSurface, grid, and CanvasViewControls", () => {
+  test("renders live CanvasSurfaceGrid CSS vars and inline zoom/fit controls", async () => {
     const user = userEvent.setup();
     const onCameraSpy = vi.fn();
     const { container } = render(
@@ -424,7 +424,7 @@ describe("BoxesEditor KindPicker, ArrowControls, and agent readiness", () => {
     expect(writes.at(-1)?.ops).toEqual([{ op: "set", id: "c1", fields: { arrowStart: true } }]);
   });
 
-  test("createAgent discovers all BoxesEditor toolbar, canvas, and BoardBar controls with valid labels", async () => {
+  test("createAgent discovers all BoxesEditor toolbar, canvas, and view controls with valid labels", async () => {
     render(<EditorHarness initialContent={CONNECTED_BOXES} />);
     await act(settle);
 

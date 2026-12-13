@@ -282,9 +282,8 @@ const bridge: ScopeBridge = {
   canvasStep: (step) => ipcRenderer.invoke("scope:canvas-step", step),
   canvasIds: (input) => ipcRenderer.invoke("scope:canvas-ids", input),
   canvasThumbnail: (input) => ipcRenderer.invoke("scope:canvas-thumbnail", input),
-  canvasToolbarPosition: () => ipcRenderer.invoke("scope:canvas-toolbar-position"),
-  saveCanvasToolbarPosition: (position) =>
-    ipcRenderer.invoke("scope:save-canvas-toolbar-position", position),
+  canvasToolbar: () => ipcRenderer.invoke("scope:canvas-toolbar"),
+  saveCanvasToolbar: (toolbar) => ipcRenderer.invoke("scope:save-canvas-toolbar", toolbar),
   canvasChatPanel: () => ipcRenderer.invoke("scope:canvas-chat-panel"),
   saveCanvasChatPanel: (panel) => ipcRenderer.invoke("scope:save-canvas-chat-panel", panel),
   onCanvasChatPanel: (listener) => subscribe("scope:canvas-chat-panel", listener),
