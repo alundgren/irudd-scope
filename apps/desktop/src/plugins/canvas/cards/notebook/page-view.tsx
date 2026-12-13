@@ -11,7 +11,7 @@ import {
 import { keyBetween } from "../../order.ts";
 import { childrenOf, MAX_PAGE_TITLE, type ImageRecord, type PageRecord } from "./contract.ts";
 import { extractImageIds, parseMarkdown, serializeMarkdown, type Doc } from "./doc.ts";
-import { insertImageBlockAt, type ActiveFormatState, type DocPoint } from "./editor/commands.ts";
+import type { ActiveFormatState } from "./editor/commands.ts";
 import { NotebookEditorSurface, type NotebookEditorHandle } from "./editor/surface.tsx";
 import type { BlobUrlRegistry } from "./blob-cache.ts";
 import type { LightboxImage } from "./lightbox.tsx";
@@ -257,26 +257,22 @@ export function NotebookPageView({
   }, [active, editable, handleStep, onToggleSidebar]);
 
   const handlePasteImage = useCallback(
-    async (point: DocPoint, bytes: Uint8Array, mime: CanvasImageMime): Promise<DocPoint | null> => {
-      if (!editable) return null;
+    async (bytes: Uint8Array, mime: CanvasImageMime): Promise<boolean> => {
+      if (!editable) return false;
       setPasteError(null);
       if (bytes.byteLength > MAX_CANVAS_BLOB_BYTES) {
         setPasteError("Image exceeds the 16 MiB limit.");
-        return null;
+        return false;
       }
       const targetPageId = pageId;
       try {
         const stored = await window.scope.canvasBlobPut({ tabId, cardId, bytes, mime });
         // If the person switched to another page while uploading, do not overwrite the new page.
-        if (pendingRef.current.pageId !== targetPageId) return null;
-        blobs.register(stored.blobId, bytes, stored.mime);
+        if (pendingRef.current.pageId !== targetPageId) return false;
         const imageId = newId();
-        const { doc: nextDoc, point: nextPoint } = insertImageBlockAt(
-          docDraftRef.current,
-          point,
-          imageId,
-          "",
-        );
+        const nextDoc = surfaceRef.current?.insertImage(imageId);
+        if (!nextDoc) return false;
+        blobs.register(stored.blobId, bytes, stored.mime);
         const nextBody = serializeMarkdown(nextDoc);
         // Cancel any pending text debounce and commit image record + updated page body atomically.
         clearTimeout(timerRef.current);
@@ -299,7 +295,7 @@ export function NotebookPageView({
           { op: "put", id: imageId, value: imageRecord },
           { op: "set", id: targetPageId, fields },
         ]);
-        return nextPoint;
+        return true;
       } catch (error) {
         const raw = error instanceof Error ? error.message : "";
         const cleaned = raw
@@ -313,7 +309,7 @@ export function NotebookPageView({
         setPasteError(
           `${reason} Copy a PNG, JPEG, WebP, GIF, or AVIF image under 16 MiB and try again.`,
         );
-        return null;
+        return false;
       }
     },
     [blobs, cardId, editable, newId, page.title, pageId, tabId, write],
@@ -452,6 +448,8 @@ export function NotebookPageView({
             />
 
             <NotebookEditorSurface
+              // Menus, typing marks and the remembered caret belong to one page.
+              key={pageId}
               ref={surfaceRef}
               doc={docDraft}
               content={content}
@@ -467,6 +465,7 @@ export function NotebookPageView({
               }}
               onOpenLightbox={onOpenLightbox}
               onEndDragPage={() => setDraggingPageId(null)}
+              onStep={handleStep}
             />
           </div>
         </main>

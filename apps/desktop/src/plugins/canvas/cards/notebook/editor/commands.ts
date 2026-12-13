@@ -1,26 +1,33 @@
+import { isSafeHref, normalizeInlines, type Block, type Inline, type TextRun } from "../doc.ts";
 import {
-  emptyDoc,
-  isSafeHref,
-  normalizeInlines,
-  type Block,
-  type Doc,
-  type Inline,
-  type TextRun,
-} from "../doc.ts";
+  atomSel,
+  caret,
+  comparePos,
+  emptyParagraph,
+  inlineLength,
+  inlinesText,
+  isAtom,
+  isCode,
+  isCollapsed,
+  isRich,
+  isText,
+  lineLength,
+  lineText,
+  selRange,
+  selectedAtom,
+  sliceInlines,
+  spliceInlines,
+  type Line,
+  type Marks,
+  type Pos,
+  type RichKind,
+  type RichLine,
+  type Sel,
+  type TextLine,
+} from "./lines.ts";
 
-export type BlockAddress = {
-  blockIndex: number;
-  itemIndex?: number;
-};
-
-export type DocPoint = BlockAddress & {
-  offset: number;
-};
-
-export type DocRange = BlockAddress & {
-  start: number;
-  end: number;
-};
+/** The lines after an edit and where the selection goes. Unchanged lines keep their identity. */
+export type Edit = { lines: Line[]; sel: Sel };
 
 export type ActiveFormatState = {
   bold: boolean;
@@ -42,725 +49,769 @@ export type BlockTargetKind =
   | "codeBlock"
   | "divider";
 
-export function inlineLength(inlines: readonly Inline[]): number {
-  let len = 0;
-  for (const node of inlines) {
-    len += node.type === "pageLink" ? 1 : node.text.length;
-  }
-  return len;
+const RICH_TARGET: Record<Exclude<BlockTargetKind, "codeBlock" | "divider">, RichKind> = {
+  paragraph: "paragraph",
+  h1: "h1",
+  h2: "h2",
+  h3: "h3",
+  bulletList: "bullet",
+  orderedList: "ordered",
+  blockquote: "quote",
+};
+
+function replaceLines(lines: Line[], index: number, count: number, ...next: Line[]): Line[] {
+  const out = lines.slice();
+  out.splice(index, count, ...next);
+  return out;
 }
 
-export function getInlinesAt(doc: Doc, addr: BlockAddress): Inline[] | null {
-  const block = doc.blocks[addr.blockIndex];
-  if (!block) return null;
-  if (block.type === "paragraph" || block.type === "heading" || block.type === "blockquote") {
-    return block.inlines;
-  }
-  if (block.type === "bulletList" || block.type === "orderedList") {
-    return block.items[addr.itemIndex ?? 0] ?? null;
-  }
-  return null;
+function oneLine(text: string): string {
+  return text.replace(/\r\n?|\n/g, " ");
 }
 
-export function setInlinesAt(doc: Doc, addr: BlockAddress, nextInlines: readonly Inline[]): Doc {
-  const clean = normalizeInlines(nextInlines);
-  const blocks = doc.blocks.map((block, index) => {
-    if (index !== addr.blockIndex) return block;
-    if (block.type === "paragraph" || block.type === "heading" || block.type === "blockquote") {
-      return { ...block, inlines: clean };
-    }
-    if (block.type === "bulletList" || block.type === "orderedList") {
-      const targetItem = addr.itemIndex ?? 0;
-      return {
-        ...block,
-        items: block.items.map((item, i) => (i === targetItem ? clean : item)),
-      };
-    }
-    return block;
-  });
-  return { blocks };
+function textRun(text: string, marks: Marks = {}): Inline[] {
+  return text ? [{ type: "text", text, ...marks }] : [];
 }
 
-/** Slices an Inline[] between logical offsets [start, end). */
-export function sliceInlines(inlines: readonly Inline[], start: number, end: number): Inline[] {
-  if (end <= start) return [];
-  const out: Inline[] = [];
+function sliceLine(line: TextLine, start: number, end: number): TextLine {
+  return isRich(line)
+    ? { kind: line.kind, inlines: sliceInlines(line.inlines, start, end) }
+    : { ...line, text: line.text.slice(start, end) };
+}
+
+/** Joins `b` onto the end of `a`. The result keeps the kind of `a`. */
+function joinLines(a: TextLine, b: TextLine): TextLine {
+  if (isRich(a)) {
+    const tail = isRich(b) ? b.inlines : textRun(oneLine(b.text));
+    return { kind: a.kind, inlines: normalizeInlines([...a.inlines, ...tail]) };
+  }
+  return { ...a, text: a.text + lineText(b) };
+}
+
+function codeRows(line: { text: string }, kind: RichKind): RichLine[] {
+  return line.text.split("\n").map((row) => ({ kind, inlines: textRun(row) }));
+}
+
+function inlineAt(inlines: readonly Inline[], offset: number): Inline | undefined {
   let pos = 0;
   for (const node of inlines) {
     const len = node.type === "pageLink" ? 1 : node.text.length;
-    const nodeEnd = pos + len;
-    if (nodeEnd <= start) {
-      pos = nodeEnd;
-      continue;
-    }
-    if (pos >= end) break;
-    if (node.type === "pageLink") {
-      out.push({ type: "pageLink", pageId: node.pageId });
-    } else {
-      const from = Math.max(0, start - pos);
-      const to = Math.min(len, end - pos);
-      if (to > from) {
-        out.push({ ...node, text: node.text.slice(from, to) });
-      }
-    }
-    pos = nodeEnd;
+    if (offset < pos + len) return node;
+    pos += len;
   }
-  return normalizeInlines(out);
-}
-
-/** Replaces logical range [start, end) in `inlines` with `inserted`. */
-export function spliceInlines(
-  inlines: readonly Inline[],
-  start: number,
-  end: number,
-  inserted: readonly Inline[],
-): Inline[] {
-  const total = inlineLength(inlines);
-  const s = Math.max(0, Math.min(total, start));
-  const e = Math.max(s, Math.min(total, end));
-  return normalizeInlines([
-    ...sliceInlines(inlines, 0, s),
-    ...inserted,
-    ...sliceInlines(inlines, e, total),
-  ]);
-}
-
-function marksFromRun(run: TextRun | undefined): Omit<TextRun, "type" | "text"> {
-  if (!run) return {};
-  return {
-    ...(run.bold ? { bold: true } : {}),
-    ...(run.italic ? { italic: true } : {}),
-    ...(run.code ? { code: true } : {}),
-    ...(run.href ? { href: run.href } : {}),
-  };
-}
-
-/** Computes live active formatting state for the current selection range. */
-export function activeFormatAt(doc: Doc, range: DocRange | null): ActiveFormatState {
-  if (!range) {
-    return {
-      bold: false,
-      italic: false,
-      code: false,
-      href: null,
-      blockType: "paragraph",
-      headingLevel: null,
-    };
-  }
-  const block = doc.blocks[range.blockIndex];
-  const blockType = block?.type ?? "paragraph";
-  const headingLevel = block?.type === "heading" ? block.level : null;
-  const inlines = getInlinesAt(doc, range);
-  if (!inlines) {
-    return { bold: false, italic: false, code: false, href: null, blockType, headingLevel };
-  }
-
-  if (range.start === range.end) {
-    const probe = range.start > 0 ? range.start - 1 : 0;
-    const sample = sliceInlines(inlines, probe, probe + 1);
-    const run = sample[0]?.type === "text" ? sample[0] : undefined;
-    return {
-      bold: Boolean(run?.bold),
-      italic: Boolean(run?.italic),
-      code: Boolean(run?.code),
-      href: run?.href ?? null,
-      blockType,
-      headingLevel,
-    };
-  }
-
-  const selected = sliceInlines(inlines, range.start, range.end).filter(
-    (n): n is TextRun => n.type === "text",
-  );
-  if (!selected.length) {
-    return { bold: false, italic: false, code: false, href: null, blockType, headingLevel };
-  }
-  return {
-    bold: selected.every((n) => Boolean(n.bold)),
-    italic: selected.every((n) => Boolean(n.italic)),
-    code: selected.every((n) => Boolean(n.code)),
-    href: selected.every((n) => n.href && n.href === selected[0]!.href)
-      ? (selected[0]!.href ?? null)
-      : null,
-    blockType,
-    headingLevel,
-  };
-}
-
-/** Toggles bold, italic, or inline code across a non-collapsed range. */
-export function toggleInlineMark(
-  doc: Doc,
-  range: DocRange,
-  mark: "bold" | "italic" | "code",
-): { doc: Doc; range: DocRange } {
-  const inlines = getInlinesAt(doc, range);
-  if (!inlines || range.start === range.end) return { doc, range };
-  const middle = sliceInlines(inlines, range.start, range.end);
-  const textRuns = middle.filter((n): n is TextRun => n.type === "text");
-  const allHave = textRuns.length > 0 && textRuns.every((n) => Boolean(n[mark]));
-  const updatedMiddle: Inline[] = middle.map((node) => {
-    if (node.type === "pageLink") return node;
-    const next: TextRun = { ...node };
-    if (allHave) delete next[mark];
-    else next[mark] = true;
-    return next;
-  });
-  const nextInlines = spliceInlines(inlines, range.start, range.end, updatedMiddle);
-  return { doc: setInlinesAt(doc, range, nextInlines), range };
-}
-
-/** Applies or clears a safe external link href on the selected range. */
-export function setInlineLink(
-  doc: Doc,
-  range: DocRange,
-  href: string | null,
-): { doc: Doc; range: DocRange } {
-  const inlines = getInlinesAt(doc, range);
-  if (!inlines) return { doc, range };
-  const trimmed = href?.trim() ?? "";
-  if (trimmed && !isSafeHref(trimmed)) return { doc, range };
-
-  if (range.start === range.end) {
-    if (!trimmed) return { doc, range };
-    const inserted: Inline[] = [{ type: "text", text: trimmed, href: trimmed }];
-    const nextInlines = spliceInlines(inlines, range.start, range.end, inserted);
-    return {
-      doc: setInlinesAt(doc, range, nextInlines),
-      range: { ...range, start: range.start, end: range.start + trimmed.length },
-    };
-  }
-
-  const middle = sliceInlines(inlines, range.start, range.end).map((node) => {
-    if (node.type === "pageLink") return node;
-    const next: TextRun = { ...node };
-    if (trimmed) next.href = trimmed;
-    else delete next.href;
-    return next;
-  });
-  const nextInlines = spliceInlines(inlines, range.start, range.end, middle);
-  return { doc: setInlinesAt(doc, range, nextInlines), range };
-}
-
-/** Converts the block at `addr` to `target`, or inserts a divider block. */
-export function setBlockKind(
-  doc: Doc,
-  addr: BlockAddress,
-  target: BlockTargetKind,
-): { doc: Doc; point: DocPoint } {
-  const current = doc.blocks[addr.blockIndex];
-  if (!current) return { doc, point: { blockIndex: 0, offset: 0 } };
-
-  const currentInlines =
-    getInlinesAt(doc, addr) ??
-    (current.type === "codeBlock"
-      ? current.text
-        ? [{ type: "text" as const, text: current.text }]
-        : []
-      : []);
-
-  const isList = current.type === "bulletList" || current.type === "orderedList";
-  const itemIndex = addr.itemIndex ?? 0;
-
-  if (target === "divider") {
-    const blocks = [...doc.blocks];
-    if (isList) {
-      const beforeItems = current.items.slice(0, itemIndex);
-      const afterItems = current.items.slice(itemIndex + 1);
-      const replacement: Block[] = [];
-      if (beforeItems.length) replacement.push({ type: current.type, items: beforeItems });
-      if (inlineLength(currentInlines) > 0) {
-        replacement.push({ type: "paragraph", inlines: currentInlines });
-      }
-      replacement.push({ type: "divider" }, { type: "paragraph", inlines: [] });
-      const paraIdx = addr.blockIndex + replacement.length - 1;
-      if (afterItems.length) replacement.push({ type: current.type, items: afterItems });
-      blocks.splice(addr.blockIndex, 1, ...replacement);
-      return { doc: { blocks }, point: { blockIndex: paraIdx, offset: 0 } };
-    }
-    const isEmptyPara = current.type === "paragraph" && inlineLength(current.inlines) === 0;
-    if (isEmptyPara) {
-      blocks.splice(addr.blockIndex, 1, { type: "divider" }, { type: "paragraph", inlines: [] });
-      return { doc: { blocks }, point: { blockIndex: addr.blockIndex + 1, offset: 0 } };
-    }
-    blocks.splice(addr.blockIndex + 1, 0, { type: "divider" }, { type: "paragraph", inlines: [] });
-    return { doc: { blocks }, point: { blockIndex: addr.blockIndex + 2, offset: 0 } };
-  }
-
-  // Switching between bulletList and orderedList keeps all items together.
-  if (
-    isList &&
-    ((target === "bulletList" && current.type === "orderedList") ||
-      (target === "orderedList" && current.type === "bulletList"))
-  ) {
-    const blocks = doc.blocks.map((b, i) =>
-      i === addr.blockIndex ? ({ type: target, items: current.items } satisfies Block) : b,
-    );
-    return {
-      doc: { blocks },
-      point: { blockIndex: addr.blockIndex, itemIndex, offset: inlineLength(currentInlines) },
-    };
-  }
-
-  let replacement: Block;
-  if (target === "h1" || target === "h2" || target === "h3") {
-    const level = target === "h1" ? 1 : target === "h2" ? 2 : 3;
-    if (current.type === "heading" && current.level === level) {
-      replacement = { type: "paragraph", inlines: currentInlines };
-    } else {
-      replacement = { type: "heading", level, inlines: currentInlines };
-    }
-  } else if (target === "bulletList") {
-    replacement =
-      current.type === "bulletList"
-        ? { type: "paragraph", inlines: currentInlines }
-        : { type: "bulletList", items: [currentInlines] };
-  } else if (target === "orderedList") {
-    replacement =
-      current.type === "orderedList"
-        ? { type: "paragraph", inlines: currentInlines }
-        : { type: "orderedList", items: [currentInlines] };
-  } else if (target === "blockquote") {
-    replacement =
-      current.type === "blockquote"
-        ? { type: "paragraph", inlines: currentInlines }
-        : { type: "blockquote", inlines: currentInlines };
-  } else if (target === "codeBlock") {
-    const plain = currentInlines.map((n) => (n.type === "text" ? n.text : "")).join("");
-    replacement = { type: "codeBlock", lang: "", text: plain };
-  } else {
-    replacement = { type: "paragraph", inlines: currentInlines };
-  }
-
-  // Splitting out a single list item preserves sibling items before and after it.
-  if (isList && replacement.type !== "bulletList" && replacement.type !== "orderedList") {
-    const beforeItems = current.items.slice(0, itemIndex);
-    const afterItems = current.items.slice(itemIndex + 1);
-    const spliced: Block[] = [];
-    if (beforeItems.length) spliced.push({ type: current.type, items: beforeItems });
-    const targetBlockIndex = addr.blockIndex + spliced.length;
-    spliced.push(replacement);
-    if (afterItems.length) spliced.push({ type: current.type, items: afterItems });
-    const blocks = [...doc.blocks];
-    blocks.splice(addr.blockIndex, 1, ...spliced);
-    return {
-      doc: { blocks },
-      point: { blockIndex: targetBlockIndex, offset: inlineLength(currentInlines) },
-    };
-  }
-
-  const blocks = doc.blocks.map((b, i) => (i === addr.blockIndex ? replacement : b));
-  const nextItemIndex =
-    replacement.type === "bulletList" || replacement.type === "orderedList"
-      ? Math.min(itemIndex, replacement.items.length - 1)
-      : undefined;
-  return {
-    doc: { blocks },
-    point: {
-      blockIndex: addr.blockIndex,
-      ...(nextItemIndex !== undefined ? { itemIndex: nextItemIndex } : {}),
-      offset: inlineLength(currentInlines),
-    },
-  };
+  return undefined;
 }
 
 /**
- * Checks live Markdown input rules at block start (e.g. `# `, `- `, `1. `, `> `, `---`).
- * Returns transformed `{ doc, point }` if a rule matched, or null.
+ * The marks that text typed at `offset` gets: those of the character before the caret, or of
+ * the first character at the start of a line. A link is only continued inside it, so typing
+ * right after a link is plain text again.
  */
-export function applyMarkdownInputRule(
-  doc: Doc,
-  addr: BlockAddress,
-): { doc: Doc; point: DocPoint } | null {
-  const block = doc.blocks[addr.blockIndex];
-  if (!block || block.type !== "paragraph") return null;
-  const first = block.inlines[0];
-  if (!first || first.type !== "text") return null;
+export function marksAt(inlines: readonly Inline[], offset: number): Marks {
+  const prev = offset > 0 ? inlineAt(inlines, offset - 1) : undefined;
+  const next = inlineAt(inlines, offset);
+  const source = offset > 0 ? prev : next;
+  if (!source || source.type !== "text") return {};
+  const marks: Marks = {};
+  if (source.bold) marks.bold = true;
+  if (source.italic) marks.italic = true;
+  if (source.code) marks.code = true;
+  if (prev?.type === "text" && next?.type === "text" && prev.href && prev.href === next.href) {
+    marks.href = prev.href;
+  }
+  return marks;
+}
 
-  const restFrom = (chars: number): Inline[] => {
-    const tail = first.text.slice(chars);
-    const rest = block.inlines.slice(1);
-    return normalizeInlines(tail ? [{ ...first, text: tail }, ...rest] : rest);
+/**
+ * What is left of the first and last line of a deleted range. Text is never moved into or
+ * out of a code block: that would drop its formatting or its rows. Those two lines stay
+ * apart, and an emptied paragraph next to the code block goes.
+ */
+function joinAcross(head: TextLine, tail: TextLine): Line[] {
+  if (isCode(head) === isCode(tail)) return [joinLines(head, tail)];
+  if (lineLength(head) === 0 && isRich(head)) return [tail];
+  if (lineLength(tail) === 0 && isRich(tail)) return [head];
+  return [head, tail];
+}
+
+/** Removes dividers and images and puts the caret in the text next to where they were. */
+function removeAtoms(lines: Line[], index: number, count: number): Edit {
+  const next = replaceLines(lines, index, count);
+  if (isText(next[index])) return { lines: next, sel: caret({ line: index, offset: 0 }) };
+  if (isText(next[index - 1])) return { lines: next, sel: caret(endOf(next, index - 1)) };
+  next.splice(index, 0, emptyParagraph());
+  return { lines: next, sel: caret({ line: index, offset: 0 }) };
+}
+
+/** Removes everything between two positions and joins what is left of the two end lines. */
+export function deleteRange(lines: Line[], a: Pos, b: Pos): Edit {
+  const [from, to] = comparePos(a, b) <= 0 ? [a, b] : [b, a];
+  if (comparePos(from, to) === 0) return { lines, sel: caret(from) };
+  const first = lines[from.line]!;
+  const last = lines[to.line]!;
+
+  if (from.line === to.line) {
+    if (isAtom(first)) return removeAtoms(lines, from.line, 1);
+    const next = joinLines(
+      sliceLine(first, 0, from.offset),
+      sliceLine(first, to.offset, lineLength(first)),
+    );
+    return { lines: replaceLines(lines, from.line, 1, next), sel: caret(from) };
+  }
+
+  // A divider or image at either end goes only when the selection covers it.
+  const head = isAtom(first)
+    ? from.offset === 0
+      ? null
+      : first
+    : sliceLine(first, 0, from.offset);
+  const tail = isAtom(last)
+    ? to.offset === 1
+      ? null
+      : last
+    : sliceLine(last, to.offset, lineLength(last));
+
+  const count = to.line - from.line + 1;
+  if (!head && !tail) return removeAtoms(lines, from.line, count);
+  let merged: Line[];
+  let pos: Pos;
+  if (head && isText(head)) {
+    merged = tail && isText(tail) ? joinAcross(head, tail) : tail ? [head, tail] : [head];
+    pos = from;
+  } else if (head) {
+    merged = tail ? [head, tail] : [head];
+    pos =
+      tail && isText(tail) ? { line: from.line + 1, offset: 0 } : { line: from.line, offset: 1 };
+  } else {
+    merged = [tail!];
+    pos = { line: from.line, offset: 0 };
+  }
+  return {
+    lines: replaceLines(lines, from.line, count, ...merged),
+    sel: caret(pos),
   };
+}
 
-  const headingMatch = /^(#{1,3})\s/.exec(first.text);
-  if (headingMatch) {
-    const level = headingMatch[1]!.length as 1 | 2 | 3;
-    const blocks = doc.blocks.map((b, i) =>
-      i === addr.blockIndex
-        ? ({ type: "heading", level, inlines: restFrom(headingMatch[0].length) } satisfies Block)
-        : b,
+function deleteSel(lines: Line[], sel: Sel): Edit {
+  return isCollapsed(sel) ? { lines, sel } : deleteRange(lines, sel.anchor, sel.focus);
+}
+
+/**
+ * Clears the selection before text goes in. A selected divider or image is kept and the
+ * caret moves after it, so a stray key press never deletes a picture.
+ */
+function collapseForInsert(lines: Line[], sel: Sel): Edit {
+  const atom = selectedAtom(lines, sel);
+  return atom === null ? deleteSel(lines, sel) : { lines, sel: caret({ line: atom, offset: 1 }) };
+}
+
+/** Types `text` over the selection. `marks` overrides the marks taken from the caret. */
+export function insertText(lines: Line[], sel: Sel, text: string, marks?: Marks | null): Edit {
+  const start = collapseForInsert(lines, sel);
+  const pos = start.sel.focus;
+  const line = start.lines[pos.line]!;
+
+  if (isAtom(line)) {
+    const inlines = normalizeInlines(textRun(oneLine(text), marks ?? {}));
+    const at = pos.offset === 0 ? pos.line : pos.line + 1;
+    return {
+      lines: replaceLines(start.lines, at, 0, { kind: "paragraph", inlines }),
+      sel: caret({ line: at, offset: inlineLength(inlines) }),
+    };
+  }
+  if (isCode(line)) {
+    const clean = text.replace(/\r\n?/g, "\n");
+    const next = {
+      ...line,
+      text: line.text.slice(0, pos.offset) + clean + line.text.slice(pos.offset),
+    };
+    return {
+      lines: replaceLines(start.lines, pos.line, 1, next),
+      sel: caret({ line: pos.line, offset: pos.offset + clean.length }),
+    };
+  }
+  const clean = oneLine(text);
+  const run = textRun(clean, marks ?? marksAt(line.inlines, pos.offset));
+  const inlines = spliceInlines(line.inlines, pos.offset, pos.offset, run);
+  return {
+    lines: replaceLines(start.lines, pos.line, 1, { kind: line.kind, inlines }),
+    sel: caret({ line: pos.line, offset: pos.offset + clean.length }),
+  };
+}
+
+/** Enter: splits the line at the caret, or leaves a list, quote or code block. */
+export function splitLine(lines: Line[], sel: Sel): Edit {
+  const atom = selectedAtom(lines, sel);
+  if (atom !== null) {
+    return {
+      lines: replaceLines(lines, atom + 1, 0, emptyParagraph()),
+      sel: caret({ line: atom + 1, offset: 0 }),
+    };
+  }
+  const start = deleteSel(lines, sel);
+  const pos = start.sel.focus;
+  const line = start.lines[pos.line]!;
+
+  if (isAtom(line)) {
+    const at = pos.offset === 0 ? pos.line : pos.line + 1;
+    return {
+      lines: replaceLines(start.lines, at, 0, emptyParagraph()),
+      sel: caret({ line: pos.offset === 0 ? pos.line + 1 : at, offset: 0 }),
+    };
+  }
+
+  if (isCode(line)) {
+    // Enter on an empty last row leaves the code block.
+    if (pos.offset === line.text.length && line.text.endsWith("\n")) {
+      return {
+        lines: replaceLines(
+          start.lines,
+          pos.line,
+          1,
+          { ...line, text: line.text.slice(0, -1) },
+          emptyParagraph(),
+        ),
+        sel: caret({ line: pos.line + 1, offset: 0 }),
+      };
+    }
+    return insertText(start.lines, start.sel, "\n");
+  }
+
+  const len = inlineLength(line.inlines);
+  if (len === 0 && line.kind !== "paragraph") {
+    return {
+      lines: replaceLines(start.lines, pos.line, 1, emptyParagraph()),
+      sel: caret({ line: pos.line, offset: 0 }),
+    };
+  }
+  const fence = /^```([A-Za-z0-9_+-]*)$/.exec(inlinesText(line.inlines));
+  if (line.kind === "paragraph" && fence && line.inlines.every((n) => n.type === "text")) {
+    return {
+      lines: replaceLines(start.lines, pos.line, 1, { kind: "code", lang: fence[1]!, text: "" }),
+      sel: caret({ line: pos.line, offset: 0 }),
+    };
+  }
+
+  const before = sliceInlines(line.inlines, 0, pos.offset);
+  const after = sliceInlines(line.inlines, pos.offset, len);
+  const isHeading = line.kind === "h1" || line.kind === "h2" || line.kind === "h3";
+  const next = { line: pos.line + 1, offset: 0 };
+  // Enter at the start of a heading pushes the heading down; anywhere else the text after
+  // the caret continues as a paragraph.
+  if (isHeading && pos.offset === 0) {
+    return { lines: replaceLines(start.lines, pos.line, 0, emptyParagraph()), sel: caret(next) };
+  }
+  const second: RichLine = { kind: isHeading ? "paragraph" : line.kind, inlines: after };
+  return {
+    lines: replaceLines(start.lines, pos.line, 1, { kind: line.kind, inlines: before }, second),
+    sel: caret(next),
+  };
+}
+
+/** Backspace with the caret at the start of a line. */
+export function backspaceAtLineStart(lines: Line[], pos: Pos): Edit {
+  const line = lines[pos.line]!;
+  const here = caret({ line: pos.line, offset: 0 });
+
+  if (isRich(line) && line.kind !== "paragraph") {
+    return {
+      lines: replaceLines(lines, pos.line, 1, { kind: "paragraph", inlines: line.inlines }),
+      sel: here,
+    };
+  }
+  if (isCode(line)) {
+    return { lines: replaceLines(lines, pos.line, 1, ...codeRows(line, "paragraph")), sel: here };
+  }
+  const prev = lines[pos.line - 1];
+  if (!prev) return { lines, sel: here };
+
+  if (isAtom(line)) {
+    return { lines, sel: isAtom(prev) ? atomSel(pos.line - 1) : caret(endOf(lines, pos.line - 1)) };
+  }
+  // The first Backspace selects a divider or image; the next one deletes it.
+  if (isAtom(prev)) {
+    const emptyLine = line.inlines.length === 0;
+    return {
+      lines: emptyLine ? replaceLines(lines, pos.line, 1) : lines,
+      sel: atomSel(pos.line - 1),
+    };
+  }
+  if (isRich(prev) && prev.inlines.length === 0) {
+    return {
+      lines: replaceLines(lines, pos.line - 1, 1),
+      sel: caret({ line: pos.line - 1, offset: 0 }),
+    };
+  }
+  // A paragraph is not pulled into the code block above it; the caret just moves there.
+  if (isCode(prev)) {
+    return {
+      lines: line.inlines.length === 0 ? replaceLines(lines, pos.line, 1) : lines,
+      sel: caret(endOf(lines, pos.line - 1)),
+    };
+  }
+  return {
+    lines: replaceLines(lines, pos.line - 1, 2, joinLines(prev, line)),
+    sel: caret({ line: pos.line - 1, offset: lineLength(prev) }),
+  };
+}
+
+/** Delete with the caret at the end of a line. */
+export function deleteAtLineEnd(lines: Line[], pos: Pos): Edit {
+  const line = lines[pos.line]!;
+  const next = lines[pos.line + 1];
+  if (!next) return { lines, sel: caret(pos) };
+
+  if (isAtom(line)) {
+    return {
+      lines,
+      sel: isAtom(next) ? atomSel(pos.line + 1) : caret({ line: pos.line + 1, offset: 0 }),
+    };
+  }
+  const emptyLine = isRich(line) && line.inlines.length === 0;
+  if (isAtom(next)) {
+    return emptyLine
+      ? { lines: replaceLines(lines, pos.line, 1), sel: atomSel(pos.line) }
+      : { lines, sel: atomSel(pos.line + 1) };
+  }
+  if (emptyLine) {
+    return { lines: replaceLines(lines, pos.line, 1), sel: caret({ line: pos.line, offset: 0 }) };
+  }
+  // Text is not moved into or out of a code block; the caret just moves to the next line.
+  if (isCode(line) !== isCode(next)) {
+    const emptyNext = isRich(next) && next.inlines.length === 0;
+    return emptyNext
+      ? { lines: replaceLines(lines, pos.line + 1, 1), sel: caret(pos) }
+      : { lines, sel: caret({ line: pos.line + 1, offset: 0 }) };
+  }
+  return { lines: replaceLines(lines, pos.line, 2, joinLines(line, next)), sel: caret(pos) };
+}
+
+function endOf(lines: Line[], line: number): Pos {
+  return { line, offset: lineLength(lines[line]!) };
+}
+
+type RichRange = { line: number; start: number; end: number };
+
+/** The selected part of every rich line the selection touches. */
+function richRanges(lines: Line[], sel: Sel): RichRange[] {
+  const { from, to } = selRange(sel);
+  const out: RichRange[] = [];
+  for (let i = from.line; i <= to.line; i++) {
+    const line = lines[i];
+    if (!isRich(line)) continue;
+    const start = i === from.line ? from.offset : 0;
+    const end = i === to.line ? to.offset : inlineLength(line.inlines);
+    if (end > start) out.push({ line: i, start, end });
+  }
+  return out;
+}
+
+function selectedRuns(lines: Line[], ranges: RichRange[]): TextRun[] {
+  return ranges
+    .flatMap((r) => sliceInlines((lines[r.line] as RichLine).inlines, r.start, r.end))
+    .filter((n): n is TextRun => n.type === "text");
+}
+
+function mapRuns(lines: Line[], ranges: RichRange[], change: (run: TextRun) => TextRun): Line[] {
+  const out = lines.slice();
+  for (const r of ranges) {
+    const line = out[r.line] as RichLine;
+    const middle = sliceInlines(line.inlines, r.start, r.end).map((n) =>
+      n.type === "text" ? change(n) : n,
     );
-    return { doc: { blocks }, point: { blockIndex: addr.blockIndex, offset: 0 } };
+    out[r.line] = {
+      kind: line.kind,
+      inlines: spliceInlines(line.inlines, r.start, r.end, middle),
+    };
+  }
+  return out;
+}
+
+/** Turns bold, italic or inline code on for the selection, or off when all of it has it. */
+export function toggleMark(lines: Line[], sel: Sel, mark: "bold" | "italic" | "code"): Edit {
+  const ranges = richRanges(lines, sel);
+  const runs = selectedRuns(lines, ranges);
+  if (!runs.length) return { lines, sel };
+  const allHave = runs.every((run) => Boolean(run[mark]));
+  const next = mapRuns(lines, ranges, (run) => {
+    const changed: TextRun = { ...run };
+    if (allHave) delete changed[mark];
+    else changed[mark] = true;
+    return changed;
+  });
+  return { lines: next, sel };
+}
+
+/** The whole link around a caret that sits inside or at the edge of one. */
+function linkAround(lines: Line[], pos: Pos): Sel | null {
+  const line = lines[pos.line];
+  if (!isRich(line)) return null;
+  const hrefAt = (offset: number) => {
+    const node = offset >= 0 ? inlineAt(line.inlines, offset) : undefined;
+    return node?.type === "text" ? node.href : undefined;
+  };
+  const href = hrefAt(pos.offset - 1) ?? hrefAt(pos.offset);
+  if (!href) return null;
+  let start = pos.offset;
+  let end = pos.offset;
+  while (start > 0 && hrefAt(start - 1) === href) start--;
+  while (hrefAt(end) === href) end++;
+  return { anchor: { line: pos.line, offset: start }, focus: { line: pos.line, offset: end } };
+}
+
+/** Sets or clears the link on the selection. An unsafe URL changes nothing. */
+export function setLink(lines: Line[], sel: Sel, href: string | null): Edit {
+  const trimmed = href?.trim() ?? "";
+  if (trimmed && !isSafeHref(trimmed)) return { lines, sel };
+
+  let target = sel;
+  if (isCollapsed(sel)) {
+    const around = linkAround(lines, sel.focus);
+    if (around) {
+      target = around;
+    } else {
+      // No text is selected and the caret is not in a link: the URL becomes the link text.
+      const line = lines[sel.focus.line];
+      if (!trimmed || !isRich(line)) return { lines, sel };
+      const { offset } = sel.focus;
+      const inlines = spliceInlines(
+        line.inlines,
+        offset,
+        offset,
+        textRun(trimmed, { href: trimmed }),
+      );
+      return {
+        lines: replaceLines(lines, sel.focus.line, 1, { kind: line.kind, inlines }),
+        sel: caret({ line: sel.focus.line, offset: offset + trimmed.length }),
+      };
+    }
+  }
+  const next = mapRuns(lines, richRanges(lines, target), (run) => {
+    const changed: TextRun = { ...run };
+    if (trimmed) changed.href = trimmed;
+    else delete changed.href;
+    return changed;
+  });
+  return { lines: next, sel };
+}
+
+/**
+ * Changes the kind of every line the selection touches. Choosing the kind the lines already
+ * have turns them back into paragraphs. Neighbouring lines become one code block, and a code
+ * block becomes one line per row. Dividers and images in the selection stay as they are.
+ */
+export function setLineKind(lines: Line[], sel: Sel, target: BlockTargetKind): Edit {
+  const { from, to } = selRange(sel);
+
+  if (target === "divider") {
+    const current = lines[to.line];
+    const replace = isCollapsed(sel) && isRich(current) && current.inlines.length === 0;
+    const at = replace ? to.line : to.line + 1;
+    const inserted: Line[] = isText(lines[to.line + 1])
+      ? [{ kind: "divider" }]
+      : [{ kind: "divider" }, emptyParagraph()];
+    return {
+      lines: replaceLines(lines, at, replace ? 1 : 0, ...inserted),
+      sel: caret({ line: at + 1, offset: 0 }),
+    };
   }
 
-  if (/^[-*]\s/.test(first.text)) {
-    const blocks = doc.blocks.map((b, i) =>
-      i === addr.blockIndex ? ({ type: "bulletList", items: [restFrom(2)] } satisfies Block) : b,
-    );
-    return { doc: { blocks }, point: { blockIndex: addr.blockIndex, itemIndex: 0, offset: 0 } };
-  }
+  const selected = lines.slice(from.line, to.line + 1).filter(isText);
+  if (!selected.length) return { lines, sel };
+  const toCode = target === "codeBlock" && !selected.every(isCode);
+  const richKind: RichKind =
+    target === "codeBlock" ||
+    selected.every((line) => isRich(line) && line.kind === RICH_TARGET[target])
+      ? "paragraph"
+      : RICH_TARGET[target];
 
-  const orderedMatch = /^1\.\s/.exec(first.text);
-  if (orderedMatch) {
-    const blocks = doc.blocks.map((b, i) =>
-      i === addr.blockIndex
-        ? ({ type: "orderedList", items: [restFrom(orderedMatch[0].length)] } satisfies Block)
-        : b,
-    );
-    return { doc: { blocks }, point: { blockIndex: addr.blockIndex, itemIndex: 0, offset: 0 } };
-  }
+  const out: Line[] = [];
+  // For each old line, where one of its offsets ends up.
+  const moved: ((offset: number) => Pos)[] = [];
+  let merging: { index: number; lang: string; text: string } | null = null;
 
-  if (/^>\s/.test(first.text)) {
-    const blocks = doc.blocks.map((b, i) =>
-      i === addr.blockIndex ? ({ type: "blockquote", inlines: restFrom(2) } satisfies Block) : b,
-    );
-    return { doc: { blocks }, point: { blockIndex: addr.blockIndex, offset: 0 } };
-  }
+  lines.forEach((line, i) => {
+    if (i < from.line || i > to.line || isAtom(line)) {
+      merging = null;
+      const index = out.length;
+      out.push(line);
+      moved[i] = (offset) => ({ line: index, offset });
+      return;
+    }
+    if (toCode) {
+      const text = lineText(line);
+      const before = (offset: number) =>
+        isRich(line) ? inlinesText(sliceInlines(line.inlines, 0, offset)).length : offset;
+      if (merging) {
+        const base = merging.text.length + 1;
+        merging.text += `\n${text}`;
+        const { index } = merging;
+        moved[i] = (offset) => ({ line: index, offset: base + before(offset) });
+      } else {
+        merging = { index: out.length, lang: isCode(line) ? line.lang : "", text };
+        const { index } = merging;
+        moved[i] = (offset) => ({ line: index, offset: before(offset) });
+      }
+      out[merging.index] = { kind: "code", lang: merging.lang, text: merging.text };
+      return;
+    }
+    const base = out.length;
+    if (isRich(line)) {
+      out.push({ kind: richKind, inlines: line.inlines });
+      moved[i] = (offset) => ({ line: base, offset });
+      return;
+    }
+    out.push(...codeRows(line, richKind));
+    moved[i] = (offset) => {
+      const before = line.text.slice(0, offset);
+      const row = before.split("\n").length - 1;
+      return { line: base + row, offset: offset - (before.lastIndexOf("\n") + 1) };
+    };
+  });
 
-  if (block.inlines.length === 1 && /^---\s*$/.test(first.text)) {
-    const blocks = [...doc.blocks];
-    blocks.splice(addr.blockIndex, 1, { type: "divider" }, { type: "paragraph", inlines: [] });
-    return { doc: { blocks }, point: { blockIndex: addr.blockIndex + 1, offset: 0 } };
-  }
+  const move = (pos: Pos) => moved[pos.line]!(pos.offset);
+  return { lines: out, sel: { anchor: move(sel.anchor), focus: move(sel.focus) } };
+}
 
-  if (block.inlines.length === 1 && /^```([A-Za-z0-9_+-]*)\s$/.test(first.text)) {
-    const lang = /^```([A-Za-z0-9_+-]*)\s$/.exec(first.text)?.[1] ?? "";
-    const blocks = doc.blocks.map((b, i) =>
-      i === addr.blockIndex ? ({ type: "codeBlock", lang, text: "" } satisfies Block) : b,
-    );
-    return { doc: { blocks }, point: { blockIndex: addr.blockIndex, offset: 0 } };
-  }
+/**
+ * Markdown shortcuts typed at the start of a paragraph: `# `, `- `, `1. `, `> `, `---` and
+ * "``` ". `pos` is the caret right after the shortcut. Returns null when nothing matches.
+ */
+export function applyInputRule(lines: Line[], pos: Pos): Edit | null {
+  const line = lines[pos.line];
+  if (!isRich(line) || line.kind !== "paragraph") return null;
+  const head = sliceInlines(line.inlines, 0, pos.offset);
+  if (head.some((n) => n.type !== "text")) return null;
+  const before = inlinesText(head);
+  const total = inlineLength(line.inlines);
+  const here = caret({ line: pos.line, offset: 0 });
+  const to = (kind: RichKind): Edit => ({
+    lines: replaceLines(lines, pos.line, 1, {
+      kind,
+      inlines: sliceInlines(line.inlines, pos.offset, total),
+    }),
+    sel: here,
+  });
 
+  const heading = /^(#{1,3}) $/.exec(before);
+  if (heading) return to(`h${heading[1]!.length as 1 | 2 | 3}`);
+  if (/^[-*] $/.test(before)) return to("bullet");
+  if (/^1\. $/.test(before)) return to("ordered");
+  if (/^> $/.test(before)) return to("quote");
+  if (pos.offset !== total) return null;
+  if (before === "---") {
+    return {
+      lines: replaceLines(lines, pos.line, 1, { kind: "divider" }, emptyParagraph()),
+      sel: caret({ line: pos.line + 1, offset: 0 }),
+    };
+  }
+  const fence = /^```([A-Za-z0-9_+-]*) $/.exec(before);
+  if (fence) {
+    return {
+      lines: replaceLines(lines, pos.line, 1, { kind: "code", lang: fence[1]!, text: "" }),
+      sel: here,
+    };
+  }
   return null;
 }
 
-/** Inserts an atomic page-link chip at the exact logical `point`. */
-export function insertPageLinkAt(
-  doc: Doc,
-  point: DocPoint,
-  pageId: string,
-): { doc: Doc; point: DocPoint } {
-  const block = doc.blocks[point.blockIndex];
-  if (!block) {
-    const appended: Block = {
-      type: "paragraph",
-      inlines: [
-        { type: "pageLink", pageId },
-        { type: "text", text: " " },
-      ],
-    };
-    return {
-      doc: { blocks: [...doc.blocks, appended] },
-      point: { blockIndex: doc.blocks.length, offset: 2 },
-    };
-  }
-  const inlines = getInlinesAt(doc, point);
-  if (!inlines) {
-    const blocks = [...doc.blocks];
-    blocks.splice(point.blockIndex + 1, 0, {
-      type: "paragraph",
-      inlines: [
-        { type: "pageLink", pageId },
-        { type: "text", text: " " },
-      ],
-    });
-    return {
-      doc: { blocks },
-      point: { blockIndex: point.blockIndex + 1, offset: 2 },
-    };
-  }
-  const total = inlineLength(inlines);
-  const offset = Math.max(0, Math.min(total, point.offset));
-  const afterChar = sliceInlines(inlines, offset, offset + 1);
-  const needsSpace =
-    afterChar.length === 0 || (afterChar[0]!.type === "text" && !/^\s/.test(afterChar[0]!.text));
-  const insert: Inline[] = needsSpace
-    ? [
-        { type: "pageLink", pageId },
-        { type: "text", text: " " },
-      ]
-    : [{ type: "pageLink", pageId }];
-  const nextInlines = spliceInlines(inlines, offset, offset, insert);
-  return {
-    doc: setInlinesAt(doc, point, nextInlines),
-    point: { ...point, offset: offset + insert.length },
-  };
-}
+/** Pastes lines over the selection. One pasted paragraph goes into the current line. */
+export function insertLines(lines: Line[], sel: Sel, pasted: Line[]): Edit {
+  if (!pasted.length) return { lines, sel };
+  const start = collapseForInsert(lines, sel);
+  const pos = start.sel.focus;
+  const current = start.lines[pos.line]!;
 
-/** Inserts an inline image block at `point` inside the prose flow, preserving surrounding text. */
-export function insertImageBlockAt(
-  doc: Doc,
-  point: DocPoint,
-  imageId: string,
-  caption = "",
-): { doc: Doc; point: DocPoint } {
-  const blocks = [...doc.blocks];
-  const current = blocks[point.blockIndex];
-  const imgBlock: Block = { type: "imageBlock", imageId, caption };
-
-  if (!current) {
-    blocks.push(imgBlock, { type: "paragraph", inlines: [] });
-    return { doc: { blocks }, point: { blockIndex: blocks.length - 1, offset: 0 } };
+  if (isCode(current)) {
+    const text = pasted.map((line) => (isText(line) ? lineText(line) : "")).join("\n");
+    return insertText(start.lines, start.sel, text);
+  }
+  if (isAtom(current)) {
+    const at = pos.offset === 0 ? pos.line : pos.line + 1;
+    const next = replaceLines(start.lines, at, 0, ...pasted);
+    return { lines: next, sel: caret(endOf(next, at + pasted.length - 1)) };
   }
 
-  if (current.type === "paragraph") {
-    const total = inlineLength(current.inlines);
-    if (total === 0) {
-      blocks.splice(point.blockIndex, 1, imgBlock, { type: "paragraph", inlines: [] });
-      return { doc: { blocks }, point: { blockIndex: point.blockIndex + 1, offset: 0 } };
-    }
-    const splitAt = Math.max(0, Math.min(total, point.offset));
-    const before = sliceInlines(current.inlines, 0, splitAt);
-    const after = sliceInlines(current.inlines, splitAt, total);
-    const replacement: Block[] = [];
-    if (before.length) replacement.push({ type: "paragraph", inlines: before });
-    replacement.push(imgBlock);
-    replacement.push({ type: "paragraph", inlines: after });
-    blocks.splice(point.blockIndex, 1, ...replacement);
-    const afterIdx = point.blockIndex + replacement.length - 1;
-    return { doc: { blocks }, point: { blockIndex: afterIdx, offset: 0 } };
-  }
-
-  const insertIndex = point.blockIndex + 1;
-  const needsTrailingPara = !blocks[insertIndex] || blocks[insertIndex]!.type !== "paragraph";
-  if (needsTrailingPara) {
-    blocks.splice(insertIndex, 0, imgBlock, { type: "paragraph", inlines: [] });
-    return { doc: { blocks }, point: { blockIndex: insertIndex + 1, offset: 0 } };
-  }
-  blocks.splice(insertIndex, 0, imgBlock);
-  return { doc: { blocks }, point: { blockIndex: insertIndex + 1, offset: 0 } };
-}
-
-/** Handles Enter inside an editable block (split paragraph/heading, continue or exit list). */
-export function splitBlockAt(doc: Doc, range: DocRange): { doc: Doc; point: DocPoint } {
-  const blocks = [...doc.blocks];
-  const current = blocks[range.blockIndex];
-  if (!current) return { doc, point: { blockIndex: 0, offset: 0 } };
-
-  if (current.type === "bulletList" || current.type === "orderedList") {
-    const itemIndex = range.itemIndex ?? 0;
-    const item = current.items[itemIndex] ?? [];
-    // Pressing Enter on an empty list item exits the list into a paragraph.
-    if (inlineLength(item) === 0 && range.start === 0 && range.end === 0) {
-      const beforeItems = current.items.slice(0, itemIndex);
-      const afterItems = current.items.slice(itemIndex + 1);
-      const replacement: Block[] = [];
-      if (beforeItems.length) replacement.push({ type: current.type, items: beforeItems });
-      const paraIndex = range.blockIndex + replacement.length;
-      replacement.push({ type: "paragraph", inlines: [] });
-      if (afterItems.length) replacement.push({ type: current.type, items: afterItems });
-      blocks.splice(range.blockIndex, 1, ...replacement);
-      return { doc: { blocks }, point: { blockIndex: paraIndex, offset: 0 } };
-    }
-    const total = inlineLength(item);
-    const before = sliceInlines(item, 0, range.start);
-    const after = sliceInlines(item, range.end, total);
-    const nextItems = [...current.items];
-    nextItems.splice(itemIndex, 1, before, after);
-    blocks[range.blockIndex] = { type: current.type, items: nextItems };
-    return {
-      doc: { blocks },
-      point: { blockIndex: range.blockIndex, itemIndex: itemIndex + 1, offset: 0 },
-    };
-  }
-
-  const inlines = getInlinesAt(doc, range);
-  if (!inlines) {
-    blocks.splice(range.blockIndex + 1, 0, { type: "paragraph", inlines: [] });
-    return { doc: { blocks }, point: { blockIndex: range.blockIndex + 1, offset: 0 } };
-  }
-
-  const total = inlineLength(inlines);
-  const before = sliceInlines(inlines, 0, range.start);
-  const after = sliceInlines(inlines, range.end, total);
-
-  if (current.type === "heading") {
-    blocks.splice(
-      range.blockIndex,
-      1,
-      { type: "heading", level: current.level, inlines: before },
-      { type: "paragraph", inlines: after },
-    );
-    return { doc: { blocks }, point: { blockIndex: range.blockIndex + 1, offset: 0 } };
-  }
-
-  if (current.type === "blockquote") {
-    if (inlineLength(inlines) === 0) {
-      blocks[range.blockIndex] = { type: "paragraph", inlines: [] };
-      return { doc: { blocks }, point: { blockIndex: range.blockIndex, offset: 0 } };
-    }
-    blocks.splice(
-      range.blockIndex,
-      1,
-      { type: "blockquote", inlines: before },
-      { type: "paragraph", inlines: after },
-    );
-    return { doc: { blocks }, point: { blockIndex: range.blockIndex + 1, offset: 0 } };
-  }
-
-  blocks.splice(
-    range.blockIndex,
-    1,
-    { type: "paragraph", inlines: before },
-    { type: "paragraph", inlines: after },
-  );
-  return { doc: { blocks }, point: { blockIndex: range.blockIndex + 1, offset: 0 } };
-}
-
-/** Handles Backspace at offset 0 (unwrap heading/quote/list, merge with previous block, or delete void block). */
-export function backspaceAtBlockStart(doc: Doc, addr: BlockAddress): { doc: Doc; point: DocPoint } {
-  const blocks = [...doc.blocks];
-  const current = blocks[addr.blockIndex];
-  if (!current) return { doc, point: { blockIndex: 0, offset: 0 } };
-
-  // Unwrap heading or blockquote into a plain paragraph first.
-  if (current.type === "heading" || current.type === "blockquote") {
-    blocks[addr.blockIndex] = { type: "paragraph", inlines: current.inlines };
-    return { doc: { blocks }, point: { blockIndex: addr.blockIndex, offset: 0 } };
-  }
-
-  if (current.type === "bulletList" || current.type === "orderedList") {
-    const itemIndex = addr.itemIndex ?? 0;
-    const item = current.items[itemIndex] ?? [];
-    if (itemIndex === 0) {
-      const rest = current.items.slice(1);
-      const replacement: Block[] = [{ type: "paragraph", inlines: item }];
-      if (rest.length) replacement.push({ type: current.type, items: rest });
-      blocks.splice(addr.blockIndex, 1, ...replacement);
-      return { doc: { blocks }, point: { blockIndex: addr.blockIndex, offset: 0 } };
-    }
-    const prevItem = current.items[itemIndex - 1]!;
-    const joinOffset = inlineLength(prevItem);
-    const merged = normalizeInlines([...prevItem, ...item]);
-    const nextItems = [...current.items];
-    nextItems.splice(itemIndex - 1, 2, merged);
-    blocks[addr.blockIndex] = { type: current.type, items: nextItems };
-    return {
-      doc: { blocks },
-      point: { blockIndex: addr.blockIndex, itemIndex: itemIndex - 1, offset: joinOffset },
-    };
-  }
-
-  if (addr.blockIndex === 0) return { doc, point: { blockIndex: 0, offset: 0 } };
-
-  const prev = blocks[addr.blockIndex - 1]!;
-  if (prev.type === "divider" || prev.type === "imageBlock") {
-    blocks.splice(addr.blockIndex - 1, 1);
-    return { doc: { blocks }, point: { blockIndex: addr.blockIndex - 1, offset: 0 } };
-  }
-
-  const currentInlines = getInlinesAt(doc, addr) ?? [];
-  if (prev.type === "paragraph" || prev.type === "heading" || prev.type === "blockquote") {
-    const joinOffset = inlineLength(prev.inlines);
-    blocks.splice(addr.blockIndex - 1, 2, {
-      ...prev,
-      inlines: normalizeInlines([...prev.inlines, ...currentInlines]),
-    });
-    return { doc: { blocks }, point: { blockIndex: addr.blockIndex - 1, offset: joinOffset } };
-  }
-
-  if (prev.type === "bulletList" || prev.type === "orderedList") {
-    const lastIdx = prev.items.length - 1;
-    const lastItem = prev.items[lastIdx] ?? [];
-    const joinOffset = inlineLength(lastItem);
-    const nextItems = [...prev.items];
-    nextItems[lastIdx] = normalizeInlines([...lastItem, ...currentInlines]);
-    blocks.splice(addr.blockIndex - 1, 2, { type: prev.type, items: nextItems });
-    return {
-      doc: { blocks },
-      point: { blockIndex: addr.blockIndex - 1, itemIndex: lastIdx, offset: joinOffset },
-    };
-  }
-
-  return { doc, point: { blockIndex: addr.blockIndex - 1, offset: 0 } };
-}
-
-/** Inserts sanitized pasted blocks at `range`, splicing single-paragraph pastes inline. */
-export function insertBlocksAt(
-  doc: Doc,
-  range: DocRange,
-  pasted: readonly Block[],
-): { doc: Doc; point: DocPoint } {
-  if (!pasted.length) return { doc, point: { ...range, offset: range.start } };
-  const inlines = getInlinesAt(doc, range);
-  if (pasted.length === 1 && pasted[0]!.type === "paragraph" && inlines) {
-    const insert = pasted[0]!.inlines;
-    const sample =
-      range.start > 0 ? sliceInlines(inlines, range.start - 1, range.start)[0] : undefined;
-    const inherited = sample?.type === "text" ? marksFromRun(sample) : {};
-    const styled = insert.map((n) =>
+  const only = pasted[0]!;
+  if (pasted.length === 1 && isRich(only) && only.kind === "paragraph") {
+    // Plain pasted text takes the marks around the caret, like typed text does.
+    const inherited = marksAt(current.inlines, pos.offset);
+    const styled = only.inlines.map((n) =>
       n.type === "text" && !n.bold && !n.italic && !n.code && !n.href ? { ...inherited, ...n } : n,
     );
-    const nextInlines = spliceInlines(inlines, range.start, range.end, styled);
+    const inlines = spliceInlines(current.inlines, pos.offset, pos.offset, styled);
     return {
-      doc: setInlinesAt(doc, range, nextInlines),
-      point: {
-        blockIndex: range.blockIndex,
-        ...(range.itemIndex !== undefined ? { itemIndex: range.itemIndex } : {}),
-        offset: range.start + inlineLength(insert),
-      },
+      lines: replaceLines(start.lines, pos.line, 1, { kind: current.kind, inlines }),
+      sel: caret({ line: pos.line, offset: pos.offset + inlineLength(styled) }),
     };
   }
 
-  const blocks = [...doc.blocks];
-  const current = blocks[range.blockIndex];
-  if (current?.type === "paragraph" && inlineLength(current.inlines) === 0) {
-    blocks.splice(range.blockIndex, 1, ...pasted);
-    const lastIdx = range.blockIndex + pasted.length - 1;
-    const lastInlines = getInlinesAt({ blocks }, { blockIndex: lastIdx });
+  const head = sliceInlines(current.inlines, 0, pos.offset);
+  const tail = sliceInlines(current.inlines, pos.offset, inlineLength(current.inlines));
+  const middle = pasted.slice();
+  const out: Line[] = [];
+  // Text before the caret keeps its line and takes the first pasted line onto its end.
+  if (head.length) {
+    const first = middle[0];
+    if (isRich(first)) {
+      middle.shift();
+      out.push({ kind: current.kind, inlines: normalizeInlines([...head, ...first.inlines]) });
+    } else {
+      out.push({ kind: current.kind, inlines: head });
+    }
+  }
+  out.push(...middle);
+
+  let end = out.length - 1;
+  let endOffset = lineLength(out[end]!);
+  const lastOut = out[end]!;
+  if (tail.length) {
+    if (isRich(lastOut)) {
+      // The text after the caret keeps its own kind, so a heading stays a heading.
+      const kind = lastOut.kind === "paragraph" ? current.kind : lastOut.kind;
+      out[end] = { kind, inlines: normalizeInlines([...lastOut.inlines, ...tail]) };
+    } else {
+      out.push({ kind: current.kind, inlines: tail });
+    }
+  } else if (isAtom(lastOut)) {
+    out.push(emptyParagraph());
+    end = out.length - 1;
+    endOffset = 0;
+  }
+  return {
+    lines: replaceLines(start.lines, pos.line, 1, ...out),
+    sel: caret({ line: pos.line + end, offset: endOffset }),
+  };
+}
+
+/** Puts a page-link chip at `pos`, with a space after it when text follows directly. */
+export function insertPageLink(lines: Line[], pos: Pos, pageId: string): Edit {
+  const line = lines[pos.line];
+  const chip: Inline = { type: "pageLink", pageId };
+  if (!isRich(line)) {
+    const at = line && isAtom(line) && pos.offset === 0 ? pos.line : pos.line + 1;
     return {
-      doc: { blocks },
-      point: { blockIndex: lastIdx, offset: lastInlines ? inlineLength(lastInlines) : 0 },
+      lines: replaceLines(lines, at, 0, { kind: "paragraph", inlines: [chip, ...textRun(" ")] }),
+      sel: caret({ line: at, offset: 2 }),
     };
   }
-  if (current?.type === "paragraph" && inlines) {
-    const total = inlineLength(inlines);
-    const before = sliceInlines(inlines, 0, range.start);
-    const after = sliceInlines(inlines, range.end, total);
-    const replacement: Block[] = [];
-    if (before.length) replacement.push({ type: "paragraph", inlines: before });
-    replacement.push(...pasted);
-    const lastPastedIdx = range.blockIndex + replacement.length - 1;
-    if (after.length) replacement.push({ type: "paragraph", inlines: after });
-    blocks.splice(range.blockIndex, 1, ...replacement);
-    const lastInlines = getInlinesAt({ blocks }, { blockIndex: lastPastedIdx });
+  const offset = Math.max(0, Math.min(inlineLength(line.inlines), pos.offset));
+  const after = inlineAt(line.inlines, offset);
+  const needsSpace = !after || (after.type === "text" && !/^\s/.test(after.text));
+  const insert = needsSpace ? [chip, ...textRun(" ")] : [chip];
+  return {
+    lines: replaceLines(lines, pos.line, 1, {
+      kind: line.kind,
+      inlines: spliceInlines(line.inlines, offset, offset, insert),
+    }),
+    sel: caret({ line: pos.line, offset: offset + insert.length }),
+  };
+}
+
+/** Puts an image at `pos`, splitting the line there, and leaves the caret on the text after it. */
+export function insertImage(lines: Line[], pos: Pos, imageId: string): Edit {
+  const image: Line = { kind: "image", imageId, caption: "" };
+  const line = lines[pos.line];
+  if (isRich(line)) {
+    const before = sliceInlines(line.inlines, 0, pos.offset);
+    const after = sliceInlines(line.inlines, pos.offset, inlineLength(line.inlines));
+    const out: Line[] = before.length ? [{ kind: line.kind, inlines: before }, image] : [image];
+    out.push(after.length ? { kind: line.kind, inlines: after } : emptyParagraph());
     return {
-      doc: { blocks },
-      point: { blockIndex: lastPastedIdx, offset: lastInlines ? inlineLength(lastInlines) : 0 },
+      lines: replaceLines(lines, pos.line, 1, ...out),
+      sel: caret({ line: pos.line + out.length - 1, offset: 0 }),
     };
   }
-  blocks.splice(range.blockIndex + 1, 0, ...pasted);
-  const lastIdx = range.blockIndex + pasted.length;
-  const lastInlines = getInlinesAt({ blocks }, { blockIndex: lastIdx });
+  const at = line && isAtom(line) && pos.offset === 0 ? pos.line : pos.line + 1;
+  const inserted: Line[] = isText(lines[at]) ? [image] : [image, emptyParagraph()];
   return {
-    doc: { blocks },
-    point: { blockIndex: lastIdx, offset: lastInlines ? inlineLength(lastInlines) : 0 },
+    lines: replaceLines(lines, at, 0, ...inserted),
+    sel: caret({ line: at + 1, offset: 0 }),
   };
 }
 
-export function removeBlockAt(doc: Doc, blockIndex: number): { doc: Doc; point: DocPoint } {
-  const blocks = doc.blocks.filter((_, i) => i !== blockIndex);
-  if (!blocks.length) return { doc: emptyDoc(), point: { blockIndex: 0, offset: 0 } };
-  const nextIndex = Math.max(0, Math.min(blocks.length - 1, blockIndex - 1));
-  const inlines = getInlinesAt({ blocks }, { blockIndex: nextIndex });
-  return {
-    doc: { blocks },
-    point: { blockIndex: nextIndex, offset: inlines ? inlineLength(inlines) : 0 },
-  };
+export function removeLine(lines: Line[], index: number): Edit {
+  const next = replaceLines(lines, index, 1);
+  if (!next.length) next.push(emptyParagraph());
+  const line = Math.max(0, Math.min(next.length - 1, index - 1));
+  const target = next[line]!;
+  return { lines: next, sel: isAtom(target) ? atomSel(line) : caret(endOf(next, line)) };
 }
 
-export function updateImageCaptionAt(doc: Doc, blockIndex: number, caption: string): Doc {
-  return {
-    blocks: doc.blocks.map((block, i) =>
-      i === blockIndex && block.type === "imageBlock" ? { ...block, caption } : block,
-    ),
-  };
+export function setImageCaption(lines: Line[], index: number, caption: string): Line[] {
+  const line = lines[index];
+  return line?.kind === "image" ? replaceLines(lines, index, 1, { ...line, caption }) : lines;
 }
 
-export function updateCodeBlockAt(doc: Doc, blockIndex: number, text: string): Doc {
+/** The selected content as lines of its own, for copy and cut. */
+export function sliceLines(lines: Line[], sel: Sel): Line[] {
+  const { from, to } = selRange(sel);
+  const out: Line[] = [];
+  for (let i = from.line; i <= to.line; i++) {
+    const line = lines[i]!;
+    const start = i === from.line ? from.offset : 0;
+    const end = i === to.line ? to.offset : lineLength(line);
+    if (isAtom(line)) {
+      if (start === 0 && end === 1) out.push(line);
+    } else if (i > from.line || i < to.line || end > start) {
+      out.push(sliceLine(line, start, end));
+    }
+  }
+  return out;
+}
+
+/**
+ * What the toolbar shows for the selection. `pending` holds marks the person switched on
+ * or off with nothing selected; they apply to the next typed text.
+ */
+export function activeFormat(
+  lines: Line[],
+  sel: Sel | null,
+  pending: Marks | null = null,
+): ActiveFormatState {
+  const line = sel ? lines[sel.focus.line] : undefined;
+  const kind = line?.kind ?? "paragraph";
+  const heading = kind === "h1" || kind === "h2" || kind === "h3";
+  const block: Pick<ActiveFormatState, "blockType" | "headingLevel"> = {
+    blockType: heading
+      ? "heading"
+      : kind === "bullet"
+        ? "bulletList"
+        : kind === "ordered"
+          ? "orderedList"
+          : kind === "quote"
+            ? "blockquote"
+            : kind === "code"
+              ? "codeBlock"
+              : kind === "image"
+                ? "imageBlock"
+                : kind,
+    headingLevel: heading ? (Number(kind[1]) as 1 | 2 | 3) : null,
+  };
+  const none = { bold: false, italic: false, code: false, href: null, ...block };
+  if (!sel) return none;
+
+  if (isCollapsed(sel)) {
+    if (!isRich(line)) return none;
+    const marks = pending ?? marksAt(line.inlines, sel.focus.offset);
+    const link = linkAround(lines, sel.focus);
+    const linked = link ? inlineAt(line.inlines, selRange(link).from.offset) : undefined;
+    return {
+      bold: Boolean(marks.bold),
+      italic: Boolean(marks.italic),
+      code: Boolean(marks.code),
+      href: linked?.type === "text" ? (linked.href ?? null) : null,
+      ...block,
+    };
+  }
+  const runs = selectedRuns(lines, richRanges(lines, sel));
+  if (!runs.length) return none;
+  const href = runs[0]!.href;
   return {
-    blocks: doc.blocks.map((block, i) =>
-      i === blockIndex && block.type === "codeBlock" ? { ...block, text } : block,
-    ),
+    bold: runs.every((run) => Boolean(run.bold)),
+    italic: runs.every((run) => Boolean(run.italic)),
+    code: runs.every((run) => Boolean(run.code)),
+    href: href && runs.every((run) => run.href === href) ? href : null,
+    ...block,
   };
 }

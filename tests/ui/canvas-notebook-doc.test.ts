@@ -8,17 +8,45 @@ import {
   serializeMarkdown,
 } from "../../apps/desktop/src/plugins/canvas/cards/notebook/doc.ts";
 import {
-  activeFormatAt,
-  applyMarkdownInputRule,
-  backspaceAtBlockStart,
-  insertImageBlockAt,
-  insertPageLinkAt,
-  setBlockKind,
-  setInlineLink,
-  splitBlockAt,
-  toggleInlineMark,
+  linesToHtml,
+  linesToPlainText,
+  sanitizeHtmlToBlocks,
+} from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor/clipboard.ts";
+import {
+  activeFormat,
+  applyInputRule,
+  backspaceAtLineStart,
+  deleteAtLineEnd,
+  deleteRange,
+  insertImage,
+  insertLines,
+  insertPageLink,
+  insertText,
+  setLineKind,
+  setLink,
+  sliceLines,
+  splitLine,
+  toggleMark,
+  type Edit,
 } from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor/commands.ts";
-import { sanitizeHtmlToBlocks } from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor/paste.ts";
+import {
+  atomSel,
+  caret,
+  docToLines,
+  linesToDoc,
+  trimTrailingLineStart,
+  type Line,
+  type Sel,
+} from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor/lines.ts";
+
+const lines = (markdown: string) => docToLines(parseMarkdown(markdown));
+const markdown = (value: Line[] | Edit) =>
+  serializeMarkdown(linesToDoc(Array.isArray(value) ? value : value.lines));
+const range = (fromLine: number, from: number, toLine: number, to: number): Sel => ({
+  anchor: { line: fromLine, offset: from },
+  focus: { line: toLine, offset: to },
+});
+const at = (line: number, offset: number) => caret({ line, offset });
 
 describe("notebook doc AST and Markdown codec", () => {
   test("round-trips all block types, inline marks, page links, and inline images", () => {
@@ -111,109 +139,234 @@ describe("notebook doc AST and Markdown codec", () => {
   });
 });
 
-describe("notebook custom editor commands and input rules", () => {
-  test("toggles bold, italic, code, and safe external links cleanly", () => {
-    const doc = parseMarkdown("Hello world");
-    const bolded = toggleInlineMark(doc, { blockIndex: 0, start: 6, end: 11 }, "bold");
-    expect(serializeMarkdown(bolded.doc)).toBe("Hello **world**");
-    expect(activeFormatAt(bolded.doc, { blockIndex: 0, start: 6, end: 11 }).bold).toBe(true);
+describe("notebook editor commands", () => {
+  test("a selection that crosses lines is deleted, typed over and formatted as one range", () => {
+    const doc = lines("# Title\n\nFirst paragraph\n\n- one\n- two");
 
-    const unbolded = toggleInlineMark(bolded.doc, { blockIndex: 0, start: 6, end: 11 }, "bold");
-    expect(serializeMarkdown(unbolded.doc)).toBe("Hello world");
+    // From inside the heading to inside the second list item.
+    const cut = deleteRange(doc, { line: 0, offset: 2 }, { line: 3, offset: 1 });
+    expect(markdown(cut)).toBe("# Tiwo");
+    expect(cut.sel).toEqual(at(0, 2));
 
-    const linked = setInlineLink(
-      unbolded.doc,
-      { blockIndex: 0, start: 0, end: 5 },
-      "https://scope.dev",
-    );
-    expect(serializeMarkdown(linked.doc)).toBe("[Hello](https://scope.dev) world");
-    expect(activeFormatAt(linked.doc, { blockIndex: 0, start: 0, end: 5 }).href).toBe(
-      "https://scope.dev",
-    );
+    const typed = insertText(doc, range(1, 6, 2, 1), "X");
+    expect(markdown(typed)).toBe("# Title\n\nFirst Xne\n\n- two");
+    expect(typed.sel).toEqual(at(1, 7));
 
-    // Unsafe URLs are rejected without modifying the document.
-    const unsafe = setInlineLink(
-      unbolded.doc,
-      { blockIndex: 0, start: 0, end: 5 },
-      "javascript:void(0)",
-    );
-    expect(serializeMarkdown(unsafe.doc)).toBe("Hello world");
+    const bold = toggleMark(doc, range(1, 6, 3, 3), "bold");
+    expect(markdown(bold)).toBe("# Title\n\nFirst **paragraph**\n\n- **one**\n- **two**");
+    expect(activeFormat(bold.lines, bold.sel).bold).toBe(true);
+    expect(markdown(toggleMark(bold.lines, bold.sel, "bold"))).toBe(markdown(doc));
   });
 
-  test("applies live Markdown input rules at block start", () => {
-    const para = (text: string) => ({
-      blocks: [{ type: "paragraph" as const, inlines: [{ type: "text" as const, text }] }],
-    });
-
-    const h2 = applyMarkdownInputRule(para("## Section"), { blockIndex: 0 });
-    expect(h2?.doc.blocks[0]).toEqual({
-      type: "heading",
-      level: 2,
-      inlines: [{ type: "text", text: "Section" }],
-    });
-
-    const ul = applyMarkdownInputRule(para("- Item"), { blockIndex: 0 });
-    expect(ul?.doc.blocks[0]).toEqual({
-      type: "bulletList",
-      items: [[{ type: "text", text: "Item" }]],
-    });
-
-    const ol = applyMarkdownInputRule(para("1. First"), { blockIndex: 0 });
-    expect(ol?.doc.blocks[0]).toEqual({
-      type: "orderedList",
-      items: [[{ type: "text", text: "First" }]],
-    });
-
-    const quote = applyMarkdownInputRule(para("> Note"), { blockIndex: 0 });
-    expect(quote?.doc.blocks[0]).toEqual({
-      type: "blockquote",
-      inlines: [{ type: "text", text: "Note" }],
-    });
-
-    const hr = applyMarkdownInputRule(para("---"), { blockIndex: 0 });
-    expect(hr?.doc.blocks.map((b) => b.type)).toEqual(["divider", "paragraph"]);
-  });
-
-  test("inserts atomic page links and inline images at exact caret offset", () => {
-    const doc = parseMarkdown("Read more here.");
-    const withLink = insertPageLinkAt(doc, { blockIndex: 0, offset: 10 }, "page0002");
-    expect(serializeMarkdown(withLink.doc)).toBe("Read more [[page:page0002]] here.");
-
-    const withImg = insertImageBlockAt(
-      withLink.doc,
-      { blockIndex: 0, offset: 9 },
-      "img00001",
-      "Diagram",
+  test("a selected divider or image is deleted only when the range covers it", () => {
+    const doc = lines("Above\n\n---\n\n![Rings](canvas-image:img00001)\n\nBelow");
+    expect(markdown(deleteRange(doc, { line: 0, offset: 2 }, { line: 3, offset: 2 }))).toBe(
+      "Ablow",
     );
-    expect(withImg.doc.blocks.map((b) => b.type)).toEqual(["paragraph", "imageBlock", "paragraph"]);
-    expect(serializeMarkdown(withImg.doc)).toContain("![Diagram](canvas-image:img00001)");
+    expect(markdown(deleteRange(doc, { line: 1, offset: 0 }, { line: 1, offset: 1 }))).toBe(
+      "Above\n\n![Rings](canvas-image:img00001)\n\nBelow",
+    );
+    // Typing with an image selected keeps the image and starts a paragraph after it.
+    const typed = insertText(doc, atomSel(2), "x");
+    expect(markdown(typed)).toBe("Above\n\n---\n\n![Rings](canvas-image:img00001)\n\nx\n\nBelow");
   });
 
-  test("splits lists on Enter and unwraps/merges on Backspace", () => {
-    const listDoc = setBlockKind(parseMarkdown("Alpha"), { blockIndex: 0 }, "bulletList").doc;
-    const split = splitBlockAt(listDoc, { blockIndex: 0, itemIndex: 0, start: 5, end: 5 });
-    expect(split.doc.blocks[0]).toEqual({
-      type: "bulletList",
-      items: [[{ type: "text", text: "Alpha" }], []],
-    });
-    // Enter on empty list item exits list to paragraph.
-    const exited = splitBlockAt(split.doc, { blockIndex: 0, itemIndex: 1, start: 0, end: 0 });
-    expect(exited.doc.blocks.map((b) => b.type)).toEqual(["bulletList", "paragraph"]);
+  test("Backspace and Delete at a line edge unwrap, join, or select the divider first", () => {
+    expect(markdown(backspaceAtLineStart(lines("## Title"), { line: 0, offset: 0 }))).toBe("Title");
 
-    // Backspace at offset 0 of heading unwraps to paragraph.
-    const headingDoc = parseMarkdown("## Title");
-    const unwrapped = backspaceAtBlockStart(headingDoc, { blockIndex: 0 });
-    expect(unwrapped.doc.blocks[0]?.type).toBe("paragraph");
+    const joined = backspaceAtLineStart(lines("One\n\nTwo"), { line: 1, offset: 0 });
+    expect(markdown(joined)).toBe("OneTwo");
+    expect(joined.sel).toEqual(at(0, 3));
 
-    // Converting one item in a 3-item list preserves sibling items before and after it.
-    const threeItems = parseMarkdown("- one\n- two\n- three");
-    const converted = setBlockKind(threeItems, { blockIndex: 0, itemIndex: 1 }, "h1");
-    expect(converted.doc.blocks.map((b) => b.type)).toEqual([
-      "bulletList",
-      "heading",
-      "bulletList",
+    const doc = lines("One\n\n---\n\nTwo");
+    const selected = backspaceAtLineStart(doc, { line: 2, offset: 0 });
+    expect(selected.lines).toBe(doc);
+    expect(selected.sel).toEqual(atomSel(1));
+    expect(deleteAtLineEnd(doc, { line: 0, offset: 3 }).sel).toEqual(atomSel(1));
+
+    const forward = deleteAtLineEnd(lines("One\n\nTwo"), { line: 0, offset: 3 });
+    expect(markdown(forward)).toBe("OneTwo");
+    expect(forward.sel).toEqual(at(0, 3));
+  });
+
+  test("Enter splits lines, continues lists, and leaves an empty item or code row", () => {
+    const split = splitLine(lines("- Alpha"), at(0, 5));
+    expect(split.lines).toEqual([
+      { kind: "bullet", inlines: [{ type: "text", text: "Alpha" }] },
+      { kind: "bullet", inlines: [] },
     ]);
-    expect(serializeMarkdown(converted.doc)).toBe("- one\n\n# two\n\n- three");
+    const exited = splitLine(split.lines, split.sel);
+    expect(exited.lines.map((line) => line.kind)).toEqual(["bullet", "paragraph"]);
+
+    const heading = splitLine(lines("# Title"), at(0, 5));
+    expect(heading.lines.map((line) => line.kind)).toEqual(["h1", "paragraph"]);
+    expect(splitLine(lines("# Title"), at(0, 0)).lines.map((line) => line.kind)).toEqual([
+      "paragraph",
+      "h1",
+    ]);
+
+    const code = lines("```\nlet a\n```");
+    const row = splitLine(code, at(0, 5));
+    expect(row.lines).toEqual([{ kind: "code", lang: "", text: "let a\n" }]);
+    const left = splitLine(row.lines, row.sel);
+    expect(left.lines).toEqual([
+      { kind: "code", lang: "", text: "let a" },
+      { kind: "paragraph", inlines: [] },
+    ]);
+    expect(left.sel).toEqual(at(1, 0));
+  });
+
+  test("changes the kind of every selected line and toggles back to paragraphs", () => {
+    const doc = lines("one\n\ntwo\n\nthree");
+    const list = setLineKind(doc, range(0, 1, 2, 2), "bulletList");
+    expect(markdown(list)).toBe("- one\n- two\n- three");
+    expect(list.sel).toEqual(range(0, 1, 2, 2));
+    expect(markdown(setLineKind(list.lines, list.sel, "bulletList"))).toBe("one\n\ntwo\n\nthree");
+
+    // One item out of three becomes a heading; its neighbours stay list items.
+    const middle = setLineKind(list.lines, at(1, 0), "h1");
+    expect(markdown(middle)).toBe("- one\n\n# two\n\n- three");
+
+    const code = setLineKind(doc, range(0, 1, 1, 2), "codeBlock");
+    expect(code.lines).toEqual([
+      { kind: "code", lang: "", text: "one\ntwo" },
+      { kind: "paragraph", inlines: [{ type: "text", text: "three" }] },
+    ]);
+    expect(code.sel).toEqual(range(0, 1, 0, 6));
+    const back = setLineKind(code.lines, code.sel, "codeBlock");
+    expect(markdown(back)).toBe("one\n\ntwo\n\nthree");
+    expect(back.sel).toEqual(range(0, 1, 1, 2));
+
+    const divider = setLineKind(doc, at(0, 3), "divider");
+    expect(divider.lines.map((line) => line.kind)).toEqual([
+      "paragraph",
+      "divider",
+      "paragraph",
+      "paragraph",
+    ]);
+  });
+
+  test("applies Markdown shortcuts only right after they are typed at the line start", () => {
+    const typed = (text: string): Line[] => [
+      { kind: "paragraph", inlines: [{ type: "text", text }] },
+    ];
+    expect(applyInputRule(typed("## Section"), { line: 0, offset: 3 })?.lines).toEqual([
+      { kind: "h2", inlines: [{ type: "text", text: "Section" }] },
+    ]);
+    expect(applyInputRule(typed("- Item"), { line: 0, offset: 2 })?.lines[0]?.kind).toBe("bullet");
+    expect(applyInputRule(typed("1. First"), { line: 0, offset: 3 })?.lines[0]?.kind).toBe(
+      "ordered",
+    );
+    expect(applyInputRule(typed("> Note"), { line: 0, offset: 2 })?.lines[0]?.kind).toBe("quote");
+    expect(
+      applyInputRule(typed("---"), { line: 0, offset: 3 })?.lines.map((line) => line.kind),
+    ).toEqual(["divider", "paragraph"]);
+    // A space typed later in "a - b" is not a shortcut.
+    expect(applyInputRule(typed("a - b"), { line: 0, offset: 4 })).toBeNull();
+  });
+
+  test("links apply to the selection, extend to the whole link at a caret, and refuse unsafe URLs", () => {
+    const doc = lines("Hello world");
+    const linked = setLink(doc, range(0, 0, 0, 5), "https://scope.dev");
+    expect(markdown(linked)).toBe("[Hello](https://scope.dev) world");
+    expect(activeFormat(linked.lines, at(0, 3)).href).toBe("https://scope.dev");
+    expect(markdown(setLink(linked.lines, at(0, 3), null))).toBe("Hello world");
+    expect(setLink(doc, range(0, 0, 0, 5), "javascript:void(0)").lines).toBe(doc);
+
+    // Text typed inside a link stays in it; text typed right after it does not.
+    expect(markdown(insertText(linked.lines, at(0, 2), "y"))).toBe(
+      "[Heyllo](https://scope.dev) world",
+    );
+    expect(markdown(insertText(linked.lines, at(0, 5), "!"))).toBe(
+      "[Hello](https://scope.dev)! world",
+    );
+  });
+
+  test("typed text takes the marks before the caret unless marks are given", () => {
+    const doc = lines("**Bold** text");
+    expect(markdown(insertText(doc, at(0, 4), "er"))).toBe("**Bolder** text");
+    expect(markdown(insertText(doc, at(0, 4), "er", {}))).toBe("**Bold**er text");
+    expect(markdown(insertText(lines("plain"), at(0, 5), "!", { bold: true }))).toBe("plain**!**");
+  });
+
+  test("inserts page links and images at the caret", () => {
+    const doc = lines("Read more here.");
+    const withLink = insertPageLink(doc, { line: 0, offset: 10 }, "page0002");
+    expect(markdown(withLink)).toBe("Read more [[page:page0002]] here.");
+
+    const withImage = insertImage(withLink.lines, { line: 0, offset: 9 }, "img00001");
+    expect(withImage.lines.map((line) => line.kind)).toEqual(["paragraph", "image", "paragraph"]);
+    expect(withImage.sel).toEqual(at(2, 0));
+  });
+
+  test("pastes one paragraph into the line and several lines around the caret", () => {
+    const doc = lines("ABCD");
+    const inline = insertLines(doc, at(0, 2), lines("**x**"));
+    expect(markdown(inline)).toBe("AB**x**CD");
+
+    const many = insertLines(doc, at(0, 2), lines("one\n\n- two\n- three"));
+    expect(markdown(many)).toBe("ABone\n\n- two\n- threeCD");
+    expect(many.sel).toEqual(at(2, 5));
+  });
+
+  test("text is never joined into or out of a code block", () => {
+    const doc = lines("```\ncode\n```\n\nSee [site](https://example.com)\n\n```\nmore\n```");
+    const back = backspaceAtLineStart(doc, { line: 1, offset: 0 });
+    expect(back.lines).toBe(doc);
+    expect(back.sel).toEqual(at(0, 4));
+
+    const forward = deleteAtLineEnd(doc, { line: 1, offset: 8 });
+    expect(forward.lines).toBe(doc);
+    expect(forward.sel).toEqual(at(2, 0));
+
+    // A selection from inside the code to inside the paragraph trims both and keeps both.
+    const cut = deleteRange(doc, { line: 0, offset: 2 }, { line: 1, offset: 4 });
+    expect(markdown(cut)).toBe("```\nco\n```\n\n[site](https://example.com)\n\n```\nmore\n```");
+    expect(cut.sel).toEqual(at(0, 2));
+
+    // An empty paragraph next to a code block is removed instead.
+    const spaced = lines("```\ncode\n```\n\nx");
+    spaced[1] = { kind: "paragraph", inlines: [] };
+    expect(markdown(backspaceAtLineStart(spaced, { line: 1, offset: 0 }))).toBe("```\ncode\n```");
+  });
+
+  test("deleting the last dividers leaves the caret in the text before them", () => {
+    const doc = lines("Text\n\n---\n\n---");
+    const edit = deleteRange(doc, { line: 1, offset: 0 }, { line: 2, offset: 1 });
+    expect(markdown(edit)).toBe("Text");
+    expect(edit.sel).toEqual(at(0, 4));
+  });
+
+  test("lines pasted at the start of a heading leave the heading a heading", () => {
+    const edit = insertLines(lines("# Title"), at(0, 0), lines("one\n\ntwo"));
+    expect(markdown(edit)).toBe("one\n\n# twoTitle");
+  });
+
+  test("a triple-click selection stops at the end of the selected line", () => {
+    const doc = lines("One\n\nTwo");
+    expect(trimTrailingLineStart(doc, range(0, 0, 1, 0))).toEqual(range(0, 0, 0, 3));
+    // Selecting only the line break still reaches the next line, so it can be deleted.
+    expect(trimTrailingLineStart(doc, range(0, 3, 1, 0))).toEqual(range(0, 3, 1, 0));
+  });
+});
+
+describe("notebook clipboard", () => {
+  test("copied lines round-trip through HTML with marks, lists, page links and images", () => {
+    const doc = lines(
+      "# Title\n\nSee **bold** [[page:page0002]] and [site](https://scope.dev)\n\n- one\n- two\n\n```\na < b\n```\n\n---\n\n![Rings](canvas-image:img00001)",
+    );
+    const copied = sliceLines(doc, range(0, 0, doc.length - 1, 1));
+    const html = linesToHtml(copied, () => "Saturn");
+    expect(markdown(docToLines({ blocks: sanitizeHtmlToBlocks(html) }))).toBe(markdown(doc));
+    expect(linesToPlainText(copied, () => "Saturn")).toBe(
+      "Title\nSee bold Saturn and site\none\ntwo\na < b\n---\nRings",
+    );
+  });
+
+  test("text copied from inside one line has no block around it", () => {
+    const doc = lines("Hello **big** world");
+    const copied = sliceLines(doc, range(0, 6, 0, 9));
+    expect(linesToHtml(copied, () => "")).toBe("<strong>big</strong>");
   });
 
   test("sanitizes pasted HTML by stripping foreign styles, scripts, and unsafe links", () => {
@@ -233,5 +386,18 @@ describe("notebook custom editor commands and input rules", () => {
     expect(md).not.toContain("script");
     expect(md).not.toContain("Comic Sans");
     expect(md).not.toContain("javascript:");
+  });
+
+  test("line breaks inside pasted preformatted text stay line breaks", () => {
+    expect(serializeMarkdown({ blocks: sanitizeHtmlToBlocks("<pre>one<br>two</pre>") })).toBe(
+      "```\none\ntwo\n```",
+    );
+  });
+
+  test("a Google Docs copy keeps its paragraphs and only the bold it marked", () => {
+    const html = `<meta charset="utf-8"><b style="font-weight:normal" id="docs-internal-guid-1"><p dir="ltr"><span style="font-weight:400">Plain and </span><span style="font-weight:700">strong</span></p><p dir="ltr"><span style="font-weight:400;font-style:italic">Second</span></p></b>`;
+    expect(serializeMarkdown({ blocks: sanitizeHtmlToBlocks(html) })).toBe(
+      "Plain and **strong**\n\n*Second*",
+    );
   });
 });

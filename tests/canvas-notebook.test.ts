@@ -224,3 +224,133 @@ test("notebook card supports tree skimming, always-editable page with clipboard 
     await rm(fixture.directory, { recursive: true, force: true });
   }
 }, 90_000);
+
+test("notebook page text is edited across lines with a real keyboard", async () => {
+  const fixture = await desktopFixture();
+  const app = await fixture.launch();
+  try {
+    const page = await app.firstWindow();
+    const tabId = await newCanvas(page, "Keyboard Notebook");
+    const boardToolbar = pane(page).getByRole("toolbar", { name: "Board" });
+    await boardToolbar.getByRole("button", { name: /add card/i }).click();
+    await page.getByRole("menuitem", { name: "Notebook", exact: true }).click();
+    await expect.poll(async () => Object.keys(await board(page, tabId)).length).toBe(1);
+    const [cardId] = Object.keys(await board(page, tabId));
+    await openCard(page, (await board(page, tabId))[cardId!]!.title);
+    await pane(page)
+      .getByRole("button", { name: /create first page/i })
+      .click();
+    const titleInput = pane(page).getByLabel("Page title", { exact: true });
+    await titleInput.fill("Keys");
+    await titleInput.press("Enter");
+
+    const editor = pane(page).getByRole("textbox", { name: "Page text", exact: true });
+    const saved = async () => {
+      const content = await cardContent(page, tabId, cardId!);
+      return Object.values(content).find((record) => record.type === "page")?.body;
+    };
+    const shown = () =>
+      editor.evaluate((el) =>
+        Array.from(el.querySelectorAll("[data-line]"), (line) => line.textContent).join("|"),
+      );
+
+    // The title's Enter put the caret in the page, which is one editable element.
+    await page.keyboard.type("Alpha");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Beta");
+    await expect.poll(saved).toBe("Alpha\n\nBeta");
+    expect(await editor.locator("[contenteditable]").count()).toBe(0);
+
+    // Select everything across both lines and make it bold.
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect.poll(saved).toBe("**Alpha**\n\n**Beta**");
+
+    // Typing after bold text stays bold until bold is switched off at the caret.
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.type("!");
+    await page.keyboard.press("ControlOrMeta+b");
+    await page.keyboard.type("?");
+    await expect.poll(saved).toBe("**Alpha**\n\n**Beta!**?");
+
+    // One Backspace removes a whole emoji, not half of it.
+    await page.keyboard.insertText("👍");
+    await expect.poll(saved).toBe("**Alpha**\n\n**Beta!**?👍");
+    await page.keyboard.press("Backspace");
+    await expect.poll(saved).toBe("**Alpha**\n\n**Beta!**?");
+
+    // Backspace at the start of a line joins it to the line above.
+    await page.keyboard.press("Backspace");
+    for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Backspace");
+    await expect.poll(saved).toBe("**AlphaBeta!**");
+    expect(await shown()).toBe("AlphaBeta!");
+
+    // The slash menu turns a new line into a heading.
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("/h1");
+    await pane(page).getByRole("option", { name: "Heading 1" }).waitFor();
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Head");
+    await expect.poll(saved).toBe("**AlphaBeta!**\n\n# Head");
+
+    // "- " starts a list, Enter continues it, and Enter on an empty item leaves it.
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("- one");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("two");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect.poll(saved).toBe("**AlphaBeta!**\n\n# Head\n\n- one\n- two");
+
+    // "---" makes a divider. Backspace selects it first and removes it second.
+    await page.keyboard.type("---");
+    await expect.poll(saved).toBe("**AlphaBeta!**\n\n# Head\n\n- one\n- two\n\n---");
+    await page.keyboard.press("Backspace");
+    await editor.locator('[data-atom][data-selected="true"]').waitFor();
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("!");
+    await expect.poll(saved).toBe("**AlphaBeta!**\n\n# Head\n\n- one\n- two!");
+    expect(await shown()).toBe("AlphaBeta!|Head|one|two!");
+
+    // Undo steps back through the notebook's own history.
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(saved).toBe("**AlphaBeta!**\n\n# Head\n\n- one\n- two");
+    await expect.poll(shown).toBe("AlphaBeta!|Head|one|two");
+
+    // A selection made with Shift and the arrow keys crosses the line break; typing replaces it.
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowLeft");
+    await page.keyboard.type("X big word");
+    await expect.poll(saved).toBe("**AlphaBeta!**\n\n# Head\n\n- oneX big word");
+
+    // Deleting a word removes what the browser says a word is.
+    await page.keyboard.press(
+      process.platform === "darwin" ? "Alt+Backspace" : "Control+Backspace",
+    );
+    await page.keyboard.press("Backspace");
+    await expect.poll(saved).toBe("**AlphaBeta!**\n\n# Head\n\n- oneX big");
+
+    // A code block takes Enter and Tab as text, and Enter on an empty last row leaves it.
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("``` a");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.type("b");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect.poll(saved).toBe("**AlphaBeta!**\n\n# Head\n\n- oneX big\n\n```\na\n  b\n```");
+
+    // A triple click selects one line; deleting it leaves the next line where it is.
+    await editor.locator("h1").click({ clickCount: 3 });
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("New");
+    await expect.poll(saved).toBe("**AlphaBeta!**\n\n# New\n\n- oneX big\n\n```\na\n  b\n```");
+    await expect.poll(shown).toBe("AlphaBeta!|New|oneX big|a\n  b|");
+  } finally {
+    await app.close().catch(() => {});
+    await rm(fixture.directory, { recursive: true, force: true });
+  }
+}, 90_000);

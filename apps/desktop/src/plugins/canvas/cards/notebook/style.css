@@ -725,20 +725,37 @@
 /* ---------- Prose & Editor Surface ---------- */
 .nb-editor-surface {
   position: relative;
-  min-height: 280px;
   color: var(--fm-ink);
   font-size: var(--fm-text-reading);
   line-height: var(--fm-leading-reading);
 }
-.nb-block {
-  position: relative;
+.nb-editor-content {
+  min-height: 280px;
   outline: none;
-  white-space: pre-wrap;
 }
-.nb-block:focus-visible {
-  outline: 2px solid var(--fm-ink);
+.nb-editor-content:focus-visible {
+  outline: var(--fm-focus);
   outline-offset: 3px;
   border-radius: var(--fm-radius-well);
+}
+/* A selected divider or image is filled with the selected-text colour. An outline here
+   would read as the typing ring. */
+.nb-editor-content [data-atom][data-selected="true"] .nb-divider {
+  background: var(--fm-text);
+  box-shadow: 0 0 0 var(--fm-space-1) var(--fm-text);
+}
+.nb-editor-content [data-atom][data-selected="true"] .nb-editor-img-wrap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--fm-radius-plate);
+  background: var(--fm-text);
+  opacity: 0.4;
+  pointer-events: none;
+}
+.nb-block {
+  position: relative;
+  white-space: pre-wrap;
 }
 .nb-block[data-empty="true"]::before {
   content: attr(data-placeholder);
@@ -789,34 +806,17 @@
   color: var(--fm-ink);
   font: var(--fm-weight-regular) 0.88em / 1.3 var(--fm-font-mono);
 }
-.nb-code-block,
-.nb-code-wrap {
+.nb-code-block {
   margin: 0 0 var(--fm-space-3);
+  padding: var(--fm-space-3);
   border: 1px solid var(--fm-steel-950);
   border-radius: var(--fm-radius-plate);
   background: var(--fm-steel-950);
   color: var(--fm-bone);
-}
-.nb-code-block {
-  padding: var(--fm-space-3);
-  overflow-x: auto;
   font: var(--fm-weight-regular) var(--fm-text-mono) / var(--fm-leading-mono) var(--fm-font-mono);
-}
-.nb-code-input {
-  display: block;
-  width: 100%;
-  padding: var(--fm-space-3);
-  border: 0;
-  border-radius: var(--fm-radius-plate);
-  background: transparent;
-  color: var(--fm-bone);
-  font-size: var(--fm-text-mono);
-  line-height: var(--fm-leading-mono);
-  resize: vertical;
-}
-.nb-code-input:focus-visible {
-  outline: 2px solid var(--fm-bone);
-  outline-offset: -2px;
+  /* Long code lines wrap on the open page and in the tree's read view alike. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .nb-ext-link {
   color: var(--fm-ink-link);
@@ -917,6 +917,7 @@
   position: absolute;
   top: var(--fm-space-2);
   right: var(--fm-space-2);
+  z-index: 1;
   display: flex;
   gap: var(--fm-space-1);
 }
