@@ -5,6 +5,7 @@ import {
   CHUNK_BYTES,
   FileError,
   MAX_APP_BYTES,
+  MAX_ENTRIES,
   MAX_FILE_BYTES,
   RECENT_DELETES,
   formatPath,
@@ -37,6 +38,7 @@ const DEFAULT_LIMITS: VfsLimits = {
   maxFileBytes: MAX_FILE_BYTES,
   maxAppBytes: MAX_APP_BYTES,
   keepRecentDeletes: RECENT_DELETES,
+  maxEntries: MAX_ENTRIES,
 };
 
 type Database = {
@@ -633,9 +635,42 @@ export class AppVfsStore implements AppVfsBackend {
           let nextRevisionId = stateRow.next_revision_id;
           let seq = stateRow.seq;
 
+          const [liveCountRow] = yield* sql<{ n: number }>`
+            SELECT count(*) AS n
+            FROM app_vfs_entries
+            WHERE tab_id = ${tabId} AND deleted IS NULL`;
+          let liveEntryCount = Number(liveCountRow.n);
+
           const changes: VfsChangeEvent[] = [];
           const results: (VfsEntry | null)[] = [];
           let deletesChanged = false;
+
+          const reserveLiveEntries = (count: number, path: string) =>
+            Effect.gen(function* () {
+              if (liveEntryCount + count > limits.maxEntries) {
+                return yield* Effect.fail(
+                  new FileError(
+                    "FileTooLarge",
+                    path,
+                    `App entry limit (${limits.maxEntries} entries) would be exceeded by "${path}".`,
+                  ),
+                );
+              }
+              liveEntryCount += count;
+            });
+
+          const gcUnreferencedContents = () =>
+            sql`DELETE FROM app_vfs_contents
+              WHERE tab_id = ${tabId}
+                AND NOT EXISTS (
+                  SELECT 1 FROM app_vfs_entries e
+                  WHERE e.tab_id = app_vfs_contents.tab_id AND e.content_id = app_vfs_contents.id
+                )`;
+
+          const clearEntryRevisionContentLinks = (entryId: number) =>
+            sql`UPDATE app_vfs_revisions
+              SET content_id = NULL, replaced_id = NULL
+              WHERE tab_id = ${tabId} AND entry_id = ${entryId}`;
 
           const emit = (change: VfsChange) => {
             seq += 1;
@@ -692,7 +727,11 @@ export class AppVfsStore implements AppVfsBackend {
               );
             });
 
-          const storeContent = (bytes: Uint8Array, path: string) =>
+          const storeContent = (
+            bytes: Uint8Array,
+            path: string,
+            replacedContentId: number | null = null,
+          ) =>
             Effect.gen(function* () {
               if (bytes.byteLength > limits.maxFileBytes) {
                 return yield* Effect.fail(
@@ -707,7 +746,20 @@ export class AppVfsStore implements AppVfsBackend {
                 SELECT coalesce(sum(size), 0) AS total
                 FROM app_vfs_contents
                 WHERE tab_id = ${tabId}`;
-              if (Number(usageRow.total) + bytes.byteLength > limits.maxAppBytes) {
+              let reclaimable = 0;
+              if (replacedContentId !== null) {
+                const [refs] = yield* sql<{ n: number }>`
+                  SELECT count(*) AS n
+                  FROM app_vfs_entries
+                  WHERE tab_id = ${tabId} AND content_id = ${replacedContentId}`;
+                if (Number(refs.n) <= 1) {
+                  const [oldContent] = yield* sql<{ size: number }>`
+                    SELECT size FROM app_vfs_contents
+                    WHERE tab_id = ${tabId} AND id = ${replacedContentId}`;
+                  reclaimable = oldContent ? Number(oldContent.size) : 0;
+                }
+              }
+              if (Number(usageRow.total) - reclaimable + bytes.byteLength > limits.maxAppBytes) {
                 return yield* Effect.fail(
                   new FileError(
                     "FileTooLarge",
@@ -765,6 +817,7 @@ export class AppVfsStore implements AppVfsBackend {
                     ),
                   );
                 }
+                yield* reserveLiveEntries(1, currentPath);
                 const id = nextEntryId++;
                 yield* sql`INSERT INTO app_vfs_entries(
                     tab_id, id, parent, name, folder, content_id, size, version, modified, deleted
@@ -803,6 +856,7 @@ export class AppVfsStore implements AppVfsBackend {
             dstPath: string,
           ): Effect.Effect<VfsEntry, FileError> =>
             Effect.gen(function* () {
+              yield* reserveLiveEntries(1, dstPath);
               const id = nextEntryId++;
               const version = source.folder === 1 ? 0 : 1;
               yield* sql`INSERT INTO app_vfs_entries(
@@ -854,34 +908,23 @@ export class AppVfsStore implements AppVfsBackend {
               const expired = deleteRows.slice(limits.keepRecentDeletes).map((r) => r.deleted);
               if (expired.length === 0) return;
 
+              const expiredJson = JSON.stringify(expired);
               const expiredEntries = yield* sql<{ id: number }>`
                 SELECT id FROM app_vfs_entries
-                WHERE tab_id = ${tabId} AND ${sql.in("deleted", expired)}`;
+                WHERE tab_id = ${tabId} AND deleted IN (SELECT value FROM json_each(${expiredJson}))`;
               const expiredEntryIds = expiredEntries.map((r) => r.id);
 
               yield* sql`DELETE FROM app_vfs_entries
-                WHERE tab_id = ${tabId} AND ${sql.in("deleted", expired)}`;
+                WHERE tab_id = ${tabId} AND deleted IN (SELECT value FROM json_each(${expiredJson}))`;
 
               if (expiredEntryIds.length > 0) {
+                const expiredIdsJson = JSON.stringify(expiredEntryIds);
                 yield* sql`UPDATE app_vfs_revisions
                   SET content_id = NULL, replaced_id = NULL
-                  WHERE tab_id = ${tabId} AND ${sql.in("entry_id", expiredEntryIds)}`;
+                  WHERE tab_id = ${tabId} AND entry_id IN (SELECT value FROM json_each(${expiredIdsJson}))`;
               }
 
-              yield* sql`DELETE FROM app_vfs_contents
-                WHERE tab_id = ${tabId}
-                  AND NOT EXISTS (
-                    SELECT 1 FROM app_vfs_entries e
-                    WHERE e.tab_id = app_vfs_contents.tab_id AND e.content_id = app_vfs_contents.id
-                  )
-                  AND NOT EXISTS (
-                    SELECT 1 FROM app_vfs_revisions r
-                    WHERE r.tab_id = app_vfs_contents.tab_id AND r.content_id = app_vfs_contents.id
-                  )
-                  AND NOT EXISTS (
-                    SELECT 1 FROM app_vfs_revisions r
-                    WHERE r.tab_id = app_vfs_contents.tab_id AND r.replaced_id = app_vfs_contents.id
-                  )`;
+              yield* gcUnreferencedContents();
             });
 
           for (const op of ops) {
@@ -917,6 +960,7 @@ export class AppVfsStore implements AppVfsBackend {
                     ),
                   );
                 }
+                yield* reserveLiveEntries(1, targetPath);
                 const id = nextEntryId++;
                 yield* sql`INSERT INTO app_vfs_entries(
                     tab_id, id, parent, name, folder, content_id, size, version, modified, deleted
@@ -977,11 +1021,12 @@ export class AppVfsStore implements AppVfsBackend {
                       ),
                     );
                   }
-                  const contentId = yield* storeContent(bytes, targetPath);
+                  const contentId = yield* storeContent(bytes, targetPath, existing.content_id);
                   const nextVersion = existing.version + 1;
                   yield* sql`UPDATE app_vfs_entries
                     SET content_id = ${contentId}, size = ${bytes.byteLength}, version = ${nextVersion}, modified = ${now}
                     WHERE tab_id = ${tabId} AND id = ${existing.id}`;
+                  yield* clearEntryRevisionContentLinks(existing.id);
                   yield* insertRevision({
                     entryId: existing.id,
                     action: "write",
@@ -990,6 +1035,7 @@ export class AppVfsStore implements AppVfsBackend {
                     contentId,
                     replacedId: existing.content_id,
                   });
+                  yield* gcUnreferencedContents();
                   const updated: VfsEntry = {
                     id: existing.id,
                     parent: existing.parent,
@@ -1047,11 +1093,12 @@ export class AppVfsStore implements AppVfsBackend {
                       ),
                     );
                   }
-                  const contentId = yield* storeContent(bytes, targetPath);
+                  const contentId = yield* storeContent(bytes, targetPath, existing.content_id);
                   const nextVersion = existing.version + 1;
                   yield* sql`UPDATE app_vfs_entries
                     SET content_id = ${contentId}, size = ${bytes.byteLength}, version = ${nextVersion}, modified = ${now}
                     WHERE tab_id = ${tabId} AND id = ${existing.id}`;
+                  yield* clearEntryRevisionContentLinks(existing.id);
                   yield* insertRevision({
                     entryId: existing.id,
                     action: "write",
@@ -1060,6 +1107,7 @@ export class AppVfsStore implements AppVfsBackend {
                     contentId,
                     replacedId: existing.content_id,
                   });
+                  yield* gcUnreferencedContents();
                   const updated: VfsEntry = {
                     id: existing.id,
                     parent: existing.parent,
@@ -1082,6 +1130,7 @@ export class AppVfsStore implements AppVfsBackend {
                       ),
                     );
                   }
+                  yield* reserveLiveEntries(1, targetPath);
                   const contentId = yield* storeContent(bytes, targetPath);
                   const id = nextEntryId++;
                   yield* sql`INSERT INTO app_vfs_entries(
@@ -1207,6 +1256,8 @@ export class AppVfsStore implements AppVfsBackend {
                     );
                   }
                   yield* sql`DELETE FROM app_vfs_entries WHERE tab_id = ${tabId} AND id = ${existing.id}`;
+                  liveEntryCount -= 1;
+                  yield* clearEntryRevisionContentLinks(existing.id);
                   emit({ kind: "deleted", id: existing.id, path: toPath, folder: false });
                   yield* sql`UPDATE app_vfs_entries
                     SET parent = ${destParent}, name = ${destName}, modified = ${now}
@@ -1219,6 +1270,7 @@ export class AppVfsStore implements AppVfsBackend {
                     contentId: entry.content_id,
                     replacedId: existing.content_id,
                   });
+                  yield* gcUnreferencedContents();
                   const updated: VfsEntry = {
                     ...rowToEntry(entry, toPath),
                     parent: destParent,
@@ -1310,6 +1362,7 @@ export class AppVfsStore implements AppVfsBackend {
                   yield* sql`UPDATE app_vfs_entries
                     SET content_id = ${source.content_id}, size = ${source.size}, version = ${nextVersion}, modified = ${now}
                     WHERE tab_id = ${tabId} AND id = ${existing.id}`;
+                  yield* clearEntryRevisionContentLinks(existing.id);
                   yield* insertRevision({
                     entryId: existing.id,
                     action: "replace",
@@ -1318,6 +1371,7 @@ export class AppVfsStore implements AppVfsBackend {
                     contentId: source.content_id,
                     replacedId: existing.content_id,
                   });
+                  yield* gcUnreferencedContents();
                   const updated: VfsEntry = {
                     ...rowToEntry(existing, toPath),
                     size: source.size,
@@ -1374,9 +1428,11 @@ export class AppVfsStore implements AppVfsBackend {
                   replacedId: null,
                 });
                 const idsToMark = [...descendants.map((d) => d.row.id), target.id];
+                const idsToMarkJson = JSON.stringify(idsToMark);
                 yield* sql`UPDATE app_vfs_entries
                   SET deleted = ${delRevId}
-                  WHERE tab_id = ${tabId} AND ${sql.in("id", idsToMark)}`;
+                  WHERE tab_id = ${tabId} AND id IN (SELECT value FROM json_each(${idsToMarkJson}))`;
+                liveEntryCount -= idsToMark.length;
                 for (const item of descendants) {
                   emit({
                     kind: "deleted",
@@ -1462,6 +1518,7 @@ export class AppVfsStore implements AppVfsBackend {
                   SELECT id, parent, name, folder, content_id, size, version, modified, deleted
                   FROM app_vfs_entries
                   WHERE tab_id = ${tabId} AND deleted = ${delRevId}`;
+                yield* reserveLiveEntries(groupRows.length, restoredPath);
                 yield* sql`UPDATE app_vfs_entries
                   SET deleted = NULL, modified = ${now}
                   WHERE tab_id = ${tabId} AND deleted = ${delRevId}`;

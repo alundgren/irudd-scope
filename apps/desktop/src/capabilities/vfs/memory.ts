@@ -1,6 +1,7 @@
 import {
   FileError,
   MAX_APP_BYTES,
+  MAX_ENTRIES,
   MAX_FILE_BYTES,
   RECENT_DELETES,
   formatPath,
@@ -70,6 +71,7 @@ const DEFAULT_LIMITS: VfsLimits = {
   maxFileBytes: MAX_FILE_BYTES,
   maxAppBytes: MAX_APP_BYTES,
   keepRecentDeletes: RECENT_DELETES,
+  maxEntries: MAX_ENTRIES,
 };
 
 function cloneState(source: MemState): MemState {
@@ -330,6 +332,34 @@ export class MemoryVfs {
     const results: (VfsEntry | null)[] = [];
     let deletesChanged = false;
     const now = Date.now();
+    let liveEntryCount = 0;
+    for (const entry of work.entries.values()) {
+      if (entry.deleted === null) liveEntryCount += 1;
+    }
+
+    const reserveLiveEntries = (count: number, path: string) => {
+      if (liveEntryCount + count > this.limits.maxEntries) {
+        throw new FileError(
+          "FileTooLarge",
+          path,
+          `App entry limit (${this.limits.maxEntries} entries) would be exceeded by "${path}".`,
+        );
+      }
+      liveEntryCount += count;
+    };
+
+    const clearEntryRevisionContentLinks = (entryId: number) => {
+      for (const rev of work.revisions) {
+        if (rev.entryId === entryId) {
+          rev.contentId = null;
+          rev.replacedId = null;
+        }
+      }
+    };
+
+    const gcUnreferencedContents = () => {
+      this.gcContents(work);
+    };
 
     const emit = (change: VfsChange) => {
       work.seq += 1;
@@ -348,7 +378,11 @@ export class MemoryVfs {
       return sum;
     };
 
-    const storeContent = (bytes: Uint8Array, path: string): number => {
+    const storeContent = (
+      bytes: Uint8Array,
+      path: string,
+      replacedContentId: number | null = null,
+    ): number => {
       if (bytes.byteLength > this.limits.maxFileBytes) {
         throw new FileError(
           "FileTooLarge",
@@ -356,7 +390,17 @@ export class MemoryVfs {
           `File "${path}" (${bytes.byteLength} bytes) exceeds max file size of ${this.limits.maxFileBytes} bytes.`,
         );
       }
-      if (totalBytes() + bytes.byteLength > this.limits.maxAppBytes) {
+      let reclaimable = 0;
+      if (replacedContentId !== null) {
+        let refCount = 0;
+        for (const entry of work.entries.values()) {
+          if (entry.contentId === replacedContentId) refCount += 1;
+        }
+        if (refCount <= 1) {
+          reclaimable = work.contents.get(replacedContentId)?.bytes.byteLength ?? 0;
+        }
+      }
+      if (totalBytes() - reclaimable + bytes.byteLength > this.limits.maxAppBytes) {
         throw new FileError(
           "FileTooLarge",
           path,
@@ -392,6 +436,7 @@ export class MemoryVfs {
             `Parent directory does not exist: "${currentPath}".`,
           );
         }
+        reserveLiveEntries(1, currentPath);
         const entry: MemEntry = {
           id: work.nextEntryId++,
           parent: parentId,
@@ -445,6 +490,7 @@ export class MemoryVfs {
               `Path already exists: "${targetPath}".`,
             );
           }
+          reserveLiveEntries(1, targetPath);
           const created: MemEntry = {
             id: work.nextEntryId++,
             parent: parentId,
@@ -501,12 +547,13 @@ export class MemoryVfs {
                 `Version conflict for "${targetPath}": expected ${op.ifVersion}, found ${existing.version}.`,
               );
             }
-            const contentId = storeContent(bytes, targetPath);
+            const contentId = storeContent(bytes, targetPath, existing.contentId);
             const replacedId = existing.contentId;
             existing.contentId = contentId;
             existing.size = bytes.byteLength;
             existing.version += 1;
             existing.modified = now;
+            clearEntryRevisionContentLinks(existing.id);
             addRevision({
               entryId: existing.id,
               author,
@@ -516,6 +563,7 @@ export class MemoryVfs {
               contentId,
               replacedId,
             });
+            gcUnreferencedContents();
             const pub = this.toPublicEntry(work, existing);
             emit({ kind: "written", entry: pub });
             results.push(pub);
@@ -553,12 +601,13 @@ export class MemoryVfs {
                 `Version conflict for "${targetPath}": expected ${op.ifVersion}, found ${existing.version}.`,
               );
             }
-            const contentId = storeContent(bytes, targetPath);
+            const contentId = storeContent(bytes, targetPath, existing.contentId);
             const replacedId = existing.contentId;
             existing.contentId = contentId;
             existing.size = bytes.byteLength;
             existing.version += 1;
             existing.modified = now;
+            clearEntryRevisionContentLinks(existing.id);
             addRevision({
               entryId: existing.id,
               author,
@@ -568,6 +617,7 @@ export class MemoryVfs {
               contentId,
               replacedId,
             });
+            gcUnreferencedContents();
             const pub = this.toPublicEntry(work, existing);
             emit({ kind: "written", entry: pub });
             results.push(pub);
@@ -579,6 +629,7 @@ export class MemoryVfs {
                 `Version conflict for "${targetPath}": expected ${op.ifVersion}, but file does not exist.`,
               );
             }
+            reserveLiveEntries(1, targetPath);
             const contentId = storeContent(bytes, targetPath);
             const created: MemEntry = {
               id: work.nextEntryId++,
@@ -684,6 +735,8 @@ export class MemoryVfs {
             }
             const replacedId = existing.contentId;
             work.entries.delete(existing.id);
+            liveEntryCount -= 1;
+            clearEntryRevisionContentLinks(existing.id);
             emit({ kind: "deleted", id: existing.id, path: toPath, folder: false });
             entry.parent = destParent;
             entry.name = destName;
@@ -697,6 +750,7 @@ export class MemoryVfs {
               contentId: entry.contentId,
               replacedId,
             });
+            gcUnreferencedContents();
             const pub = this.toPublicEntry(work, entry);
             emit({ kind: "moved", entry: pub, fromPath });
             results.push(pub);
@@ -763,6 +817,7 @@ export class MemoryVfs {
             existing.size = source.size;
             existing.version += 1;
             existing.modified = now;
+            clearEntryRevisionContentLinks(existing.id);
             addRevision({
               entryId: existing.id,
               author,
@@ -772,6 +827,7 @@ export class MemoryVfs {
               contentId: source.contentId,
               replacedId,
             });
+            gcUnreferencedContents();
             const pub = this.toPublicEntry(work, existing);
             emit({ kind: "written", entry: pub });
             results.push(pub);
@@ -783,6 +839,7 @@ export class MemoryVfs {
               srcPath: string,
               dstPath: string,
             ): MemEntry => {
+              reserveLiveEntries(1, dstPath);
               const created: MemEntry = {
                 id: work.nextEntryId++,
                 parent: targetParent,
@@ -873,6 +930,7 @@ export class MemoryVfs {
             });
           }
           target.deleted = delRevId;
+          liveEntryCount -= descendants.length + 1;
           emit({ kind: "deleted", id: target.id, path: targetPath, folder: target.folder });
           this.pruneDeletes(work);
           deletesChanged = true;
@@ -923,11 +981,12 @@ export class MemoryVfs {
           }
           const group: MemEntry[] = [];
           for (const entry of work.entries.values()) {
-            if (entry.deleted === delRevId) {
-              entry.deleted = null;
-              entry.modified = now;
-              group.push(entry);
-            }
+            if (entry.deleted === delRevId) group.push(entry);
+          }
+          reserveLiveEntries(group.length, restoredPath);
+          for (const entry of group) {
+            entry.deleted = null;
+            entry.modified = now;
           }
           addRevision({
             entryId: target.id,
@@ -1002,13 +1061,13 @@ export class MemoryVfs {
         rev.replacedId = null;
       }
     }
+    this.gcContents(state);
+  }
+
+  private gcContents(state: MemState): void {
     const referenced = new Set<number>();
     for (const entry of state.entries.values()) {
       if (entry.contentId !== null) referenced.add(entry.contentId);
-    }
-    for (const rev of state.revisions) {
-      if (rev.contentId !== null) referenced.add(rev.contentId);
-      if (rev.replacedId !== null) referenced.add(rev.replacedId);
     }
     for (const contentId of state.contents.keys()) {
       if (!referenced.has(contentId)) state.contents.delete(contentId);

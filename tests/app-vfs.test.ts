@@ -9,13 +9,17 @@ import { AppVfsStore } from "../apps/desktop/src/library/app-vfs-store.ts";
 import {
   CHUNK_BYTES,
   FileError,
+  MAX_VFS_BATCH_BYTES,
   formatPath,
   normalizePath,
   parsePath,
   validateSegment,
 } from "../apps/desktop/src/capabilities/vfs/paths.ts";
 import { MemoryVfs } from "../apps/desktop/src/capabilities/vfs/memory.ts";
-import { buildAppVfsAgentTools } from "../apps/desktop/src/capabilities/vfs/agent-tools.ts";
+import {
+  buildAppVfsAgentTools,
+  compileGlobMatcher,
+} from "../apps/desktop/src/capabilities/vfs/agent-tools.ts";
 import type { VfsChangeEvent } from "../apps/desktop/src/capabilities/vfs/types.ts";
 import { codexSchema } from "../apps/desktop/src/plugins/canvas/chat/codex.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
@@ -403,6 +407,360 @@ test("MemoryVfs preview engine matches SQLite VFS behavior including seeding and
   expect(() => mem.stat("/b.txt")).toThrow(FileError);
   expect(watched).toHaveLength(1);
   unsub();
+
+  // MemoryVfs enforces maxEntries cap and reclaims overwritten bytes.
+  const cappedMem = new MemoryVfs({ maxFileBytes: 1024, maxAppBytes: 1500, maxEntries: 4 });
+  for (let i = 0; i < 6; i++) {
+    cappedMem.apply(
+      [{ op: "write", ref: "/repeat.bin", bytes: new Uint8Array(1000).fill(i) }],
+      "app",
+    );
+  }
+  expect(cappedMem.read("/repeat.bin").bytes[0]).toBe(5);
+  cappedMem.apply(
+    [
+      { op: "mkdir", path: "/dir" },
+      { op: "write", ref: "/dir/a.txt", bytes: encoder.encode("a") },
+      { op: "write", ref: "/dir/b.txt", bytes: encoder.encode("b") },
+    ],
+    "app",
+  );
+  expect(() => cappedMem.apply([{ op: "copy", ref: "/dir", to: "/dir-copy" }], "app")).toThrow(
+    FileError,
+  );
+});
+
+test("SQLite VFS reclaims bytes on overwrite-moves and repeated overwrites, enforces entry caps, and handles >1000-entry deletes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scope-vfs-gc-"));
+  const store = await ArtifactStore.open(dir);
+  try {
+    const database = (
+      store.appVfs as unknown as { database: ConstructorParameters<typeof AppVfsStore>[0] }
+    ).database;
+
+    const readChunkBytes = (tabId: string) => {
+      const db = new DatabaseSync(store.filename, { readOnly: true });
+      try {
+        const row = db
+          .prepare(
+            "SELECT coalesce(sum(length(data)), 0) AS bytes FROM app_vfs_chunks WHERE tab_id = ?",
+          )
+          .get(tabId) as { bytes: number };
+        return Number(row.bytes);
+      } finally {
+        db.close();
+      }
+    };
+
+    const oneMiB = 1024 * 1024;
+
+    // 1. Repeated move-with-overwrite never leaks content/chunk bytes or hits the cap.
+    const moveTab = await store.createAppTab({ groupId: GROUP_ID, title: "Move Overwrite GC" });
+    const moveStore = new AppVfsStore(database, {
+      maxFileBytes: oneMiB,
+      maxAppBytes: 3 * oneMiB,
+    });
+    const firstDst = await moveStore.apply(
+      moveTab.id,
+      [{ op: "write", ref: "/dst.bin", bytes: new Uint8Array(oneMiB).fill(1) }],
+      "app",
+    );
+    const overwrittenIds: number[] = [firstDst.results[0]!.id];
+    for (let i = 0; i < 8; i++) {
+      const payload = new Uint8Array(oneMiB).fill(i + 2);
+      const written = await moveStore.apply(
+        moveTab.id,
+        [{ op: "write", ref: "/src.bin", bytes: payload }],
+        "app",
+      );
+      await moveStore.apply(
+        moveTab.id,
+        [{ op: "move", ref: "/src.bin", to: "/dst.bin", overwrite: true }],
+        "app",
+      );
+      if (i < 7) overwrittenIds.push(written.results[0]!.id);
+    }
+    expect(await moveStore.usage(moveTab.id)).toEqual({
+      liveBytes: oneMiB,
+      totalBytes: oneMiB,
+      fileCount: 1,
+    });
+    expect(readChunkBytes(moveTab.id)).toBe(oneMiB);
+    // Overwritten entries keep their revision audit rows with content_id/replaced_id cleared.
+    for (const oldId of overwrittenIds) {
+      const revHistory = await moveStore.history(moveTab.id, { id: oldId });
+      expect(revHistory.length).toBeGreaterThanOrEqual(1);
+      expect(revHistory.every((rev) => rev.contentId === null && rev.replacedId === null)).toBe(
+        true,
+      );
+    }
+    // Also verify moving one persistent entry onto repeated victims does not leak victim bytes.
+    for (let i = 0; i < 6; i++) {
+      await moveStore.apply(
+        moveTab.id,
+        [{ op: "write", ref: `/victim-${i}.bin`, bytes: new Uint8Array(oneMiB).fill(50 + i) }],
+        "app",
+      );
+      const currentPath = i === 0 ? "/dst.bin" : `/victim-${i - 1}.bin`;
+      await moveStore.apply(
+        moveTab.id,
+        [{ op: "move", ref: currentPath, to: `/victim-${i}.bin`, overwrite: true }],
+        "app",
+      );
+    }
+    expect(await moveStore.usage(moveTab.id)).toEqual({
+      liveBytes: oneMiB,
+      totalBytes: oneMiB,
+      fileCount: 1,
+    });
+    expect(readChunkBytes(moveTab.id)).toBe(oneMiB);
+
+    // 2. Repeated overwrites of a live 1 MiB file stay bounded even under a 1.5 MiB cap.
+    const writeTab = await store.createAppTab({ groupId: GROUP_ID, title: "Write Overwrite GC" });
+    const writeStore = new AppVfsStore(database, {
+      maxFileBytes: oneMiB,
+      maxAppBytes: Math.floor(1.5 * oneMiB),
+    });
+    for (let i = 0; i < 10; i++) {
+      await writeStore.apply(
+        writeTab.id,
+        [{ op: "write", ref: "/live.bin", bytes: new Uint8Array(oneMiB).fill(i) }],
+        "app",
+      );
+    }
+    expect(await writeStore.usage(writeTab.id)).toEqual({
+      liveBytes: oneMiB,
+      totalBytes: oneMiB,
+      fileCount: 1,
+    });
+    expect(readChunkBytes(writeTab.id)).toBe(oneMiB);
+    const liveHist = await writeStore.history(writeTab.id, "/live.bin");
+    expect(liveHist).toHaveLength(10);
+    expect(
+      liveHist.slice(0, -1).every((rev) => rev.contentId === null && rev.replacedId === null),
+    ).toBe(true);
+
+    // Copy-with-overwrite also reclaims replaced unreferenced bytes without breaking shared copies.
+    const copyTab = await store.createAppTab({ groupId: GROUP_ID, title: "Copy Overwrite GC" });
+    const copyStore = new AppVfsStore(database, {
+      maxFileBytes: oneMiB,
+      maxAppBytes: 3 * oneMiB,
+    });
+    await copyStore.apply(
+      copyTab.id,
+      [
+        { op: "write", ref: "/a.bin", bytes: new Uint8Array(oneMiB).fill(11) },
+        { op: "write", ref: "/b.bin", bytes: new Uint8Array(oneMiB).fill(22) },
+      ],
+      "app",
+    );
+    await copyStore.apply(
+      copyTab.id,
+      [{ op: "copy", ref: "/a.bin", to: "/b.bin", overwrite: true }],
+      "app",
+    );
+    expect(readChunkBytes(copyTab.id)).toBe(oneMiB);
+    expect((await copyStore.read(copyTab.id, "/b.bin")).bytes[0]).toBe(11);
+
+    // 3. Per-tab live entry count cap stops recursive copy explosion cleanly and rolls back.
+    const capTab = await store.createAppTab({ groupId: GROUP_ID, title: "Entry Cap Tab" });
+    const entryCapped = new AppVfsStore(database, { maxEntries: 6 });
+    await entryCapped.apply(
+      capTab.id,
+      [
+        { op: "mkdir", path: "/tree" },
+        { op: "write", ref: "/tree/1.txt", bytes: encoder.encode("1") },
+        { op: "write", ref: "/tree/2.txt", bytes: encoder.encode("2") },
+        { op: "write", ref: "/tree/3.txt", bytes: encoder.encode("3") },
+      ],
+      "app",
+    );
+    // Copying /tree (4 entries) would take live entries from 4 -> 8 > 6 and must fail atomically.
+    await expect(
+      entryCapped.apply(capTab.id, [{ op: "copy", ref: "/tree", to: "/tree-copy" }], "app"),
+    ).rejects.toMatchObject({ reason: "FileTooLarge" });
+    await expect(entryCapped.stat(capTab.id, "/tree-copy")).rejects.toMatchObject({
+      reason: "NotFound",
+    });
+
+    // 4. Removing and pruning a folder with >1,000 entries succeeds via json_each without bind limits.
+    const bulkTab = await store.createAppTab({ groupId: GROUP_ID, title: "Bulk Folder Tab" });
+    const bulkOps = [{ op: "mkdir" as const, path: "/bulk", parents: false }];
+    for (let i = 0; i < 1050; i++) {
+      bulkOps.push({
+        op: "write" as const,
+        ref: `/bulk/f-${String(i).padStart(4, "0")}.txt`,
+        bytes: encoder.encode("x"),
+      } as never);
+    }
+    await store.appVfs.apply(bulkTab.id, bulkOps, "app");
+    await store.appVfs.apply(bulkTab.id, [{ op: "remove", ref: "/bulk", recursive: true }], "app");
+    // Create and delete 10 more files to prune the 1,051-entry /bulk delete group.
+    for (let i = 0; i < 10; i++) {
+      await store.appVfs.apply(
+        bulkTab.id,
+        [
+          { op: "write", ref: `/p-${i}.txt`, bytes: encoder.encode("p") },
+          { op: "remove", ref: `/p-${i}.txt` },
+        ],
+        "app",
+      );
+    }
+    expect(await store.appVfs.list(bulkTab.id, "/")).toEqual([]);
+    expect(await store.appVfs.recentDeletes(bulkTab.id)).toHaveLength(10);
+  } finally {
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("VFS agent tools cap vfs_read and vfs_list output and resist glob/grep ReDoS", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scope-vfs-tools-"));
+  const store = await ArtifactStore.open(dir);
+  try {
+    const tab = await store.createAppTab({ groupId: GROUP_ID, title: "Agent Tools Hardening" });
+    await store.appCapabilities.setGrant({ tabId: tab.id, capability: "vfs", enabled: true });
+    const tools = buildAppVfsAgentTools({
+      artifacts: store,
+      tabId: tab.id,
+      harness: "codex",
+      getTurnId: () => "turn-hardening",
+    });
+    const byName = new Map(tools.map((t) => [t.name, t]));
+
+    // 1. vfs_read caps single-line huge JSON to MAX_LINE_CHARS and enforces 64 KiB budget on line 1.
+    const hugeJson = JSON.stringify({ data: "x".repeat(1_000_000) });
+    await store.appVfs.apply(
+      tab.id,
+      [{ op: "write", ref: "/huge.json", bytes: encoder.encode(hugeJson) }],
+      "app",
+    );
+    const hugeReply = await byName.get("vfs_read")!.call({ path: "/huge.json" });
+    expect(hugeReply.ok).toBe(true);
+    expect(hugeReply.text.length).toBeLessThanOrEqual(64 * 1024);
+    expect(hugeReply.text).toContain("line truncated");
+    expect(hugeReply.text).toContain("truncated)");
+
+    // Multi-line file where lines exceed 64 KiB total still stays strictly under 64 KiB.
+    const multiLine = Array.from({ length: 80 }, () => "y".repeat(2000)).join("\n");
+    await store.appVfs.apply(
+      tab.id,
+      [{ op: "write", ref: "/wide.txt", bytes: encoder.encode(multiLine) }],
+      "app",
+    );
+    const wideReply = await byName.get("vfs_read")!.call({ path: "/wide.txt", limit: 200 });
+    expect(wideReply.ok).toBe(true);
+    expect(wideReply.text.length).toBeLessThanOrEqual(64 * 1024);
+    expect(wideReply.text).toContain("truncated)");
+
+    // 2. Linear-time glob matcher handles pathological patterns in < 50ms and standard glob syntax accurately.
+    const evilGlob = compileGlobMatcher("**a**a**a**a**a**a**b");
+    const longPath = "a".repeat(88);
+    const globStart = performance.now();
+    expect(evilGlob(longPath)).toBe(false);
+    const globElapsed = performance.now() - globStart;
+    expect(globElapsed).toBeLessThan(50);
+
+    expect(compileGlobMatcher("**/*.md")("notes.md")).toBe(true);
+    expect(compileGlobMatcher("**/*.md")("a/b/notes.md")).toBe(true);
+    expect(compileGlobMatcher("a/**/b")("a/b")).toBe(true);
+    expect(compileGlobMatcher("a/**/b")("a/x/y/b")).toBe(true);
+    expect(compileGlobMatcher("a/**/b")("a/xb")).toBe(false);
+    expect(compileGlobMatcher("src/*.{ts,tsx}")("src/app.tsx")).toBe(true);
+    expect(compileGlobMatcher("file-[0-9].txt")("file-7.txt")).toBe(true);
+    expect(compileGlobMatcher("[!a]*.txt")("b.txt")).toBe(true);
+    expect(compileGlobMatcher("[!a]*.txt")("a.txt")).toBe(false);
+
+    await store.appVfs.apply(
+      tab.id,
+      [{ op: "write", ref: `/${longPath}`, bytes: encoder.encode("ok") }],
+      "app",
+    );
+    const toolGlobStart = performance.now();
+    const evilGlobReply = await byName.get("vfs_glob")!.call({ pattern: "**a**a**a**a**a**a**b" });
+    expect(performance.now() - toolGlobStart).toBeLessThan(50);
+    expect(evilGlobReply.ok).toBe(true);
+    expect(JSON.parse(evilGlobReply.text)).toEqual({ matches: [], truncated: false });
+
+    // 3. vfs_grep runs regexes off-thread with a hard timeout without blocking the main event loop.
+    await store.appVfs.apply(
+      tab.id,
+      [
+        {
+          op: "write",
+          ref: "/redos.txt",
+          bytes: encoder.encode("aaaaaaaaaaaaaaaaaaaaaaaaaaaaab"),
+        },
+        {
+          op: "write",
+          ref: "/sample.md",
+          bytes: encoder.encode("Alpha 42\nbeta literal\n"),
+        },
+      ],
+      "app",
+    );
+    // Fast literal path and valid regex path both work.
+    const literalRes = await byName.get("vfs_grep")!.call({
+      pattern: "BETA LITERAL",
+      glob: "*.md",
+      caseSensitive: false,
+    });
+    expect(literalRes.ok).toBe(true);
+    expect(JSON.parse(literalRes.text).matches).toHaveLength(1);
+    const regexRes = await byName.get("vfs_grep")!.call({
+      pattern: "Alpha\\s+\\d+",
+      glob: "*.md",
+    });
+    expect(regexRes.ok).toBe(true);
+    expect(JSON.parse(regexRes.text).matches).toHaveLength(1);
+
+    // Pathological ReDoS pattern times out cleanly while main thread timers still fire on time.
+    let mainTicks = 0;
+    const interval = setInterval(() => {
+      mainTicks += 1;
+    }, 50);
+    const grepStart = Date.now();
+    const redosReply = await byName.get("vfs_grep")!.call({
+      pattern: "(a+)+$",
+      glob: "redos.txt",
+    });
+    clearInterval(interval);
+    const grepElapsed = Date.now() - grepStart;
+    expect(redosReply.ok).toBe(false);
+    expect(redosReply.text).toContain("timed out");
+    expect(grepElapsed).toBeLessThan(6000);
+    expect(mainTicks).toBeGreaterThanOrEqual(5);
+
+    // 4. vfs_list caps output at 500 entries with total count and truncation note.
+    const listOps = [{ op: "mkdir" as const, path: "/many", parents: false }];
+    for (let i = 0; i < 520; i++) {
+      listOps.push({
+        op: "write" as const,
+        ref: `/many/item-${String(i).padStart(4, "0")}.txt`,
+        bytes: encoder.encode("1"),
+      } as never);
+    }
+    await store.appVfs.apply(tab.id, listOps, "app");
+    const listReply = await byName.get("vfs_list")!.call({ path: "/many" });
+    expect(listReply.ok).toBe(true);
+    const parsedList = JSON.parse(listReply.text) as {
+      total: number;
+      truncated: boolean;
+      note?: string;
+      entries: unknown[];
+    };
+    expect(parsedList.total).toBe(520);
+    expect(parsedList.truncated).toBe(true);
+    expect(parsedList.entries).toHaveLength(500);
+    expect(parsedList.note).toContain("500");
+    expect(parsedList.note).toContain("520");
+
+    // Sanity check batch cap constant is 32 MiB.
+    expect(MAX_VFS_BATCH_BYTES).toBe(32 * 1024 * 1024);
+  } finally {
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("SQLite schema upgrades cleanly from v22 to v23 and trashSummary counts VFS files before cascade", async () => {
@@ -516,6 +874,7 @@ const vfsAppHtml = `
   <button id="write-btn" type="button">Write file</button>
   <button id="read-btn" type="button">Read file</button>
   <button id="conflict-btn" type="button">Test conflict</button>
+  <button id="batch-cap-btn" type="button">Test batch cap</button>
   <button id="blob-btn" type="button">Make blob URL</button>
 `;
 
@@ -566,6 +925,20 @@ const vfsAppScript = `
       status("conflict-unexpected");
     } catch (error) {
       status("conflict-ok:" + (error instanceof FileError ? error.reason : "Error"));
+    }
+  });
+
+  document.getElementById("batch-cap-btn")?.addEventListener("click", async () => {
+    try {
+      const chunk = new Uint8Array(12 * 1024 * 1024);
+      await vfs.apply([
+        { op: "write", ref: "/b1.bin", bytes: chunk },
+        { op: "write", ref: "/b2.bin", bytes: chunk },
+        { op: "write", ref: "/b3.bin", bytes: chunk },
+      ]);
+      status("batch-cap-unexpected");
+    } catch (error) {
+      status("batch-cap-ok:" + (error instanceof FileError ? error.reason : "Error"));
     }
   });
 
@@ -749,6 +1122,33 @@ test(
       await expect
         .poll(() => frame.locator("#status").textContent(), { timeout: 10_000 })
         .toBe("conflict-ok:VersionConflict");
+
+      // Both frame-host.ts (pre-IPC) and service.ts (main) reject apply batches over 32 MiB.
+      await frame.locator("#batch-cap-btn").click();
+      await expect
+        .poll(() => frame.locator("#status").textContent(), { timeout: 10_000 })
+        .toBe("batch-cap-ok:FileTooLarge");
+
+      const serviceBatchResult = await page.evaluate(async (currentTabId) => {
+        const iframe = document.querySelector("iframe.prototype-frame") as HTMLIFrameElement | null;
+        const prefix = `scope-app-${currentTabId}-`;
+        const channel = iframe?.name.startsWith(prefix) ? iframe.name.slice(prefix.length) : "";
+        const chunk = new Uint8Array(12 * 1024 * 1024);
+        return window.scope.invokeAppCapability({
+          tabId: currentTabId,
+          channel,
+          capability: "vfs",
+          method: "apply",
+          args: {
+            ops: [
+              { op: "write", ref: "/s1.bin", bytes: chunk },
+              { op: "write", ref: "/s2.bin", bytes: chunk },
+              { op: "write", ref: "/s3.bin", bytes: chunk },
+            ],
+          },
+        });
+      }, tabId);
+      expect(serviceBatchResult).toMatchObject({ ok: false, code: "FileTooLarge" });
 
       await frame.locator("#blob-btn").click();
       await expect

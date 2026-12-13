@@ -29,7 +29,7 @@ import {
   type DirectChildFrameTracker,
 } from "./external-links.ts";
 import { CAPABILITIES } from "./registry.ts";
-import { FileError } from "./vfs/paths.ts";
+import { FileError, MAX_VFS_BATCH_BYTES } from "./vfs/paths.ts";
 import type { VfsOp, VfsRef } from "./vfs/types.ts";
 import { appWindowRequest, MAX_FLOATING_WINDOWS, windowJSON } from "./window-content.ts";
 
@@ -624,6 +624,19 @@ export class AppCapabilitiesService {
             );
           }
           const ops = args.ops.map(parseAppVfsOp);
+          let totalBytes = 0;
+          for (const op of ops) {
+            if (op.op === "write") {
+              totalBytes += op.bytes.byteLength;
+              if (totalBytes > MAX_VFS_BATCH_BYTES) {
+                throw new FileError(
+                  "FileTooLarge",
+                  "/",
+                  `Batch payload (${totalBytes} bytes) exceeds max batch size of ${MAX_VFS_BATCH_BYTES} bytes.`,
+                );
+              }
+            }
+          }
           result = await vfs.apply(input.tabId, ops, "app");
           break;
         }

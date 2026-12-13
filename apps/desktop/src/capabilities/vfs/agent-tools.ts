@@ -1,3 +1,4 @@
+import { Worker } from "node:worker_threads";
 import { z } from "zod";
 import { APP_TAB_TYPE } from "../../canvas-records/contract.ts";
 import type { ArtifactStore } from "../../library/store.ts";
@@ -6,12 +7,17 @@ import { FileError, normalizePath } from "./paths.ts";
 import type { VfsAuthor } from "./types.ts";
 
 const MAX_READ_CHARS = 64 * 1024;
+const MAX_LINE_CHARS = 2000;
 const DEFAULT_READ_LINES = 200;
 const MAX_READ_LINES = 2000;
+const MAX_LIST_ENTRIES = 500;
 const MAX_GLOB_MATCHES = 500;
 const MAX_GREP_MATCHES = 200;
 const MAX_GREP_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_GREP_LINE_CHARS = 400;
+const GREP_TIMEOUT_MS = 2000;
 const BINARY_SAMPLE_BYTES = 8192;
+const REGEX_META_RE = /[\\^$.*+?()[\]{}|]/;
 
 const textEncoder = new TextEncoder();
 
@@ -47,58 +53,353 @@ export function decodeUtf8Text(bytes: Uint8Array): string | null {
   }
 }
 
-/** Converts a Unix-style glob pattern (`*`, `**`, `?`, `{a,b}`, `[abc]`) into a RegExp. */
-export function globToRegExp(pattern: string): RegExp {
-  let out = "^";
+type CharMatcher = (ch: string) => boolean;
+
+type NfaState = {
+  readonly eps: number[];
+  readonly edges: { readonly match: CharMatcher; readonly to: number }[];
+};
+
+const matchAnyChar: CharMatcher = () => true;
+const matchNotSlash: CharMatcher = (ch) => ch !== "/";
+const matchSlash: CharMatcher = (ch) => ch === "/";
+
+function parseGlobCharClass(inner: string): CharMatcher {
+  const negated = inner.startsWith("!") || inner.startsWith("^");
+  const body = negated ? inner.slice(1) : inner;
+  const chars = new Set<string>();
+  const ranges: [number, number][] = [];
   let i = 0;
-  while (i < pattern.length) {
+  while (i < body.length) {
+    if (i + 2 < body.length && body[i + 1] === "-") {
+      const lo = body.charCodeAt(i);
+      const hi = body.charCodeAt(i + 2);
+      ranges.push(lo <= hi ? [lo, hi] : [hi, lo]);
+      i += 3;
+      continue;
+    }
+    chars.add(body[i]!);
+    i += 1;
+  }
+  return (ch) => {
+    let matched = chars.has(ch);
+    if (!matched && ranges.length > 0) {
+      const code = ch.charCodeAt(0);
+      for (const [lo, hi] of ranges) {
+        if (code >= lo && code <= hi) {
+          matched = true;
+          break;
+        }
+      }
+    }
+    return negated ? !matched && ch !== "/" : matched;
+  };
+}
+
+function findMatchingBrace(pattern: string, openIndex: number, end: number): number {
+  let depth = 0;
+  for (let i = openIndex; i < end; i++) {
+    const ch = pattern[i]!;
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function splitTopLevelOptions(pattern: string, start: number, end: number): [number, number][] {
+  const options: [number, number][] = [];
+  let depth = 0;
+  let segStart = start;
+  for (let i = start; i < end; i++) {
+    const ch = pattern[i]!;
+    if (ch === "{") depth += 1;
+    else if (ch === "}") depth -= 1;
+    else if (ch === "," && depth === 0) {
+      options.push([segStart, i]);
+      segStart = i + 1;
+    }
+  }
+  options.push([segStart, end]);
+  return options;
+}
+
+function compileGlobRange(
+  states: NfaState[],
+  pattern: string,
+  start: number,
+  end: number,
+  fromState: number,
+  toState: number,
+): void {
+  const addState = (): number => {
+    const id = states.length;
+    states.push({ eps: [], edges: [] });
+    return id;
+  };
+  let curr = fromState;
+  let i = start;
+  while (i < end) {
     const ch = pattern[i]!;
     if (ch === "*") {
-      if (pattern[i + 1] === "*") {
-        if (pattern[i + 2] === "/") {
-          out += "(?:.*/)?";
+      if (i + 1 < end && pattern[i + 1] === "*") {
+        if (i + 2 < end && pattern[i + 2] === "/") {
+          const loop = addState();
+          const next = addState();
+          states[curr]!.eps.push(loop, next);
+          states[loop]!.edges.push(
+            { match: matchAnyChar, to: loop },
+            { match: matchSlash, to: next },
+          );
+          curr = next;
           i += 3;
-        } else {
-          out += ".*";
-          i += 2;
+          continue;
         }
-      } else {
-        out += "[^/]*";
-        i += 1;
+        const loop = addState();
+        const next = addState();
+        states[curr]!.eps.push(loop);
+        states[loop]!.edges.push({ match: matchAnyChar, to: loop });
+        states[loop]!.eps.push(next);
+        curr = next;
+        i += 2;
+        continue;
       }
+      const loop = addState();
+      const next = addState();
+      states[curr]!.eps.push(loop);
+      states[loop]!.edges.push({ match: matchNotSlash, to: loop });
+      states[loop]!.eps.push(next);
+      curr = next;
+      i += 1;
       continue;
     }
     if (ch === "?") {
-      out += "[^/]";
+      const next = addState();
+      states[curr]!.edges.push({ match: matchNotSlash, to: next });
+      curr = next;
       i += 1;
       continue;
     }
     if (ch === "[") {
       const close = pattern.indexOf("]", i + 1);
-      if (close > i + 1) {
-        const inner = pattern.slice(i + 1, close).replace(/\\/g, "\\\\");
-        out += `[${inner.startsWith("!") ? `^${inner.slice(1)}` : inner}]`;
+      if (close > i + 1 && close < end) {
+        const matcher = parseGlobCharClass(pattern.slice(i + 1, close));
+        const next = addState();
+        states[curr]!.edges.push({ match: matcher, to: next });
+        curr = next;
         i = close + 1;
         continue;
       }
     }
     if (ch === "{") {
-      const close = pattern.indexOf("}", i + 1);
+      const close = findMatchingBrace(pattern, i, end);
       if (close > i + 1) {
-        const options = pattern
-          .slice(i + 1, close)
-          .split(",")
-          .map((part) => part.replace(/[.+^$()|[\]\\]/g, "\\$&"));
-        out += `(?:${options.join("|")})`;
+        const join = addState();
+        for (const [optStart, optEnd] of splitTopLevelOptions(pattern, i + 1, close)) {
+          const branch = addState();
+          states[curr]!.eps.push(branch);
+          compileGlobRange(states, pattern, optStart, optEnd, branch, join);
+        }
+        curr = join;
         i = close + 1;
         continue;
       }
     }
-    out += ch.replace(/[.+^$()|[\]\\]/g, "\\$&");
+    const literal = ch;
+    const next = addState();
+    states[curr]!.edges.push({ match: (c) => c === literal, to: next });
+    curr = next;
     i += 1;
   }
-  out += "$";
-  return new RegExp(out);
+  states[curr]!.eps.push(toState);
+}
+
+/**
+ * Compiles a Unix-style glob pattern (`*`, `**`, `?`, `{a,b}`, `[abc]`) into a
+ * linear-time Thompson NFA matcher with zero exponential backtracking.
+ */
+export function compileGlobMatcher(pattern: string): (candidate: string) => boolean {
+  const states: NfaState[] = [
+    { eps: [], edges: [] },
+    { eps: [], edges: [] },
+  ];
+  const startState = 0;
+  const acceptState = 1;
+  compileGlobRange(states, pattern, 0, pattern.length, startState, acceptState);
+
+  const seen = new Uint32Array(states.length);
+  const stack: number[] = [];
+  let stamp = 0;
+
+  const addEpsilonClosure = (target: number[], root: number) => {
+    if (seen[root] === stamp) return;
+    seen[root] = stamp;
+    stack.length = 0;
+    stack.push(root);
+    while (stack.length > 0) {
+      const s = stack.pop()!;
+      target.push(s);
+      const eps = states[s]!.eps;
+      for (let i = 0; i < eps.length; i++) {
+        const next = eps[i]!;
+        if (seen[next] !== stamp) {
+          seen[next] = stamp;
+          stack.push(next);
+        }
+      }
+    }
+  };
+
+  return (candidate: string): boolean => {
+    let current: number[] = [];
+    let next: number[] = [];
+    stamp += 1;
+    if (stamp === 0xffffffff) {
+      seen.fill(0);
+      stamp = 1;
+    }
+    addEpsilonClosure(current, startState);
+    for (let i = 0; i < candidate.length; i++) {
+      if (current.length === 0) return false;
+      const ch = candidate[i]!;
+      next.length = 0;
+      stamp += 1;
+      if (stamp === 0xffffffff) {
+        seen.fill(0);
+        stamp = 1;
+      }
+      for (let j = 0; j < current.length; j++) {
+        const edges = states[current[j]!]!.edges;
+        for (let k = 0; k < edges.length; k++) {
+          const edge = edges[k]!;
+          if (edge.match(ch)) addEpsilonClosure(next, edge.to);
+        }
+      }
+      const swap = current;
+      current = next;
+      next = swap;
+    }
+    return current.includes(acceptState);
+  };
+}
+
+type GrepMatch = { path: string; line: number; text: string };
+
+const GREP_WORKER_CODE = `
+const { parentPort, workerData } = require("node:worker_threads");
+const regex = new RegExp(workerData.pattern, workerData.flags);
+const maxLineLen = workerData.maxLineLen;
+parentPort.on("message", ({ path, text, remaining }) => {
+  const lines = text.split(/\\r?\\n/);
+  const matches = [];
+  let truncated = false;
+  for (let i = 0; i < lines.length; i++) {
+    const lineText = lines[i];
+    if (!regex.test(lineText)) continue;
+    if (matches.length >= remaining) {
+      truncated = true;
+      break;
+    }
+    matches.push({
+      path,
+      line: i + 1,
+      text: lineText.length > maxLineLen ? lineText.slice(0, maxLineLen) + "\\u2026" : lineText,
+    });
+  }
+  parentPort.postMessage({ matches, truncated });
+});
+`;
+
+class GrepWorkerSession {
+  private readonly worker: Worker;
+  private readonly deadline: number;
+  private readonly timeoutMs: number;
+  private dead = false;
+
+  constructor(pattern: string, flags: string, timeoutMs: number) {
+    this.timeoutMs = timeoutMs;
+    this.deadline = Date.now() + timeoutMs;
+    this.worker = new Worker(GREP_WORKER_CODE, {
+      eval: true,
+      workerData: { pattern, flags, maxLineLen: MAX_GREP_LINE_CHARS },
+    });
+  }
+
+  searchFile(
+    path: string,
+    text: string,
+    remaining: number,
+  ): Promise<
+    { ok: true; matches: GrepMatch[]; truncated: boolean } | { ok: false; error: string }
+  > {
+    if (this.dead) {
+      return Promise.resolve({
+        ok: false,
+        error: `Regular expression search timed out after ${this.timeoutMs}ms (pattern may cause catastrophic backtracking). Simplify the pattern or narrow the search path.`,
+      });
+    }
+    const remainingMs = this.deadline - Date.now();
+    if (remainingMs <= 0) {
+      this.close();
+      return Promise.resolve({
+        ok: false,
+        error: `Regular expression search timed out after ${this.timeoutMs}ms (pattern may cause catastrophic backtracking). Simplify the pattern or narrow the search path.`,
+      });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.worker.off("message", onMessage);
+        this.worker.off("error", onError);
+        this.worker.off("exit", onExit);
+      };
+      const finish = (
+        result:
+          | { ok: true; matches: GrepMatch[]; truncated: boolean }
+          | { ok: false; error: string },
+      ) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(result);
+      };
+      const onMessage = (msg: { matches: GrepMatch[]; truncated: boolean }) => {
+        finish({ ok: true, matches: msg.matches, truncated: msg.truncated });
+      };
+      const onError = (err: Error) => {
+        this.close();
+        finish({ ok: false, error: err.message });
+      };
+      const onExit = (code: number) => {
+        this.dead = true;
+        finish({ ok: false, error: `Search worker exited unexpectedly (code ${code}).` });
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        this.close();
+        resolve({
+          ok: false,
+          error: `Regular expression search timed out after ${this.timeoutMs}ms (pattern may cause catastrophic backtracking). Simplify the pattern or narrow the search path.`,
+        });
+      }, remainingMs);
+
+      this.worker.once("message", onMessage);
+      this.worker.once("error", onError);
+      this.worker.once("exit", onExit);
+      this.worker.postMessage({ path, text, remaining });
+    });
+  }
+
+  close(): void {
+    if (this.dead) return;
+    this.dead = true;
+    void this.worker.terminate().catch(() => {});
+  }
 }
 
 function summarizeArgs(toolName: string, input: Record<string, unknown>): Record<string, unknown> {
@@ -146,23 +447,46 @@ function formatLineNumbered(
     return `${path} (v${version}, ${size} bytes, ${totalLines} lines; offset ${offset} is past end of file)`;
   }
   const endIndex = Math.min(totalLines, startIndex + limit);
+  const maxHeaderLen =
+    `${path} (v${version}, ${size} bytes, lines ${totalLines}-${totalLines} of ${totalLines}, truncated)`
+      .length + 1;
+  const bodyBudget = Math.max(0, MAX_READ_CHARS - maxHeaderLen);
   const numbered: string[] = [];
   let charCount = 0;
   let truncatedByChars = false;
+  let truncatedLine = false;
   let shownEnd = startIndex;
   for (let idx = startIndex; idx < endIndex; idx++) {
+    const rawLine = lines[idx]!;
+    let lineText = rawLine;
+    if (rawLine.length > MAX_LINE_CHARS) {
+      const omitted = rawLine.length - MAX_LINE_CHARS;
+      lineText = `${rawLine.slice(0, MAX_LINE_CHARS)}… [line truncated, ${omitted} more chars]`;
+      truncatedLine = true;
+    }
     const lineNo = String(idx + 1).padStart(4, " ");
-    const formatted = `${lineNo}\t${lines[idx]}`;
-    if (numbered.length > 0 && charCount + formatted.length + 1 > MAX_READ_CHARS) {
+    const formatted = `${lineNo}\t${lineText}`;
+    const separator = numbered.length > 0 ? 1 : 0;
+    if (charCount + separator + formatted.length > bodyBudget) {
       truncatedByChars = true;
+      if (numbered.length === 0 && bodyBudget > 0) {
+        const marker = "… [output truncated]";
+        const clipped =
+          bodyBudget > marker.length
+            ? `${formatted.slice(0, bodyBudget - marker.length)}${marker}`
+            : formatted.slice(0, bodyBudget);
+        numbered.push(clipped);
+        shownEnd = idx + 1;
+      }
       break;
     }
     numbered.push(formatted);
-    charCount += formatted.length + 1;
+    charCount += separator + formatted.length;
     shownEnd = idx + 1;
   }
+  const truncated = truncatedByChars || truncatedLine || shownEnd < totalLines;
   const header = `${path} (v${version}, ${size} bytes, lines ${startIndex + 1}-${shownEnd} of ${totalLines}${
-    truncatedByChars || shownEnd < totalLines ? ", truncated" : ""
+    truncated ? ", truncated" : ""
   })`;
   return `${header}\n${numbered.join("\n")}`;
 }
@@ -299,11 +623,21 @@ export function buildAppVfsAgentTools({
       async run({ path }) {
         const target = path ?? "/";
         const entries = await vfs.list(tabId, target);
+        const total = entries.length;
+        const truncated = total > MAX_LIST_ENTRIES;
+        const shown = truncated ? entries.slice(0, MAX_LIST_ENTRIES) : entries;
         return {
           ok: true,
           text: JSON.stringify({
             path: normalizePath(target),
-            entries: entries.map((entry) => ({
+            total,
+            truncated,
+            ...(truncated
+              ? {
+                  note: `Showing first ${MAX_LIST_ENTRIES} of ${total} entries. Narrow the path or use vfs_glob to filter.`,
+                }
+              : {}),
+            entries: shown.map((entry) => ({
               path: entry.path,
               name: entry.name,
               folder: entry.folder,
@@ -567,12 +901,12 @@ export function buildAppVfsAgentTools({
         const basePath = normalizePath(path ?? "/");
         const entries = await vfs.walk(tabId, basePath);
         const anchored = pattern.startsWith("/");
-        const matcher = globToRegExp(anchored ? pattern.slice(1) : pattern);
+        const matcher = compileGlobMatcher(anchored ? pattern.slice(1) : pattern);
         const matches: { path: string; folder: boolean; size: number; version: number }[] = [];
         let truncated = false;
         for (const entry of entries) {
           const candidate = anchored ? entry.path.slice(1) : relativeToBase(entry.path, basePath);
-          if (!matcher.test(candidate)) continue;
+          if (!matcher(candidate)) continue;
           if (matches.length >= MAX_GLOB_MATCHES) {
             truncated = true;
             break;
@@ -600,52 +934,86 @@ export function buildAppVfsAgentTools({
         caseSensitive: z.boolean().optional(),
       },
       async run({ pattern, path, glob, caseSensitive }) {
-        let regex: RegExp;
-        try {
-          regex = new RegExp(pattern, caseSensitive === false ? "i" : "");
-        } catch (error) {
-          return {
-            ok: false,
-            text: `Invalid regular expression: ${error instanceof Error ? error.message : String(error)}`,
-          };
+        const flags = caseSensitive === false ? "i" : "";
+        const isLiteral = !REGEX_META_RE.test(pattern);
+        if (!isLiteral) {
+          try {
+            const validated = new RegExp(pattern, flags);
+            if (!validated) return { ok: false, text: "Invalid regular expression." };
+          } catch (error) {
+            return {
+              ok: false,
+              text: `Invalid regular expression: ${error instanceof Error ? error.message : String(error)}`,
+            };
+          }
         }
         const basePath = normalizePath(path ?? "/");
         const entries = await vfs.walk(tabId, basePath);
         const globHasSlash = Boolean(glob?.includes("/"));
         const globAnchored = Boolean(glob?.startsWith("/"));
-        const globMatcher = glob ? globToRegExp(globAnchored ? glob.slice(1) : glob) : null;
-        const matches: { path: string; line: number; text: string }[] = [];
+        const globMatcher = glob ? compileGlobMatcher(globAnchored ? glob.slice(1) : glob) : null;
+        const matches: GrepMatch[] = [];
         let truncated = false;
+        const literalNeedle = caseSensitive === false ? pattern.toLowerCase() : pattern;
+        let workerSession: GrepWorkerSession | null = null;
 
-        for (const entry of entries) {
-          if (entry.folder) continue;
-          if (entry.size > MAX_GREP_FILE_BYTES) continue;
-          if (globMatcher) {
-            const candidate = globHasSlash
-              ? globAnchored
-                ? entry.path.slice(1)
-                : relativeToBase(entry.path, basePath)
-              : entry.name;
-            if (!globMatcher.test(candidate)) continue;
-          }
-          const { bytes } = await vfs.read(tabId, entry.path);
-          const text = decodeUtf8Text(bytes);
-          if (text === null) continue;
-          const lines = text.split(/\r?\n/);
-          for (let i = 0; i < lines.length; i++) {
-            const lineText = lines[i]!;
-            if (!regex.test(lineText)) continue;
-            if (matches.length >= MAX_GREP_MATCHES) {
-              truncated = true;
-              break;
+        try {
+          for (const entry of entries) {
+            if (entry.folder) continue;
+            if (entry.size > MAX_GREP_FILE_BYTES) continue;
+            if (globMatcher) {
+              const candidate = globHasSlash
+                ? globAnchored
+                  ? entry.path.slice(1)
+                  : relativeToBase(entry.path, basePath)
+                : entry.name;
+              if (!globMatcher(candidate)) continue;
             }
-            matches.push({
-              path: entry.path,
-              line: i + 1,
-              text: lineText.length > 400 ? `${lineText.slice(0, 400)}…` : lineText,
-            });
+            const { bytes } = await vfs.read(tabId, entry.path);
+            const text = decodeUtf8Text(bytes);
+            if (text === null) continue;
+
+            if (isLiteral) {
+              const lines = text.split(/\r?\n/);
+              for (let i = 0; i < lines.length; i++) {
+                const lineText = lines[i]!;
+                const haystack = caseSensitive === false ? lineText.toLowerCase() : lineText;
+                if (!haystack.includes(literalNeedle)) continue;
+                if (matches.length >= MAX_GREP_MATCHES) {
+                  truncated = true;
+                  break;
+                }
+                matches.push({
+                  path: entry.path,
+                  line: i + 1,
+                  text:
+                    lineText.length > MAX_GREP_LINE_CHARS
+                      ? `${lineText.slice(0, MAX_GREP_LINE_CHARS)}…`
+                      : lineText,
+                });
+              }
+            } else {
+              if (!workerSession) {
+                workerSession = new GrepWorkerSession(pattern, flags, GREP_TIMEOUT_MS);
+              }
+              const res = await workerSession.searchFile(
+                entry.path,
+                text,
+                MAX_GREP_MATCHES - matches.length,
+              );
+              if (!res.ok) {
+                return { ok: false, text: res.error };
+              }
+              matches.push(...res.matches);
+              if (res.truncated) {
+                truncated = true;
+                break;
+              }
+            }
+            if (truncated) break;
           }
-          if (truncated) break;
+        } finally {
+          workerSession?.close();
         }
         return { ok: true, text: JSON.stringify({ matches, truncated }) };
       },

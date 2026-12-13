@@ -1,5 +1,4 @@
 import type { CapabilityId } from "../capabilities/registry.ts";
-import type { VfsSeedRecord } from "../capabilities/vfs/types.ts";
 import type { WindowContext } from "../capabilities/window-content.ts";
 import type { CardContent } from "../canvas-records/contract.ts";
 import { byOrder } from "../canvas-records/order.ts";
@@ -84,7 +83,6 @@ export function assemblePrototypeHtml(
     preview = false,
     windowContext = { id: "main", openerId: null, context: null },
     capabilities = {},
-    vfsSeed,
   }: {
     assetBaseUrl: string;
     activeScreen?: string;
@@ -93,7 +91,6 @@ export function assemblePrototypeHtml(
     preview?: boolean;
     windowContext?: WindowContext;
     capabilities?: Record<string, boolean>;
-    vfsSeed?: VfsSeedRecord;
   },
 ): string {
   const parts = prototypeParts(content);
@@ -113,9 +110,6 @@ export function assemblePrototypeHtml(
     `<script type="importmap">${jsonText({ imports })}</script>`,
     `<script type="application/json" id="scope-window-context">${jsonText(windowContext)}</script>`,
     `<script type="application/json" id="scope-capabilities-init">${jsonText(capabilities)}</script>`,
-    ...(vfsSeed
-      ? [`<script type="application/json" id="scope-vfs-seed">${jsonText(vfsSeed)}</script>`]
-      : []),
     "<style>[data-prototype-screen][hidden] { display: none !important; }</style>",
     ...(parts.meta.useDefaultStyles
       ? [`<link rel="stylesheet" href="${attribute(`${assetBaseUrl}web.css`)}" />`]

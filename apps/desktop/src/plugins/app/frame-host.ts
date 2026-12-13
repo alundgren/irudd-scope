@@ -10,6 +10,7 @@ import {
   defaultCapabilityGrants,
   isCapabilityId,
 } from "../../capabilities/registry.ts";
+import { MAX_VFS_BATCH_BYTES } from "../../capabilities/vfs/paths.ts";
 
 export { appFrameName };
 
@@ -364,6 +365,33 @@ export function useAppCapabilitiesHost({
       if (!isCapabilityId(capability)) {
         postReply(entry, callId, { ok: false, error: `Unknown capability: ${capability}` });
         return;
+      }
+      if (
+        capability === "vfs" &&
+        method === "apply" &&
+        args &&
+        typeof args === "object" &&
+        !Array.isArray(args)
+      ) {
+        const rawOps = (args as { ops?: unknown }).ops;
+        if (Array.isArray(rawOps)) {
+          let totalBytes = 0;
+          for (const item of rawOps) {
+            if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+            const bytes = (item as { bytes?: unknown }).bytes;
+            if (ArrayBuffer.isView(bytes)) totalBytes += bytes.byteLength;
+            else if (bytes instanceof ArrayBuffer) totalBytes += bytes.byteLength;
+            if (totalBytes > MAX_VFS_BATCH_BYTES) {
+              postReply(entry, callId, {
+                ok: false,
+                code: "FileTooLarge",
+                path: "/",
+                error: `Batch payload (${totalBytes} bytes) exceeds max batch size of ${MAX_VFS_BATCH_BYTES} bytes.`,
+              });
+              return;
+            }
+          }
+        }
       }
       await ensureRegistered(entry);
       let response: InvokeAppCapabilityResult;

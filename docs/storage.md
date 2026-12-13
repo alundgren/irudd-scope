@@ -512,11 +512,15 @@ names), `app_vfs_contents` (immutable content metadata and SHA-256),
 All five tables reference `live_tabs(id) ON DELETE CASCADE`, so trashed app tabs
 retain their files until Trashcan is emptied or expires, and Empty Trashcan
 displays the live VFS file count alongside trashed apps before cascading deletion.
-Per-file size is capped at 16 MiB and per-app retained content at 128 MiB. Soft
-deletes keep the 10 newest delete revisions per tab; pruning deletes expired entry
-rows and reclaims unreferenced content and chunks while retaining revision audit
-rows with `content_id` and `replaced_id` cleared. Older builds reject schema 23;
-restore a complete pre-upgrade backup to downgrade.
+Per-file size is capped at 16 MiB, per-app retained content at 128 MiB, live
+entries at 50,000 per app, and batched `apply` payloads at 32 MiB. Overwriting a
+live file or hard-deleting an overwritten target clears superseded revision
+content links and reclaims unreferenced content and chunks immediately while
+retaining the revision audit trail. Soft deletes keep the 10 newest delete
+revisions per tab; pruning deletes expired entry rows and reclaims unreferenced
+content and chunks while retaining revision audit rows with `content_id` and
+`replaced_id` cleared. Older builds reject schema 23; restore a complete
+pre-upgrade backup to downgrade.
 
 ## Retained external publication records
 

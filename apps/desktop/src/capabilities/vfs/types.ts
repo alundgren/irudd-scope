@@ -123,6 +123,7 @@ export type VfsLimits = {
   readonly maxFileBytes: number;
   readonly maxAppBytes: number;
   readonly keepRecentDeletes: number;
+  readonly maxEntries: number;
 };
 
 export type VfsSeedValue =

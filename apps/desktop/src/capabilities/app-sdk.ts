@@ -297,7 +297,7 @@ let previewVfsInstance: MemoryVfs | null = null;
 function previewVfs(): MemoryVfs {
   if (!previewVfsInstance) {
     previewVfsInstance = new MemoryVfs();
-    const seed = readJsonScript<unknown>("scope-vfs-seed", undefined) ?? readPrototypeData("vfs");
+    const seed = readPrototypeData("vfs");
     if (seed !== undefined) previewVfsInstance.seed(seed);
   }
   return previewVfsInstance;

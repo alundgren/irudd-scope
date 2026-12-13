@@ -42,6 +42,8 @@ export function isFileErrorReason(value: unknown): value is FileErrorReason {
 export const CHUNK_BYTES = 1024 * 1024; // 1 MiB
 export const MAX_FILE_BYTES = 16 * 1024 * 1024; // 16 MiB
 export const MAX_APP_BYTES = 128 * 1024 * 1024; // 128 MiB
+export const MAX_VFS_BATCH_BYTES = 32 * 1024 * 1024; // 32 MiB
+export const MAX_ENTRIES = 50_000;
 export const RECENT_DELETES = 10;
 export const MAX_SEGMENT_BYTES = 255;
 
