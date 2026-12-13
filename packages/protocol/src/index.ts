@@ -197,6 +197,7 @@ export function decodeLiveEvent(value: unknown): LiveEvent | undefined {
   return decode(LiveEvent, value);
 }
 
+export * from "./apps.ts";
 export class ScopeError extends Error {
   readonly status: number;
   /** A route-specific error code from the response body, such as a folder error code. */

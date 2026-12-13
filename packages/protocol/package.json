@@ -12,6 +12,7 @@
     "./voice": "./src/voice.ts",
     "./pull-requests": "./src/pull-requests.ts",
     "./github-workspace": "./src/github-workspace.ts",
+    "./apps": "./src/apps.ts",
     "./retro": "./src/retro.ts",
     "./memory": "./src/memory.ts",
     "./librarian": "./src/librarian.ts",

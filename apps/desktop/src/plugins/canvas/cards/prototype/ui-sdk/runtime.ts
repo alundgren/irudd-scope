@@ -6,20 +6,83 @@
 // { type: "prototype:error", message } for uncaught errors and
 // { type: "prototype:navigate", screen } when a screen changes.
 import { bindDrag } from "@ui-sdk/core";
-import { createAgent } from "@ui-sdk/web/agent";
+import { createAgent, registerTools, type AgentAction } from "@ui-sdk/web/agent";
+import {
+  ensureFrameWebMcpRegistry,
+  getActiveCauseId,
+  runWithCauseId,
+} from "../../../../../capabilities/webmcp.ts";
+import { boundDriveResultValue } from "../../../../../capabilities/webmcp-contract.ts";
 
 const errorLimit = 50;
 const errors: string[] = [];
 const channel =
   document.querySelector<HTMLMetaElement>('meta[name="scope-channel"]')?.content || undefined;
+const isPreview =
+  document.querySelector<HTMLMetaElement>('meta[name="scope-preview"]')?.content === "1";
 
 // Created on import so it also hears elements upgraded before the page renders.
 export const agent = createAgent();
+const webmcp = ensureFrameWebMcpRegistry();
+
+let activeDriveId: string | null = null;
+const activeDrives = new Map<string, AbortController>();
+const pendingDriveConfirms = new Map<string, (allowed: boolean) => void>();
 
 function post(message: Record<string, unknown>) {
   if (window.parent !== window)
     window.parent.postMessage(channel ? { ...message, channel } : message, "*");
 }
+
+function requestHostConfirm(step: AgentAction, signal: AbortSignal): Promise<boolean> {
+  if (isPreview || !channel || window.parent === window || signal.aborted) {
+    return Promise.resolve(false);
+  }
+  const id = crypto.randomUUID();
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (allowed: boolean) => {
+      if (settled) return;
+      settled = true;
+      pendingDriveConfirms.delete(id);
+      signal.removeEventListener("abort", onAbort);
+      resolve(allowed);
+    };
+    const onAbort = () => {
+      post({ type: "scope:drive-confirm-cancel", id });
+      finish(false);
+    };
+    pendingDriveConfirms.set(id, finish);
+    signal.addEventListener("abort", onAbort, { once: true });
+    post({
+      type: "scope:drive-confirm",
+      id,
+      driveId: activeDriveId,
+      causeId: getActiveCauseId(),
+      confirm: step.confirm ?? "",
+      ref: step.ref,
+      component: step.component,
+      ...(step.label ? { label: step.label } : {}),
+      action: step.action,
+    });
+  });
+}
+
+webmcp.withUiSdkRegistration(() => {
+  registerTools(agent, {
+    allow: (step, { signal }) => (step.confirm ? requestHostConfirm(step, signal) : true),
+  });
+});
+
+function reportWebMcpTools() {
+  if (isPreview || !channel || window.parent === window) return;
+  const { uiTools, appTools } = webmcp.snapshot();
+  post({ type: "scope:webmcp-tools", uiTools, appTools });
+}
+
+webmcp.onChange(() => {
+  reportWebMcpTools();
+});
 
 function report(message: string) {
   errors.push(message);
@@ -140,18 +203,86 @@ const commands = new Map<string, (input: unknown) => unknown>([
 
 window.addEventListener("message", async (event) => {
   if (event.source !== window.parent || window.parent === window) return;
-  const {
-    type,
-    id,
-    input,
-    channel: incoming,
-  } = (event.data ?? {}) as {
-    type?: unknown;
-    id?: unknown;
-    input?: unknown;
-    channel?: unknown;
-  };
+  const raw = (event.data ?? {}) as Record<string, unknown>;
+  const { type, id, input, channel: incoming } = raw;
   if (!channel || incoming !== channel) return;
+
+  if (type === "scope:drive-confirm-result" && typeof id === "string") {
+    // Reject synthetic MessageEvents dispatched by app JS inside the same frame.
+    if (!event.isTrusted) return;
+    const resolve = pendingDriveConfirms.get(id);
+    if (resolve) resolve(Boolean(raw.allow));
+    return;
+  }
+
+  if (type === "scope:drive-abort" && typeof raw.driveId === "string") {
+    const controller = activeDrives.get(raw.driveId);
+    if (controller) controller.abort();
+    return;
+  }
+
+  if (
+    type === "scope:drive-run" &&
+    typeof raw.driveId === "string" &&
+    typeof raw.action === "string" &&
+    typeof raw.causeId === "string"
+  ) {
+    const driveId = raw.driveId;
+    const causeId = raw.causeId;
+    const action = raw.action;
+    const controller = new AbortController();
+    activeDrives.set(driveId, controller);
+    const previousDriveId = activeDriveId;
+    activeDriveId = driveId;
+    try {
+      const value = await runWithCauseId(causeId, async () => {
+        if (action === "snapshot") {
+          return await webmcp.executeUiTool("snapshot", {}, { signal: controller.signal });
+        }
+        if (action === "query") {
+          const queryInput =
+            raw.query && typeof raw.query === "object" && !Array.isArray(raw.query)
+              ? (raw.query as Record<string, unknown>)
+              : {};
+          return await webmcp.executeUiTool("query", queryInput, { signal: controller.signal });
+        }
+        if (action === "act") {
+          const steps = Array.isArray(raw.steps) ? raw.steps : [];
+          const res = await webmcp.executeUiTool("act", { steps }, { signal: controller.signal });
+          await settle();
+          return res;
+        }
+        if (action === "navigate") {
+          const screen = typeof raw.screen === "string" ? raw.screen : "";
+          navigate(screen);
+          await settle();
+          return { screen };
+        }
+        if (action === "call_tool") {
+          const toolName = typeof raw.tool === "string" ? raw.tool : "";
+          const toolArgs =
+            raw.args && typeof raw.args === "object" && !Array.isArray(raw.args)
+              ? (raw.args as Record<string, unknown>)
+              : {};
+          const res = await webmcp.executeAppTool(toolName, toolArgs, {
+            signal: controller.signal,
+          });
+          await settle();
+          return res;
+        }
+        throw new Error(`Unknown live drive action: ${action}`);
+      });
+      const result = boundDriveResultValue(value ?? null);
+      post({ type: "scope:drive-result", driveId, ok: true, result });
+    } catch (error) {
+      post({ type: "scope:drive-result", driveId, ok: false, error: messageOf(error) });
+    } finally {
+      activeDrives.delete(driveId);
+      if (activeDriveId === driveId) activeDriveId = previousDriveId;
+    }
+    return;
+  }
+
   const command = typeof type === "string" ? commands.get(type) : undefined;
   if (!command) return;
   try {
@@ -306,3 +437,4 @@ if (cameraBridge) {
 }
 
 post({ type: "prototype:ready" });
+reportWebMcpTools();

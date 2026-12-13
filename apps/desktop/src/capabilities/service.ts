@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { dialog, shell, type BrowserWindow } from "electron";
 import { Schema } from "effect";
-import { decode } from "@irudd-scope/protocol";
+import { ScopeError, decode } from "@irudd-scope/protocol";
+import type { AppsCommand, AppsReply, AppSummary } from "@irudd-scope/protocol/apps";
 import {
   MAX_WORKSPACE_DETAIL_IDS,
   WorkspaceCommitPair,
@@ -19,6 +20,9 @@ import {
   type AppAgentTurnUpdate,
   type AppCapabilitiesSnapshot,
   type AppCapabilityLogEntry,
+  type AppLiveDriveConfirmStateRequest,
+  type AppLiveDriveResultRequest,
+  type AppLiveDriveTraceEntry,
   type AppVfsApplyRequest,
   type AppVfsExportRequest,
   type AppVfsExportResult,
@@ -30,10 +34,18 @@ import {
   type InvokeAppCapabilityRequest,
   type InvokeAppCapabilityResult,
   type RegisterAppFrameRequest,
+  type ReportAppWebMcpToolsRequest,
   type SetAppCapabilityRequest,
   type SetAppCapabilityResult,
   type UnregisterAppFrameRequest,
 } from "./contract.ts";
+import {
+  LiveDriveCoordinator,
+  LiveDriveError,
+  type LiveDriveExecuteInput,
+  type LiveDriveExecuteResult,
+} from "./live-drive.ts";
+import { executeAppVfsOperation } from "./vfs/agent-tools.ts";
 import {
   createBurstRateLimiter,
   createDirectChildFrameTracker,
@@ -286,6 +298,7 @@ const AppTabCardState = Schema.Struct({
   version: Schema.Literal(1),
   data: Schema.Struct({
     cardId: Schema.String,
+    mode: Schema.optionalKey(Schema.Literals(["edit", "use"])),
   }),
 });
 
@@ -346,6 +359,7 @@ export class AppCapabilitiesService {
   private readonly stopLogWatch: () => void;
   private readonly stopGitHubWorkspaceWatch: () => void;
   private readonly openUrl: (url: string) => Promise<void>;
+  private readonly liveDrive: LiveDriveCoordinator;
 
   constructor(private readonly deps: AppCapabilitiesServiceDeps) {
     this.now = deps.now ?? (() => Date.now());
@@ -397,6 +411,55 @@ export class AppCapabilitiesService {
           .catch(() => {});
       },
     );
+    this.liveDrive = new LiveDriveCoordinator({
+      findFrame: (tabId, windowId) => this.findRegisteredFrameByWindow(tabId, windowId),
+      sendCommand: (event) => {
+        if (!this.deps.window.isDestroyed()) {
+          this.deps.window.webContents.send("scope:app-drive-command", event);
+        }
+      },
+      sendAbort: (event) => {
+        if (!this.deps.window.isDestroyed()) {
+          this.deps.window.webContents.send("scope:app-drive-abort", event);
+        }
+      },
+      sendState: (event) => {
+        if (!this.deps.window.isDestroyed()) {
+          this.deps.window.webContents.send("scope:app-drive-state", event);
+        }
+      },
+      sendTrace: (entry) => {
+        if (!this.deps.window.isDestroyed()) {
+          this.deps.window.webContents.send("scope:app-drive-trace", entry);
+        }
+      },
+      onStopCause: (tabId, causeId) => {
+        for (const [token, confirmation] of this.confirmations) {
+          if (confirmation.tabId === tabId && confirmation.causeId === causeId) {
+            this.confirmations.delete(token);
+          }
+        }
+      },
+      recordLog: (entry) => this.recordLog(entry),
+    });
+  }
+
+  private findRegisteredFrameByWindow(
+    tabId: string,
+    windowId: string,
+  ): RegisteredAppFrame | undefined {
+    for (const frame of this.frames.values()) {
+      if (frame.tabId === tabId && frame.windowId === windowId) return frame;
+    }
+    return undefined;
+  }
+
+  private mountedWindowsForTab(tabId: string): string[] {
+    const windows = new Set<string>();
+    for (const frame of this.frames.values()) {
+      if (frame.tabId === tabId) windows.add(frame.windowId);
+    }
+    return [...windows];
   }
 
   private hasRegisteredTabFrame(tabId: string): boolean {
@@ -763,8 +826,14 @@ export class AppCapabilitiesService {
       throw new Error("Unknown floating window.");
     }
     for (const [id, existing] of this.frames) {
-      if (existing.tabId === input.tabId && existing.channel === input.channel) {
+      if (
+        existing.tabId === input.tabId &&
+        (existing.channel === input.channel || existing.windowId === input.windowId)
+      ) {
         this.frames.delete(id);
+        if (existing.channel !== input.channel) {
+          this.liveDrive.clearFrame(existing.tabId, existing.channel, existing.windowId);
+        }
       }
     }
     this.frames.set(target.frameTreeNodeId, {
@@ -776,6 +845,7 @@ export class AppCapabilitiesService {
   }
 
   unregisterFrame(input: UnregisterAppFrameRequest): void {
+    this.liveDrive.clearFrame(input.tabId, input.channel, input.windowId);
     if (input.windowId && input.windowId !== "main") {
       this.openWindows.get(input.tabId)?.delete(input.windowId);
     }
@@ -789,6 +859,202 @@ export class AppCapabilitiesService {
     }
   }
 
+  reportWebMcpTools(input: ReportAppWebMcpToolsRequest): void {
+    const registered = this.findRegisteredFrame(input.tabId, input.channel);
+    if (!registered) return;
+    this.liveDrive.reportTools({
+      tabId: registered.tabId,
+      windowId: registered.windowId,
+      channel: registered.channel,
+      uiTools: input.uiTools,
+      appTools: input.appTools,
+    });
+  }
+
+  receiveDriveResult(input: AppLiveDriveResultRequest): void {
+    this.liveDrive.receiveResult(input);
+  }
+
+  setDriveConfirmPending(input: AppLiveDriveConfirmStateRequest): void {
+    this.liveDrive.setConfirmPending(input);
+  }
+
+  stopDrive(tabId: string): boolean {
+    return this.liveDrive.stop(tabId, "Stopped by person.");
+  }
+
+  readDriveTrace(tabId: string): AppLiveDriveTraceEntry[] {
+    return this.liveDrive.readTrace(tabId);
+  }
+
+  clearDriveTrace(tabId: string): void {
+    this.liveDrive.clearTrace(tabId);
+  }
+
+  checkCodeEditAllowed(tabId: string): string | null {
+    return this.liveDrive.checkCodeEditAllowed(tabId);
+  }
+
+  async listApps(): Promise<AppSummary[]> {
+    const ws = await this.deps.workspace();
+    const appTabs = ws.tabs.filter((entry) => entry.type === APP_TAB_TYPE);
+    const summaries = await Promise.all(
+      appTabs.map(async (tab): Promise<AppSummary | null> => {
+        let decoded: typeof AppTabCardState.Type;
+        try {
+          decoded = Schema.decodeUnknownSync(AppTabCardState)(tab.state);
+        } catch {
+          return null;
+        }
+        const snapshot = await this.deps.artifacts.appCapabilities.readGrants(tab.id);
+        const capabilities: Record<string, boolean> = {};
+        for (const def of CAPABILITIES) {
+          capabilities[def.id] = snapshot.grants[def.id].enabled;
+        }
+        const windows = this.mountedWindowsForTab(tab.id);
+        return {
+          tabId: tab.id,
+          title: tab.title,
+          mode: decoded.data.mode ?? "edit",
+          hidden: Boolean(tab.hidden),
+          mounted: windows.includes("main"),
+          capabilities,
+          windows,
+        };
+      }),
+    );
+    return summaries.filter((entry): entry is AppSummary => entry !== null);
+  }
+
+  async listAppTools(tabId: string): Promise<Extract<AppsReply, { type: "tools" }>> {
+    const { tab } = await this.requireAppTab(tabId).catch(() => {
+      throw new ScopeError(404, "App tab not found.");
+    });
+    const snapshot = await this.deps.artifacts.appCapabilities.readGrants(tabId);
+    const capabilities: Record<string, boolean> = {};
+    for (const def of CAPABILITIES) {
+      capabilities[def.id] = snapshot.grants[def.id].enabled;
+    }
+    const hostTools: string[] = [];
+    if (capabilities.vfs) {
+      hostTools.push(
+        "vfs_list",
+        "vfs_stat",
+        "vfs_read",
+        "vfs_write",
+        "vfs_patch",
+        "vfs_mkdir",
+        "vfs_move",
+        "vfs_delete",
+        "vfs_glob",
+        "vfs_grep",
+      );
+    }
+    if (capabilities["github-workspace"]) {
+      hostTools.push("github_snapshot", "github_pr_detail", "github_issue_detail");
+    }
+    const mountedWindows = this.mountedWindowsForTab(tabId);
+    const windows = this.liveDrive.listToolsForTab(tabId, mountedWindows);
+    return {
+      type: "tools",
+      tabId,
+      title: tab.title,
+      mounted: mountedWindows.includes("main"),
+      capabilities,
+      hostTools,
+      windows,
+    };
+  }
+
+  async driveApp(
+    input: Omit<LiveDriveExecuteInput, "availableScreens">,
+  ): Promise<LiveDriveExecuteResult> {
+    const { cardId } = await this.requireAppTab(input.tabId).catch(() => {
+      throw new ScopeError(404, "App tab not found.");
+    });
+    let availableScreens: string[] | undefined;
+    if (input.action === "navigate") {
+      const card = await this.deps.artifacts.canvases.card(input.tabId, cardId);
+      const parts = card ? prototypeParts(card.content) : null;
+      availableScreens = parts?.screens.map((screen) => screen.name) ?? [];
+    }
+    return this.liveDrive.execute({
+      ...input,
+      ...(availableScreens !== undefined ? { availableScreens } : {}),
+    });
+  }
+
+  async handleAppsCommand(command: AppsCommand, signal?: AbortSignal): Promise<AppsReply> {
+    if (command.action === "list") {
+      return { type: "list", apps: await this.listApps() };
+    }
+    if (command.action === "tools") {
+      return this.listAppTools(command.tabId);
+    }
+    if (command.action === "drive") {
+      try {
+        const result = await this.driveApp({
+          tabId: command.tabId,
+          actor: "cli",
+          action: command.drive,
+          ...(command.windowId !== undefined ? { windowId: command.windowId } : {}),
+          ...(command.screen !== undefined ? { screen: command.screen } : {}),
+          ...(command.steps !== undefined ? { steps: command.steps } : {}),
+          ...(command.query !== undefined ? { query: command.query } : {}),
+          ...(command.tool !== undefined ? { tool: command.tool } : {}),
+          ...(command.args !== undefined ? { args: command.args } : {}),
+          ...(signal ? { signal } : {}),
+        });
+        return {
+          type: "drive",
+          tabId: result.tabId,
+          windowId: result.windowId,
+          drive: result.drive,
+          tool: result.tool,
+          causeId: result.causeId,
+          result: result.result,
+        };
+      } catch (failure) {
+        if (failure instanceof ScopeError) throw failure;
+        if (failure instanceof LiveDriveError) {
+          const status =
+            failure.code === "not-found"
+              ? 404
+              : failure.code === "invalid"
+                ? 400
+                : failure.code === "timeout"
+                  ? 408
+                  : 409;
+          throw new ScopeError(status, failure.message, failure.code);
+        }
+        throw new ScopeError(
+          500,
+          failure instanceof Error ? failure.message : "Live app drive failed.",
+        );
+      }
+    }
+    await this.requireAppTab(command.tabId).catch(() => {
+      throw new ScopeError(404, "App tab not found.");
+    });
+    const { op, ...rest } = command.vfs;
+    const vfsResult = await executeAppVfsOperation({
+      artifacts: this.deps.artifacts,
+      tabId: command.tabId,
+      actor: "cli",
+      op,
+      input: rest as Record<string, unknown>,
+    });
+    if (!vfsResult.ok) {
+      throw new ScopeError(vfsResult.denied ? 403 : 400, vfsResult.error);
+    }
+    return {
+      type: "vfs",
+      tabId: command.tabId,
+      op,
+      result: vfsResult.result as Schema.Json,
+    };
+  }
+
   setAgentTurn(input: AppAgentTurnUpdate): void {
     if (input.active) {
       this.agentTurns.set(input.tabId, {
@@ -797,6 +1063,7 @@ export class AppCapabilitiesService {
       });
     } else {
       this.agentTurns.delete(input.tabId);
+      this.liveDrive.stopIfActorPrefix(input.tabId, "agent:", "Agent turn stopped.");
     }
   }
 
@@ -817,10 +1084,13 @@ export class AppCapabilitiesService {
       return { ok: false, denied: true, error: "Unregistered app frame." };
     }
 
+    const activeDrive = this.liveDrive.activeForTab(input.tabId);
     const turn = this.agentTurns.get(input.tabId);
-    const causeId = input.causeId ?? turn?.causeId ?? null;
+    const verifiedCause =
+      input.causeId && activeDrive && input.causeId === activeDrive.causeId ? input.causeId : null;
+    const causeId = verifiedCause ?? turn?.causeId ?? null;
     const actor =
-      input.capability === "vfs" || input.capability === "github-workspace"
+      input.capability === "vfs" || input.capability === "github-workspace" || activeDrive
         ? "app"
         : (turn?.actor ?? "app");
     const enabled = await this.deps.artifacts.appCapabilities.isEnabled(
@@ -849,7 +1119,12 @@ export class AppCapabilitiesService {
     }
 
     if (input.capability === "external-links") {
-      return this.invokeExternalLinks(input, { started, actor, causeId, agentTurn: Boolean(turn) });
+      return this.invokeExternalLinks(input, {
+        started,
+        actor,
+        causeId,
+        agentTurn: Boolean(activeDrive || turn),
+      });
     }
     if (input.capability === "vfs") {
       return this.invokeVfs(input, { started, actor, causeId });
@@ -1508,6 +1783,7 @@ export class AppCapabilitiesService {
       if (removed.has(confirmation.tabId)) this.confirmations.delete(token);
     }
     for (const id of ids) {
+      this.liveDrive.clearTab(id);
       this.openWindows.delete(id);
       this.agentTurns.delete(id);
       this.linkLimiter.clear(id);
@@ -1522,6 +1798,7 @@ export class AppCapabilitiesService {
   }
 
   dispose(): void {
+    this.liveDrive.dispose();
     this.stopLogWatch();
     this.stopVfsDeletedWatch();
     this.stopGitHubWorkspaceWatch();

@@ -8,9 +8,14 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { Pencil, X } from "lucide-react";
+import { Pencil, ShieldAlert, Square, X } from "lucide-react";
 import { Schema } from "effect";
 import { ContentWindow } from "../../capabilities/content-window.tsx";
+import type {
+  AppDriveActiveState,
+  AppLiveDriveTraceEntry,
+  PendingDriveConfirmation,
+} from "../../capabilities/contract.ts";
 import type { CardContent, CanvasWriteResult } from "../../canvas-records/contract.ts";
 import { useCanvas } from "../../canvas-records/use-records.ts";
 import {
@@ -58,7 +63,11 @@ import type { TabContext } from "../api.ts";
 import { AppTabState, type AppMode } from "./contract.ts";
 import { AppCapabilitiesPopover } from "./capabilities-popover.tsx";
 import { AppDebugConsole } from "./debug-console.tsx";
-import type { AppRuntimeError, AppUiSnapshotItem } from "./debug-console-model.ts";
+import {
+  formatActorLabel,
+  type AppRuntimeError,
+  type AppUiSnapshotItem,
+} from "./debug-console-model.ts";
 import {
   appFrameName,
   grantBooleanMap,
@@ -172,6 +181,10 @@ function AppStage({
   currentScreen,
   consoleOpen,
   runtimeErrors,
+  activeDrive,
+  driveConfirmation,
+  driveTrace,
+  driveCompleteVersion,
   mainFrameReadyVersion,
   chatOpen,
   chatPanel,
@@ -181,6 +194,9 @@ function AppStage({
   onCloseWindow,
   onDismissLinkToast,
   onClearErrors,
+  onStopDrive,
+  onResolveDriveConfirmation,
+  onClearDriveTrace,
   onRequestSnapshot,
   onCloseConsole,
   onSaveChatPanel,
@@ -204,6 +220,10 @@ function AppStage({
   currentScreen: string | undefined;
   consoleOpen: boolean;
   runtimeErrors: readonly AppRuntimeError[];
+  activeDrive: AppDriveActiveState | null;
+  driveConfirmation: PendingDriveConfirmation | null;
+  driveTrace: readonly AppLiveDriveTraceEntry[];
+  driveCompleteVersion: number;
   mainFrameReadyVersion: number;
   chatOpen: boolean;
   chatPanel: ChatPanelState;
@@ -213,6 +233,9 @@ function AppStage({
   onCloseWindow: (id: string) => void;
   onDismissLinkToast: () => void;
   onClearErrors: () => void;
+  onStopDrive: () => void;
+  onResolveDriveConfirmation: (id: string, allow: boolean) => void;
+  onClearDriveTrace: () => void;
   onRequestSnapshot: () => Promise<AppUiSnapshotItem[]>;
   onCloseConsole: () => void;
   onSaveChatPanel: (panel: ChatPanelState) => void;
@@ -263,6 +286,72 @@ function AppStage({
           )}
         >
           <ResizablePanel id="app-stage-top" minSize="25%" className="app-stage-top">
+            {activeDrive && (
+              <div
+                className="app-drive-banner"
+                role="status"
+                aria-live="polite"
+                data-testid="app-live-drive-banner"
+              >
+                <div className="app-drive-banner-main">
+                  <span className="app-drive-banner-dot" aria-hidden="true" />
+                  <strong className="app-drive-banner-title">Agent is driving this app</strong>
+                  <span className="app-drive-banner-detail fm-mono">
+                    {formatActorLabel(activeDrive.actor)} · {activeDrive.tool}
+                    {activeDrive.windowId !== "main" ? ` (${activeDrive.windowId})` : ""}
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="destructive"
+                    className="app-drive-stop-btn"
+                    aria-label="Stop agent drive"
+                    data-testid="app-live-drive-stop"
+                    onClick={onStopDrive}
+                  >
+                    <Square aria-hidden="true" /> Stop
+                  </Button>
+                </div>
+                {driveConfirmation && (
+                  <div
+                    className="app-drive-confirm"
+                    role="region"
+                    aria-label="Confirm agent action"
+                    data-testid="app-drive-confirm-prompt"
+                  >
+                    <div className="app-drive-confirm-copy">
+                      <ShieldAlert size={14} aria-hidden="true" />
+                      <span>
+                        <strong>Confirmation required:</strong> {driveConfirmation.confirm}
+                      </span>
+                      {(driveConfirmation.label || driveConfirmation.ref) && (
+                        <span className="app-drive-confirm-target fm-mono">
+                          {driveConfirmation.action} →{" "}
+                          {driveConfirmation.label ?? driveConfirmation.ref}
+                        </span>
+                      )}
+                    </div>
+                    <div className="app-drive-confirm-actions">
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        data-testid="app-drive-confirm-deny"
+                        onClick={() => onResolveDriveConfirmation(driveConfirmation.id, false)}
+                      >
+                        Deny
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="default"
+                        data-testid="app-drive-confirm-allow"
+                        onClick={() => onResolveDriveConfirmation(driveConfirmation.id, true)}
+                      >
+                        Allow
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             <div
               className={`app-stage${size ? " app-stage-framed" : ""}`}
               data-viewport={activeViewport}
@@ -347,8 +436,11 @@ function AppStage({
                   currentScreen={currentScreen}
                   frameKey={frameKey}
                   frameReadyVersion={mainFrameReadyVersion}
+                  driveCompleteVersion={driveCompleteVersion}
                   errors={runtimeErrors}
+                  driveTrace={driveTrace}
                   onClearErrors={onClearErrors}
+                  onClearDriveTrace={onClearDriveTrace}
                   onRequestSnapshot={onRequestSnapshot}
                   onClose={onCloseConsole}
                 />
@@ -699,6 +791,10 @@ export function AppView({
         currentScreen={currentScreenName}
         consoleOpen={consoleOpen}
         runtimeErrors={capabilitiesHost.runtimeErrors}
+        activeDrive={capabilitiesHost.activeDrive}
+        driveConfirmation={capabilitiesHost.driveConfirmation}
+        driveTrace={capabilitiesHost.driveTrace}
+        driveCompleteVersion={capabilitiesHost.driveCompleteVersion}
         mainFrameReadyVersion={capabilitiesHost.mainFrameReadyVersion}
         chatOpen={chatOpen}
         chatPanel={chatPanel}
@@ -708,6 +804,9 @@ export function AppView({
         onCloseWindow={capabilitiesHost.closeWindow}
         onDismissLinkToast={capabilitiesHost.dismissLinkToast}
         onClearErrors={clearAllErrors}
+        onStopDrive={capabilitiesHost.stopDrive}
+        onResolveDriveConfirmation={capabilitiesHost.resolveDriveConfirmation}
+        onClearDriveTrace={capabilitiesHost.clearDriveTrace}
         onRequestSnapshot={capabilitiesHost.requestSnapshot}
         onCloseConsole={() => setConsoleOpen(false)}
         onSaveChatPanel={saveChatPanel}

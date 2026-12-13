@@ -510,14 +510,16 @@ export function buildAppVfsAgentTools({
   artifacts,
   tabId,
   harness,
+  actor: explicitActor,
   getTurnId,
 }: {
   artifacts: ArtifactStore;
   tabId: string;
   harness: string;
+  actor?: VfsAuthor;
   getTurnId: () => string | undefined;
 }): VfsAgentTool[] {
-  const actor: VfsAuthor = `agent:${harness}`;
+  const actor: VfsAuthor = explicitActor ?? `agent:${harness}`;
   const vfs = artifacts.appVfs;
 
   function makeTool<T extends z.ZodRawShape>({
@@ -1019,6 +1021,58 @@ export function buildAppVfsAgentTools({
       },
     }),
   ];
+}
+
+/**
+ * Runs one validated VFS tool operation (`list`, `stat`, `read`, `write`, `patch`,
+ * `mkdir`, `move`, `delete`, `glob`, `grep`) against an app tab's VFS with dynamic
+ * grant enforcement, `app_capability_log` auditing, and the supplied `author`.
+ */
+export async function executeAppVfsOperation({
+  artifacts,
+  tabId,
+  actor,
+  op,
+  input,
+  causeId,
+}: {
+  artifacts: ArtifactStore;
+  tabId: string;
+  actor: VfsAuthor;
+  op: string;
+  input: Record<string, unknown>;
+  causeId?: string | null;
+}): Promise<
+  | { readonly ok: true; readonly result: unknown }
+  | { readonly ok: false; readonly denied: boolean; readonly error: string }
+> {
+  const tools = buildAppVfsAgentTools({
+    artifacts,
+    tabId,
+    harness: actor,
+    actor,
+    getTurnId: () => causeId ?? undefined,
+  });
+  const toolName = `vfs_${op}`;
+  const tool = tools.find((entry) => entry.name === toolName);
+  if (!tool) {
+    return { ok: false, denied: false, error: `Unknown VFS operation: ${op}` };
+  }
+  const enabledBefore = await artifacts.appCapabilities.isEnabled(tabId, "vfs");
+  const answer = await tool.call(input);
+  if (!answer.ok) {
+    const denied =
+      !enabledBefore || answer.text.includes('Capability "vfs" is turned off for this app.');
+    return { ok: false, denied, error: answer.text };
+  }
+  if (op === "read") {
+    return { ok: true, result: { text: answer.text } };
+  }
+  try {
+    return { ok: true, result: JSON.parse(answer.text) as unknown };
+  } catch {
+    return { ok: true, result: { text: answer.text } };
+  }
 }
 
 /**

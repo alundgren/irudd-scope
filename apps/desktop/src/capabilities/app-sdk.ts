@@ -19,6 +19,7 @@ import {
 } from "./github-workspace/types.ts";
 import { MemoryVfs } from "./vfs/memory.ts";
 import { FileError, isFileErrorReason } from "./vfs/paths.ts";
+import { ensureFrameWebMcpRegistry, getActiveCauseId } from "./webmcp.ts";
 import type {
   VfsApplyResult,
   VfsChangeEvent,
@@ -103,6 +104,8 @@ const channel =
 
 export const isPreview =
   document.querySelector<HTMLMetaElement>('meta[name="scope-preview"]')?.content === "1";
+
+ensureFrameWebMcpRegistry();
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -196,10 +199,18 @@ function callCapability<T>(capability: string, method: string, args: unknown): P
     return Promise.reject(new Error("Capability host is not available."));
   }
   const id = crypto.randomUUID();
+  const causeId = getActiveCauseId();
   return new Promise<T>((resolve, reject) => {
     pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
     try {
-      post({ type: "scope:capability-call", id, capability, method, args });
+      post({
+        type: "scope:capability-call",
+        id,
+        capability,
+        method,
+        args,
+        ...(causeId ? { causeId } : {}),
+      });
     } catch (error) {
       pending.delete(id);
       reject(error instanceof Error ? error : new Error("Could not send capability call."));

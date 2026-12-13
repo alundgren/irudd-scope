@@ -23,7 +23,13 @@ import type {
   AppCapabilitiesSnapshot,
   AppCapabilityChangedEvent,
   AppCapabilityLogEntry,
+  AppDriveAbortEvent,
+  AppDriveCommandEvent,
+  AppDriveStateEvent,
   AppGitHubWorkspaceChangedEvent,
+  AppLiveDriveConfirmStateRequest,
+  AppLiveDriveResultRequest,
+  AppLiveDriveTraceEntry,
   AppVfsApplyRequest,
   AppVfsChangedEvent,
   AppVfsDeletedChangedEvent,
@@ -37,6 +43,7 @@ import type {
   InvokeAppCapabilityResult,
   ReadAppCapabilityLogRequest,
   RegisterAppFrameRequest,
+  ReportAppWebMcpToolsRequest,
   SetAppCapabilityRequest,
   SetAppCapabilityResult,
   UnregisterAppFrameRequest,
@@ -341,6 +348,16 @@ export type ScopeBridge = {
   appVfsHistory: (input: AppVfsHistoryRequest) => Promise<AppVfsPersonResult<VfsRevision[]>>;
   appVfsApply: (input: AppVfsApplyRequest) => Promise<AppVfsPersonResult<VfsApplyResult>>;
   appVfsExport: (input: AppVfsExportRequest) => Promise<AppVfsExportResult>;
+  reportAppWebMcpTools: (input: ReportAppWebMcpToolsRequest) => Promise<void>;
+  sendAppDriveResult: (input: AppLiveDriveResultRequest) => Promise<void>;
+  setAppDriveConfirmState: (input: AppLiveDriveConfirmStateRequest) => Promise<void>;
+  stopAppDrive: (tabId: string) => Promise<boolean>;
+  appDriveTrace: (tabId: string) => Promise<AppLiveDriveTraceEntry[]>;
+  clearAppDriveTrace: (tabId: string) => Promise<void>;
+  onAppDriveCommand: (listener: (event: AppDriveCommandEvent) => void) => () => void;
+  onAppDriveAbort: (listener: (event: AppDriveAbortEvent) => void) => () => void;
+  onAppDriveState: (listener: (event: AppDriveStateEvent) => void) => () => void;
+  onAppDriveTrace: (listener: (entry: AppLiveDriveTraceEntry) => void) => () => void;
   canvasRead: (tabId: string) => Promise<CanvasSnapshot | null>;
   canvasChange: (change: CanvasChange) => Promise<CanvasWriteResult>;
   /** Undoes or redoes the person's own latest step on the board or in one card. */

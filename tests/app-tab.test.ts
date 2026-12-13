@@ -177,6 +177,7 @@ async function verifyAppLifecycleAndChat(
     "edit_prototype",
     "read_ui_sdk_docs",
     "inspect_prototype",
+    "use_app",
   ]);
   expect(await showing(application, page)).toEqual({ frame: true, chat: true });
 

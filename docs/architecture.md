@@ -813,10 +813,30 @@ change and delete feeds, previews files safely through `renderer/file-views.tsx`
 (always rendering HTML/SVG as source text), and invokes main-process person-only
 VFS IPCs (`author: "person"` in both `app_vfs_revisions` and `app_capability_log`)
 for creation, inline `ifVersion`-checked edits, rename, delete, export via native
-save dialog, revision history, and one-click `restore` from Recently Deleted. Its
-UI & Errors tab surfaces live uncaught errors from main and floating frames and
-queries `prototype:snapshot` over the validated channel nonce for live `ui-sdk`
-component inspection. Canvas sketches
+save dialog, revision history, and one-click `restore` from Recently Deleted. Its UI & Errors tab surfaces live uncaught errors from main and floating frames,
+streams bounded live UI drive action traces (actor, tool, window, status, `causeId`,
+and duration), and queries `prototype:snapshot` over the validated channel nonce for
+live `ui-sdk` component inspection. Each sandboxed app frame installs one shared
+WebMCP registry (`capabilities/webmcp.ts`) on both `navigator.modelContext` and
+`document.modelContext` (defensively wrapping any native `modelContext`), automatically
+bridges `@ui-sdk/web`'s `registerTools(agent, { allow })`, and reports bounded tool
+descriptors to main per mounted window. Main (`capabilities/live-drive.ts`) enforces
+strict namespaces (`ui_snapshot`, `ui_query`, `ui_act`, `ui_navigate`, custom
+`app_<name>` with invalid names rejected, separate from host `vfs_*`, `github_*`,
+`web_*`, and `scope_*`), a single-driver lock per app tab, a live **"Agent is driving
+this app"** banner with a **Stop** button, `edit_prototype` refusal during active
+drives, `data-agent-confirm` person approval (which guards against the driving agent
+invoking marked controls without approval, not against the app's own code sharing the
+frame; the frame runtime ignores untrusted synthetic confirmation replies and the host
+gates prompts on the active drive), Option A external-link confirmation,
+30-second execution timeouts (paused while a confirmation prompt is open, with a
+5-minute outer cap), 64 KiB result caps, and `causeId` causal tracing linking driven UI
+steps to downstream capability calls in `app_capability_log`. Built-in app chat
+receives `use_app` via the generic `extraTools` provider, while external agents use
+authenticated `POST /v1/apps` (`library/apps-http.ts`, `packages/protocol/src/apps.ts`,
+`irudd-scope app ...`) for `list`, `tools`, live `drive`, and granted `vfs` operations
+(`author: "cli"`); paired hubs forward `/v1/apps` while connected and store no app state.
+Canvas sketches
 and offscreen `runFrame` executions run in preview mode (`isPreview === true`),
 run an ephemeral in-memory VFS (optionally seeded from a `data` record named
 `vfs`), never register with main, and never write to `app_capability_log` or
