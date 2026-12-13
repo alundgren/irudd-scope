@@ -1,35 +1,14 @@
-import { randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
-import { dialog, shell, type BrowserWindow } from "electron";
-import { Schema } from "effect";
-import { ScopeError, decode } from "@irudd-scope/protocol";
+import type { BrowserWindow } from "electron";
+import { ScopeError } from "@irudd-scope/protocol";
 import type { AppsCommand, AppsReply, AppSummary } from "@irudd-scope/protocol/apps";
-import {
-  MAX_WORKSPACE_DETAIL_IDS,
-  WorkspaceCommitPair,
-  WorkspaceNodeId,
-} from "@irudd-scope/protocol/github-workspace";
-import { APP_TAB_TYPE } from "../canvas-records/contract.ts";
 import type { DesktopStore } from "../desktop-store.ts";
 import { sanitizeUrlForLog } from "../library/app-capability-store.ts";
 import type { ArtifactStore } from "../library/store.ts";
 import { prototypeParts } from "../prototype/assemble.ts";
-import type { SettingsView } from "../settings.ts";
 import type { Workspace } from "../workspace/contract.ts";
-import {
-  AppAgentTurnTracker,
-  checkAppVfsPauseReason,
-  decodeAppTabState,
-  requireAppTab,
-} from "./app-state.ts";
-import {
-  DEFAULT_APP_MODEL_ROLES,
-  DEFAULT_GLOBAL_DAILY_CAP_USD,
-  parseAppAiCapabilityConfig,
-  readAppAiCapabilityConfig,
-} from "./ai/config.ts";
+import { AppAgentTurnTracker, checkAppVfsPauseReason, requireAppTab } from "./app-state.ts";
 import type { OpenRouterAiClient } from "./ai/openrouter.ts";
-import { AppAiRunner, INTERRUPTED_DETAIL } from "./ai/runner.ts";
+import { AppsCommandController } from "./apps-command.ts";
 import {
   APP_FRAME_PREFIX,
   appFrameName,
@@ -46,7 +25,6 @@ import {
   type AppVfsHistoryRequest,
   type AppVfsPersonResult,
   type AppVfsReadRequest,
-  type CapabilityLogStatus,
   type ConfirmAppCapabilityRequest,
   type InvokeAppCapabilityRequest,
   type InvokeAppCapabilityResult,
@@ -57,47 +35,33 @@ import {
   type UnregisterAppFrameRequest,
 } from "./contract.ts";
 import {
+  createBurstRateLimiter,
+  createDirectChildFrameTracker,
+  createFrameNavigationWatcher,
+  type DirectChildFrameTracker,
+} from "./external-links.ts";
+import type { GitHubWorkspaceSync } from "./github-workspace/sync.ts";
+import {
   LiveDriveCoordinator,
-  LiveDriveError,
   type LiveDriveExecuteInput,
   type LiveDriveExecuteResult,
 } from "./live-drive.ts";
 import {
+  summarizeArgsForProvider,
+  type ActiveCapabilityRun,
+  type CapabilityLogInput,
+  type CapabilityProvider,
+  type RegisteredAppFrame,
+} from "./provider.ts";
+import { GITHUB_SYNC_COOLDOWN_MS } from "./providers/github-workspace.ts";
+import { createDefaultCapabilityProviders } from "./providers/index.ts";
+import { CAPABILITIES, type CapabilityId } from "./registry.ts";
+import {
   executeAppVfsOperation,
-  VFS_TOOL_NAMES,
-  type ResolvedVfsBackend,
   type VfsPausePolicy,
   type VfsToolExecutionResult,
 } from "./vfs/agent-tools.ts";
-import {
-  bindVfsBackend,
-  dispatchVfsMethod,
-  parseVfsBatchOps,
-  summarizeVfsArgsForLog,
-  summarizeVfsOpsForLog,
-} from "./vfs/dispatch.ts";
-import {
-  createBurstRateLimiter,
-  createDirectChildFrameTracker,
-  createFrameNavigationWatcher,
-  evaluateExternalLinkPolicy,
-  parseExternalLinksConfig,
-  readExternalLinksConfig,
-  validateExternalUrl,
-  type BurstRateLimiter,
-  type DirectChildFrameTracker,
-  type ExternalLinkConfirmationReason,
-  type ExternalLinkPolicy,
-} from "./external-links.ts";
-import {
-  parseAppGitHubWorkspaceConfig,
-  readAppGitHubWorkspaceConfig,
-} from "./github-workspace/config.ts";
-import type { GitHubWorkspaceSync } from "./github-workspace/sync.ts";
-import { toAppGitHubWorkspaceSnapshot } from "./github-workspace/types.ts";
-import { CAPABILITIES } from "./registry.ts";
-import { parseVfsRef } from "./vfs/helpers.ts";
-import { FileError } from "./vfs/paths.ts";
+import { PersonVfsController } from "./vfs/person-controller.ts";
 import type {
   VfsApplyResult,
   VfsAuthor,
@@ -106,62 +70,15 @@ import type {
   VfsRevision,
   VfsSnapshot,
 } from "./vfs/types.ts";
-import { appWindowRequest, MAX_FLOATING_WINDOWS, windowJSON } from "./window-content.ts";
 
-function summarizeGitHubWorkspaceArgsForLog(method: string, args: unknown): unknown {
-  if (!args || typeof args !== "object" || Array.isArray(args)) return {};
-  const obj = args as Record<string, unknown>;
-  if (method === "prDetail") {
-    const captured =
-      obj.captured && typeof obj.captured === "object" && !Array.isArray(obj.captured)
-        ? (obj.captured as Record<string, unknown>)
-        : null;
-    return {
-      nodeId: typeof obj.nodeId === "string" ? obj.nodeId : undefined,
-      ...(typeof captured?.headOid === "string" ? { headOid: captured.headOid.slice(0, 12) } : {}),
-    };
-  }
-  if (method === "loadPrDetails") {
-    const nodeIds = Array.isArray(obj.nodeIds)
-      ? obj.nodeIds.filter((entry): entry is string => typeof entry === "string")
-      : [];
-    return { count: nodeIds.length, nodeIds: nodeIds.slice(0, 10) };
-  }
-  if (method === "issueDetail") {
-    return { nodeId: typeof obj.nodeId === "string" ? obj.nodeId : undefined };
-  }
-  return {};
-}
+export { GITHUB_SYNC_COOLDOWN_MS };
 
-export const GITHUB_SYNC_COOLDOWN_MS = 30_000;
-const EXTERNAL_LINK_BURST_MAX = 5;
-const EXTERNAL_LINK_BURST_WINDOW_MS = 10_000;
 const FAILURE_LOG_BURST_MAX = 20;
 const FAILURE_LOG_BURST_WINDOW_MS = 60_000;
 const OK_LOG_BURST_MAX = 30;
 const OK_LOG_BURST_WINDOW_MS = 60_000;
-const CONFIRMATION_TTL_MS = 300_000;
 const APP_FRAME_TAB_RE =
   /^scope-app-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-/i;
-
-type RegisteredAppFrame = {
-  readonly tabId: string;
-  readonly channel: string;
-  readonly windowId: string;
-  readonly frameName: string;
-};
-
-type StoredConfirmation = {
-  readonly tabId: string;
-  readonly channel: string;
-  readonly url: string;
-  readonly causeId: string | null;
-  readonly reason: ExternalLinkConfirmationReason;
-  readonly policy: ExternalLinkPolicy;
-  readonly outsideAllowlist: boolean;
-  readonly host: string;
-  readonly createdAt: number;
-};
 
 export type AppCapabilitiesServiceDeps = {
   readonly window: BrowserWindow;
@@ -178,28 +95,11 @@ export type AppCapabilitiesServiceDeps = {
   readonly liveDriveTimeoutMs?: number;
 };
 
-const DEFAULT_FALLBACK_SETTINGS: SettingsView = {
-  voiceGenerationEnabled: false,
-  appModelsEnabled: false,
-  appModelRoles: { ...DEFAULT_APP_MODEL_ROLES },
-  appModelsDailyCapUsd: DEFAULT_GLOBAL_DAILY_CAP_USD,
-  cardChatEnabled: false,
-  cardChatProgram: null,
-  hasApiKey: false,
-  keyStorage: "session",
-};
-
 export class AppCapabilitiesService {
   private readonly frames = new Map<number, RegisteredAppFrame>();
-  private readonly openWindows = new Map<string, Set<string>>();
   private readonly agentTurns: AppAgentTurnTracker;
   private readonly stopTurnEndWatch: () => void;
-  private readonly confirmations = new Map<string, StoredConfirmation>();
   private activeTabId: string | null = null;
-  private readonly linkLimiter = createBurstRateLimiter({
-    maxBurst: EXTERNAL_LINK_BURST_MAX,
-    windowMs: EXTERNAL_LINK_BURST_WINDOW_MS,
-  });
   private readonly failureLogLimiter = createBurstRateLimiter({
     maxBurst: FAILURE_LOG_BURST_MAX,
     windowMs: FAILURE_LOG_BURST_WINDOW_MS,
@@ -208,29 +108,22 @@ export class AppCapabilitiesService {
     maxBurst: OK_LOG_BURST_MAX,
     windowMs: OK_LOG_BURST_WINDOW_MS,
   });
-  private readonly now: () => number;
-  private readonly githubSyncCooldownMs: number;
-  private readonly githubSyncLimiter: BurstRateLimiter;
   private readonly frameTracker: DirectChildFrameTracker;
   private readonly navWatcher: { dispose: () => void };
-  private readonly stopVfsWatch: () => void;
-  private readonly stopVfsDeletedWatch: () => void;
   private readonly stopLogWatch: () => void;
-  private readonly stopGitHubWorkspaceWatch: () => void;
   private readonly stopSettingsWatch: () => void;
-  private readonly openUrl: (url: string) => Promise<void>;
   private readonly liveDrive: LiveDriveCoordinator;
-  private readonly aiRunner: AppAiRunner;
+  private readonly providers: Map<CapabilityId, CapabilityProvider>;
+  private readonly abortAiRunHandler: (input: AbortAppAiRunRequest) => boolean;
+  private readonly confirmExternalLinkHandler: (
+    input: ConfirmAppCapabilityRequest,
+  ) => Promise<InvokeAppCapabilityResult>;
+  private readonly personVfs: PersonVfsController;
+  private readonly appsCommand: AppsCommandController;
 
   constructor(private readonly deps: AppCapabilitiesServiceDeps) {
     this.agentTurns = deps.agentTurns ?? new AppAgentTurnTracker();
-    this.now = deps.now ?? (() => Date.now());
-    this.githubSyncCooldownMs = deps.githubSyncCooldownMs ?? GITHUB_SYNC_COOLDOWN_MS;
-    this.githubSyncLimiter = createBurstRateLimiter({
-      maxBurst: 1,
-      windowMs: this.githubSyncCooldownMs,
-    });
-    this.openUrl = deps.openExternal ?? ((url) => shell.openExternal(url));
+    const now = deps.now ?? (() => Date.now());
     this.frameTracker = createDirectChildFrameTracker(deps.window, APP_FRAME_PREFIX);
     this.navWatcher = createFrameNavigationWatcher(deps.window, this.frames, {
       mode: "block-all",
@@ -243,63 +136,18 @@ export class AppCapabilitiesService {
         if (tabId) this.logBlockedNavigation(tabId, rawUrl);
       },
     });
-    this.stopVfsWatch = deps.artifacts.appVfs.onAnyChange((tabId, event) => {
-      if (this.deps.window.isDestroyed()) return;
-      this.deps.window.webContents.send("scope:app-vfs-changed", { tabId, event });
-    });
-    this.stopVfsDeletedWatch = deps.artifacts.appVfs.onAnyDeleted((tabId) => {
-      if (this.deps.window.isDestroyed()) return;
-      this.deps.window.webContents.send("scope:app-vfs-deleted-changed", { tabId });
-    });
     this.stopLogWatch = deps.artifacts.appCapabilities.onLog((entry) => {
-      if (this.deps.window.isDestroyed()) return;
-      this.deps.window.webContents.send("scope:app-capability-log-entry", entry);
+      this.sendToRenderer("scope:app-capability-log-entry", entry);
     });
-    this.stopGitHubWorkspaceWatch = deps.artifacts.githubWorkspaces.onTabChange(
-      (tabId, tabSnapshot) => {
-        if (this.deps.window.isDestroyed()) return;
-        if (!this.hasRegisteredTabFrame(tabId)) return;
-        void this.deps.artifacts.appCapabilities
-          .isEnabled(tabId, "github-workspace")
-          .then((enabled) => {
-            if (!enabled || this.deps.window.isDestroyed() || !this.hasRegisteredTabFrame(tabId)) {
-              return;
-            }
-            this.deps.window.webContents.send("scope:app-github-workspace-changed", {
-              tabId,
-              snapshot: toAppGitHubWorkspaceSnapshot(tabSnapshot),
-            });
-          })
-          .catch(() => {});
-      },
-    );
     this.liveDrive = new LiveDriveCoordinator({
       findFrame: (tabId, windowId) => this.findRegisteredFrameByWindow(tabId, windowId),
-      sendCommand: (event) => {
-        if (!this.deps.window.isDestroyed()) {
-          this.deps.window.webContents.send("scope:app-drive-command", event);
-        }
-      },
-      sendAbort: (event) => {
-        if (!this.deps.window.isDestroyed()) {
-          this.deps.window.webContents.send("scope:app-drive-abort", event);
-        }
-      },
-      sendState: (event) => {
-        if (!this.deps.window.isDestroyed()) {
-          this.deps.window.webContents.send("scope:app-drive-state", event);
-        }
-      },
-      sendTrace: (entry) => {
-        if (!this.deps.window.isDestroyed()) {
-          this.deps.window.webContents.send("scope:app-drive-trace", entry);
-        }
-      },
+      sendCommand: (event) => this.sendToRenderer("scope:app-drive-command", event),
+      sendAbort: (event) => this.sendToRenderer("scope:app-drive-abort", event),
+      sendState: (event) => this.sendToRenderer("scope:app-drive-state", event),
+      sendTrace: (entry) => this.sendToRenderer("scope:app-drive-trace", entry),
       onStopCause: (tabId, causeId) => {
-        for (const [token, confirmation] of this.confirmations) {
-          if (confirmation.tabId === tabId && confirmation.causeId === causeId) {
-            this.confirmations.delete(token);
-          }
+        for (const provider of this.providers.values()) {
+          provider.onStopCause?.(tabId, causeId);
         }
       },
       recordLog: (entry) => this.recordLog(entry),
@@ -308,16 +156,22 @@ export class AppCapabilitiesService {
     this.stopTurnEndWatch = this.agentTurns.onTurnEnded((tabId) => {
       this.liveDrive.stopIfActorPrefix(tabId, "agent:", "Agent turn stopped.");
     });
-    this.aiRunner = new AppAiRunner({
+
+    const recordLog = (entry: CapabilityLogInput) => this.recordLog(entry);
+    const registered = createDefaultCapabilityProviders({
+      window: deps.window,
       artifacts: deps.artifacts,
-      readSettings: () => deps.store?.settings() ?? DEFAULT_FALLBACK_SETTINGS,
-      getApiKey: async () => (deps.store ? deps.store.secret("apiKey") : undefined),
-      readDailySpend: async (tabId, dayUtc) =>
-        deps.store ? deps.store.readAppAiDailySpend(tabId, dayUtc) : { globalUsd: 0, appUsd: 0 },
-      recordSpend: async (entry) => {
-        if (deps.store) await deps.store.recordAppAiSpend(entry);
-      },
+      store: deps.store,
+      workspace: deps.workspace,
+      githubWorkspaceSync: deps.githubWorkspaceSync,
+      openExternal: deps.openExternal,
+      openRouter: deps.openRouter,
+      now,
+      githubSyncCooldownMs: deps.githubSyncCooldownMs,
+      aiToolTimeoutMs: deps.aiToolTimeoutMs,
       isActiveTab: (tabId) => this.activeTabId === tabId,
+      hasRegisteredTabFrame: (tabId) => this.hasRegisteredTabFrame(tabId),
+      clearNonMainFrames: (tabId) => this.clearNonMainFrames(tabId),
       callAppVfsTool: (input) =>
         this.callAppTool({
           tabId: input.tabId,
@@ -330,33 +184,48 @@ export class AppCapabilitiesService {
       listWindowWebMcpTools: (tabId, windowId) =>
         this.liveDrive.listToolsForTab(tabId, [windowId])[0],
       executeWebMcpTool: (driveInput) => this.driveApp(driveInput),
-      sendStreamEvent: (payload) => {
-        if (!this.deps.window.isDestroyed()) {
-          this.deps.window.webContents.send("scope:app-ai-event", payload);
-        }
-      },
-      recordLog: (entry) => {
-        const steps =
-          entry.args && typeof entry.args === "object" && !Array.isArray(entry.args)
-            ? (entry.args as { steps?: unknown }).steps
-            : 0;
-        if (typeof steps === "number" && steps > 0) {
-          return this.deps.artifacts.appCapabilities.recordLog(entry);
-        }
-        return this.recordLog(entry);
-      },
-      ...(deps.openRouter ? { openRouter: deps.openRouter } : {}),
-      now: this.now,
-      ...(deps.aiToolTimeoutMs !== undefined ? { toolTimeoutMs: deps.aiToolTimeoutMs } : {}),
+      recordLog,
     });
+    this.providers = registered.providers;
+    this.abortAiRunHandler = registered.abortAiRun;
+    this.confirmExternalLinkHandler = registered.confirmExternalLink;
+
+    this.personVfs = new PersonVfsController({
+      window: deps.window,
+      artifacts: deps.artifacts,
+      workspace: deps.workspace,
+      recordLog,
+    });
+    this.appsCommand = new AppsCommandController({
+      artifacts: deps.artifacts,
+      workspace: deps.workspace,
+      providers: this.providers,
+      mountedWindowsForTab: (tabId) => this.mountedWindowsForTab(tabId),
+      listToolsForTab: (tabId, mountedWindows) =>
+        this.liveDrive.listToolsForTab(tabId, mountedWindows),
+      driveApp: (input) => this.driveApp(input),
+      callAppTool: (input) => this.callAppTool(input),
+    });
+
     this.stopSettingsWatch =
       deps.store?.onSettingsChanged((nextSettings) => {
-        if (!nextSettings.appModelsEnabled) {
-          this.aiRunner.abortAll(`App AI models turned off (${INTERRUPTED_DETAIL}).`, "denied");
-        } else if (nextSettings.hasApiKey === false) {
-          this.aiRunner.abortAll(`OpenRouter API key removed (${INTERRUPTED_DETAIL}).`, "error");
+        for (const provider of this.providers.values()) {
+          provider.onSettingsChanged?.(nextSettings);
         }
       }) ?? (() => {});
+  }
+
+  private sendToRenderer(channel: string, payload: unknown): void {
+    if (!this.deps.window.isDestroyed()) {
+      this.deps.window.webContents.send(channel, payload);
+    }
+  }
+
+  private findRegisteredFrame(tabId: string, channel: string): RegisteredAppFrame | undefined {
+    for (const frame of this.frames.values()) {
+      if (frame.tabId === tabId && frame.channel === channel) return frame;
+    }
+    return undefined;
   }
 
   private findRegisteredFrameByWindow(
@@ -384,33 +253,50 @@ export class AppCapabilitiesService {
     return false;
   }
 
+  private clearNonMainFrames(tabId: string): void {
+    for (const [id, frame] of this.frames) {
+      if (frame.tabId === tabId && frame.windowId !== "main") {
+        this.frames.delete(id);
+      }
+    }
+  }
+
+  private activeProviderRun(tabId: string): ActiveCapabilityRun | undefined {
+    for (const provider of this.providers.values()) {
+      const active = provider.activeRunForTab?.(tabId);
+      if (active) return active;
+    }
+    return undefined;
+  }
+
+  private notifyFrameRemoved(
+    tabId: string,
+    channel: string,
+    windowId: string,
+    options?: { readonly replaced?: boolean },
+  ): void {
+    for (const provider of this.providers.values()) {
+      provider.onFrameRemoved?.(tabId, channel, windowId, options);
+    }
+  }
+
   private logBlockedNavigation(tabId: string, rawUrl: string): void {
     const turn = this.agentTurns.get(tabId);
-    const activeAi = this.aiRunner.activeForTab(tabId);
+    const activeRun = this.activeProviderRun(tabId);
     void this.recordLog({
       tabId,
-      actor: turn?.actor ?? activeAi?.actor ?? "app",
+      actor: turn?.actor ?? activeRun?.actor ?? "app",
       capability: "external-links",
       method: "navigate",
       args: { url: sanitizeUrlForLog(rawUrl) },
       durationMs: 0,
       status: "denied",
       detail: "Blocked unintercepted frame navigation.",
-      causeId: turn?.causeId ?? activeAi?.causeId ?? null,
+      causeId: turn?.causeId ?? activeRun?.causeId ?? null,
     }).catch(() => {});
   }
 
-  private async recordLog(entry: {
-    tabId: string;
-    actor: string;
-    capability: string;
-    method: string;
-    args?: unknown;
-    durationMs: number;
-    status: CapabilityLogStatus;
-    detail?: string | null;
-    causeId?: string | null;
-  }): Promise<void> {
+  private async recordLog(entry: CapabilityLogInput): Promise<void> {
     if (entry.actor !== "person") {
       if (entry.status === "denied" || entry.status === "error") {
         if (!this.failureLogLimiter.allow(entry.tabId)) return;
@@ -421,22 +307,6 @@ export class AppCapabilitiesService {
     await this.deps.artifacts.appCapabilities.recordLog(entry);
   }
 
-  private findRegisteredFrame(tabId: string, channel: string): RegisteredAppFrame | undefined {
-    for (const frame of this.frames.values()) {
-      if (frame.tabId === tabId && frame.channel === channel) return frame;
-    }
-    return undefined;
-  }
-
-  private windowSet(tabId: string): Set<string> {
-    let set = this.openWindows.get(tabId);
-    if (!set) {
-      set = new Set();
-      this.openWindows.set(tabId, set);
-    }
-    return set;
-  }
-
   async readGrants(tabId: string): Promise<AppCapabilitiesSnapshot> {
     await requireAppTab(this.deps.workspace, tabId);
     return this.deps.artifacts.appCapabilities.readGrants(tabId);
@@ -445,14 +315,11 @@ export class AppCapabilitiesService {
   async setGrant(input: SetAppCapabilityRequest): Promise<SetAppCapabilityResult> {
     const started = Date.now();
     await requireAppTab(this.deps.workspace, input.tabId);
+    const targetProvider = this.providers.get(input.capability);
     const normalizedConfig =
-      input.capability === "github-workspace" && input.config !== undefined
-        ? (parseAppGitHubWorkspaceConfig(input.config) as Record<string, unknown>)
-        : input.capability === "ai" && input.config !== undefined
-          ? (parseAppAiCapabilityConfig(input.config) as Record<string, unknown>)
-          : input.capability === "external-links" && input.config !== undefined
-            ? (parseExternalLinksConfig(input.config) as Record<string, unknown>)
-            : input.config;
+      input.config !== undefined && targetProvider?.parseConfig
+        ? targetProvider.parseConfig(input.config)
+        : input.config;
     const result = await this.deps.artifacts.appCapabilities.setGrant({
       tabId: input.tabId,
       capability: input.capability,
@@ -461,78 +328,33 @@ export class AppCapabilitiesService {
       ...(input.cascade !== undefined ? { cascade: input.cascade } : {}),
     });
     if (result.ok) {
-      if (!result.snapshot.grants.windows.enabled) {
-        this.clearFloatingWindows(input.tabId);
-      }
-      if (!result.snapshot.grants.ai.enabled) {
-        this.aiRunner.abortForTab(
-          input.tabId,
-          `Capability "ai" was revoked (${INTERRUPTED_DETAIL}).`,
-          "denied",
-        );
-        this.aiRunner.clearWebSearchCacheForTab(input.tabId);
-      } else if (!result.snapshot.grants["web-search"].enabled) {
-        this.aiRunner.clearWebSearchCacheForTab(input.tabId);
-      }
-      const ghGrant = result.snapshot.grants["github-workspace"];
-      const ghConfig = readAppGitHubWorkspaceConfig(ghGrant.config);
-      if (ghGrant.enabled) {
-        if (input.capability === "github-workspace") {
-          this.githubSyncLimiter.clear(input.tabId);
-          await this.deps.artifacts.githubWorkspaces.configureTab(input.tabId, {
-            repository: ghConfig.repository ?? null,
-            board: ghConfig.board ?? null,
-          });
-          await this.deps.githubWorkspaceSync?.reconcile().catch(() => {});
-          if (ghConfig.repository && this.hasRegisteredTabFrame(input.tabId)) {
-            void this.deps.githubWorkspaceSync
-              ?.interest({ tabId: input.tabId, active: true, refresh: true })
-              .catch(() => {});
-          }
-        }
-      } else if (
-        input.capability === "github-workspace" ||
-        result.disabled.includes("github-workspace")
-      ) {
-        this.githubSyncLimiter.clear(input.tabId);
-        this.deps.githubWorkspaceSync?.cancelTabs([input.tabId]);
+      const affected = new Set<CapabilityId>([
+        input.capability,
+        ...result.autoEnabled,
+        ...result.disabled,
+      ]);
+      for (const capabilityId of affected) {
+        const provider = this.providers.get(capabilityId);
+        const grant = result.snapshot.grants[capabilityId];
+        await provider?.onGrantChanged?.({
+          tabId: input.tabId,
+          enabled: grant.enabled,
+          config: grant.config,
+        });
       }
       const logArgs: Record<string, unknown> = {
         enabled: input.enabled,
         cascade: Boolean(input.cascade),
+        ...(normalizedConfig !== undefined && targetProvider?.summarizeConfig
+          ? targetProvider.summarizeConfig(result.snapshot.grants[input.capability].config)
+          : {}),
       };
-      if (input.capability === "github-workspace" && normalizedConfig !== undefined) {
-        logArgs.repository = ghConfig.repository
-          ? `${ghConfig.repository.owner}/${ghConfig.repository.name}`
-          : null;
-        if (ghConfig.board) {
-          logArgs.board = `${ghConfig.board.ownerType}:${ghConfig.board.owner}#${ghConfig.board.number}`;
-        }
-      }
-      if (input.capability === "ai" && normalizedConfig !== undefined) {
-        const aiCfg = readAppAiCapabilityConfig(result.snapshot.grants.ai.config);
-        if (aiCfg.runCapUsd !== undefined) logArgs.runCapUsd = aiCfg.runCapUsd;
-        if (aiCfg.dailyCapUsd !== undefined) logArgs.dailyCapUsd = aiCfg.dailyCapUsd;
-        if (aiCfg.roleOverrides) logArgs.roleOverrides = aiCfg.roleOverrides;
-      }
-      if (input.capability === "external-links" && normalizedConfig !== undefined) {
-        const linkCfg = readExternalLinksConfig(result.snapshot.grants["external-links"].config);
-        logArgs.policy = linkCfg.policy;
-        logArgs.allowedDomainCount = linkCfg.allowedDomains.length;
-        if (linkCfg.allowedDomains.length > 0) {
-          logArgs.allowedDomains = linkCfg.allowedDomains.slice(0, 10);
-        }
-      }
       await this.deps.artifacts.appCapabilities.recordLog({
         tabId: input.tabId,
         actor: "person",
         capability: input.capability,
         method:
-          (input.capability === "github-workspace" ||
-            input.capability === "ai" ||
-            input.capability === "external-links") &&
-          input.enabled &&
-          normalizedConfig !== undefined
+          Boolean(targetProvider?.parseConfig) && input.enabled && normalizedConfig !== undefined
             ? "configure"
             : input.enabled
               ? "grant"
@@ -546,12 +368,10 @@ export class AppCapabilitiesService {
             ? `Disabled dependents: ${result.disabled.join(", ")}`
             : null,
       });
-      if (!this.deps.window.isDestroyed()) {
-        this.deps.window.webContents.send("scope:app-capabilities-changed", {
-          tabId: input.tabId,
-          snapshot: result.snapshot,
-        });
-      }
+      this.sendToRenderer("scope:app-capabilities-changed", {
+        tabId: input.tabId,
+        snapshot: result.snapshot,
+      });
     }
     return result;
   }
@@ -561,186 +381,39 @@ export class AppCapabilitiesService {
     return this.deps.artifacts.appCapabilities.readLog(tabId, limit);
   }
 
-  private async requireVfsGrant(tabId: string): Promise<string | null> {
-    await requireAppTab(this.deps.workspace, tabId);
-    const enabled = await this.deps.artifacts.appCapabilities.isEnabled(tabId, "vfs");
-    return enabled ? null : 'Capability "vfs" is turned off for this app.';
+  personVfsSnapshot(tabId: string): Promise<AppVfsPersonResult<VfsSnapshot>> {
+    return this.personVfs.snapshot(tabId);
   }
 
-  async personVfsSnapshot(tabId: string): Promise<AppVfsPersonResult<VfsSnapshot>> {
-    const deniedError = await this.requireVfsGrant(tabId);
-    if (deniedError) return { ok: false, denied: true, error: deniedError };
-    try {
-      const result = await this.deps.artifacts.appVfs.snapshot(tabId);
-      return { ok: true, result };
-    } catch (failure) {
-      return toVfsErrorResult(failure, "Could not read app files.");
-    }
+  personVfsRecentDeletes(tabId: string): Promise<AppVfsPersonResult<VfsDeletedEntry[]>> {
+    return this.personVfs.recentDeletes(tabId);
   }
 
-  async personVfsRecentDeletes(tabId: string): Promise<AppVfsPersonResult<VfsDeletedEntry[]>> {
-    const deniedError = await this.requireVfsGrant(tabId);
-    if (deniedError) return { ok: false, denied: true, error: deniedError };
-    try {
-      const result = await this.deps.artifacts.appVfs.recentDeletes(tabId);
-      return { ok: true, result };
-    } catch (failure) {
-      return toVfsErrorResult(failure, "Could not read recently deleted files.");
-    }
+  personVfsRead(input: AppVfsReadRequest): Promise<AppVfsPersonResult<VfsReadResult>> {
+    return this.personVfs.read(input);
   }
 
-  async personVfsRead(input: AppVfsReadRequest): Promise<AppVfsPersonResult<VfsReadResult>> {
-    const deniedError = await this.requireVfsGrant(input.tabId);
-    if (deniedError) return { ok: false, denied: true, error: deniedError };
-    try {
-      const result = await this.deps.artifacts.appVfs.read(
-        input.tabId,
-        parseVfsRef(input.ref),
-        input.limit,
-      );
-      return { ok: true, result };
-    } catch (failure) {
-      return toVfsErrorResult(failure, "Could not read file.");
-    }
+  personVfsHistory(input: AppVfsHistoryRequest): Promise<AppVfsPersonResult<VfsRevision[]>> {
+    return this.personVfs.history(input);
   }
 
-  async personVfsHistory(input: AppVfsHistoryRequest): Promise<AppVfsPersonResult<VfsRevision[]>> {
-    const deniedError = await this.requireVfsGrant(input.tabId);
-    if (deniedError) return { ok: false, denied: true, error: deniedError };
-    try {
-      const result = await this.deps.artifacts.appVfs.history(input.tabId, parseVfsRef(input.ref));
-      return { ok: true, result };
-    } catch (failure) {
-      return toVfsErrorResult(failure, "Could not read file history.");
-    }
+  personVfsApply(input: AppVfsApplyRequest): Promise<AppVfsPersonResult<VfsApplyResult>> {
+    return this.personVfs.apply(input);
   }
 
-  async personVfsApply(input: AppVfsApplyRequest): Promise<AppVfsPersonResult<VfsApplyResult>> {
-    const started = Date.now();
-    const deniedError = await this.requireVfsGrant(input.tabId);
-    if (deniedError) {
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: "person",
-        capability: "vfs",
-        method: "apply",
-        args: { opCount: input.ops.length },
-        durationMs: Date.now() - started,
-        status: "denied",
-        detail: deniedError,
-      });
-      return { ok: false, denied: true, error: deniedError };
-    }
-
-    let method = "apply";
-    let loggedArgs: unknown = { opCount: input.ops.length };
-    try {
-      const ops = parseVfsBatchOps(input.ops, { allowRestore: true, requireNonEmpty: true });
-      const summary = summarizeVfsOpsForLog(ops);
-      method = summary.method;
-      loggedArgs = summary.args;
-
-      const result = await this.deps.artifacts.appVfs.apply(input.tabId, ops, "person");
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: "person",
-        capability: "vfs",
-        method,
-        args: loggedArgs,
-        durationMs: Date.now() - started,
-        status: "ok",
-      });
-      return { ok: true, result };
-    } catch (failure) {
-      const errResult = toVfsErrorResult(failure, "VFS operation failed.");
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: "person",
-        capability: "vfs",
-        method,
-        args: loggedArgs,
-        durationMs: Date.now() - started,
-        status: "error",
-        detail: errResult.code ? `${errResult.code}: ${errResult.error}` : errResult.error,
-      });
-      return errResult;
-    }
-  }
-
-  async personVfsExport(input: AppVfsExportRequest): Promise<AppVfsExportResult> {
-    const started = Date.now();
-    const deniedError = await this.requireVfsGrant(input.tabId);
-    if (deniedError) {
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: "person",
-        capability: "vfs",
-        method: "export",
-        args: { ref: input.ref },
-        durationMs: Date.now() - started,
-        status: "denied",
-        detail: deniedError,
-      });
-      return { ok: false, denied: true, error: deniedError };
-    }
-
-    try {
-      const { entry, bytes } = await this.deps.artifacts.appVfs.read(
-        input.tabId,
-        parseVfsRef(input.ref),
-      );
-      const selection = await dialog.showSaveDialog(this.deps.window, {
-        title: "Export app file",
-        defaultPath: entry.name,
-      });
-      if (selection.canceled || !selection.filePath) {
-        return { ok: true, exported: false };
-      }
-      await writeFile(selection.filePath, bytes);
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: "person",
-        capability: "vfs",
-        method: "export",
-        args: { path: entry.path, size: entry.size },
-        durationMs: Date.now() - started,
-        status: "ok",
-      });
-      return { ok: true, exported: true };
-    } catch (failure) {
-      const errResult = toVfsErrorResult(failure, "Could not export file.");
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: "person",
-        capability: "vfs",
-        method: "export",
-        args: { ref: input.ref },
-        durationMs: Date.now() - started,
-        status: "error",
-        detail: errResult.code ? `${errResult.code}: ${errResult.error}` : errResult.error,
-      });
-      return errResult;
-    }
+  personVfsExport(input: AppVfsExportRequest): Promise<AppVfsExportResult> {
+    return this.personVfs.exportFile(input);
   }
 
   async registerFrame(input: RegisterAppFrameRequest): Promise<void> {
     await requireAppTab(this.deps.workspace, input.tabId);
-    if (input.windowId !== "main") {
-      const enabled = await this.deps.artifacts.appCapabilities.isEnabled(input.tabId, "windows");
-      if (!enabled) {
-        throw new Error('Capability "windows" is turned off for this app.');
-      }
-      if (!this.openWindows.get(input.tabId)?.has(input.windowId)) {
-        throw new Error("Unknown floating window.");
-      }
+    for (const provider of this.providers.values()) {
+      await provider.validateFrame?.(input.tabId, input.windowId);
     }
     const frameName = appFrameName(input.tabId, input.channel);
     const target = this.frameTracker.findSrcdocFrame(frameName);
     if (!target) {
       throw new Error("The app document frame is not ready.");
-    }
-    if (input.windowId !== "main" && !this.openWindows.get(input.tabId)?.has(input.windowId)) {
-      throw new Error("Unknown floating window.");
     }
     for (const [id, existing] of this.frames) {
       if (
@@ -749,7 +422,9 @@ export class AppCapabilitiesService {
       ) {
         this.frames.delete(id);
         if (existing.channel !== input.channel) {
-          this.aiRunner.abortForFrame(existing.tabId, existing.channel, existing.windowId);
+          this.notifyFrameRemoved(existing.tabId, existing.channel, existing.windowId, {
+            replaced: true,
+          });
           this.liveDrive.clearFrame(existing.tabId, existing.channel, existing.windowId);
         }
       }
@@ -763,17 +438,22 @@ export class AppCapabilitiesService {
   }
 
   unregisterFrame(input: UnregisterAppFrameRequest): void {
-    this.aiRunner.abortForFrame(input.tabId, input.channel, input.windowId);
     this.liveDrive.clearFrame(input.tabId, input.channel, input.windowId);
-    if (input.windowId && input.windowId !== "main") {
-      this.openWindows.get(input.tabId)?.delete(input.windowId);
+    const removedWindowIds = new Set<string>();
+    if (input.windowId) {
+      removedWindowIds.add(input.windowId);
     }
     for (const [id, existing] of this.frames) {
       if (existing.tabId === input.tabId && existing.channel === input.channel) {
         this.frames.delete(id);
-        if (existing.windowId !== "main") {
-          this.openWindows.get(input.tabId)?.delete(existing.windowId);
-        }
+        removedWindowIds.add(existing.windowId);
+      }
+    }
+    if (removedWindowIds.size === 0) {
+      this.notifyFrameRemoved(input.tabId, input.channel, "");
+    } else {
+      for (const windowId of removedWindowIds) {
+        this.notifyFrameRemoved(input.tabId, input.channel, windowId);
       }
     }
   }
@@ -807,17 +487,22 @@ export class AppCapabilitiesService {
   }
 
   abortAiRun(input: AbortAppAiRunRequest): boolean {
-    return this.aiRunner.abortRun(input.tabId, input.channel, input.runId);
+    return this.abortAiRunHandler(input);
+  }
+
+  confirmExternalLink(input: ConfirmAppCapabilityRequest): Promise<InvokeAppCapabilityResult> {
+    return this.confirmExternalLinkHandler(input);
   }
 
   stopDrive(tabId: string): boolean {
-    const aiStopped = this.aiRunner.abortForTab(
-      tabId,
-      `Stopped by person (${INTERRUPTED_DETAIL}).`,
-      "denied",
-    );
+    let providerStopped = false;
+    for (const provider of this.providers.values()) {
+      if (provider.stopForTab?.(tabId)) {
+        providerStopped = true;
+      }
+    }
     const driveStopped = this.liveDrive.stop(tabId, "Stopped by person.");
-    return driveStopped || aiStopped;
+    return driveStopped || providerStopped;
   }
 
   readDriveTrace(tabId: string): AppLiveDriveTraceEntry[] {
@@ -832,63 +517,12 @@ export class AppCapabilitiesService {
     return this.liveDrive.checkCodeEditAllowed(tabId);
   }
 
-  async listApps(): Promise<AppSummary[]> {
-    const ws = await this.deps.workspace();
-    const appTabs = ws.tabs.filter((entry) => entry.type === APP_TAB_TYPE);
-    const summaries = await Promise.all(
-      appTabs.map(async (tab): Promise<AppSummary | null> => {
-        const decoded = decodeAppTabState(tab);
-        if (!decoded) return null;
-        const snapshot = await this.deps.artifacts.appCapabilities.readGrants(tab.id);
-        const capabilities: Record<string, boolean> = {};
-        for (const def of CAPABILITIES) {
-          capabilities[def.id] = snapshot.grants[def.id].enabled;
-        }
-        const windows = this.mountedWindowsForTab(tab.id);
-        return {
-          tabId: tab.id,
-          title: tab.title,
-          mode: decoded.mode,
-          hidden: Boolean(tab.hidden),
-          mounted: windows.includes("main"),
-          capabilities,
-          windows,
-        };
-      }),
-    );
-    return summaries.filter((entry): entry is AppSummary => entry !== null);
+  listApps(): Promise<AppSummary[]> {
+    return this.appsCommand.listApps();
   }
 
-  async listAppTools(tabId: string): Promise<Extract<AppsReply, { type: "tools" }>> {
-    const { tab } = await requireAppTab(this.deps.workspace, tabId).catch(() => {
-      throw new ScopeError(404, "App tab not found.");
-    });
-    const snapshot = await this.deps.artifacts.appCapabilities.readGrants(tabId);
-    const capabilities: Record<string, boolean> = {};
-    for (const def of CAPABILITIES) {
-      capabilities[def.id] = snapshot.grants[def.id].enabled;
-    }
-    const hostTools: string[] = [];
-    if (capabilities.vfs) {
-      hostTools.push(...VFS_TOOL_NAMES);
-    }
-    if (capabilities["github-workspace"]) {
-      hostTools.push("github_snapshot", "github_pr_detail", "github_issue_detail");
-    }
-    if (capabilities.ai && capabilities["web-search"]) {
-      hostTools.push("web_search");
-    }
-    const mountedWindows = this.mountedWindowsForTab(tabId);
-    const windows = this.liveDrive.listToolsForTab(tabId, mountedWindows);
-    return {
-      type: "tools",
-      tabId,
-      title: tab.title,
-      mounted: mountedWindows.includes("main"),
-      capabilities,
-      hostTools,
-      windows,
-    };
+  listAppTools(tabId: string): Promise<Extract<AppsReply, { type: "tools" }>> {
+    return this.appsCommand.listAppTools(tabId);
   }
 
   async driveApp(
@@ -910,9 +544,8 @@ export class AppCapabilitiesService {
   }
 
   /**
-   * Unified main-process app VFS tool pipeline shared across `ai.run` (`block-all`),
-   * CLI/HTTP `/v1/apps` (`block-live-writes`), and Edit-mode chat (`block-live-writes`
-   * with staging support). Returns typed results without JSON round-trips.
+   * Unified main-process app VFS tool pipeline shared across `ai.run` (`block-all`)
+   * and CLI/HTTP `/v1/apps` (`block-live-writes`). Returns typed results without JSON round-trips.
    */
   async callAppTool(input: {
     readonly tabId: string;
@@ -922,7 +555,6 @@ export class AppCapabilitiesService {
     readonly input: Record<string, unknown>;
     readonly causeId?: string | null;
     readonly pausePolicy: VfsPausePolicy;
-    readonly resolveBackend?: (turnId: string | null) => ResolvedVfsBackend;
   }): Promise<VfsToolExecutionResult> {
     return executeAppVfsOperation({
       artifacts: this.deps.artifacts,
@@ -934,757 +566,147 @@ export class AppCapabilitiesService {
       pausePolicy: input.pausePolicy,
       checkPaused: () =>
         checkAppVfsPauseReason(this.deps.workspace, this.deps.artifacts, input.tabId, input.cardId),
-      resolveBackend: input.resolveBackend,
     });
   }
 
-  async handleAppsCommand(command: AppsCommand, signal?: AbortSignal): Promise<AppsReply> {
-    if (command.action === "list") {
-      return { type: "list", apps: await this.listApps() };
-    }
-    if (command.action === "tools") {
-      return this.listAppTools(command.tabId);
-    }
-    if (command.action === "drive") {
-      try {
-        const result = await this.driveApp({
-          tabId: command.tabId,
-          actor: "cli",
-          action: command.drive,
-          ...(command.windowId !== undefined ? { windowId: command.windowId } : {}),
-          ...(command.screen !== undefined ? { screen: command.screen } : {}),
-          ...(command.steps !== undefined ? { steps: command.steps } : {}),
-          ...(command.query !== undefined ? { query: command.query } : {}),
-          ...(command.tool !== undefined ? { tool: command.tool } : {}),
-          ...(command.args !== undefined ? { args: command.args } : {}),
-          ...(signal ? { signal } : {}),
-        });
-        return {
-          type: "drive",
-          tabId: result.tabId,
-          windowId: result.windowId,
-          drive: result.drive,
-          tool: result.tool,
-          causeId: result.causeId,
-          result: result.result,
-        };
-      } catch (failure) {
-        if (failure instanceof ScopeError) throw failure;
-        if (failure instanceof LiveDriveError) {
-          const status =
-            failure.code === "not-found"
-              ? 404
-              : failure.code === "invalid"
-                ? 400
-                : failure.code === "timeout"
-                  ? 408
-                  : 409;
-          throw new ScopeError(status, failure.message, failure.code);
-        }
-        throw new ScopeError(
-          500,
-          failure instanceof Error ? failure.message : "Live app drive failed.",
-        );
-      }
-    }
-    const { cardId } = await requireAppTab(this.deps.workspace, command.tabId).catch(() => {
-      throw new ScopeError(404, "App tab not found.");
-    });
-    const { op, ...rest } = command.vfs;
-    const vfsResult = await this.callAppTool({
-      tabId: command.tabId,
-      cardId,
-      actor: "cli",
-      tool: op,
-      input: rest as Record<string, unknown>,
-      pausePolicy: "block-live-writes",
-    });
-    if (!vfsResult.ok) {
-      const status =
-        vfsResult.code === "denied" ? 403 : vfsResult.code === "app-paused" ? 409 : 400;
-      throw new ScopeError(status, vfsResult.error, vfsResult.code);
-    }
-    return {
-      type: "vfs",
-      tabId: command.tabId,
-      op,
-      result: vfsResult.data as Schema.Json,
-    };
+  handleAppsCommand(command: AppsCommand, signal?: AbortSignal): Promise<AppsReply> {
+    return this.appsCommand.handleCommand(command, signal);
   }
 
   setAgentTurn(input: AppAgentTurnUpdate): void {
     this.agentTurns.set(input);
   }
 
-  private clearFloatingWindows(tabId: string): void {
-    this.openWindows.delete(tabId);
-    for (const [id, frame] of this.frames) {
-      if (frame.tabId === tabId && frame.windowId !== "main") {
-        this.frames.delete(id);
-      }
-    }
-  }
-
-  async invoke(input: InvokeAppCapabilityRequest): Promise<InvokeAppCapabilityResult> {
-    const started = Date.now();
-    if (input.capability === "ai") {
-      // Reserve the per-app run slot synchronously before any `await` to eliminate TOCTOU races.
-      const registeredSync = this.findRegisteredFrame(input.tabId, input.channel);
-      if (!registeredSync) {
-        return { ok: false, denied: true, error: "Unregistered app frame." };
-      }
-      const rawRunId =
-        input.args &&
-        typeof input.args === "object" &&
-        !Array.isArray(input.args) &&
-        typeof (input.args as { runId?: unknown }).runId === "string" &&
-        (input.args as { runId: string }).runId.length > 0 &&
-        (input.args as { runId: string }).runId.length <= 128
-          ? (input.args as { runId: string }).runId
-          : randomUUID();
-      const reservation = this.aiRunner.reserveSlot(
-        input.tabId,
-        input.channel,
-        registeredSync.windowId,
-        rawRunId,
-      );
-      if (!reservation.ok) {
-        await this.recordLog({
-          tabId: input.tabId,
-          actor: "app",
-          capability: "ai",
-          method: input.method,
-          args: { reason: "concurrent-run" },
-          durationMs: Date.now() - started,
-          status: "denied",
-          detail: reservation.error,
-        }).catch(() => {});
-        return { ok: false, denied: true, code: "busy", error: reservation.error };
-      }
-      try {
-        const { tab } = await requireAppTab(this.deps.workspace, input.tabId);
-        return await this.aiRunner.execute({
-          slot: reservation.slot,
-          method: input.method,
-          rawArgs: input.args,
-          tabHidden: Boolean(tab.hidden),
-        });
-      } finally {
-        this.aiRunner.releaseSlot(input.tabId, reservation.slot.token);
-      }
-    }
-
-    const { cardId } = await requireAppTab(this.deps.workspace, input.tabId);
-    const registered = this.findRegisteredFrame(input.tabId, input.channel);
-    if (!registered) {
-      return { ok: false, denied: true, error: "Unregistered app frame." };
-    }
-
+  private resolveInvokeContext(
+    input: InvokeAppCapabilityRequest,
+    provider: CapabilityProvider | undefined,
+  ): { readonly actor: string; readonly causeId: string | null; readonly agentTurn: boolean } {
     const activeDrive = this.liveDrive.activeForTab(input.tabId);
-    const activeAi = this.aiRunner.activeForTab(input.tabId);
+    const activeRun = this.activeProviderRun(input.tabId);
     const turn = this.agentTurns.get(input.tabId);
     const verifiedCause =
       input.causeId &&
       ((activeDrive && input.causeId === activeDrive.causeId) ||
-        (activeAi && input.causeId === activeAi.causeId))
+        (activeRun && input.causeId === activeRun.causeId))
         ? input.causeId
         : null;
-    const causeId = verifiedCause ?? turn?.causeId ?? activeAi?.causeId ?? null;
+    const causeId = verifiedCause ?? turn?.causeId ?? activeRun?.causeId ?? null;
     const actor =
-      input.capability === "vfs" || input.capability === "github-workspace" || activeDrive
+      provider?.actorMode === "app-only" || activeDrive
         ? "app"
-        : (turn?.actor ?? activeAi?.actor ?? "app");
-    const enabled = await this.deps.artifacts.appCapabilities.isEnabled(
-      input.tabId,
-      input.capability,
-    );
-    if (!enabled) {
-      const error = `Capability "${input.capability}" is turned off for this app.`;
-      await this.recordLog({
-        tabId: input.tabId,
-        actor,
-        capability: input.capability,
-        method: input.method,
-        args:
-          input.capability === "vfs"
-            ? summarizeVfsArgsForLog(input.method, input.args)
-            : input.capability === "github-workspace"
-              ? summarizeGitHubWorkspaceArgsForLog(input.method, input.args)
-              : input.args,
-        durationMs: Date.now() - started,
-        status: "denied",
-        detail: error,
-        causeId,
-      });
-      return { ok: false, denied: true, error };
-    }
-
-    if (input.capability === "external-links") {
-      return this.invokeExternalLinks(input, {
-        started,
-        actor,
-        causeId,
-        agentTurn: Boolean(activeDrive || turn || activeAi),
-      });
-    }
-    if (input.capability === "vfs") {
-      return this.invokeVfs(input, { cardId, started, actor, causeId });
-    }
-    if (input.capability === "github-workspace") {
-      return this.invokeGitHubWorkspace(input, { started, actor, causeId });
-    }
-    if (input.capability === "windows") {
-      return this.invokeWindows(input, {
-        cardId,
-        windowId: registered.windowId,
-        started,
-        actor,
-        causeId,
-      });
-    }
-    const error =
-      input.capability === "web-search"
-        ? 'Capability "web-search" is only available via the web_search tool inside ai.run.'
-        : `Unsupported capability invocation: ${String(input.capability)}`;
-    await this.logError(input, { started, actor, causeId }, error);
-    return { ok: false, error };
+        : (turn?.actor ?? activeRun?.actor ?? "app");
+    return { actor, causeId, agentTurn: Boolean(activeDrive || turn || activeRun) };
   }
 
-  private async invokeGitHubWorkspace(
-    input: InvokeAppCapabilityRequest,
-    meta: { started: number; actor: string; causeId: string | null },
-  ): Promise<InvokeAppCapabilityResult> {
-    const store = this.deps.artifacts.githubWorkspaces;
-    const args =
-      input.args && typeof input.args === "object" && !Array.isArray(input.args)
-        ? (input.args as Record<string, unknown>)
-        : {};
-    const loggedArgs = summarizeGitHubWorkspaceArgsForLog(input.method, args);
-
-    try {
-      let result: unknown;
-      let detail: string | undefined;
-      switch (input.method) {
-        case "snapshot": {
-          const snapshot = await store.snapshotByTab(input.tabId);
-          result = toAppGitHubWorkspaceSnapshot(snapshot);
-          break;
-        }
-        case "sync": {
-          if (!this.githubSyncLimiter.allow(input.tabId, this.now())) {
-            const snapshot = await store.snapshotByTab(input.tabId);
-            result = toAppGitHubWorkspaceSnapshot(snapshot);
-            detail = `Skipped sync during ${Math.ceil(this.githubSyncCooldownMs / 1000)}s cooldown; returned cached snapshot.`;
-            break;
-          }
-          const snapshot = await store.syncTab(input.tabId);
-          result = toAppGitHubWorkspaceSnapshot(snapshot);
-          break;
-        }
-        case "prDetail": {
-          const nodeId = decode(WorkspaceNodeId, args.nodeId);
-          const captured =
-            args.captured === undefined ? undefined : decode(WorkspaceCommitPair, args.captured);
-          result = await store.prDetailByTab(input.tabId, nodeId, captured);
-          break;
-        }
-        case "loadPrDetails": {
-          const nodeIds = decode(
-            Schema.Array(WorkspaceNodeId).check(
-              Schema.isMinLength(1),
-              Schema.isMaxLength(MAX_WORKSPACE_DETAIL_IDS),
-              Schema.makeFilter((ids) => new Set(ids).size === ids.length),
-            ),
-            args.nodeIds,
-          );
-          result = await store.prDetailsByTab(input.tabId, nodeIds);
-          break;
-        }
-        case "issueDetail": {
-          const nodeId = decode(WorkspaceNodeId, args.nodeId);
-          result = await store.issueDetailByTab(input.tabId, nodeId);
-          break;
-        }
-        default: {
-          const error = `Unknown github-workspace method: ${input.method}`;
-          await this.recordLog({
-            tabId: input.tabId,
-            actor: meta.actor,
-            capability: "github-workspace",
-            method: input.method,
-            args: loggedArgs,
-            durationMs: Date.now() - meta.started,
-            status: "error",
-            detail: error,
-            causeId: meta.causeId,
-          });
-          return { ok: false, error };
-        }
-      }
-
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: meta.actor,
-        capability: "github-workspace",
-        method: input.method,
-        args: loggedArgs,
-        durationMs: Date.now() - meta.started,
-        status: "ok",
-        ...(detail ? { detail } : {}),
-        causeId: meta.causeId,
-      });
-      return { ok: true, result };
-    } catch (failure) {
-      const error =
-        failure instanceof Error ? failure.message : "GitHub workspace operation failed.";
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: meta.actor,
-        capability: "github-workspace",
-        method: input.method,
-        args: loggedArgs,
-        durationMs: Date.now() - meta.started,
-        status: "error",
-        detail: error,
-        causeId: meta.causeId,
-      });
-      return { ok: false, error };
-    }
-  }
-
-  private async invokeVfs(
-    input: InvokeAppCapabilityRequest,
-    meta: { cardId: string; started: number; actor: string; causeId: string | null },
-  ): Promise<InvokeAppCapabilityResult> {
-    const loggedArgs = summarizeVfsArgsForLog(input.method, input.args);
-
-    // Main-process guard: never let an app frame read or write live VFS while its code's
-    // API version is unsupported or its dataVersion disagrees with host app_data_state.
-    const compatError = await checkAppVfsPauseReason(
-      this.deps.workspace,
-      this.deps.artifacts,
-      input.tabId,
-      meta.cardId,
-    );
-    if (compatError) {
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: meta.actor,
-        capability: "vfs",
-        method: input.method,
-        args: loggedArgs,
-        durationMs: Date.now() - meta.started,
-        status: "denied",
-        detail: compatError,
-        causeId: meta.causeId,
-      });
-      return { ok: false, denied: true, error: compatError };
-    }
-
-    try {
-      const result = await dispatchVfsMethod(
-        bindVfsBackend(this.deps.artifacts.appVfs, input.tabId),
-        input.method,
-        input.args,
-        { author: "app", allowRestore: false },
-      );
-
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: meta.actor,
-        capability: "vfs",
-        method: input.method,
-        args: loggedArgs,
-        durationMs: Date.now() - meta.started,
-        status: "ok",
-        causeId: meta.causeId,
-      });
-      return { ok: true, result };
-    } catch (failure) {
-      const error = failure instanceof Error ? failure.message : "VFS operation failed.";
-      const code = failure instanceof FileError ? failure.reason : undefined;
-      const path = failure instanceof FileError ? failure.path : undefined;
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: meta.actor,
-        capability: "vfs",
-        method: input.method,
-        args: loggedArgs,
-        durationMs: Date.now() - meta.started,
-        status: "error",
-        detail: code ? `${code}: ${error}` : error,
-        causeId: meta.causeId,
-      });
-      return {
-        ok: false,
-        error,
-        ...(code ? { code } : {}),
-        ...(path !== undefined ? { path } : {}),
-      };
-    }
-  }
-
-  private async invokeExternalLinks(
-    input: InvokeAppCapabilityRequest,
-    meta: { started: number; actor: string; causeId: string | null; agentTurn: boolean },
-  ): Promise<InvokeAppCapabilityResult> {
-    if (input.method !== "open") {
-      const error = `Unknown external-links method: ${input.method}`;
-      await this.logError(input, meta, error);
-      return { ok: false, error };
-    }
-    const rawUrl =
-      input.args && typeof input.args === "object" && "url" in input.args
-        ? (input.args as { url: unknown }).url
-        : input.args;
-    let parsed: URL;
-    try {
-      parsed = validateExternalUrl(typeof rawUrl === "string" ? rawUrl : "");
-    } catch (failure) {
-      const error = failure instanceof Error ? failure.message : "Invalid external URL.";
-      await this.logError(input, meta, error);
-      return { ok: false, error };
-    }
-    const safeLoggedUrl = sanitizeUrlForLog(parsed.href);
-    if (!this.linkLimiter.allow(input.tabId)) {
-      const error = "Too many external links opened at once. Try again in a moment.";
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: meta.actor,
-        capability: "external-links",
-        method: "open",
-        args: { url: safeLoggedUrl },
-        durationMs: Date.now() - meta.started,
-        status: "denied",
-        detail: "External link rate limit exceeded.",
-        causeId: meta.causeId,
-      });
-      return { ok: false, denied: true, error };
-    }
-
-    const grantsSnapshot = await this.deps.artifacts.appCapabilities.readGrants(input.tabId);
-    const linkConfig = readExternalLinksConfig(grantsSnapshot.grants["external-links"].config);
-    const policyDecision = evaluateExternalLinkPolicy({
-      hostname: parsed.hostname,
-      config: linkConfig,
-      activeRun: meta.agentTurn || meta.causeId !== null,
-    });
-
-    if (policyDecision.requiresConfirmation && policyDecision.reason !== null) {
-      this.pruneExpiredConfirmations();
-      const token = randomUUID();
-      const confirmation = {
-        token,
-        url: parsed.href,
-        causeId: meta.causeId,
-        reason: policyDecision.reason,
-        policy: policyDecision.policy,
-        outsideAllowlist: policyDecision.outsideAllowlist,
-        host: parsed.host,
-      };
-      this.confirmations.set(token, {
-        tabId: input.tabId,
-        channel: input.channel,
-        url: parsed.href,
-        causeId: meta.causeId,
-        reason: policyDecision.reason,
-        policy: policyDecision.policy,
-        outsideAllowlist: policyDecision.outsideAllowlist,
-        host: parsed.host,
-        createdAt: Date.now(),
-      });
-      return {
-        ok: false,
-        needsConfirmation: true,
-        confirmation,
-      };
-    }
-
-    try {
-      await this.openUrl(parsed.href);
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: meta.actor,
-        capability: "external-links",
-        method: "open",
-        args: { url: safeLoggedUrl },
-        durationMs: Date.now() - meta.started,
-        status: "ok",
-        causeId: meta.causeId,
-      });
-      return { ok: true, result: { url: parsed.href } };
-    } catch (failure) {
-      const error = failure instanceof Error ? failure.message : "Could not open external link.";
-      await this.logError(input, meta, error);
-      return { ok: false, error };
-    }
-  }
-
-  async confirmExternalLink(
-    input: ConfirmAppCapabilityRequest,
-  ): Promise<InvokeAppCapabilityResult> {
+  async invoke(input: InvokeAppCapabilityRequest): Promise<InvokeAppCapabilityResult> {
     const started = Date.now();
-    this.pruneExpiredConfirmations();
-    const pending = this.confirmations.get(input.token);
-    if (!pending || pending.tabId !== input.tabId) {
-      return { ok: false, error: "This link confirmation has expired." };
-    }
-    this.confirmations.delete(input.token);
-
-    const safeLoggedUrl = sanitizeUrlForLog(pending.url);
-    if (!input.allow) {
-      const error = "Opening external link was denied.";
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: "person",
-        capability: "external-links",
-        method: "open",
-        args: { url: safeLoggedUrl },
-        durationMs: Date.now() - started,
-        status: "denied",
-        detail: "Denied by person.",
-        causeId: pending.causeId,
-      });
-      return { ok: false, denied: true, error };
+    const provider = this.providers.get(input.capability);
+    const registeredSync = this.findRegisteredFrame(input.tabId, input.channel);
+    if (!registeredSync) {
+      return { ok: false, denied: true, error: "Unregistered app frame." };
     }
 
-    const enabled = await this.deps.artifacts.appCapabilities.isEnabled(
-      input.tabId,
-      "external-links",
-    );
-    if (!enabled) {
-      const error = 'Capability "external-links" is turned off for this app.';
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: "person",
-        capability: "external-links",
-        method: "open",
-        args: { url: safeLoggedUrl },
-        durationMs: Date.now() - started,
-        status: "denied",
-        detail: error,
-        causeId: pending.causeId,
-      });
-      return { ok: false, denied: true, error };
-    }
-
-    try {
-      await this.openUrl(pending.url);
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: "person",
-        capability: "external-links",
-        method: "open",
-        args: { url: safeLoggedUrl },
-        durationMs: Date.now() - started,
-        status: "ok",
-        detail: "Confirmed by person.",
-        causeId: pending.causeId,
-      });
-      return { ok: true, result: { url: pending.url } };
-    } catch (failure) {
-      const error = failure instanceof Error ? failure.message : "Could not open external link.";
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: "person",
-        capability: "external-links",
-        method: "open",
-        args: { url: safeLoggedUrl },
-        durationMs: Date.now() - started,
-        status: "error",
-        detail: error,
-        causeId: pending.causeId,
-      });
-      return { ok: false, error };
-    }
-  }
-
-  private async invokeWindows(
-    input: InvokeAppCapabilityRequest,
-    meta: {
-      cardId: string;
-      windowId: string;
-      started: number;
-      actor: string;
-      causeId: string | null;
-    },
-  ): Promise<InvokeAppCapabilityResult> {
-    if (input.method === "open") {
-      return this.invokeWindowOpen(input, meta);
-    }
-    if (input.method === "close") {
-      return this.invokeWindowClose(input, meta);
-    }
-    if (input.method === "broadcast") {
-      return this.invokeWindowBroadcast(input, meta);
-    }
-    const error = `Unknown windows method: ${input.method}`;
-    await this.logError(input, meta, error);
-    return { ok: false, error };
-  }
-
-  private async invokeWindowOpen(
-    input: InvokeAppCapabilityRequest,
-    meta: { cardId: string; started: number; actor: string; causeId: string | null },
-  ): Promise<InvokeAppCapabilityResult> {
-    let params: ReturnType<typeof appWindowRequest>;
-    try {
-      params = appWindowRequest(input.args);
-    } catch (failure) {
-      const error = failure instanceof Error ? failure.message : "Invalid window options.";
-      await this.logError(input, meta, error);
-      return { ok: false, error };
-    }
-
-    // Reserve the slot synchronously before awaiting so concurrent open calls cannot exceed the cap.
-    const open = this.windowSet(input.tabId);
-    if (open.size >= MAX_FLOATING_WINDOWS) {
-      const error = `Close a window before opening another. Up to ${MAX_FLOATING_WINDOWS} windows are supported.`;
-      await this.logError(input, meta, error);
-      return { ok: false, error };
-    }
-    const id = randomUUID();
-    open.add(id);
-    const releaseSlot = () => {
-      open.delete(id);
-      this.openWindows.get(input.tabId)?.delete(id);
-    };
-
-    let card;
-    try {
-      card = await this.deps.artifacts.canvases.card(input.tabId, meta.cardId);
-      const stillEnabled = await this.deps.artifacts.appCapabilities.isEnabled(
-        input.tabId,
-        "windows",
-      );
-      if (!stillEnabled || !this.openWindows.get(input.tabId)?.has(id)) {
-        releaseSlot();
-        const error = 'Capability "windows" is turned off for this app.';
+    // Reserve capacity synchronously before any `await` so concurrent calls cannot race.
+    let release: (() => void) | undefined;
+    let reservationContext: unknown;
+    if (provider?.reserve) {
+      const reservation = provider.reserve(input, registeredSync);
+      if (!reservation.ok) {
+        const ctx = this.resolveInvokeContext(input, provider);
         await this.recordLog({
           tabId: input.tabId,
-          actor: meta.actor,
-          capability: "windows",
-          method: "open",
-          args: { screen: params.screen },
-          durationMs: Date.now() - meta.started,
-          status: "denied",
-          detail: error,
-          causeId: meta.causeId,
-        });
-        return { ok: false, denied: true, error };
+          actor: reservation.log?.actor ?? ctx.actor,
+          capability: input.capability,
+          method: input.method,
+          args:
+            reservation.log?.args !== undefined
+              ? reservation.log.args
+              : summarizeArgsForProvider(provider, input.method, input.args),
+          durationMs: Date.now() - started,
+          status: reservation.denied ? "denied" : "error",
+          detail: reservation.log?.detail ?? reservation.error,
+          ...(reservation.log?.omitCauseId ? {} : { causeId: ctx.causeId }),
+        }).catch(() => {});
+        return {
+          ok: false,
+          ...(reservation.denied ? { denied: true } : {}),
+          ...(reservation.code ? { code: reservation.code } : {}),
+          error: reservation.error,
+        };
       }
-    } catch (failure) {
-      releaseSlot();
-      throw failure;
+      release = reservation.release;
+      reservationContext = reservation.context;
     }
 
-    const parts = card ? prototypeParts(card.content) : null;
-    const screenRecord = parts?.screens.find((entry) => entry.name === params.screen);
-    if (!screenRecord) {
-      releaseSlot();
-      const error = `There is no saved screen named "${params.screen}".`;
-      await this.logError(input, meta, error);
-      return { ok: false, error };
-    }
-
-    const title = params.title ?? screenRecord.title ?? screenRecord.name;
-    await this.recordLog({
-      tabId: input.tabId,
-      actor: meta.actor,
-      capability: "windows",
-      method: "open",
-      args: { screen: params.screen, title },
-      durationMs: Date.now() - meta.started,
-      status: "ok",
-      causeId: meta.causeId,
-    });
-    return {
-      ok: true,
-      result: { id, screen: params.screen, title, context: params.context },
-    };
-  }
-
-  private async invokeWindowClose(
-    input: InvokeAppCapabilityRequest,
-    meta: { windowId: string; started: number; actor: string; causeId: string | null },
-  ): Promise<InvokeAppCapabilityResult> {
-    const rawId =
-      input.args && typeof input.args === "object" && "id" in input.args
-        ? (input.args as { id?: unknown }).id
-        : undefined;
-    if (rawId !== undefined && typeof rawId !== "string") {
-      const error = "Window ID must be a string.";
-      await this.logError(input, meta, error);
-      return { ok: false, error };
-    }
-    const targetId = rawId ?? meta.windowId;
-    const closed =
-      Boolean(targetId) &&
-      targetId !== "main" &&
-      Boolean(this.openWindows.get(input.tabId)?.delete(targetId));
-    if (closed) {
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: meta.actor,
-        capability: "windows",
-        method: "close",
-        args: { id: targetId },
-        durationMs: Date.now() - meta.started,
-        status: "ok",
-        causeId: meta.causeId,
-      });
-    }
-    return { ok: true, result: { id: rawId ?? targetId } };
-  }
-
-  private async invokeWindowBroadcast(
-    input: InvokeAppCapabilityRequest,
-    meta: { started: number; actor: string; causeId: string | null },
-  ): Promise<InvokeAppCapabilityResult> {
-    const rawValue =
-      input.args && typeof input.args === "object" && "value" in input.args
-        ? (input.args as { value: unknown }).value
-        : input.args;
-    let payload: unknown;
     try {
-      payload = windowJSON(rawValue ?? null);
-    } catch (failure) {
-      const error = failure instanceof Error ? failure.message : "Invalid broadcast payload.";
-      await this.logError(input, meta, error);
-      return { ok: false, error };
-    }
-    return { ok: true, result: payload };
-  }
+      const { tab, cardId } = await requireAppTab(this.deps.workspace, input.tabId);
+      const registered = provider?.checkGrantInProvider
+        ? registeredSync
+        : this.findRegisteredFrame(input.tabId, input.channel);
+      if (!registered) {
+        return { ok: false, denied: true, error: "Unregistered app frame." };
+      }
 
-  private async logError(
-    input: InvokeAppCapabilityRequest,
-    meta: { started: number; actor: string; causeId: string | null },
-    detail: string,
-  ): Promise<void> {
-    await this.recordLog({
-      tabId: input.tabId,
-      actor: meta.actor,
-      capability: input.capability,
-      method: input.method,
-      args: input.args,
-      durationMs: Date.now() - meta.started,
-      status: "error",
-      detail,
-      causeId: meta.causeId,
-    });
-  }
+      const ctx = this.resolveInvokeContext(input, provider);
+      if (!provider?.checkGrantInProvider) {
+        const enabled = await this.deps.artifacts.appCapabilities.isEnabled(
+          input.tabId,
+          input.capability,
+        );
+        if (!enabled) {
+          const error = `Capability "${input.capability}" is turned off for this app.`;
+          await this.recordLog({
+            tabId: input.tabId,
+            actor: ctx.actor,
+            capability: input.capability,
+            method: input.method,
+            args: summarizeArgsForProvider(provider, input.method, input.args),
+            durationMs: Date.now() - started,
+            status: "denied",
+            detail: error,
+            causeId: ctx.causeId,
+          });
+          return { ok: false, denied: true, error };
+        }
+      }
 
-  private pruneExpiredConfirmations(): void {
-    const cutoff = Date.now() - CONFIRMATION_TTL_MS;
-    for (const [token, entry] of this.confirmations) {
-      if (entry.createdAt < cutoff) this.confirmations.delete(token);
+      if (!provider?.invoke) {
+        const error = `Unsupported capability invocation: ${String(input.capability)}`;
+        await this.recordLog({
+          tabId: input.tabId,
+          actor: ctx.actor,
+          capability: input.capability,
+          method: input.method,
+          args: summarizeArgsForProvider(provider, input.method, input.args),
+          durationMs: Date.now() - started,
+          status: "error",
+          detail: error,
+          causeId: ctx.causeId,
+        });
+        return { ok: false, error };
+      }
+
+      return await provider.invoke(input, {
+        tab,
+        cardId,
+        frame: registered,
+        started,
+        actor: ctx.actor,
+        causeId: ctx.causeId,
+        agentTurn: ctx.agentTurn,
+        reservationContext,
+      });
+    } finally {
+      release?.();
     }
   }
 
   hiddenTabs(ids: readonly string[]): void {
     for (const id of ids) {
       if (this.activeTabId === id) this.activeTabId = null;
-      this.aiRunner.abortForTab(id, `App tab hidden (${INTERRUPTED_DETAIL}).`);
+      for (const provider of this.providers.values()) {
+        provider.onTabHidden?.(id);
+      }
     }
   }
 
@@ -1696,60 +718,33 @@ export class AppCapabilitiesService {
     for (const [nodeId, frame] of this.frames) {
       if (removed.has(frame.tabId)) this.frames.delete(nodeId);
     }
-    for (const [token, confirmation] of this.confirmations) {
-      if (removed.has(confirmation.tabId)) this.confirmations.delete(token);
-    }
     for (const id of ids) {
-      this.aiRunner.abortForTab(id, `App tab closed or trashed (${INTERRUPTED_DETAIL}).`);
-      this.aiRunner.clearWebSearchCacheForTab(id);
+      for (const provider of this.providers.values()) {
+        provider.onTabRemoved?.(id);
+      }
       this.liveDrive.clearTab(id);
-      this.openWindows.delete(id);
-      this.linkLimiter.clear(id);
-      this.githubSyncLimiter.clear(id);
       this.failureLogLimiter.clear(id);
       for (const cap of CAPABILITIES) {
         this.okLogLimiter.clear(`${id}:${cap.id}`);
       }
     }
     this.agentTurns.clearTabs(ids);
-    this.deps.githubWorkspaceSync?.cancelTabs(ids);
     this.frameTracker.prune();
   }
 
   dispose(): void {
     this.stopTurnEndWatch();
-    this.aiRunner.abortAll(`Scope is shutting down (${INTERRUPTED_DETAIL}).`, "error");
-    this.aiRunner.clearAllWebSearchCache();
     this.stopSettingsWatch();
+    for (const provider of this.providers.values()) {
+      provider.dispose?.();
+    }
     this.liveDrive.dispose();
     this.stopLogWatch();
-    this.stopVfsDeletedWatch();
-    this.stopGitHubWorkspaceWatch();
-    this.stopVfsWatch();
     this.navWatcher.dispose();
     this.frameTracker.dispose();
     this.frames.clear();
-    this.openWindows.clear();
     this.agentTurns.clear();
-    this.confirmations.clear();
-    this.linkLimiter.clearAll();
-    this.githubSyncLimiter.clearAll();
     this.failureLogLimiter.clearAll();
     this.okLogLimiter.clearAll();
   }
-}
-
-function toVfsErrorResult(
-  failure: unknown,
-  fallback: string,
-): { readonly ok: false; readonly error: string; readonly code?: string; readonly path?: string } {
-  const error = failure instanceof Error ? failure.message : fallback;
-  const code = failure instanceof FileError ? failure.reason : undefined;
-  const path = failure instanceof FileError ? failure.path : undefined;
-  return {
-    ok: false,
-    error,
-    ...(code ? { code } : {}),
-    ...(path !== undefined ? { path } : {}),
-  };
 }

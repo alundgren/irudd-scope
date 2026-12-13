@@ -1047,3 +1047,4 @@ requests return 503.
   `delete`, `glob`, or `grep` against an app tab's virtual filesystem, checking
   the `vfs` grant dynamically (returning 403 and logging `denied` when off) and
   recording `author: "cli"` in `app_vfs_revisions` and `app_capability_log`.
+  Writes on a paused app return HTTP 409 with `code: "app-paused"`.

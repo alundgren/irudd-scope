@@ -229,7 +229,7 @@ export function summarizeVfsOpsForLog(ops: readonly VfsOp[]): { method: string; 
 }
 
 export function summarizeVfsArgsForLog(method: string, args: unknown): unknown {
-  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+  if (!args || typeof args !== "object" || Array.isArray(args)) return {};
   const obj = args as Record<string, unknown>;
   if (method === "write") {
     const bytes = obj.bytes;
