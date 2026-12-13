@@ -67,6 +67,9 @@ export function useCanvas(tabId: string, onNotice: (text: string) => void) {
     try {
       const next = await window.scope.canvasRead(tabId);
       if (!next) throw new Error("This canvas is gone.");
+      // A change made while this read was on its way shows already and is not in `next`.
+      // Showing `next` would take it off the screen until the read after that change.
+      if (pending.current) return;
       confirmed.current = {
         "": next.board.version,
         ...Object.fromEntries(Object.entries(next.cards).map(([id, card]) => [id, card.version])),

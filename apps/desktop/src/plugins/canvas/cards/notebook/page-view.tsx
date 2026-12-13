@@ -6,10 +6,11 @@ import {
   type CanvasHistoryState,
   type CanvasImageMime,
   type CanvasOp,
+  type CanvasWriteResult,
   type CardContent,
 } from "../../contract.ts";
 import { applyOps } from "../../changes.ts";
-import { keyBetween } from "../../order.ts";
+import { byOrder, keyBetween } from "../../order.ts";
 import {
   blockOps,
   pageBlocks,
@@ -37,12 +38,15 @@ import { NotebookPageHeader } from "./page-header.tsx";
 import { NotebookSidebar, type SidebarDropPosition } from "./sidebar.tsx";
 
 const COMMIT_DEBOUNCE_MS = 600;
+/** How often a save that can wait looks again for reserved IDs or for main's names. */
+const SAVE_RETRY_MS = 50;
+/** After this many looks a save goes ahead without reserved IDs, and main names the blocks. */
+const SAVE_RETRIES = 20;
 const DELETE_NOTICE_MS = 6000;
 
 const DEFAULT_FORMAT: ActiveFormatState = {
   bold: false,
   italic: false,
-  code: false,
   href: null,
   blockType: "paragraph",
   headingLevel: null,
@@ -51,6 +55,26 @@ const DEFAULT_FORMAT: ActiveFormatState = {
 /** The rows the sidebar shows at the top level, which include a page whose parent is gone. */
 function topLevelPages(content: CardContent) {
   return flattenedTree(content).filter((row) => row.depth === 0);
+}
+
+/**
+ * The page to open once `targetId` and its subpages are deleted: its parent, or for a
+ * top-level page the top-level page listed before it. Null when no page would be left.
+ */
+export function pageAfterDelete(content: CardContent, targetId: string): string | null {
+  const target = content[targetId];
+  if (target?.type !== "page") return null;
+  const doomed = new Set([targetId, ...descendantsOf(content, targetId)]);
+  const kept = pagesOf(content).filter(([id]) => !doomed.has(id));
+  if (!kept.length) return null;
+  const parentId = (target as PageRecord).parentId;
+  if (parentId !== undefined && content[parentId]?.type === "page") return parentId;
+  const topLevel = topLevelPages(content).map((row) => row.id);
+  return (
+    topLevel[topLevel.indexOf(targetId) - 1] ??
+    topLevel.find((id) => id !== targetId) ??
+    kept[0]![0]
+  );
 }
 
 /**
@@ -87,28 +111,23 @@ function draftBlocks(prev: readonly Block[], stored: readonly StoredBlock[]): Bl
   });
 }
 
-/**
- * A block made when no reserved ID was left is saved under a `$` name, and main gives it its
- * ID. The saved block with the same place on the page is that block.
- */
-function namedByMain(saved: readonly StoredBlock[], stored: readonly StoredBlock[]) {
-  const names = new Map<string, string>();
-  if (!saved.some((block) => block.id.startsWith("$"))) return names;
-  const known = new Set(saved.map((block) => block.id));
-  const byOrder = new Map(
-    stored.filter((block) => !known.has(block.id)).map((block) => [block.order, block.id]),
+/** `next` with the blocks main has yet to name left as they were last saved. */
+function withUnnamed(saved: readonly StoredBlock[], next: readonly StoredBlock[]): StoredBlock[] {
+  const unnamed = saved.filter((block) => block.id.startsWith("$"));
+  const ids = new Set(unnamed.map((block) => block.id));
+  return [...next.filter((block) => !ids.has(block.id)), ...unnamed].sort((a, b) =>
+    byOrder(a.order, b.order),
   );
-  for (const block of saved) {
-    const id = block.id.startsWith("$") ? byOrder.get(block.order) : undefined;
-    if (id) names.set(block.id, id);
-  }
-  return names;
 }
 
+/** The blocks under the IDs main gave them, and their pictures under the IDs main gave those. */
 function rename<T extends Block>(blocks: readonly T[], names: ReadonlyMap<string, string>): T[] {
-  return blocks.map((block) =>
-    names.has(block.id) ? { ...block, id: names.get(block.id)! } : block,
-  );
+  return blocks.map((block) => {
+    const id = names.get(block.id);
+    const imageId = block.kind === "image" ? names.get(block.imageId) : undefined;
+    if (id === undefined && imageId === undefined) return block;
+    return { ...block, id: id ?? block.id, ...(imageId === undefined ? {} : { imageId }) };
+  });
 }
 
 /**
@@ -150,7 +169,7 @@ export function NotebookPageView({
   onBackToTree: () => void;
   onSelectPage: (pageId: string) => void;
   onOpenLightbox: (img: LightboxImage) => void;
-  write: (label: string, ops: CanvasOp[]) => void;
+  write: (label: string, ops: CanvasOp[]) => Promise<CanvasWriteResult> | void;
   step: (direction: "undo" | "redo") => void;
   newId: () => string;
   onFlush: (flush: () => void) => () => void;
@@ -196,11 +215,34 @@ export function NotebookPageView({
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Blocks this view saved that `content` does not show yet.
   const unseenRef = useRef(new Set<string>());
+  // The content the last save was worked out from. Its page is the one before that save, so
+  // a difference from `savedRef` there is this view's own save and not someone else's change.
+  const beforeSaveRef = useRef<CardContent | null>(null);
+
+  // How many times in a row a save has held off.
+  const waitsRef = useRef(0);
+  // The IDs main gave to `$` names this view saved, kept until `content` shows the blocks.
+  const mainIdsRef = useRef(new Map<string, string>());
+  // Main refused a save of new blocks, so the page here no longer matches what is saved.
+  const refusedRef = useRef(false);
+
+  /** Sends a save, and keeps the IDs main answers with for the blocks it had to name. */
+  const send = useCallback(
+    (label: string, ops: CanvasOp[]) => {
+      const sent = write(label, ops);
+      if (!sent || !ops.some((op) => op.id.startsWith("$"))) return;
+      void sent.then((result) => {
+        if (!result.ok) refusedRef.current = true;
+        else for (const [name, id] of Object.entries(result.refs)) mainIdsRef.current.set(name, id);
+      });
+    },
+    [write],
+  );
 
   /**
    * Saves the title and the changed blocks as one undo step and returns its ops. `extra`
-   * joins the same step. `canWait` lets a save from the typing timer hold off while main is
-   * still naming blocks.
+   * joins the same step. `canWait` lets a save that an edit asked for hold off while a new
+   * block has no reserved ID yet, or while main is still naming blocks.
    */
   const flushDraft = useCallback(
     (extra: CanvasOp[] = [], canWait = false): CanvasOp[] => {
@@ -210,10 +252,28 @@ export function NotebookPageView({
       const saved = savedRef.current;
       const current = contentRef.current;
       if (!pending.dirty && !extra.length) return [];
-      if (canWait && saved.blocks.some((block) => block.id.startsWith("$"))) {
-        timerRef.current = setTimeout(() => flushDraft([], true), 50);
+      // A block made when no reserved ID was left gets one now. Main then need not name it,
+      // and the save shows at once like any other.
+      const savedIds = new Set(saved.blocks.map((block) => block.id));
+      const isNew = (block: Block) => block.id.startsWith("$") && !savedIds.has(block.id);
+      const reserved = new Map<string, string>();
+      for (const block of pending.blocks.filter(isNew)) {
+        const id = newId();
+        if (id.startsWith("$")) break;
+        reserved.set(block.id, id);
+      }
+      if (reserved.size) {
+        pending.blocks = rename(pending.blocks, reserved);
+        setBlocksDraft(pending.blocks);
+      }
+      const unnamed = saved.blocks.some((block) => block.id.startsWith("$"));
+      const noId = pending.blocks.some(isNew) && waitsRef.current < SAVE_RETRIES;
+      if (canWait && (unnamed || noId)) {
+        waitsRef.current++;
+        timerRef.current = setTimeout(() => flushDraft([], true), SAVE_RETRY_MS);
         return [];
       }
+      waitsRef.current = 0;
       pending.dirty = false;
       // Someone deleted the page while it was open here; there is nothing left to save to.
       if (current[pending.pageId]?.type !== "page") return [];
@@ -222,20 +282,46 @@ export function NotebookPageView({
       if (title !== saved.title) ops.push({ op: "set", id: pending.pageId, fields: { title } });
       const next = blockOps(pending.pageId, saved.blocks, pending.blocks);
       const unseen = unseenRef.current;
+      // Only the change that made a block can use its `$` name. A later change to that block
+      // stays unsaved here until main has named it, and is saved then.
+      const mainNames = new Set(
+        saved.blocks.filter((block) => block.id.startsWith("$")).map((block) => block.id),
+      );
+      const held = next.ops.some((op) => mainNames.has(op.id));
+      if (held) {
+        pending.dirty = true;
+        timerRef.current = setTimeout(() => flushDraft([], true), SAVE_RETRY_MS);
+      }
       // A block someone else deleted in the meantime stays deleted.
       ops.push(
         ...next.ops.filter(
-          (op) => op.op === "put" || current[op.id] !== undefined || unseen.has(op.id),
+          (op) =>
+            !mainNames.has(op.id) &&
+            (op.op === "put" || current[op.id] !== undefined || unseen.has(op.id)),
         ),
       );
       if (!ops.length) return [];
       for (const op of ops) if (op.op === "put" && !op.id.startsWith("$")) unseen.add(op.id);
-      savedRef.current = { pageId: pending.pageId, title, blocks: next.blocks };
+      savedRef.current = {
+        pageId: pending.pageId,
+        title,
+        blocks: held ? withUnnamed(saved.blocks, next.blocks) : next.blocks,
+      };
+      beforeSaveRef.current = current;
       const all = [...ops, ...cleanupOps(current, ops, copies.imageIds())];
-      write(pending.label, all);
+      // A change with a block for main to name shows only once main has answered. Sent on
+      // its own, it does not hold back the rest of the save.
+      const forMain = all.filter((op) => op.id.startsWith("$"));
+      if (forMain.length && forMain.length < all.length) {
+        send(
+          pending.label,
+          all.filter((op) => !op.id.startsWith("$")),
+        );
+        send(pending.label, forMain);
+      } else send(pending.label, all);
       return all;
     },
-    [write],
+    [send, newId],
   );
 
   // Flush before tab close or unmount.
@@ -279,27 +365,47 @@ export function NotebookPageView({
       setPasteError(null);
       return;
     }
-    const names = namedByMain(savedRef.current.blocks, stored);
+    // React can run this for content drawn just before a save, after the save is made.
+    if (content === beforeSaveRef.current) return;
+    const names = new Map<string, string>();
+    for (const [name, id] of mainIdsRef.current) {
+      if (content[id] === undefined) continue;
+      names.set(name, id);
+      mainIdsRef.current.delete(name);
+    }
     if (names.size) {
       savedRef.current.blocks = rename(savedRef.current.blocks, names);
       pendingRef.current.blocks = rename(pendingRef.current.blocks, names);
       setBlocksDraft(pendingRef.current.blocks);
     }
+    if (refusedRef.current) {
+      refusedRef.current = false;
+      read();
+      return;
+    }
     // Unsaved typing wins until it is saved; the next read then shows both.
     if (pendingRef.current.dirty) return;
-    if (page.title !== savedRef.current.title || !sameBlocks(stored, savedRef.current.blocks))
-      read();
+    // A block this view saved can be missing from `content` for a moment: main has yet to
+    // name it, or it was saved together with such a block. That is not someone else's change.
+    const saved = savedRef.current.blocks;
+    const onItsWay = (block: StoredBlock) => block.id.startsWith("$") || unseen.has(block.id);
+    const known = saved.some(onItsWay) ? saved.filter((block) => !onItsWay(block)) : saved;
+    if (page.title !== savedRef.current.title || !sameBlocks(stored, known)) read();
   }, [content, pageId, page.title, flushDraft]);
 
   const scheduleCommit = useCallback(
     (nextTitle: string, nextBlocks: Block[], immediate: boolean, label: string) => {
       setDeleteNotice(null);
       pendingRef.current = { pageId, title: nextTitle, blocks: nextBlocks, label, dirty: true };
+      clearTimeout(timerRef.current);
       if (immediate) {
-        flushDraft();
+        // The save gives a block without a reserved ID its ID, which changes the blocks. The
+        // editor must first be given the blocks it asked for, so that save comes just after.
+        if (nextBlocks.some((block) => block.id.startsWith("$")))
+          timerRef.current = setTimeout(() => flushDraft([], true), 0);
+        else flushDraft([], true);
         return;
       }
-      clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => flushDraft([], true), COMMIT_DEBOUNCE_MS);
     },
     [flushDraft, pageId],
@@ -422,21 +528,12 @@ export function NotebookPageView({
       if (!editable) return;
       const target = content[targetId];
       if (target?.type !== "page") return;
+      const nextId = pageAfterDelete(content, targetId);
+      if (nextId === null) return;
       const doomed = new Set([targetId, ...descendantsOf(content, targetId)]);
-      const kept = pagesOf(content).filter(([id]) => !doomed.has(id));
-      if (!kept.length) return;
       // The blocks just saved go with their page. One that main has yet to name is left for
       // the next save to clear away, since only the change that made it can use its `$` name.
       const flushed = flushDraft().filter((op) => !op.id.startsWith("$"));
-      // The parent opens next; for a top-level page, the top-level page listed before it.
-      const parentId = (target as PageRecord).parentId;
-      const topLevel = topLevelPages(content).map((row) => row.id);
-      const nextId =
-        parentId !== undefined && content[parentId]?.type === "page"
-          ? parentId
-          : (topLevel[topLevel.indexOf(targetId) - 1] ??
-            topLevel.find((id) => id !== targetId) ??
-            kept[0]![0]);
       const label = doomed.size === 1 ? "Delete page" : "Delete pages";
       const dels = [...doomed].map((id): CanvasOp => ({ op: "del", id }));
       write(label, [...dels, ...cleanupOps(afterOps(content, flushed), dels, copies.imageIds())]);

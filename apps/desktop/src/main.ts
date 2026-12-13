@@ -156,6 +156,8 @@ async function main() {
     backgroundColor: "#1e4f40",
     titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
     autoHideMenuBar: true,
+    // macOS keeps a window inside the screen, and ui:inspect needs 1920×1080 on a smaller one.
+    enableLargerThanScreen: !app.isPackaged,
     icon,
     show: false,
     webPreferences: {

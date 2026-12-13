@@ -4,11 +4,15 @@ import type { CanvasOp, CardContent } from "../../contract.ts";
 import { keyBetween, keysBetween } from "../../order.ts";
 import type { CardTools } from "../types.ts";
 import {
+  clampImageWidth,
   extractHeadings,
   extractImageIds,
   extractPageLinks,
+  IMAGE_FLOATS,
   isRichKind,
   isSafeHref,
+  MAX_IMAGE_WIDTH,
+  MIN_IMAGE_WIDTH,
   normalizeInlines,
   pageBlocks,
   RICH_KINDS,
@@ -49,7 +53,6 @@ const InlineInput = Schema.Union([
     text: Text,
     bold: Schema.optionalKey(Schema.Boolean),
     italic: Schema.optionalKey(Schema.Boolean),
-    code: Schema.optionalKey(Schema.Boolean),
     href: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ type: Schema.Literal("pageLink"), pageId: RecordName }),
@@ -63,6 +66,8 @@ const BlockInput = Schema.Struct({
   lang: Schema.optionalKey(Schema.String),
   imageId: Schema.optionalKey(RecordName),
   caption: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MAX_IMAGE_CAPTION))),
+  width: Schema.optionalKey(Schema.Number),
+  float: Schema.optionalKey(Schema.Literals(IMAGE_FLOATS)),
 });
 type BlockInput = typeof BlockInput.Type;
 const BlockInputs = Schema.Array(BlockInput).check(Schema.isMaxLength(MAX_BLOCKS_PER_CHANGE));
@@ -194,7 +199,20 @@ function readBlock(
   if (kind === "image") {
     if (!input.imageId || work[input.imageId]?.type !== "image")
       throw new ToolError(`Image ${input.imageId ?? ""} does not exist in this notebook.`);
-    return { kind, imageId: input.imageId, caption: oneLine(input.caption ?? "") };
+    if (
+      input.width !== undefined &&
+      !(input.width >= MIN_IMAGE_WIDTH && input.width <= MAX_IMAGE_WIDTH)
+    )
+      throw new ToolError(
+        `An image width is ${MIN_IMAGE_WIDTH} to ${MAX_IMAGE_WIDTH} percent of the text width, not ${input.width}.`,
+      );
+    return {
+      kind,
+      imageId: input.imageId,
+      caption: oneLine(input.caption ?? ""),
+      ...(input.width === undefined ? {} : { width: clampImageWidth(input.width) }),
+      ...(input.float ? { float: input.float } : {}),
+    };
   }
   if (!isRichKind(kind)) throw new ToolError(`${kind} is not a block kind.`);
   if (input.text !== undefined && input.inlines !== undefined)
@@ -226,12 +244,7 @@ function describeBlock({ order: _order, ...block }: StoredBlock) {
   const only = inlines[0];
   const plain =
     inlines.length === 0 ||
-    (inlines.length === 1 &&
-      only?.type === "text" &&
-      !only.bold &&
-      !only.italic &&
-      !only.code &&
-      !only.href);
+    (inlines.length === 1 && only?.type === "text" && !only.bold && !only.italic && !only.href);
   return plain ? { id, kind, text: only?.type === "text" ? only.text : "" } : { id, kind, inlines };
 }
 
@@ -568,7 +581,7 @@ export function planNotebookEdit(content: CardContent, input: unknown) {
 }
 
 const BLOCK_FORMAT =
-  'A page is a list of blocks. A block is {"kind", ...}: kind paragraph, h1, h2, h3, quote, bullet or ordered takes "text" (plain) or "inlines" (formatted); kind code takes "text" and an optional "lang"; kind divider takes nothing; kind image takes "imageId" and an optional "caption". Inlines are {"type":"text","text",bold?,italic?,code?,href?} and {"type":"pageLink","pageId"}. One block is one line: list items that follow each other make a list, and there is no Markdown.';
+  'A page is a list of blocks. A block is {"kind", ...}: kind paragraph, h1, h2, h3, quote, bullet or ordered takes "text" (plain) or "inlines" (formatted); kind code takes "text" and an optional "lang"; kind divider takes nothing; kind image takes "imageId", an optional "caption", an optional "width" (20 to 100, percent of the text width; without it the image keeps its own size) and an optional "float" ("left" or "right", which lets the text after it flow beside it). Inlines are {"type":"text","text",bold?,italic?,href?} and {"type":"pageLink","pageId"}. One block is one line: list items that follow each other make a list, and there is no Markdown.';
 
 export const notebookTools: CardTools = {
   read: {

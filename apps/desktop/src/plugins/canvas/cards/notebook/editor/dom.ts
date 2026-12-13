@@ -31,7 +31,7 @@ function inlineKey(node: Inline, resolvePageTitle: ResolvePageTitle): string {
     const { title, missing } = resolvePageTitle(node.pageId);
     return `chip\n${node.pageId}\n${title}\n${missing}`;
   }
-  return `text\n${node.bold ? "b" : ""}${node.italic ? "i" : ""}${node.code ? "c" : ""}\n${node.href ?? ""}`;
+  return `text\n${node.bold ? "b" : ""}${node.italic ? "i" : ""}\n${node.href ?? ""}`;
 }
 
 function buildInline(doc: Document, node: Inline, resolvePageTitle: ResolvePageTitle): Node {
@@ -53,7 +53,6 @@ function buildInline(doc: Document, node: Inline, resolvePageTitle: ResolvePageT
     dom = el;
     return el;
   };
-  if (node.code) wrap("code", "nb-inline-code");
   if (node.italic) wrap("em");
   if (node.bold) wrap("strong");
   if (node.href) {
@@ -336,6 +335,27 @@ export function selectionRect(root: HTMLElement, sel: Sel): DOMRect | null {
     }
   }
   return caretRect(root, sel.focus);
+}
+
+/**
+ * How wide a line is drawn, in percent of the page text's width. With `dragged`, how wide
+ * it would be with that edge moved to `clientX`.
+ */
+export function lineWidth(
+  root: HTMLElement,
+  line: number,
+  dragged?: { edge: "left" | "right"; clientX: number },
+): number | null {
+  const el = lineElement(root, line);
+  const page = root.getBoundingClientRect().width;
+  if (!el || !page) return null;
+  const box = el.getBoundingClientRect();
+  const width = !dragged
+    ? box.width
+    : dragged.edge === "right"
+      ? dragged.clientX - box.left
+      : box.right - dragged.clientX;
+  return (width / page) * 100;
 }
 
 /** The line position under a pointer, falling back to the end of the nearest line. */

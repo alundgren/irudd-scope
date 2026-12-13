@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, Maximize2, Plus, Search, X } from "lucide-react";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
+import { HintButton } from "../../hint-button.tsx";
 import {
   CanvasSurface,
   CanvasSurfaceGrid,
@@ -444,45 +445,44 @@ export function NotebookTreeView({
                       ? `${(((matchCursor % search.matches.length) + search.matches.length) % search.matches.length) + 1}/${search.matches.length}`
                       : "No matches"}
                   </span>
-                  <Button
+                  <HintButton
                     size="icon-xs"
                     variant="ghost"
-                    aria-label="Previous match"
-                    title="Previous match · Shift+Enter"
+                    hint="Previous match"
+                    shortcut="shift+enter"
                     disabled={search.matches.length === 0}
                     onClick={() => stepMatch(-1)}
                   >
                     <ChevronUp />
-                  </Button>
-                  <Button
+                  </HintButton>
+                  <HintButton
                     size="icon-xs"
                     variant="ghost"
-                    aria-label="Next match"
-                    title="Next match · Enter"
+                    hint="Next match"
+                    shortcut="enter"
                     disabled={search.matches.length === 0}
                     onClick={() => stepMatch(1)}
                   >
                     <ChevronDown />
-                  </Button>
-                  <Button
+                  </HintButton>
+                  <HintButton
                     size="icon-xs"
                     variant="ghost"
-                    aria-label="Fit matches"
-                    title="Fit all matches"
+                    hint="Fit matches"
                     disabled={search.matches.length === 0}
                     onClick={fitMatches}
                   >
                     <Maximize2 />
-                  </Button>
-                  <Button
+                  </HintButton>
+                  <HintButton
                     size="icon-xs"
                     variant="ghost"
-                    aria-label="Clear search"
-                    title="Clear search · Escape"
+                    hint="Clear search"
+                    shortcut="escape"
                     onClick={() => onSearchQueryChange("")}
                   >
                     <X />
-                  </Button>
+                  </HintButton>
                 </>
               )}
             </div>

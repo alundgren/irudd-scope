@@ -26,6 +26,7 @@ import {
   insertLines,
   insertPageLink,
   insertText,
+  setImageLayout,
   setLineKind,
   setLink,
   sliceLines,
@@ -134,6 +135,48 @@ describe("notebook blocks", () => {
     expect(() =>
       notebookCard.validate({ type: "page", order: "V", title: "Old", body: "# Markdown" }),
     ).toThrow();
+    // Code is a block of its own, never a mark on text inside a line.
+    expect(() => notebookCard.validate(text({ text: "x", code: true }))).toThrow();
+  });
+
+  test("an image saves its width and float, and drops them when they are taken away", () => {
+    const image = (extra: Record<string, unknown>) => ({
+      type: "block",
+      page: PAGE,
+      order: "V",
+      kind: "image",
+      imageId: "img00001",
+      caption: "",
+      ...extra,
+    });
+    expect(() => notebookCard.validate(image({ width: 40, float: "left" }))).not.toThrow();
+    expect(() => notebookCard.validate(image({ width: 19 }))).toThrow();
+    expect(() => notebookCard.validate(image({ width: 101 }))).toThrow();
+    expect(() => notebookCard.validate(image({ width: 40.5 }))).toThrow();
+    expect(() => notebookCard.validate(image({ float: "center" }))).toThrow();
+
+    const plain = lines("![Rings](canvas-image:img00001)");
+    const sized = setImageLayout(plain, 0, { width: 44.6, float: "right" });
+    expect(sized[0]).toMatchObject({ width: 45, float: "right" });
+    expect(setImageLayout(sized, 0, { width: 5 })[0]).toMatchObject({ width: 20 });
+    expect(setImageLayout(sized, 0, { width: 45 })).toBe(sized);
+    expect(setImageLayout(lines("Text"), 0, { width: 50 })).toEqual(lines("Text"));
+
+    const first = save(
+      page,
+      assignIds(sized, () => "blk00001"),
+    );
+    expect(first.content.blk00001).toMatchObject({ width: 45, float: "right" });
+    const back = setImageLayout(sized, 0, { width: null, float: null });
+    const second = save(
+      first.content,
+      assignIds(back, () => "blk00001"),
+    );
+    expect(second.ops).toEqual([
+      { op: "set", id: "blk00001", fields: { width: null, float: null } },
+    ]);
+    expect(second.content.blk00001).not.toHaveProperty("width");
+    expect(second.content.blk00001).not.toHaveProperty("float");
   });
 
   test("saving writes only the blocks and fields that changed", () => {

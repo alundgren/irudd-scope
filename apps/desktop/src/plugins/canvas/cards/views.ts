@@ -3,6 +3,7 @@ import type {
   CanvasCamera,
   CanvasHistoryState,
   CanvasOp,
+  CanvasWriteResult,
   CardContent,
   NotebookViewState,
 } from "../contract.ts";
@@ -28,7 +29,8 @@ export type CardEditorProps = {
   camera: CanvasCamera;
   onCamera: (camera: CanvasCamera) => void;
   onBack?: () => void;
-  write: (label: string, ops: CanvasOp[]) => void;
+  /** Main's answer holds the IDs it gave to the `$` names in the ops. */
+  write: (label: string, ops: CanvasOp[]) => Promise<CanvasWriteResult> | void;
   step: (direction: "undo" | "redo") => void;
   /** An ID main has reserved for this canvas, so a new record shows before main confirms it. */
   newId: () => string;

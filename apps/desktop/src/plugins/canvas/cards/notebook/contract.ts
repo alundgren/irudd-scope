@@ -8,7 +8,7 @@ import {
 } from "../../contract.ts";
 import { byOrder } from "../../order.ts";
 import type { CardTypeContract } from "../types.ts";
-import { RICH_KINDS, SAFE_HREF } from "./blocks.ts";
+import { IMAGE_FLOATS, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, RICH_KINDS, SAFE_HREF } from "./blocks.ts";
 
 export const MAX_PAGE_TITLE = 160;
 /** The most characters in one run of text, or in one code block. */
@@ -45,7 +45,6 @@ const TextRun = Schema.Struct({
   ),
   bold: Mark,
   italic: Mark,
-  code: Mark,
   href: Schema.optionalKey(
     Schema.String.check(Schema.isMaxLength(2000), Schema.isPattern(SAFE_HREF)),
   ),
@@ -79,6 +78,10 @@ export const BlockRecord = Schema.Union([
       Schema.isMaxLength(MAX_IMAGE_CAPTION),
       Schema.isPattern(/^[^\r\n]*$/),
     ),
+    width: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: MIN_IMAGE_WIDTH, maximum: MAX_IMAGE_WIDTH })),
+    ),
+    float: Schema.optionalKey(Schema.Literals(IMAGE_FLOATS)),
   }),
 ]);
 

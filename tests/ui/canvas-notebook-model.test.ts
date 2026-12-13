@@ -259,6 +259,22 @@ describe("notebook Card Chat tools", () => {
       if (!id.startsWith("$")) notebookCard.validate(record);
   });
 
+  test("an image block takes a width and a float, and refuses a width out of range", () => {
+    const content = sampleNotebook();
+    const image = pageBlocks(content, "jup00001").find((block) => block.kind === "image")!;
+    const block = { kind: "image", imageId: "img00001", caption: "Io plume" };
+    const edited = apply(content, [
+      { action: "update_block", id: image.id, block: { ...block, width: 40, float: "right" } },
+    ]);
+    expect(edited.content[image.id]).toMatchObject({ width: 40, float: "right" });
+    notebookCard.validate(edited.content[image.id]!);
+
+    const tooWide = notebookTools.plan(content, [
+      { action: "update_block", id: image.id, block: { ...block, width: 250 } },
+    ]);
+    expect(tooWide).toMatchObject({ error: expect.stringContaining("20 to 100 percent") });
+  });
+
   test("refuses changes that point at something missing or would break the tree", () => {
     const content = sampleNotebook();
     const refused = (changes: unknown) => "error" in notebookTools.plan(content, changes);

@@ -1,4 +1,11 @@
-import { isSafeHref, normalizeInlines, type Inline, type TextRun } from "../blocks.ts";
+import {
+  clampImageWidth,
+  isSafeHref,
+  normalizeInlines,
+  type ImageFloat,
+  type Inline,
+  type TextRun,
+} from "../blocks.ts";
 import {
   atomSel,
   caret,
@@ -34,7 +41,6 @@ export type Edit = { lines: Line[]; sel: Sel };
 export type ActiveFormatState = {
   bold: boolean;
   italic: boolean;
-  code: boolean;
   href: string | null;
   blockType:
     | "paragraph"
@@ -75,8 +81,11 @@ function replaceLines(lines: Line[], index: number, count: number, ...next: Line
   return out;
 }
 
+// Saved code can hold Windows line ends, and a line of rich text can hold no line end at all.
+const ROW_END = /\r\n?|\n/;
+
 function oneLine(text: string): string {
-  return text.replace(/\r\n?|\n/g, " ");
+  return text.replace(new RegExp(ROW_END, "g"), " ");
 }
 
 function textRun(text: string, marks: Marks = {}): Inline[] {
@@ -105,7 +114,7 @@ function joinLines(a: TextLine, b: TextLine): TextLine {
 
 /** One line per row of a code block. The first row is still the block the code was. */
 function codeRows(line: CodeLine, kind: RichKind): RichLine[] {
-  return line.text.split("\n").map((row, i) => {
+  return line.text.split(ROW_END).map((row, i) => {
     const next: RichLine = { kind, inlines: textRun(row) };
     return i === 0 ? same(line, next) : next;
   });
@@ -134,7 +143,6 @@ export function marksAt(inlines: readonly Inline[], offset: number): Marks {
   const marks: Marks = {};
   if (source.bold) marks.bold = true;
   if (source.italic) marks.italic = true;
-  if (source.code) marks.code = true;
   if (prev?.type === "text" && next?.type === "text" && prev.href && prev.href === next.href) {
     marks.href = prev.href;
   }
@@ -449,8 +457,8 @@ function mapRuns(lines: Line[], ranges: RichRange[], change: (run: TextRun) => T
   return out;
 }
 
-/** Turns bold, italic or inline code on for the selection, or off when all of it has it. */
-export function toggleMark(lines: Line[], sel: Sel, mark: "bold" | "italic" | "code"): Edit {
+/** Turns bold or italic on for the selection, or off when all of it has it. */
+export function toggleMark(lines: Line[], sel: Sel, mark: "bold" | "italic"): Edit {
   const ranges = richRanges(lines, sel);
   const runs = selectedRuns(lines, ranges);
   if (!runs.length) return { lines, sel };
@@ -589,9 +597,8 @@ export function setLineKind(lines: Line[], sel: Sel, target: BlockTargetKind): E
     }
     out.push(...codeRows(line, richKind));
     moved[i] = (offset) => {
-      const before = line.text.slice(0, offset);
-      const row = before.split("\n").length - 1;
-      return { line: base + row, offset: offset - (before.lastIndexOf("\n") + 1) };
+      const rows = line.text.slice(0, offset).split(ROW_END);
+      return { line: base + rows.length - 1, offset: rows.at(-1)!.length };
     };
   });
 
@@ -671,7 +678,7 @@ export function insertLines(lines: Line[], sel: Sel, content: readonly Line[]): 
     // Plain pasted text takes the marks around the caret, like typed text does.
     const inherited = marksAt(current.inlines, pos.offset);
     const styled = only.inlines.map((n) =>
-      n.type === "text" && !n.bold && !n.italic && !n.code && !n.href ? { ...inherited, ...n } : n,
+      n.type === "text" && !n.bold && !n.italic && !n.href ? { ...inherited, ...n } : n,
     );
     const inlines = spliceInlines(current.inlines, pos.offset, pos.offset, styled);
     return {
@@ -781,6 +788,21 @@ export function setImageCaption(lines: Line[], index: number, caption: string): 
   return line?.kind === "image" ? replaceLines(lines, index, 1, { ...line, caption }) : lines;
 }
 
+/** A change to an image's width or float. `null` takes the setting away. */
+export type ImageLayout = { width?: number | null; float?: ImageFloat | null };
+
+export function setImageLayout(lines: Line[], index: number, layout: ImageLayout): Line[] {
+  const line = lines[index];
+  if (line?.kind !== "image") return lines;
+  const next = { ...line };
+  if (layout.width === null) delete next.width;
+  else if (layout.width !== undefined) next.width = clampImageWidth(layout.width);
+  if (layout.float === null) delete next.float;
+  else if (layout.float !== undefined) next.float = layout.float;
+  if (next.width === line.width && next.float === line.float) return lines;
+  return replaceLines(lines, index, 1, next);
+}
+
 /** The selected content as lines of its own, for copy and cut. */
 export function sliceLines(lines: Line[], sel: Sel): Line[] {
   const { from, to } = selRange(sel);
@@ -826,7 +848,7 @@ export function activeFormat(
                 : kind,
     headingLevel: heading ? (Number(kind[1]) as 1 | 2 | 3) : null,
   };
-  const none = { bold: false, italic: false, code: false, href: null, ...block };
+  const none = { bold: false, italic: false, href: null, ...block };
   if (!sel) return none;
 
   if (isCollapsed(sel)) {
@@ -837,7 +859,6 @@ export function activeFormat(
     return {
       bold: Boolean(marks.bold),
       italic: Boolean(marks.italic),
-      code: Boolean(marks.code),
       href: linked?.type === "text" ? (linked.href ?? null) : null,
       ...block,
     };
@@ -848,7 +869,6 @@ export function activeFormat(
   return {
     bold: runs.every((run) => Boolean(run.bold)),
     italic: runs.every((run) => Boolean(run.italic)),
-    code: runs.every((run) => Boolean(run.code)),
     href: href && runs.every((run) => run.href === href) ? href : null,
     ...block,
   };

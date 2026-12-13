@@ -183,3 +183,44 @@ export function checkAutoFocusJsx(rel: string, source: string): string[] {
   }
   return failures;
 }
+
+const DISABLED_SELECTOR = /:disabled|\[disabled\b|\[aria-disabled\b|\[data-disabled\b/;
+
+/** A disabled control is shown by depth and outline. Fading it also fades its words. */
+export function checkDisabledCss(rel: string, css: string): string[] {
+  const failures: string[] = [];
+  for (const rule of parseCssRules(css).rules) {
+    const disabled = rule.selector
+      .split(",")
+      // `:not(:disabled)` styles the enabled control, and a slider has no words to fade.
+      .filter((part) => DISABLED_SELECTOR.test(part.replace(/:not\([^)]*\)/g, "")))
+      .filter((part) => !/input\[type="range"\]/.test(part));
+    if (!disabled.length) continue;
+    const opacity = /(?:^|;)\s*opacity\s*:\s*([^;]+)/i.exec(rule.body)?.[1]?.trim();
+    if (opacity === undefined || Number(opacity) === 1 || opacity === "100%") continue;
+    failures.push(
+      `${rel}:${rule.line}: opacity ${opacity} on disabled "${disabled[0]!.trim()}" fades its words — show disabled with a dashed outline and a matte surface instead`,
+    );
+  }
+  return failures;
+}
+
+/**
+ * A `title` on a control is the browser's own hover text. It shows after a wait the app
+ * cannot set, so it is slower than the hints of the controls beside it.
+ */
+export function checkNativeTitleJsx(rel: string, source: string): string[] {
+  const failures: string[] = [];
+  const withoutComments = source
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\r\n]/g, " "))
+    .replace(/\/\/[^\r\n]*/g, (m) => " ".repeat(m.length));
+  for (const match of withoutComments.matchAll(/\stitle=["{]/g)) {
+    const before = withoutComments.slice(0, match.index + 1);
+    const tag = [...before.matchAll(/<([A-Za-z][\w.]*)\s/g)].at(-1)?.[1];
+    if (!tag || !/^(button|a|input|summary)$|Button$|Trigger$/.test(tag)) continue;
+    failures.push(
+      `${rel}:${lineAt(withoutComments, match.index + 1)}: native title on <${tag}> — use a Tooltip so the hint shows after the same wait as the others`,
+    );
+  }
+  return failures;
+}

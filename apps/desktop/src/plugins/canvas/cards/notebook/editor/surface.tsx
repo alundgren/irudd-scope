@@ -16,7 +16,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { Maximize2, Trash2 } from "lucide-react";
-import { Button } from "../../../../../renderer/components/ui/button.tsx";
+import { HintButton } from "../../../hint-button.tsx";
 import type { CanvasImageMime, CardContent } from "../../../contract.ts";
 import type { ImageRecord, PageRecord } from "../contract.ts";
 import type { Block } from "../blocks.ts";
@@ -142,17 +142,27 @@ function DividerView({
     >
       <hr className="nb-divider" />
       {editable && (
-        <Button
+        <HintButton
           size="icon-xs"
           variant="ghost"
-          aria-label="Remove divider"
-          title="Remove divider"
+          hint="Remove divider"
           onClick={() => api.removeBlock(index)}
         >
           <Trash2 />
-        </Button>
+        </HintButton>
       )}
     </div>
+  );
+}
+
+/** The corner of an image that is dragged to make it wider or narrower. */
+function ResizeHandle({ index }: { index: number }) {
+  return usePart(
+    notebookEditor,
+    "image-handle",
+    { value: String(index) },
+    { className: "nb-editor-img-resize" },
+    "span",
   );
 }
 
@@ -161,6 +171,7 @@ function ImageView({
   index,
   selected,
   editable,
+  draftWidth,
   record,
   src,
   onOpenLightbox,
@@ -169,11 +180,14 @@ function ImageView({
   index: number;
   selected: boolean;
   editable: boolean;
+  /** The width under the pointer while the corner is dragged. */
+  draftWidth: number | undefined;
   record: ImageRecord | undefined;
   src: string | undefined;
   onOpenLightbox: (img: LightboxImage) => void;
 }) {
   const api = useEditorApi();
+  const width = draftWidth ?? line.width;
   return (
     <figure
       className="nb-editor-figure"
@@ -181,9 +195,12 @@ function ImageView({
       data-line={index}
       data-atom=""
       data-selected={selected ? "true" : undefined}
+      data-float={line.float}
+      data-sized={width === undefined ? undefined : ""}
+      data-resizing={draftWidth === undefined ? undefined : ""}
+      style={width === undefined ? undefined : { width: `${width}%` }}
       onMouseDown={(event: MouseEvent<HTMLElement>) => {
-        const target = event.target as Element;
-        if (isControl(target) || target.closest("img")) return;
+        if (isControl(event.target)) return;
         event.preventDefault();
         api.selectBlock(index);
       }}
@@ -197,7 +214,7 @@ function ImageView({
             width={record?.w}
             height={record?.h}
             draggable={false}
-            onClick={() => onOpenLightbox({ src, caption: line.caption })}
+            onDoubleClick={() => onOpenLightbox({ src, caption: line.caption })}
           />
         ) : (
           <div className="nb-read-img-placeholder" role="status">
@@ -206,26 +223,21 @@ function ImageView({
         )}
         <div className="nb-editor-img-actions fm-dark">
           {src && (
-            <Button
+            <HintButton
               size="icon-xs"
-              aria-label="Inspect image"
-              title="Inspect image"
+              hint="Inspect image"
               onClick={() => onOpenLightbox({ src, caption: line.caption })}
             >
               <Maximize2 />
-            </Button>
+            </HintButton>
           )}
           {editable && (
-            <Button
-              size="icon-xs"
-              aria-label="Remove image"
-              title="Remove image"
-              onClick={() => api.removeBlock(index)}
-            >
+            <HintButton size="icon-xs" hint="Remove image" onClick={() => api.removeBlock(index)}>
               <Trash2 />
-            </Button>
+            </HintButton>
           )}
         </div>
+        {editable && src && <ResizeHandle index={index} />}
       </div>
       <input
         type="text"
@@ -252,6 +264,7 @@ type PageTextState = {
   composing: number | null;
   selected: number | null;
   editable: boolean;
+  resizing: { line: number; width: number } | null;
 };
 
 type Pictures = {
@@ -261,7 +274,7 @@ type Pictures = {
 };
 
 function drawLines(
-  { lines, composing, selected, editable }: PageTextState,
+  { lines, composing, selected, editable, resizing }: PageTextState,
   resolvePageTitle: ResolvePageTitle,
   { content, blobUrls, onOpenLightbox }: Pictures,
 ): ReactNode[] {
@@ -299,6 +312,7 @@ function drawLines(
         index={index}
         selected={selected === index}
         editable={editable}
+        draftWidth={resizing?.line === index ? resizing.width : undefined}
         record={record}
         src={record ? blobUrls[record.blobId] : undefined}
         onOpenLightbox={onOpenLightbox}
@@ -397,10 +411,10 @@ function FormatReport({
   format: ActiveFormatState;
   onChange: (format: ActiveFormatState) => void;
 }) {
-  const { bold, italic, code, href, blockType, headingLevel } = format;
+  const { bold, italic, href, blockType, headingLevel } = format;
   useEffect(
-    () => onChange({ bold, italic, code, href, blockType, headingLevel }),
-    [onChange, bold, italic, code, href, blockType, headingLevel],
+    () => onChange({ bold, italic, href, blockType, headingLevel }),
+    [onChange, bold, italic, href, blockType, headingLevel],
   );
   return null;
 }

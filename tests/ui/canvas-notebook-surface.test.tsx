@@ -174,6 +174,9 @@ describe("NotebookEditor UI surface", () => {
     expect(screen.getByRole("button", { name: /tree/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Hide pages" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Bold" })).toBeTruthy();
+    // Code is a block of its own; there is no code formatting inside a line.
+    expect(screen.getByRole("button", { name: "Code block" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Inline code" })).toBeNull();
     expect(screen.getByText("Esc · Tree")).toBeTruthy();
 
     // Ctrl+\ hides and shows the putty Pages sidebar.

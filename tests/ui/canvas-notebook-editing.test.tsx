@@ -511,6 +511,66 @@ test("the link form takes focus, and Escape gives the selection back to the text
   expect(body()).toBe("Hello World");
 });
 
+test("a selected image gets buttons that float it and change its width", () => {
+  open("Before\n\n![Rings](canvas-image:img00001)\n\nAfter");
+  const figure = () => editor().querySelector("figure")!;
+  expect(screen.queryByRole("toolbar", { name: "Image layout" })).toBeNull();
+  fireEvent.mouseDown(figure());
+  const bar = () => screen.getByRole("toolbar", { name: "Image layout" });
+  const button = (name: string) => within(bar()).getByRole("button", { name });
+  expect(button("Place on own row").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Reset size").getAttribute("aria-disabled")).toBe("true");
+
+  fireEvent.click(button("Float left"));
+  expect(saved[1]).toMatchObject({ kind: "image", float: "left" });
+  expect(figure().dataset.float).toBe("left");
+
+  // Nothing has a size in this test page, so an image with no set width counts as full width.
+  fireEvent.click(button("Shrink"));
+  expect(saved[1]).toMatchObject({ width: 90 });
+  expect(figure().style.width).toBe("90%");
+  fireEvent.click(button("Enlarge"));
+  expect(saved[1]).toMatchObject({ width: 100 });
+  expect(button("Enlarge").getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(button("Enlarge"));
+
+  fireEvent.click(button("Reset size"));
+  fireEvent.click(button("Place on own row"));
+  expect(saved[1]).toEqual({
+    id: saved[1]!.id,
+    kind: "image",
+    imageId: "img00001",
+    caption: "Rings",
+  });
+  expect(steps.map((step) => step.label)).toEqual([
+    "Move image",
+    "Resize image",
+    "Resize image",
+    "Resize image",
+    "Move image",
+  ]);
+  // The image stays selected through all of it, so the buttons stay.
+  expect(bar()).toBeTruthy();
+});
+
+test("Shrink is switched off for a picture drawn narrower than the narrowest width", () => {
+  open("Before\n\n![Dot](canvas-image:img00001)");
+  const figure = editor().querySelector("figure")!;
+  const box = (width: number) => ({ width, left: 0, right: width }) as DOMRect;
+  vi.spyOn(editor(), "getBoundingClientRect").mockReturnValue(box(700));
+  vi.spyOn(figure, "getBoundingClientRect").mockReturnValue(box(60));
+  fireEvent.mouseDown(figure);
+  const bar = screen.getByRole("toolbar", { name: "Image layout" });
+  const button = (name: string) => within(bar).getByRole("button", { name });
+
+  expect(button("Shrink").getAttribute("aria-disabled")).toBe("true");
+  expect(button("Enlarge").getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(button("Shrink"));
+  expect(saved[1]).not.toHaveProperty("width");
+  fireEvent.click(button("Enlarge"));
+  expect(saved[1]).toMatchObject({ width: 20 });
+});
+
 test("closing the formatting toolbar from one of its buttons puts focus back in the text", () => {
   open("Hello World");
   select(0, 0, 0, 5);

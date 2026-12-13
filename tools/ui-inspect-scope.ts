@@ -55,6 +55,7 @@ async function main(): Promise<number> {
       screenshots: { type: "string", default: join(root, ".scope-dev", "ui-inspect") },
       blur: { type: "boolean", default: false },
       "disable-gpu": { type: "boolean", default: false },
+      hidden: { type: "boolean", default: false },
       "no-probes": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
     },
@@ -72,7 +73,10 @@ async function main(): Promise<number> {
   }
   if (values.screenshots) mkdirSync(values.screenshots, { recursive: true });
 
-  const session = await launchIsolatedScope(root, { disableGpu: values["disable-gpu"] });
+  const session = await launchIsolatedScope(root, {
+    disableGpu: values["disable-gpu"],
+    hidden: values.hidden,
+  });
   const reports: RunReport[] = [];
   let succeeded = false;
   try {

@@ -12,6 +12,7 @@ import { Input } from "../../renderer/components/ui/input.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../../renderer/components/ui/menu.tsx";
 import { cardTypes } from "./cards/registry.ts";
 import type { CanvasHistoryState } from "./contract.ts";
+import { HintButton } from "./hint-button.tsx";
 
 function CanvasName({ name, onRename }: { name: string; onRename: (name: string) => void }) {
   return (
@@ -69,26 +70,28 @@ export function HistoryButtons({
 }) {
   return (
     <>
-      <Button
+      <HintButton
         size="icon-xs"
         variant="ghost"
-        aria-label={history?.undoLabel ? `Undo ${history.undoLabel}` : "Undo"}
-        title="Undo · Ctrl+Z"
+        hint="Undo"
+        label={history?.undoLabel ? `Undo ${history.undoLabel}` : undefined}
+        shortcut="mod+z"
         disabled={!history?.canUndo}
         onClick={() => onStep("undo")}
       >
         <Undo2 />
-      </Button>
-      <Button
+      </HintButton>
+      <HintButton
         size="icon-xs"
         variant="ghost"
-        aria-label={history?.redoLabel ? `Redo ${history.redoLabel}` : "Redo"}
-        title="Redo · Ctrl+Shift+Z"
+        hint="Redo"
+        label={history?.redoLabel ? `Redo ${history.redoLabel}` : undefined}
+        shortcut="mod+shift+z"
         disabled={!history?.canRedo}
         onClick={() => onStep("redo")}
       >
         <Redo2 />
-      </Button>
+      </HintButton>
     </>
   );
 }

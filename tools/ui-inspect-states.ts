@@ -182,6 +182,52 @@ export async function clickSearchAction(page: Page, name: string) {
   await item.click();
 }
 
+/** Opens a page of a new Notebook card, with a heading, a list, text and a picture on it. */
+async function openNotebookPage(page: Page) {
+  const pane = page.locator('[role="tabpanel"]:not([hidden])');
+  if (
+    await pane
+      .locator(".nb-page-shell")
+      .isVisible()
+      .catch(() => false)
+  )
+    return;
+  // A canvas of its own, so the card to open is the only one on its board.
+  await page.getByRole("button", { name: "Search and controls" }).click();
+  await clickSearchAction(page, "New canvas");
+  await pane.locator(".canvas-surface").waitFor({ state: "visible", timeout: 10_000 });
+  await pane.getByRole("button", { name: "Add card" }).click();
+  await page.getByRole("menuitem", { name: "Notebook", exact: true }).click();
+  await pane.locator(".canvas-card-body").first().dblclick();
+  await pane.getByRole("button", { name: /create first page/i }).click();
+  const title = pane.getByLabel("Page title", { exact: true });
+  await title.fill("Field notes");
+  await title.press("Enter");
+  await page.keyboard.type("# Findings");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("1. Brushed aluminium strip");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Putty enamel cabinet");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await pane.locator(".nb-editor-content").evaluate(async (editor) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 160;
+    canvas.getContext("2d")!.fillRect(0, 0, 320, 160);
+    const blob: Blob = await new Promise((done) =>
+      canvas.toBlob((made) => done(made!), "image/png"),
+    );
+    const data = new DataTransfer();
+    data.items.add(new File([blob], "picture.png", { type: "image/png" }));
+    editor.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }),
+    );
+  });
+  await pane.locator(".nb-editor-content figure img").waitFor({ timeout: 10_000 });
+  await page.keyboard.type("Synthetic text under the picture.");
+}
+
 export function scopeStates(): Record<string, StateStep> {
   return {
     "workspace-document": async ({ page }) => {
@@ -295,6 +341,17 @@ export function scopeStates(): Record<string, StateStep> {
         }
       }
     },
+    "notebook-page": async ({ page }) => {
+      await closeOverlays(page);
+      await openNotebookPage(page);
+    },
+    "notebook-tree": async ({ page }) => {
+      await closeOverlays(page);
+      await openNotebookPage(page);
+      const pane = page.locator('[role="tabpanel"]:not([hidden])');
+      await pane.getByRole("button", { name: "Tree", exact: true }).click();
+      await pane.locator("[data-page-id]").first().waitFor({ state: "visible", timeout: 10_000 });
+    },
     folder: async ({ page }) => {
       await closeOverlays(page);
       await page.getByRole("tab", { name: "App", exact: true }).click();
@@ -305,7 +362,7 @@ export function scopeStates(): Record<string, StateStep> {
 
 export async function launchIsolatedScope(
   appRoot: string,
-  options?: { disableGpu?: boolean; folderDir?: string; prefix?: string },
+  options?: { disableGpu?: boolean; hidden?: boolean; folderDir?: string; prefix?: string },
 ): Promise<IsolatedScopeSession> {
   const dataDir = mkdtempSync(join(tmpdir(), options?.prefix ?? "scope-ui-inspect-"));
   const homeDir = join(dataDir, "home");
@@ -335,13 +392,15 @@ export async function launchIsolatedScope(
     SCOPE_SESSION_CREDENTIALS: "1",
     SCOPE_MEMORY_DIR: join(dataDir, "memory"),
     SCOPE_TEST_SCRIPTED_CHAT: "1",
-    SCOPE_TEST_HIDE_WINDOW: "0",
+    SCOPE_TEST_HIDE_WINDOW: options?.hidden ? "1" : "0",
   });
 
   const display = process.platform === "linux" ? await testDisplay() : undefined;
   if (display) env.DISPLAY = display.display;
 
-  const args = [resolve(appRoot, "apps", "desktop")];
+  // The graphics card redraws the part under the pointer with slightly different edges than
+  // it drew the whole window with, which the probes would report as a state that stayed on.
+  const args = [resolve(appRoot, "apps", "desktop"), "--disable-gpu-rasterization"];
   if (options?.disableGpu) args.push("--disable-gpu");
 
   const app = await _electron.launch({

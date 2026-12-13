@@ -1,6 +1,11 @@
 import { memo, useMemo } from "react";
 import { Image as ImageIcon, Minus, Plus } from "lucide-react";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "../../../../renderer/components/ui/tooltip.tsx";
 import type { CardContent } from "../../contract.ts";
 import type { ImageRecord, PageRecord } from "./contract.ts";
 import { extractHeadings, extractImageIds, extractPlainText, pageBlocks } from "./blocks.ts";
@@ -250,40 +255,43 @@ export const NotebookTreeNode = memo(function NotebookTreeNode({
       )}
 
       {hasChildren && (
-        <button
-          type="button"
-          className="nb-collapse-btn"
-          data-collapsed={node.collapsed ? "true" : undefined}
-          data-hidden-matches={hiddenMatchCount > 0 ? "true" : undefined}
-          aria-expanded={!node.collapsed}
-          aria-label={
-            node.collapsed
-              ? `Expand ${plural(node.totalDescendants, "subpage", "subpages")}${hiddenMatchCount > 0 ? `, ${plural(hiddenMatchCount, "match", "matches")} inside` : ""}`
-              : `Collapse subpages of ${node.page.title}`
-          }
-          title={
-            node.collapsed
+        <Tooltip type="description">
+          <TooltipTrigger
+            className="nb-collapse-btn"
+            data-collapsed={node.collapsed ? "true" : undefined}
+            data-hidden-matches={hiddenMatchCount > 0 ? "true" : undefined}
+            aria-expanded={!node.collapsed}
+            aria-label={
+              node.collapsed
+                ? `Expand ${plural(node.totalDescendants, "subpage", "subpages")}${hiddenMatchCount > 0 ? `, ${plural(hiddenMatchCount, "match", "matches")} inside` : ""}`
+                : `Collapse subpages of ${node.page.title}`
+            }
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleCollapse(node.id);
+            }}
+          >
+            {node.collapsed ? (
+              <>
+                <Plus className="nb-collapse-icon" aria-hidden="true" />
+                <span>{node.totalDescendants}</span>
+                {hiddenMatchCount > 0 && (
+                  <span className="nb-hidden-hits">· {hiddenMatchCount}</span>
+                )}
+              </>
+            ) : (
+              <Minus className="nb-collapse-icon" aria-hidden="true" />
+            )}
+          </TooltipTrigger>
+          <TooltipContent side="bottom">
+            {node.collapsed
               ? hiddenMatchCount > 0
                 ? `${plural(node.totalDescendants, "subpage", "subpages")} · ${plural(hiddenMatchCount, "match", "matches")} inside`
                 : `Show ${plural(node.totalDescendants, "subpage", "subpages")}`
-              : "Collapse branch"
-          }
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggleCollapse(node.id);
-          }}
-        >
-          {node.collapsed ? (
-            <>
-              <Plus className="nb-collapse-icon" aria-hidden="true" />
-              <span>{node.totalDescendants}</span>
-              {hiddenMatchCount > 0 && <span className="nb-hidden-hits">· {hiddenMatchCount}</span>}
-            </>
-          ) : (
-            <Minus className="nb-collapse-icon" aria-hidden="true" />
-          )}
-        </button>
+              : "Collapse branch"}
+          </TooltipContent>
+        </Tooltip>
       )}
     </article>
   );

@@ -6,7 +6,6 @@ import { useMemo, useState } from "react";
 import {
   Bold,
   Code,
-  FileCode,
   Heading1,
   Heading2,
   Heading3,
@@ -15,99 +14,172 @@ import {
   List,
   ListOrdered,
   Minus,
+  PanelLeft,
+  PanelRight,
+  PanelTop,
+  Plus,
   Quote,
+  RotateCcw,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "../../../../../renderer/components/ui/button.tsx";
 import { Input } from "../../../../../renderer/components/ui/input.tsx";
 import { Popover, PopoverContent } from "../../../../../renderer/components/ui/popover.tsx";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from "../../../../../renderer/components/ui/tooltip.tsx";
 import { useEditorApi } from "./api-context.ts";
 import type { ActiveFormatState, BlockTargetKind } from "./commands.ts";
-import { notebookEditor, type NotebookEditorState, type SlashItem } from "./editor.ts";
+import {
+  notebookEditor,
+  type NotebookEditorState,
+  type ImageButtonsState,
+  type SlashItem,
+} from "./editor.ts";
 import { caret, selRange } from "./lines.ts";
 
 function BubbleButton({
   label,
-  title,
+  shortcut,
   pressed,
+  disabled,
   icon: Icon,
   onPress,
 }: {
   label: string;
-  title: string;
-  pressed: boolean;
+  shortcut?: string;
+  pressed?: boolean;
+  disabled?: boolean;
   icon: LucideIcon;
   onPress: () => void;
 }) {
   return (
-    <ToolbarButton
-      className="nb-bubble-btn"
-      aria-label={label}
-      aria-pressed={pressed}
-      title={title}
-      onClick={onPress}
-    >
-      <Icon aria-hidden="true" />
-    </ToolbarButton>
+    <Tooltip type="label" shortcut={shortcut}>
+      <TooltipTrigger
+        render={<ToolbarButton className="nb-bubble-btn" />}
+        aria-pressed={pressed}
+        aria-disabled={disabled || undefined}
+        onClick={() => {
+          if (!disabled) onPress();
+        }}
+      >
+        <Icon aria-hidden="true" />
+      </TooltipTrigger>
+      <TooltipContent>
+        {label}
+        {shortcut && <TooltipShortcut />}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
-/** The formatting buttons that float over selected text. */
-export function NotebookBubbleMenu() {
+function TextButtons({ format }: { format: ActiveFormatState }) {
   const api = useEditorApi();
+  return (
+    <Toolbar className="nb-bubble-menu" aria-label="Selection formatting">
+      <BubbleButton
+        label="Bold"
+        shortcut="mod+b"
+        pressed={format.bold}
+        icon={Bold}
+        onPress={() => api.toggleMark("bold")}
+      />
+      <BubbleButton
+        label="Italic"
+        shortcut="mod+i"
+        pressed={format.italic}
+        icon={Italic}
+        onPress={() => api.toggleMark("italic")}
+      />
+      <BubbleButton
+        label="Link"
+        shortcut="mod+k"
+        pressed={Boolean(format.href)}
+        icon={Link2}
+        onPress={() => api.openLink()}
+      />
+      <ToolbarSeparator className="nb-bubble-sep" />
+      <BubbleButton
+        label="Heading 2"
+        pressed={format.blockType === "heading" && format.headingLevel === 2}
+        icon={Heading2}
+        onPress={() => api.setBlock("h2")}
+      />
+      <BubbleButton
+        label="Quote"
+        pressed={format.blockType === "blockquote"}
+        icon={Quote}
+        onPress={() => api.setBlock("blockquote")}
+      />
+    </Toolbar>
+  );
+}
+
+/** Where a selected image sits and how wide it is. */
+function ImageButtons({ image }: { image: ImageButtonsState }) {
+  const api = useEditorApi();
+  const { line, width, float, canShrink, canEnlarge } = image;
+  return (
+    <Toolbar className="nb-bubble-menu" aria-label="Image layout">
+      <BubbleButton
+        label="Float left"
+        pressed={float === "left"}
+        icon={PanelLeft}
+        onPress={() => api.setImageLayout(line, { float: "left" })}
+      />
+      <BubbleButton
+        label="Place on own row"
+        pressed={float === undefined}
+        icon={PanelTop}
+        onPress={() => api.setImageLayout(line, { float: null })}
+      />
+      <BubbleButton
+        label="Float right"
+        pressed={float === "right"}
+        icon={PanelRight}
+        onPress={() => api.setImageLayout(line, { float: "right" })}
+      />
+      <ToolbarSeparator className="nb-bubble-sep" />
+      <BubbleButton
+        label="Shrink"
+        disabled={!canShrink}
+        icon={Minus}
+        onPress={() => api.stepImageWidth(line, -1)}
+      />
+      <BubbleButton
+        label="Enlarge"
+        disabled={!canEnlarge}
+        icon={Plus}
+        onPress={() => api.stepImageWidth(line, 1)}
+      />
+      <BubbleButton
+        label="Reset size"
+        disabled={width === undefined}
+        icon={RotateCcw}
+        onPress={() => api.setImageLayout(line, { width: null })}
+      />
+    </Toolbar>
+  );
+}
+
+/** The buttons that float over selected text or a selected image. */
+export function NotebookBubbleMenu() {
   return usePart(
     notebookEditor,
     "bubble",
     {},
     {
       className: "nb-bubble",
-      children: ({ format }: { format: ActiveFormatState }) => (
-        <Toolbar className="nb-bubble-menu" aria-label="Selection formatting">
-          <BubbleButton
-            label="Bold"
-            title="Bold · Ctrl+B"
-            pressed={format.bold}
-            icon={Bold}
-            onPress={() => api.toggleMark("bold")}
-          />
-          <BubbleButton
-            label="Italic"
-            title="Italic · Ctrl+I"
-            pressed={format.italic}
-            icon={Italic}
-            onPress={() => api.toggleMark("italic")}
-          />
-          <BubbleButton
-            label="Inline code"
-            title="Inline code · Ctrl+E"
-            pressed={format.code}
-            icon={Code}
-            onPress={() => api.toggleMark("code")}
-          />
-          <BubbleButton
-            label="Link"
-            title="Link · Ctrl+K"
-            pressed={Boolean(format.href)}
-            icon={Link2}
-            onPress={() => api.openLink()}
-          />
-          <ToolbarSeparator className="nb-bubble-sep" />
-          <BubbleButton
-            label="Heading 2"
-            title="Heading 2"
-            pressed={format.blockType === "heading" && format.headingLevel === 2}
-            icon={Heading2}
-            onPress={() => api.setBlock("h2")}
-          />
-          <BubbleButton
-            label="Quote"
-            title="Quote"
-            pressed={format.blockType === "blockquote"}
-            icon={Quote}
-            onPress={() => api.setBlock("blockquote")}
-          />
-        </Toolbar>
-      ),
+      children: ({
+        format,
+        image,
+      }: {
+        format: ActiveFormatState;
+        image: ImageButtonsState | null;
+      }) => (image ? <ImageButtons image={image} /> : <TextButtons format={format} />),
     },
     "div",
   );
@@ -121,7 +193,7 @@ const SLASH_ICONS: Record<BlockTargetKind, LucideIcon | null> = {
   bulletList: List,
   orderedList: ListOrdered,
   blockquote: Quote,
-  codeBlock: FileCode,
+  codeBlock: Code,
   divider: Minus,
 };
 

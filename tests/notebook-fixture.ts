@@ -14,11 +14,11 @@ import { keysBetween } from "../apps/desktop/src/plugins/canvas/order.ts";
  *   # h1, ## h2, ### h3, > quote, - bullet, 1. ordered, --- divider,
  *   ![caption](canvas-image:ID) image, and ``` ... ``` around a code block.
  *
- * Inside a line: **bold**, *italic*, `code`, [text](url) and [[page:ID]].
+ * Inside a line: **bold**, *italic*, [text](url) and [[page:ID]].
  */
 
 const TOKEN =
-  /\[\[page:([a-z0-9$]+)\]\]|\[([^\]]+)\]\(([^)\s]+)\)|\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*|`([^`]+)`/g;
+  /\[\[page:([a-z0-9$]+)\]\]|\[([^\]]+)\]\(([^)\s]+)\)|\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*/g;
 
 function inlines(source: string, marks: Omit<TextRun, "type" | "text"> = {}): Inline[] {
   const out: Inline[] = [];
@@ -29,13 +29,12 @@ function inlines(source: string, marks: Omit<TextRun, "type" | "text"> = {}): In
   for (const match of source.matchAll(TOKEN)) {
     plain(source.slice(last, match.index));
     last = match.index + match[0].length;
-    const [, pageId, label, href, both, bold, italic, code] = match;
+    const [, pageId, label, href, both, bold, italic] = match;
     if (pageId) out.push({ type: "pageLink", pageId });
     else if (label) out.push(...inlines(label, { ...marks, href }));
     else if (both) out.push(...inlines(both, { ...marks, bold: true, italic: true }));
     else if (bold) out.push(...inlines(bold, { ...marks, bold: true }));
     else if (italic) out.push(...inlines(italic, { ...marks, italic: true }));
-    else if (code) out.push({ type: "text", text: code, ...marks, code: true });
   }
   plain(source.slice(last));
   return normalizeInlines(out);
@@ -74,7 +73,7 @@ function showInlines(nodes: readonly Inline[]): string {
   return nodes
     .map((node) => {
       if (node.type === "pageLink") return `[[page:${node.pageId}]]`;
-      let text = node.code ? `\`${node.text}\`` : node.text;
+      let text = node.text;
       if (node.bold && node.italic) text = `***${text}***`;
       else if (node.bold) text = `**${text}**`;
       else if (node.italic) text = `*${text}*`;

@@ -2,7 +2,6 @@ import {
   ArrowLeft,
   Bold,
   Code,
-  FileCode,
   Heading1,
   Heading2,
   Heading3,
@@ -14,11 +13,52 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Quote,
+  type LucideIcon,
 } from "lucide-react";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from "../../../../renderer/components/ui/tooltip.tsx";
 import { HistoryButtons } from "../../board-toolbar.tsx";
 import type { CanvasHistoryState } from "../../contract.ts";
 import type { ActiveFormatState, BlockTargetKind } from "./editor/commands.ts";
+
+/** A press on a formatting button must not take the caret out of the page text. */
+const keepCaret = (event: React.MouseEvent) => event.preventDefault();
+
+function FormatButton({
+  label,
+  shortcut,
+  pressed,
+  icon: Icon,
+  onPress,
+}: {
+  label: string;
+  shortcut?: string;
+  pressed?: boolean;
+  icon: LucideIcon;
+  onPress: () => void;
+}) {
+  return (
+    <Tooltip type="label" shortcut={shortcut}>
+      <TooltipTrigger
+        className="nb-fmt-btn"
+        aria-pressed={pressed}
+        onMouseDown={keepCaret}
+        onClick={onPress}
+      >
+        <Icon aria-hidden="true" />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {label}
+        {shortcut && <TooltipShortcut />}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
 
 /**
  * Full-width 40 px aluminium header shown while a Notebook page is open.
@@ -42,170 +82,107 @@ export function NotebookPageHeader({
   format: ActiveFormatState;
   onBackToTree: () => void;
   onToggleSidebar: () => void;
-  onToggleMark: (mark: "bold" | "italic" | "code") => void;
+  onToggleMark: (mark: "bold" | "italic") => void;
   onSetBlock: (kind: BlockTargetKind) => void;
   onOpenLink: () => void;
   onStep: (direction: "undo" | "redo") => void;
 }) {
-  const preventFocusSteal = (event: React.MouseEvent) => event.preventDefault();
+  const heading = (level: 1 | 2 | 3) =>
+    format.blockType === "heading" && format.headingLevel === level;
 
   return (
     <header className="nb-page-header fm-light" role="toolbar" aria-label="Page formatting">
       <div className="nb-page-header-left">
-        <Button size="xs" variant="ghost" title="Back to tree · Escape" onClick={onBackToTree}>
+        <Button size="xs" variant="ghost" onClick={onBackToTree}>
           <ArrowLeft /> Tree
         </Button>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={sidebarHidden ? "Show pages" : "Hide pages"}
-          aria-pressed={!sidebarHidden}
-          title={sidebarHidden ? "Show pages · Ctrl+\\" : "Hide pages · Ctrl+\\"}
-          onClick={onToggleSidebar}
-        >
-          {sidebarHidden ? <PanelLeftOpen /> : <PanelLeftClose />}
-        </Button>
+        <Tooltip type="label" shortcut="mod+\">
+          <TooltipTrigger
+            render={<Button size="icon-xs" variant="ghost" />}
+            aria-pressed={!sidebarHidden}
+            onClick={onToggleSidebar}
+          >
+            {sidebarHidden ? <PanelLeftOpen /> : <PanelLeftClose />}
+          </TooltipTrigger>
+          <TooltipContent side="bottom">
+            {sidebarHidden ? "Show pages" : "Hide pages"}
+            <TooltipShortcut />
+          </TooltipContent>
+        </Tooltip>
       </div>
 
       {editable && (
         <div className="nb-page-header-center" role="group" aria-label="Text formatting">
-          <button
-            type="button"
-            className="nb-fmt-btn"
-            aria-label="Bold"
-            aria-pressed={format.bold}
-            title="Bold · Ctrl+B"
-            onMouseDown={preventFocusSteal}
-            onClick={() => onToggleMark("bold")}
-          >
-            <Bold />
-          </button>
-          <button
-            type="button"
-            className="nb-fmt-btn"
-            aria-label="Italic"
-            aria-pressed={format.italic}
-            title="Italic · Ctrl+I"
-            onMouseDown={preventFocusSteal}
-            onClick={() => onToggleMark("italic")}
-          >
-            <Italic />
-          </button>
-          <button
-            type="button"
-            className="nb-fmt-btn"
-            aria-label="Inline code"
-            aria-pressed={format.code}
-            title="Inline code · Ctrl+E"
-            onMouseDown={preventFocusSteal}
-            onClick={() => onToggleMark("code")}
-          >
-            <Code />
-          </button>
-          <button
-            type="button"
-            className="nb-fmt-btn"
-            aria-label="Link"
-            aria-pressed={Boolean(format.href)}
-            title="Link · Ctrl+K"
-            onMouseDown={preventFocusSteal}
-            onClick={onOpenLink}
-          >
-            <Link2 />
-          </button>
+          <FormatButton
+            label="Bold"
+            shortcut="mod+b"
+            pressed={format.bold}
+            icon={Bold}
+            onPress={() => onToggleMark("bold")}
+          />
+          <FormatButton
+            label="Italic"
+            shortcut="mod+i"
+            pressed={format.italic}
+            icon={Italic}
+            onPress={() => onToggleMark("italic")}
+          />
+          <FormatButton
+            label="Link"
+            shortcut="mod+k"
+            pressed={Boolean(format.href)}
+            icon={Link2}
+            onPress={onOpenLink}
+          />
 
           <span className="nb-fmt-sep" aria-hidden="true" />
 
-          <button
-            type="button"
-            className="nb-fmt-btn"
-            aria-label="Heading 1"
-            aria-pressed={format.blockType === "heading" && format.headingLevel === 1}
-            title="Heading 1"
-            onMouseDown={preventFocusSteal}
-            onClick={() => onSetBlock("h1")}
-          >
-            <Heading1 />
-          </button>
-          <button
-            type="button"
-            className="nb-fmt-btn"
-            aria-label="Heading 2"
-            aria-pressed={format.blockType === "heading" && format.headingLevel === 2}
-            title="Heading 2"
-            onMouseDown={preventFocusSteal}
-            onClick={() => onSetBlock("h2")}
-          >
-            <Heading2 />
-          </button>
-          <button
-            type="button"
-            className="nb-fmt-btn"
-            aria-label="Heading 3"
-            aria-pressed={format.blockType === "heading" && format.headingLevel === 3}
-            title="Heading 3"
-            onMouseDown={preventFocusSteal}
-            onClick={() => onSetBlock("h3")}
-          >
-            <Heading3 />
-          </button>
+          <FormatButton
+            label="Heading 1"
+            pressed={heading(1)}
+            icon={Heading1}
+            onPress={() => onSetBlock("h1")}
+          />
+          <FormatButton
+            label="Heading 2"
+            pressed={heading(2)}
+            icon={Heading2}
+            onPress={() => onSetBlock("h2")}
+          />
+          <FormatButton
+            label="Heading 3"
+            pressed={heading(3)}
+            icon={Heading3}
+            onPress={() => onSetBlock("h3")}
+          />
 
           <span className="nb-fmt-sep" aria-hidden="true" />
 
-          <button
-            type="button"
-            className="nb-fmt-btn"
-            aria-label="Bulleted list"
-            aria-pressed={format.blockType === "bulletList"}
-            title="Bulleted list"
-            onMouseDown={preventFocusSteal}
-            onClick={() => onSetBlock("bulletList")}
-          >
-            <List />
-          </button>
-          <button
-            type="button"
-            className="nb-fmt-btn"
-            aria-label="Numbered list"
-            aria-pressed={format.blockType === "orderedList"}
-            title="Numbered list"
-            onMouseDown={preventFocusSteal}
-            onClick={() => onSetBlock("orderedList")}
-          >
-            <ListOrdered />
-          </button>
-          <button
-            type="button"
-            className="nb-fmt-btn"
-            aria-label="Quote"
-            aria-pressed={format.blockType === "blockquote"}
-            title="Quote"
-            onMouseDown={preventFocusSteal}
-            onClick={() => onSetBlock("blockquote")}
-          >
-            <Quote />
-          </button>
-          <button
-            type="button"
-            className="nb-fmt-btn"
-            aria-label="Code block"
-            aria-pressed={format.blockType === "codeBlock"}
-            title="Code block"
-            onMouseDown={preventFocusSteal}
-            onClick={() => onSetBlock("codeBlock")}
-          >
-            <FileCode />
-          </button>
-          <button
-            type="button"
-            className="nb-fmt-btn"
-            aria-label="Divider"
-            title="Divider"
-            onMouseDown={preventFocusSteal}
-            onClick={() => onSetBlock("divider")}
-          >
-            <Minus />
-          </button>
+          <FormatButton
+            label="Bulleted list"
+            pressed={format.blockType === "bulletList"}
+            icon={List}
+            onPress={() => onSetBlock("bulletList")}
+          />
+          <FormatButton
+            label="Numbered list"
+            pressed={format.blockType === "orderedList"}
+            icon={ListOrdered}
+            onPress={() => onSetBlock("orderedList")}
+          />
+          <FormatButton
+            label="Quote"
+            pressed={format.blockType === "blockquote"}
+            icon={Quote}
+            onPress={() => onSetBlock("blockquote")}
+          />
+          <FormatButton
+            label="Code block"
+            pressed={format.blockType === "codeBlock"}
+            icon={Code}
+            onPress={() => onSetBlock("codeBlock")}
+          />
+          <FormatButton label="Divider" icon={Minus} onPress={() => onSetBlock("divider")} />
         </div>
       )}
 

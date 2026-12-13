@@ -13,7 +13,6 @@ export type TextRun = {
   text: string;
   bold?: boolean;
   italic?: boolean;
-  code?: boolean;
   href?: string;
 };
 
@@ -30,7 +29,23 @@ export type RichKind = (typeof RICH_KINDS)[number];
 export type RichContent = { kind: RichKind; inlines: Inline[] };
 export type CodeContent = { kind: "code"; lang: string; text: string };
 export type DividerContent = { kind: "divider" };
-export type ImageContent = { kind: "image"; imageId: string; caption: string };
+export const IMAGE_FLOATS = ["left", "right"] as const;
+export type ImageFloat = (typeof IMAGE_FLOATS)[number];
+export const MIN_IMAGE_WIDTH = 20;
+export const MAX_IMAGE_WIDTH = 100;
+/**
+ * `width` is how much of the page's text width the image takes, in whole percent. Without
+ * it the image is drawn at its own size, and never wider than the text. `float` puts the
+ * image at one side with the text after it flowing past; without it the image has a row
+ * to itself.
+ */
+export type ImageContent = {
+  kind: "image";
+  imageId: string;
+  caption: string;
+  width?: number;
+  float?: ImageFloat;
+};
 /** What one block says, without which block it is. Copied text is a list of these. */
 export type BlockContent = RichContent | CodeContent | DividerContent | ImageContent;
 export type Block = BlockContent & { id: string };
@@ -43,6 +58,27 @@ export function isSafeHref(href: string): boolean {
   return SAFE_HREF.test(href.trim());
 }
 
+/** A width an image can have: a whole percent between the smallest and the full text width. */
+export function clampImageWidth(width: number): number {
+  return Math.max(MIN_IMAGE_WIDTH, Math.min(MAX_IMAGE_WIDTH, Math.round(width)));
+}
+
+/** How much one press of Shrink or Enlarge changes an image's width, in percent. */
+export const IMAGE_WIDTH_STEP = 10;
+
+/**
+ * The width one step narrower or wider than `from`, the width the image is drawn at. Null
+ * when there is no such width: a picture drawn narrower than the narrowest width cannot
+ * shrink, and one at full width cannot grow.
+ */
+export function steppedImageWidth(from: number, direction: 1 | -1): number | null {
+  const step = IMAGE_WIDTH_STEP;
+  const width = clampImageWidth(
+    direction > 0 ? Math.floor(from / step) * step + step : Math.ceil(from / step) * step - step,
+  );
+  return (direction > 0 ? width > from : width < from) ? width : null;
+}
+
 export function isRichKind(kind: string): kind is RichKind {
   return (RICH_KINDS as readonly string[]).includes(kind);
 }
@@ -51,7 +87,6 @@ function sameMarks(a: TextRun, b: TextRun): boolean {
   return (
     Boolean(a.bold) === Boolean(b.bold) &&
     Boolean(a.italic) === Boolean(b.italic) &&
-    Boolean(a.code) === Boolean(b.code) &&
     (a.href ?? "") === (b.href ?? "")
   );
 }
@@ -70,7 +105,6 @@ export function normalizeInlines(inlines: readonly Inline[]): Inline[] {
       text: node.text,
       ...(node.bold ? { bold: true } : {}),
       ...(node.italic ? { italic: true } : {}),
-      ...(node.code ? { code: true } : {}),
       ...(node.href && isSafeHref(node.href) ? { href: node.href } : {}),
     };
     const prev = out.at(-1);
@@ -91,7 +125,13 @@ export function blockContent(block: BlockContent): BlockContent {
     case "divider":
       return { kind: "divider" };
     case "image":
-      return { kind: "image", imageId: block.imageId, caption: block.caption };
+      return {
+        kind: "image",
+        imageId: block.imageId,
+        caption: block.caption,
+        ...(block.width === undefined ? {} : { width: block.width }),
+        ...(block.float ? { float: block.float } : {}),
+      };
     default:
       return { kind: block.kind, inlines: block.inlines };
   }

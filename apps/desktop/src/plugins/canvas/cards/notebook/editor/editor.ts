@@ -1,7 +1,9 @@
 import {
+  bindDrag,
   createChange,
   createListbox,
   definePrimitive,
+  dragThreshold,
   isComposing,
   position,
   type Anchor,
@@ -9,7 +11,13 @@ import {
   type PrimitiveContext,
 } from "@ui-sdk/core";
 import type { CanvasImageMime } from "../../../contract.ts";
-import type { Block } from "../blocks.ts";
+import {
+  MAX_IMAGE_WIDTH,
+  clampImageWidth,
+  steppedImageWidth,
+  type Block,
+  type ImageFloat,
+} from "../blocks.ts";
 import { bindPageDrop, bindPageText } from "./binding.ts";
 import {
   createCopiedLines,
@@ -30,6 +38,7 @@ import {
   marksAt,
   removeLine,
   setImageCaption,
+  setImageLayout,
   setLineKind,
   setLink,
   sliceLines,
@@ -38,6 +47,7 @@ import {
   type ActiveFormatState,
   type BlockTargetKind,
   type Edit,
+  type ImageLayout,
 } from "./commands.ts";
 import {
   assignIds,
@@ -73,7 +83,7 @@ import {
  * events into these edits and `surface.tsx` draws the state; neither changes the page.
  */
 
-export type MarkName = "bold" | "italic" | "code";
+export type MarkName = "bold" | "italic";
 
 export type EditorChangeReason =
   | "type"
@@ -83,7 +93,6 @@ export type EditorChangeReason =
   | "input-rule"
   | "format-bold"
   | "format-italic"
-  | "format-code"
   | "set-block"
   | "slash-command"
   | "add-link"
@@ -95,7 +104,9 @@ export type EditorChangeReason =
   | "insert-page-link"
   | "remove-divider"
   | "remove-image"
-  | "edit-caption";
+  | "edit-caption"
+  | "resize-image"
+  | "float-image";
 
 export type SlashItem = {
   value: BlockTargetKind;
@@ -132,6 +143,11 @@ export type EditorView = {
   rectOf: (sel: Sel) => DOMRect | null;
   /** The position in the text under a point on screen. */
   posAt: (clientX: number, clientY: number, lines: readonly Line[]) => Pos | null;
+  /**
+   * How wide a line is drawn, in percent of the page text's width. With `dragged`, how wide
+   * it would be with that edge moved to `clientX`.
+   */
+  widthOf: (line: number, dragged?: { edge: "left" | "right"; clientX: number }) => number | null;
 };
 
 export type NotebookEditorOptions = {
@@ -175,7 +191,19 @@ export type NotebookEditorState = {
   link: { sel: Sel; href: string } | null;
   bubbleHidden: boolean;
   drop: Pos | null;
+  /** The image whose corner is being dragged, and the width it has under the pointer. */
+  resizing: { line: number; width: number } | null;
 };
+
+/** The image the selection covers, for the buttons that size and place it. */
+export type SelectedImage = {
+  line: number;
+  width: number | undefined;
+  float: ImageFloat | undefined;
+};
+
+/** The selected image, and whether it can still be made narrower or wider as it is drawn. */
+export type ImageButtonsState = SelectedImage & { canShrink: boolean; canEnlarge: boolean };
 
 function optionFields(options: NotebookEditorOptions) {
   return { editable: options.editable ?? true, dragging: Boolean(options.draggingPageId) };
@@ -191,17 +219,20 @@ export function formatOf(state: NotebookEditorState): ActiveFormatState {
   return activeFormat(pageLines(state.value), sel, marks);
 }
 
+function selectedImage(state: NotebookEditorState): SelectedImage | null {
+  const sel = shownSelection(state);
+  const lines = pageLines(state.value);
+  const index = sel ? selectedAtom(lines, sel) : null;
+  const line = index === null ? undefined : lines[index];
+  return line?.kind === "image" ? { line: index!, width: line.width, float: line.float } : null;
+}
+
+/** The floating buttons show for selected text and for a selected image, not for a divider. */
 function bubbleShown(state: NotebookEditorState): boolean {
   const sel = shownSelection(state);
-  return (
-    state.editable &&
-    state.selecting &&
-    !state.bubbleHidden &&
-    !state.link &&
-    sel !== null &&
-    !isCollapsed(sel) &&
-    selectedAtom(pageLines(state.value), sel) === null
-  );
+  if (!state.editable || !state.selecting || state.bubbleHidden || state.link) return false;
+  if (sel === null || isCollapsed(sel)) return false;
+  return selectedAtom(pageLines(state.value), sel) === null || selectedImage(state) !== null;
 }
 
 function selectedLine(state: NotebookEditorState): number | null {
@@ -215,17 +246,16 @@ const slashStart = (state: NotebookEditorState): Sel | null =>
 const anchorAt = (rect: DOMRect | null): Anchor | null =>
   rect ? { getBoundingClientRect: () => rect } : null;
 
-const MARK_KEYS: Record<string, MarkName> = { b: "bold", i: "italic", e: "code" };
+const MARK_KEYS: Record<string, MarkName> = { b: "bold", i: "italic" };
 const MARK_REASONS: Record<MarkName, EditorChangeReason> = {
   bold: "format-bold",
   italic: "format-italic",
-  code: "format-code",
 };
 
 const isHighSurrogate = (char: string | undefined) => /[\uD800-\uDBFF]/.test(char ?? "");
 const isLowSurrogate = (char: string | undefined) => /[\uDC00-\uDFFF]/.test(char ?? "");
 
-type EditorSlot = "root" | "content" | "bubble" | "slash-menu" | "slash-option";
+type EditorSlot = "root" | "content" | "bubble" | "slash-menu" | "slash-option" | "image-handle";
 type EditorContext = PrimitiveContext<NotebookEditorOptions, NotebookEditorState, EditorSlot>;
 type CommitOptions = { event?: Event; focus?: boolean; keepSelection?: boolean };
 
@@ -591,6 +621,57 @@ function createEditorApi(context: EditorContext) {
     });
   }
 
+  function setImageLayoutAt(index: number, layout: ImageLayout, event?: Event) {
+    if (!editable()) return;
+    const next = setImageLayout(lines, index, layout);
+    const reason = layout.width !== undefined ? "resize-image" : "float-image";
+    // Focus stays on the button that was pressed, so it can be pressed again.
+    commit({ lines: next, sel: atomSel(index) }, reason, { event, focus: false });
+  }
+
+  /** Makes an image one step wider or narrower, starting from the width it is drawn at. */
+  /** The width one step narrower or wider than the image is drawn, or null at the limit. */
+  function nextImageWidth(index: number, direction: 1 | -1): number | null {
+    const line = lines[index];
+    if (line?.kind !== "image") return null;
+    const from = line.width ?? view?.widthOf(index) ?? MAX_IMAGE_WIDTH;
+    return steppedImageWidth(from, direction);
+  }
+
+  function stepImageWidth(index: number, direction: 1 | -1, event?: Event) {
+    const width = nextImageWidth(index, direction);
+    if (width !== null) setImageLayoutAt(index, { width }, event);
+  }
+
+  let stopResize: (() => void) | undefined;
+  context.onDestroy(() => stopResize?.());
+
+  /** A press on an image's corner handle. Dragging it sets the image's width. */
+  function startImageResize(event: PointerEvent, handle: HTMLElement, index: number) {
+    const line = lines[index];
+    if (!editable() || event.button !== 0 || line?.kind !== "image") return;
+    // The press must not move the caret or start selecting text.
+    event.preventDefault();
+    stopResize?.();
+    moveTo(atomSel(index));
+    // A floated image keeps the edge at its side of the page; the other edge follows.
+    const edge = line.float === "right" ? "left" : "right";
+    stopResize = bindDrag(handle, event, {
+      threshold: dragThreshold,
+      cancelOnEscape: true,
+      onMove: ({ x }) => {
+        const width = view?.widthOf(index, { edge, clientX: x });
+        if (width == null) return;
+        context.store.set({ resizing: { line: index, width: clampImageWidth(width) } });
+      },
+      onEnd: (endEvent, canceled) => {
+        const draft = context.store.get().resizing;
+        if (!canceled && draft) setImageLayoutAt(draft.line, { width: draft.width }, endEvent);
+        context.store.set({ resizing: null });
+      },
+    });
+  }
+
   /** Arrow keys beside a divider or image, which the browser cannot put a caret on. */
   function arrow(event: KeyboardEvent): boolean {
     const back = event.key === "ArrowLeft" || event.key === "ArrowUp";
@@ -700,6 +781,11 @@ function createEditorApi(context: EditorContext) {
     insertPageLink: insertPageLinkAt,
     removeBlock,
     setCaption,
+    setImageLayout: setImageLayoutAt,
+    stepImageWidth,
+    canStepImageWidth: (index: number, direction: 1 | -1) =>
+      nextImageWidth(index, direction) !== null,
+    startImageResize,
     selectBlock: (index: number) => moveTo(atomSel(index)),
     focusStart: () => moveTo(caret({ line: 0, offset: 0 })),
     step: (direction: "undo" | "redo") => context.options().onStep?.(direction),
@@ -862,6 +948,7 @@ export const notebookEditor = definePrimitive({
     link: null,
     bubbleHidden: false,
     drop: null,
+    resizing: null,
     ...optionFields(options),
   }),
   sync: (options) => {
@@ -884,7 +971,13 @@ export const notebookEditor = definePrimitive({
     }),
     content: slot<
       {},
-      { lines: Line[]; composing: number | null; selected: number | null; editable: boolean }
+      {
+        lines: Line[];
+        composing: number | null;
+        selected: number | null;
+        editable: boolean;
+        resizing: NotebookEditorState["resizing"];
+      }
     >({
       role: "textbox",
       focus: "tab-stop",
@@ -893,6 +986,7 @@ export const notebookEditor = definePrimitive({
         composing: state.composing,
         selected: selectedLine(state),
         editable: state.editable,
+        resizing: state.resizing,
       }),
       attrs: (state, { id, api }) => ({
         tabindex: "0",
@@ -904,9 +998,19 @@ export const notebookEditor = definePrimitive({
       }),
       bind: (el, { api }) => bindPageText(el, api),
     }),
-    bubble: slot<{}, { format: ActiveFormatState }>({
+    bubble: slot<{}, { format: ActiveFormatState; image: ImageButtonsState | null }>({
       present: (state) => bubbleShown(state),
-      state: (state) => ({ format: formatOf(state) }),
+      state: (state, { api }) => {
+        const image = selectedImage(state);
+        return {
+          format: formatOf(state),
+          image: image && {
+            ...image,
+            canShrink: api.canStepImageWidth(image.line, -1),
+            canEnlarge: api.canStepImageWidth(image.line, 1),
+          },
+        };
+      },
       bind: (el, { api, store }) =>
         position(() => anchorAt(api.rectOf(store.get().selection)), el, {
           side: "top",
@@ -944,6 +1048,15 @@ export const notebookEditor = definePrimitive({
       },
       bind: (el, part) => part.api.listbox.bind(el, part),
     }),
+    // Pointer only. The Shrink and Enlarge buttons do the same from the keyboard.
+    "image-handle": slot<{ value: string }>({
+      props: { value: "string" },
+      attrs: () => ({ "aria-hidden": "true", style: "touch-action:none" }),
+      on: {
+        pointerdown: (event, { key, el, api }) => api.startImageResize(event, el!, Number(key)),
+        dblclick: (event, { key, api }) => api.setImageLayout(Number(key), { width: null }, event),
+      },
+    }),
   }),
   agent: {
     actions: [
@@ -955,6 +1068,7 @@ export const notebookEditor = definePrimitive({
       "insertPageLink",
       "removeBlock",
       "setCaption",
+      "setImageLayout",
     ],
   },
 });
@@ -968,7 +1082,6 @@ export const CHANGE_STEPS: Record<EditorChangeReason, { label: string; immediate
   "input-rule": { label: "Format block", immediate: true },
   "format-bold": { label: "Format bold", immediate: true },
   "format-italic": { label: "Format italic", immediate: true },
-  "format-code": { label: "Format code", immediate: true },
   "set-block": { label: "Format block", immediate: true },
   "slash-command": { label: "Insert block", immediate: true },
   "add-link": { label: "Add link", immediate: true },
@@ -981,4 +1094,6 @@ export const CHANGE_STEPS: Record<EditorChangeReason, { label: string; immediate
   "remove-divider": { label: "Remove divider", immediate: true },
   "remove-image": { label: "Remove image", immediate: true },
   "edit-caption": { label: "Edit caption", immediate: false },
+  "resize-image": { label: "Resize image", immediate: true },
+  "float-image": { label: "Move image", immediate: true },
 };

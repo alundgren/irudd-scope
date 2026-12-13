@@ -31,6 +31,7 @@
 .fm-dialog,
 .fm-select-popup,
 .fm-popover,
+.fm-tooltip,
 .fm-menu,
 .fm-notice,
 .connection-notice,
@@ -1116,6 +1117,27 @@ input[type="checkbox"]:not(.excalidraw *):disabled {
   background: var(--fm-mat-iron);
   color: var(--fm-bone);
   box-shadow: var(--fm-raise-3);
+}
+
+.fm-tooltip {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--fm-space-2);
+  margin: 0;
+  padding: 3px var(--fm-space-2);
+  border: 1px solid #000;
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-mat-iron);
+  color: var(--fm-bone);
+  font: var(--fm-weight-medium) var(--fm-text-small) / 1.4 var(--fm-font-ui);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--fm-raise-3);
+}
+.fm-tooltip [data-slot="tooltip-shortcut"] {
+  color: var(--fm-text-dim);
+  font-family: var(--fm-font-mono);
 }
 
 .fm-menu {

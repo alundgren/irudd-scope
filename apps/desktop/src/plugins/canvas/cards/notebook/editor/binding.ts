@@ -6,6 +6,7 @@ import {
   forgetLine,
   isControl,
   lineElement,
+  lineWidth,
   posFromPoint,
   readSelection,
   selectionRect,
@@ -69,6 +70,7 @@ export function bindPageText(root: HTMLElement, api: NotebookEditorApi): () => v
     },
     posAt: (clientX, clientY, lines) => posFromPoint(root, lines, clientX, clientY),
     rectOf: (sel) => selectionRect(root, sel),
+    widthOf: (line, dragged) => lineWidth(root, line, dragged),
   });
 
   /** The range the browser wants to change, which can differ from the selection. */

@@ -152,7 +152,7 @@ export function CardEditor({
   const view = known ? findCardView(row.type) : undefined;
   const target = { card: cardId };
   const save = useCallback(
-    (label: string, ops: CanvasOp[]) => void write({ card: cardId }, label, ops),
+    (label: string, ops: CanvasOp[]) => write({ card: cardId }, label, ops),
     [write, cardId],
   );
   const {

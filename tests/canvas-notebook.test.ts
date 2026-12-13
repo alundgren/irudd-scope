@@ -510,3 +510,134 @@ test("the Pages sidebar adds a top-level page and deletes a page with its subpag
     await rm(fixture.directory, { recursive: true, force: true });
   }
 }, 90_000);
+
+test("a notebook page shows list numbers and hints, and sizes and floats a pasted image", async () => {
+  const fixture = await desktopFixture();
+  const app = await fixture.launch();
+  try {
+    const page = await app.firstWindow();
+    const tabId = await newCanvas(page, "Layout Notebook");
+    const boardToolbar = pane(page).getByRole("toolbar", { name: "Board" });
+    await boardToolbar.getByRole("button", { name: /add card/i }).click();
+    await page.getByRole("menuitem", { name: "Notebook", exact: true }).click();
+    await expect.poll(async () => Object.keys(await board(page, tabId)).length).toBe(1);
+    const [cardId] = Object.keys(await board(page, tabId));
+    await openCard(page, (await board(page, tabId))[cardId!]!.title);
+    await pane(page)
+      .getByRole("button", { name: /create first page/i })
+      .click();
+    const titleInput = pane(page).getByLabel("Page title", { exact: true });
+    await titleInput.fill("Layout");
+    await titleInput.press("Enter");
+    const editor = pane(page).getByRole("textbox", { name: "Page text", exact: true });
+    const image = async () => {
+      const content = await cardContent(page, tabId, cardId!);
+      const [pageId] = records(content, "page")[0]!;
+      return pageBlocks(content, pageId).find((block) => block.kind === "image");
+    };
+
+    // The caret of an empty page sits at the start of the line, before the hint text.
+    const empty = await editor.evaluate((el) => {
+      const line = el.querySelector("[data-line]")!;
+      const range = document.createRange();
+      range.selectNode(line.querySelector("br")!);
+      return { line: line.getBoundingClientRect().left, caret: range.getBoundingClientRect().left };
+    });
+    expect(empty.caret).toBe(empty.line);
+
+    await page.keyboard.type("1. first");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("second");
+    expect(
+      await editor.evaluate((el) => getComputedStyle(el.querySelector("ol")!).listStyleType),
+    ).toBe("decimal");
+
+    // A formatting button names itself and its keys once the pointer rests on it.
+    await pane(page).getByRole("button", { name: "Bold", exact: true }).hover();
+    const hint = page.locator('[role="tooltip"][data-open]');
+    await hint.waitFor();
+    expect(await hint.textContent()).toMatch(/^Bold.?(⌘B|Ctrl\+B).?$/u);
+    await page.mouse.move(5, 400);
+
+    // A pasted picture is drawn at its own size, not stretched to the width of the text.
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 300;
+      canvas.height = 150;
+      canvas.getContext("2d")!.fillRect(0, 0, 300, 150);
+      const blob: Blob = await new Promise((done) =>
+        canvas.toBlob((made) => done(made!), "image/png"),
+      );
+      const data = new DataTransfer();
+      data.items.add(new File([blob], "picture.png", { type: "image/png" }));
+      document
+        .querySelector<HTMLElement>(
+          '[role="tabpanel"]:not([hidden]) [data-slot="notebook-editor-content"]',
+        )!
+        .dispatchEvent(
+          new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }),
+        );
+    });
+    const figure = editor.locator("figure");
+    const picture = figure.locator("img");
+    await picture.waitFor();
+    await page.keyboard.type("Text that runs beside the picture once it floats. ".repeat(4));
+    const width = async () => Math.round((await picture.boundingBox())!.width);
+    const text = (await editor.boundingBox())!;
+    expect(await width()).toBeLessThan(310);
+    expect((await picture.boundingBox())!.height).toBeCloseTo((await width()) / 2, -1);
+
+    // A click selects the picture and shows its buttons. Floating it lets the text run beside it.
+    await picture.click();
+    const bar = page.getByRole("toolbar", { name: "Image layout" });
+    await bar.getByRole("button", { name: "Float left" }).click();
+    await expect.poll(image).toMatchObject({ float: "left" });
+    const beside = await editor.evaluate((el) => {
+      const picture = el.querySelector("figure")!.getBoundingClientRect();
+      const line = el.querySelector("figure + p")!.getBoundingClientRect();
+      return line.top < picture.bottom;
+    });
+    expect(beside).toBe(true);
+
+    // Dragging the corner makes the picture wider and keeps its proportions.
+    const handle = figure.locator(".nb-editor-img-resize");
+    const grip = (await handle.boundingBox())!;
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(text.x + text.width * 0.6, grip.y + 20, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(async () => (await image())?.width).toBe(60);
+    await expect.poll(width).toBeGreaterThan(text.width * 0.58);
+    expect((await picture.boundingBox())!.height).toBeCloseTo((await width()) / 2, -1);
+
+    // Escape during a drag puts the width back and does not leave the page.
+    const again = (await handle.boundingBox())!;
+    await page.mouse.move(again.x + 4, again.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(text.x + text.width * 0.3, again.y, { steps: 5 });
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    expect(await titleInput.isVisible()).toBe(true);
+    expect((await image())?.width).toBe(60);
+
+    // From the keyboard, Shrink can be pressed again and again without losing its place.
+    const smaller = bar.getByRole("button", { name: "Shrink" });
+    await smaller.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await image())?.width).toBe(40);
+    expect(await smaller.evaluate((el) => document.activeElement === el)).toBe(true);
+
+    await bar.getByRole("button", { name: "Reset size" }).click();
+    await bar.getByRole("button", { name: "Place on own row" }).click();
+    await expect
+      .poll(async () => Object.keys((await image()) ?? {}).sort())
+      .toEqual(["caption", "id", "imageId", "kind", "order"]);
+    await expect.poll(width).toBeLessThan(310);
+  } finally {
+    await app.close().catch(() => {});
+    await rm(fixture.directory, { recursive: true, force: true });
+  }
+}, 90_000);

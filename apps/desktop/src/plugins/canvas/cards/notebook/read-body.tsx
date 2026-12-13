@@ -59,7 +59,6 @@ function renderInlines(
     }
 
     let inner: ReactNode = highlightText(node.text, query);
-    if (node.code) inner = <code className="nb-inline-code">{inner}</code>;
     if (node.italic) inner = <em>{inner}</em>;
     if (node.bold) inner = <strong>{inner}</strong>;
     if (node.href) {
@@ -126,7 +125,13 @@ function renderBlock(block: Block, drawing: Drawing): ReactNode {
     const img = rec?.type === "image" ? (rec as ImageRecord) : undefined;
     const src = img ? blobUrls[img.blobId] : undefined;
     return (
-      <figure key={block.id} className="nb-read-figure">
+      <figure
+        key={block.id}
+        className="nb-read-figure"
+        data-float={block.float}
+        data-sized={block.width === undefined ? undefined : ""}
+        style={block.width === undefined ? undefined : { width: `${block.width}%` }}
+      >
         {src ? (
           <button
             type="button"
