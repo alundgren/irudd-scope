@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { OctagonAlert, RotateCw, ShieldAlert, Trash2 } from "lucide-react";
+import { OctagonAlert, Play, RotateCw, ShieldAlert, Trash2 } from "lucide-react";
+import type { AppLiveDriveTraceEntry } from "../../capabilities/contract.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { Input } from "../../renderer/components/ui/input.tsx";
 import {
+  formatActorLabel,
   formatComponentState,
   formatTimestamp,
   parseUiSnapshotItems,
@@ -10,19 +12,33 @@ import {
   type AppUiSnapshotItem,
 } from "./debug-console-model.ts";
 
+function driveStatusLabel(status: AppLiveDriveTraceEntry["status"]): string {
+  if (status === "running") return "Running";
+  if (status === "denied") return "Denied";
+  if (status === "stopped") return "Stopped";
+  if (status === "error") return "Error";
+  return "OK";
+}
+
 export function ConsoleUiTab({
   currentScreen,
   frameKey,
   frameReadyVersion,
+  driveCompleteVersion,
   errors,
+  driveTrace = [],
   onClearErrors,
+  onClearDriveTrace,
   onRequestSnapshot,
 }: {
   currentScreen: string | undefined;
   frameKey?: string;
   frameReadyVersion?: number;
+  driveCompleteVersion?: number;
   errors: readonly AppRuntimeError[];
+  driveTrace?: readonly AppLiveDriveTraceEntry[];
   onClearErrors: () => void;
+  onClearDriveTrace?: () => void;
   onRequestSnapshot: () => Promise<AppUiSnapshotItem[]>;
 }) {
   const [snapshot, setSnapshot] = useState<AppUiSnapshotItem[] | null>(null);
@@ -86,7 +102,7 @@ export function ConsoleUiTab({
     lastRefreshedFrameKeyRef.current = frameKey;
     lastReadyVersionRef.current = frameReadyVersion;
     void refreshSnapshot();
-  }, [refreshSnapshot, currentScreen, frameKey, frameReadyVersion]);
+  }, [refreshSnapshot, currentScreen, frameKey, frameReadyVersion, driveCompleteVersion]);
 
   const filteredComponents = useMemo(() => {
     if (!snapshot) return [];
@@ -124,6 +140,56 @@ export function ConsoleUiTab({
                 <span className="app-console-time fm-mono">{formatTimestamp(err.timestamp)}</span>
                 <span className="app-console-error-source">{err.source}</span>
                 <span className="app-console-error-message fm-mono">{err.message}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <section
+        className="app-console-ui-section"
+        aria-label="Live drive trace"
+        data-testid="console-drive-trace"
+      >
+        <header className="app-console-section-head">
+          <span className="app-console-section-title">Live drive trace ({driveTrace.length})</span>
+          {driveTrace.length > 0 && onClearDriveTrace && (
+            <Button size="xs" variant="ghost" onClick={onClearDriveTrace}>
+              <Trash2 aria-hidden="true" /> Clear
+            </Button>
+          )}
+        </header>
+        {driveTrace.length === 0 ? (
+          <p className="app-console-section-empty">No live UI drive actions recorded yet.</p>
+        ) : (
+          <ol className="app-console-trace-list" role="log" aria-label="Live drive actions">
+            {driveTrace.map((entry) => (
+              <li
+                key={entry.driveId}
+                className={`app-console-trace-item app-console-trace-item--${entry.status}`}
+                data-status={entry.status}
+                data-cause-id={entry.causeId}
+              >
+                <Play className="app-console-status-icon" aria-hidden="true" />
+                <span className="app-console-time fm-mono">{formatTimestamp(entry.timestamp)}</span>
+                <span
+                  className={`app-console-trace-status app-console-trace-status--${entry.status}`}
+                >
+                  {driveStatusLabel(entry.status)}
+                </span>
+                <span className="app-console-actor">{formatActorLabel(entry.actor)}</span>
+                <span className="app-console-method fm-mono">{entry.tool}</span>
+                <span className="app-console-trace-window fm-mono">{entry.windowId}</span>
+                <span className="app-console-summary fm-mono">{entry.detail ?? entry.summary}</span>
+                <span
+                  className="app-console-cause-pill fm-mono"
+                  title={`Cause ID: ${entry.causeId}`}
+                >
+                  {entry.causeId}
+                </span>
+                {entry.durationMs !== undefined && (
+                  <span className="app-console-duration fm-mono">{entry.durationMs} ms</span>
+                )}
               </li>
             ))}
           </ol>

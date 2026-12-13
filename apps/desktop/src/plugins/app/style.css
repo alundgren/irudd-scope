@@ -1231,3 +1231,132 @@
   color: var(--fm-bone-quiet);
   font-size: var(--fm-text-small);
 }
+
+/* Live UI drive banner and confirmation bar */
+.app-drive-banner {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--fm-space-1);
+  padding: var(--fm-space-1) var(--fm-space-3);
+  border-bottom: 1px solid var(--fm-warning);
+  background: var(--fm-steel-850);
+  color: var(--fm-bone);
+  font-size: var(--fm-text-detail);
+}
+.app-drive-banner-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fm-space-2);
+}
+.app-drive-banner-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--fm-warning);
+}
+.app-drive-banner-title {
+  color: var(--fm-bone);
+  font-weight: var(--fm-weight-strong);
+}
+.app-drive-banner-detail {
+  color: var(--fm-bone-dim);
+  font-size: var(--fm-text-small);
+}
+.app-drive-stop-btn {
+  margin-left: auto;
+}
+.app-drive-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fm-space-2);
+  padding: var(--fm-space-2);
+  border: 1px solid var(--fm-warning);
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-steel-900);
+  color: var(--fm-bone);
+}
+.app-drive-confirm-copy {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fm-space-2);
+  min-width: 0;
+}
+.app-drive-confirm-target {
+  padding: 1px 6px;
+  border: 1px solid var(--fm-steel-600);
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-steel-950);
+  color: var(--fm-bone-dim);
+  font-size: var(--fm-text-small);
+}
+.app-drive-confirm-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--fm-space-2);
+}
+
+/* Live drive trace in Debug Console UI & Errors tab */
+.app-console-trace-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-console-trace-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fm-space-2);
+  padding: var(--fm-space-1) var(--fm-space-2);
+  border-bottom: 1px solid var(--fm-steel-800);
+  color: var(--fm-bone);
+  font-size: var(--fm-text-small);
+}
+.app-console-trace-item--denied,
+.app-console-trace-item--stopped {
+  border-left: 3px solid var(--fm-warning);
+  background: rgb(244 130 4 / 0.08);
+}
+.app-console-trace-item--error {
+  border-left: 3px solid var(--fm-failure);
+  background: rgb(232 52 78 / 0.1);
+}
+.app-console-trace-status {
+  flex: none;
+  min-width: 52px;
+  font-weight: var(--fm-weight-strong);
+}
+.app-console-trace-status--ok {
+  color: var(--fm-success);
+}
+.app-console-trace-status--running,
+.app-console-trace-status--denied,
+.app-console-trace-status--stopped {
+  color: var(--fm-warning);
+}
+.app-console-trace-status--error {
+  color: var(--fm-danger-text);
+}
+.app-console-trace-window {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--fm-steel-600);
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-steel-950);
+  color: var(--fm-bone-dim);
+}
+.app-console-cause-pill {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--fm-steel-600);
+  border-radius: var(--fm-radius-well);
+  background: var(--fm-steel-950);
+  color: var(--fm-bone-quiet);
+  font-size: var(--fm-text-small);
+}

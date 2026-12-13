@@ -594,8 +594,8 @@ const GUIDE = [
   'Wrap native elements: <ui-button><button>Save</button></ui-button>, <ui-input><input aria-label="Email" /></ui-input>. Composite components use their parts, such as <ui-dialog-trigger> and <ui-dialog-content>.',
   'Events are lowercase and do not bubble: valuechange, checkedchange, openchange. Listen on the element itself, on an ancestor with { capture: true }, or with on(document, "checkedchange", "ui-switch", handler). event.detail.value is the new value.',
   'web.css (on unless meta useDefaultStyles is false) keeps its rules in @layer ui-sdk, so your plain rules win. Theme with --ui-* tokens on :root; read_ui_sdk_docs "styles" lists them.',
-  'Agent-ready: give every control an accessible name with a label or aria-label, and mark destructive or paying actions with data-agent-confirm="what it does".',
-  "After a change, inspect_prototype shows whether it starts without errors, looks right and behaves as asked.",
+  'Agent-ready & WebMCP: ui-sdk components automatically expose ui_snapshot, ui_query, and ui_act through WebMCP without boilerplate. Give every control an accessible name with a label or aria-label, and mark destructive or consequential actions with data-agent-confirm="what it does" so live agent drives pause for person approval. Register app-specific domain tools with navigator.modelContext.registerTool({ name, description, inputSchema, execute }) (or provideContext({ tools }) / unregisterTool(name)); Scope exposes valid custom tools as app_<name>.',
+  "After a change, inspect_prototype tests a fresh offscreen copy; in standalone app tabs, use_app drives the live mounted frame.",
 ].join("\n");
 
 export const prototypeTools: CardTools = {

@@ -89,6 +89,7 @@ async function main() {
   let harnesses: HarnessesService | undefined;
   let folderCommand: ReturnType<typeof registerDesktopIpc>["folderCommand"] | undefined;
   let watchFolder: ReturnType<typeof registerDesktopIpc>["watchFolder"] | undefined;
+  let appsCommand: ReturnType<typeof registerDesktopIpc>["appsCommand"] | undefined;
   const startedMemory = () => {
     if (!memory) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
     return memory;
@@ -129,6 +130,10 @@ async function main() {
     watchFolder: (input, machineId, signal) => {
       if (!watchFolder) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
       return watchFolder(input, machineId, signal);
+    },
+    apps: (command, signal) => {
+      if (!appsCommand) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
+      return appsCommand(command, signal);
     },
     shrink: (timeoutMs) => lifecycle.shrink(timeoutMs),
     maintenanceStatus: () =>
@@ -242,6 +247,7 @@ async function main() {
   });
   folderCommand = desktopIpc.folderCommand;
   watchFolder = desktopIpc.watchFolder;
+  appsCommand = desktopIpc.appsCommand;
   const externalLinks = registerExternalLinks(window);
   lifecycle!.onRemoved = (ids) => desktopIpc.cancelTabs(ids);
   lifecycle!.onHidden = (ids) => desktopIpc.hiddenTabs(ids);

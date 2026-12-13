@@ -32,6 +32,7 @@ export function registerCanvasIpc(
   options?: {
     onTurnChange?: (event: CardChatTurnEvent) => void;
     extraTools?: ExtraChatToolsProvider;
+    beforeEdit?: (target: { tabId: string; cardId: string }) => string | null;
   },
 ) {
   const { handle, artifacts, window, store } = context;
@@ -66,7 +67,7 @@ export function registerCanvasIpc(
           claudeHarness({ program: () => findProgram("claude", homedir(), path), path }),
           codexHarness({ program: () => findProgram("codex", homedir(), path), path }),
         ],
-    cardToolService(canvases, announce, images),
+    cardToolService(canvases, announce, images, { beforeEdit: options?.beforeEdit }),
     options?.onTurnChange,
     options?.extraTools,
   );

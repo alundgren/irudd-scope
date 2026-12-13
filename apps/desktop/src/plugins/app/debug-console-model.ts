@@ -1,4 +1,4 @@
-import type { AppCapabilityLogEntry } from "../../capabilities/contract.ts";
+import type { AppCapabilityLogEntry, AppLiveDriveTraceEntry } from "../../capabilities/contract.ts";
 import {
   compareVfsEntries,
   type VfsChangeEvent,
@@ -193,6 +193,8 @@ export const ROUTINE_READ_METHODS: ReadonlySet<string> = new Set([
   "readRange",
   "history",
   "snapshot",
+  "ui_snapshot",
+  "ui_query",
   "vfs_list",
   "vfs_stat",
   "vfs_read",
@@ -207,6 +209,8 @@ const WRITE_METHODS: ReadonlySet<string> = new Set([
   "close",
   "broadcast",
   "navigate",
+  "ui_act",
+  "ui_navigate",
   "mkdir",
   "write",
   "rename",
@@ -280,6 +284,10 @@ export function summarizeLogArgs(args: unknown): string {
   }
   if (typeof obj.url === "string") return obj.url;
   if (typeof obj.screen === "string") return `screen: ${obj.screen}`;
+  if (typeof obj.tool === "string") return obj.tool;
+  if (Array.isArray(obj.steps) && obj.steps.length > 0) {
+    return obj.steps.filter((item): item is string => typeof item === "string").join(" → ");
+  }
   if (typeof obj.id === "number") return `#${obj.id}`;
   if (typeof obj.id === "string") return obj.id;
   if (typeof obj.enabled === "boolean") return obj.enabled ? "enabled" : "disabled";
@@ -368,6 +376,18 @@ export function mergeLogEntries(
   for (const entry of existing) byId.set(entry.id, entry);
   for (const entry of incoming) byId.set(entry.id, entry);
   return [...byId.values()].sort((a, b) => b.id - a.id).slice(0, maxEntries);
+}
+
+/** Merges live UI drive trace entries in newest-first order, updating running entries in place. */
+export function mergeDriveTraceEntries(
+  existing: readonly AppLiveDriveTraceEntry[],
+  incoming: readonly AppLiveDriveTraceEntry[],
+  maxEntries = 100,
+): AppLiveDriveTraceEntry[] {
+  const byId = new Map<string, AppLiveDriveTraceEntry>();
+  for (const entry of existing) byId.set(entry.driveId, entry);
+  for (const entry of incoming) byId.set(entry.driveId, entry);
+  return [...byId.values()].sort((a, b) => b.timestamp - a.timestamp).slice(0, maxEntries);
 }
 
 /**

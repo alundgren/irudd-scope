@@ -1,6 +1,9 @@
 import { decode } from "@irudd-scope/protocol";
 import {
   type AppAgentTurnUpdate,
+  AppDriveTabRequest,
+  AppLiveDriveConfirmStateRequest,
+  AppLiveDriveResultRequest,
   AppVfsApplyRequest,
   AppVfsExportRequest,
   AppVfsHistoryRequest,
@@ -11,6 +14,7 @@ import {
   ReadAppCapabilitiesRequest,
   ReadAppCapabilityLogRequest,
   RegisterAppFrameRequest,
+  ReportAppWebMcpToolsRequest,
   SetAppCapabilityRequest,
   UnregisterAppFrameRequest,
 } from "../../capabilities/contract.ts";
@@ -120,12 +124,36 @@ export function registerAppIpc(
   handle("scope:app-migration-staging-discard", (input) =>
     migrations.discardStagingCopy(decode(AppMigrationTabRequest, input).tabId),
   );
+  handle("scope:app-webmcp-tools", (input) => {
+    capabilities.reportWebMcpTools(decode(ReportAppWebMcpToolsRequest, input));
+  });
+  handle("scope:app-drive-result", (input) => {
+    capabilities.receiveDriveResult(decode(AppLiveDriveResultRequest, input));
+  });
+  handle("scope:app-drive-confirm-state", (input) => {
+    capabilities.setDriveConfirmPending(decode(AppLiveDriveConfirmStateRequest, input));
+  });
+  handle("scope:app-drive-stop", (input) =>
+    capabilities.stopDrive(decode(AppDriveTabRequest, input).tabId),
+  );
+  handle("scope:app-drive-trace-read", (input) =>
+    capabilities.readDriveTrace(decode(AppDriveTabRequest, input).tabId),
+  );
+  handle("scope:app-drive-trace-clear", (input) => {
+    capabilities.clearDriveTrace(decode(AppDriveTabRequest, input).tabId);
+  });
 
   return {
+    capabilities,
     setAgentTurn: (input: AppAgentTurnUpdate) => {
       capabilities.setAgentTurn(input);
       migrations.setAgentTurn(input);
     },
+    checkCodeEditAllowed: (tabId: string) => capabilities.checkCodeEditAllowed(tabId),
+    appsCommand: (
+      command: Parameters<AppCapabilitiesService["handleAppsCommand"]>[0],
+      signal?: AbortSignal,
+    ) => capabilities.handleAppsCommand(command, signal),
     resolveAgentVfsBackend: (tabId: string, turnId?: string | null) =>
       migrations.resolveAgentVfsBackend(tabId, turnId),
     cancelTabs: (ids: string[]) => {

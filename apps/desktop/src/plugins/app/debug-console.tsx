@@ -7,6 +7,7 @@ import type {
 } from "../../capabilities/migrations/contract.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "../../renderer/components/ui/tabs.tsx";
+import type { AppLiveDriveTraceEntry } from "../../capabilities/contract.ts";
 import { ConsoleActivityTab } from "./console-activity-tab.tsx";
 import { ConsoleFilesTab } from "./console-files-tab.tsx";
 import { ConsoleUiTab } from "./console-ui-tab.tsx";
@@ -20,7 +21,9 @@ export function AppDebugConsole({
   currentScreen,
   frameKey,
   frameReadyVersion,
+  driveCompleteVersion,
   errors,
+  driveTrace = [],
   initialSection = "activity",
   requestedSection,
   migrationStatus,
@@ -32,6 +35,7 @@ export function AppDebugConsole({
   onRequestRestoreCheckpoint,
   onRequestDeleteCheckpoint,
   onClearErrors,
+  onClearDriveTrace,
   onRequestSnapshot,
   onClose,
 }: {
@@ -40,7 +44,9 @@ export function AppDebugConsole({
   currentScreen: string | undefined;
   frameKey?: string;
   frameReadyVersion?: number;
+  driveCompleteVersion?: number;
   errors: readonly AppRuntimeError[];
+  driveTrace?: readonly AppLiveDriveTraceEntry[];
   initialSection?: DebugConsoleSection;
   requestedSection?: { readonly section: DebugConsoleSection; readonly nonce: number };
   migrationStatus?: AppMigrationStatus | null;
@@ -52,6 +58,7 @@ export function AppDebugConsole({
   onRequestRestoreCheckpoint?: (checkpoint: AppCheckpointSummary) => void;
   onRequestDeleteCheckpoint?: (checkpoint: AppCheckpointSummary) => void;
   onClearErrors: () => void;
+  onClearDriveTrace?: () => void;
   onRequestSnapshot: () => Promise<AppUiSnapshotItem[]>;
   onClose: () => void;
 }) {
@@ -130,8 +137,11 @@ export function AppDebugConsole({
             currentScreen={currentScreen}
             frameKey={frameKey}
             frameReadyVersion={frameReadyVersion}
+            driveCompleteVersion={driveCompleteVersion}
             errors={errors}
+            driveTrace={driveTrace}
             onClearErrors={onClearErrors}
+            onClearDriveTrace={onClearDriveTrace}
             onRequestSnapshot={onRequestSnapshot}
           />
         </TabsPanel>
