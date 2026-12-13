@@ -10,8 +10,8 @@ and chat working folder when emptied or expired.
   `appTabContract`, `CreateAppRequest`, and `PromotePrototypeRequest`.
 - `main.ts` registers `scope:create-app`, `scope:promote-prototype-to-app`, the capability
   IPC handlers, live WebMCP/drive IPC handlers (`scope:app-webmcp-tools`,
-  `scope:app-drive-result`, `scope:app-drive-stop`, `scope:app-drive-trace-read`,
-  `scope:app-drive-trace-clear`), and the person-only VFS IPC handlers (`scope:app-vfs-snapshot`,
+  `scope:app-drive-result`, `scope:app-drive-confirm-state`, `scope:app-drive-stop`,
+  `scope:app-drive-trace-read`, `scope:app-drive-trace-clear`), and the person-only VFS IPC handlers (`scope:app-vfs-snapshot`,
   `scope:app-vfs-recent-deletes`, `scope:app-vfs-read`, `scope:app-vfs-history`,
   `scope:app-vfs-apply`, `scope:app-vfs-export`) backed by `../../capabilities/service.ts`,
   `library/app-capability-store.ts`, and `library/app-vfs-store.ts`.

@@ -301,6 +301,7 @@ const bridge: ScopeBridge = {
   appVfsExport: (input) => ipcRenderer.invoke("scope:app-vfs-export", input),
   reportAppWebMcpTools: (input) => ipcRenderer.invoke("scope:app-webmcp-tools", input),
   sendAppDriveResult: (input) => ipcRenderer.invoke("scope:app-drive-result", input),
+  setAppDriveConfirmState: (input) => ipcRenderer.invoke("scope:app-drive-confirm-state", input),
   stopAppDrive: (tabId) => ipcRenderer.invoke("scope:app-drive-stop", { tabId }),
   appDriveTrace: (tabId) => ipcRenderer.invoke("scope:app-drive-trace-read", { tabId }),
   clearAppDriveTrace: (tabId) => ipcRenderer.invoke("scope:app-drive-trace-clear", { tabId }),

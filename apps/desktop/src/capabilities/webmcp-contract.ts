@@ -1,8 +1,12 @@
 export const MAX_WEBMCP_CUSTOM_TOOLS = 32;
+export const MAX_WEBMCP_REPORTED_TOOLS = 64;
+export const MAX_WEBMCP_REJECTED_TOOLS = 32;
 export const MAX_WEBMCP_DESCRIPTION_CHARS = 512;
 export const MAX_WEBMCP_SCHEMA_BYTES = 8 * 1024;
 export const MAX_WEBMCP_LIST_BYTES = 64 * 1024;
 export const MAX_WEBMCP_SCHEMA_DEPTH = 12;
+export const MAX_WEBMCP_SCHEMA_NODES = 1024;
+export const MAX_DRIVE_RESULT_BYTES = 64 * 1024;
 
 export const WEBMCP_CUSTOM_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/;
 export const UI_SDK_TOOL_NAMES = ["snapshot", "query", "act"] as const;
@@ -65,14 +69,101 @@ function utf8Bytes(text: string): number {
   return textEncoder.encode(text).byteLength;
 }
 
-function sanitizeJsonValue(value: unknown, depth: number): unknown {
-  if (depth > MAX_WEBMCP_SCHEMA_DEPTH) return undefined;
+/**
+ * Computes the largest prefix index of `text` whose JSON-stringified content fits
+ * within `maxJsonUtf8Bytes` without splitting a UTF-16 surrogate pair or re-stringifying.
+ */
+function prefixEndForJsonUtf8Budget(text: string, maxJsonUtf8Bytes: number): number {
+  let used = 0;
+  let i = 0;
+  const limit = Math.min(text.length, maxJsonUtf8Bytes);
+  while (i < limit) {
+    const code = text.charCodeAt(i);
+    let step = 1;
+    let bytes: number;
+    if (
+      code === 0x22 ||
+      code === 0x5c ||
+      code === 0x08 ||
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0c ||
+      code === 0x0d
+    ) {
+      bytes = 2;
+    } else if (code < 0x20) {
+      bytes = 6;
+    } else if (code < 0x80) {
+      bytes = 1;
+    } else if (code < 0x800) {
+      bytes = 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        step = 2;
+        bytes = 4;
+      } else {
+        bytes = 6;
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      bytes = 6;
+    } else {
+      bytes = 3;
+    }
+    if (used + bytes > maxJsonUtf8Bytes) break;
+    used += bytes;
+    i += step;
+  }
+  return i;
+}
+
+/**
+ * Bounds any JSON-serializable live-drive result to `maxBytes` UTF-8 bytes without
+ * parsing oversized payloads or repeatedly re-stringifying large slices.
+ */
+export function boundDriveResultValue(value: unknown, maxBytes = MAX_DRIVE_RESULT_BYTES): unknown {
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(value ?? null);
+  } catch {
+    return null;
+  }
+  if (typeof serialized !== "string") return null;
+  const byteLength = utf8Bytes(serialized);
+  if (byteLength <= maxBytes) {
+    try {
+      return JSON.parse(serialized) as unknown;
+    } catch {
+      return null;
+    }
+  }
+
+  const envelopeOverhead = utf8Bytes(
+    JSON.stringify({ truncated: true, byteLength, maxBytes, preview: "…" }),
+  );
+  const previewBudget = Math.max(0, maxBytes - envelopeOverhead);
+  const end = prefixEndForJsonUtf8Budget(serialized, previewBudget);
+  return {
+    truncated: true,
+    byteLength,
+    maxBytes,
+    preview: `${serialized.slice(0, end)}…`,
+  };
+}
+
+function sanitizeJsonValue(value: unknown, depth: number, budget: { remaining: number }): unknown {
+  if (depth > MAX_WEBMCP_SCHEMA_DEPTH || budget.remaining <= 0) {
+    budget.remaining = -1;
+    return undefined;
+  }
+  budget.remaining -= 1;
   if (value === null || typeof value === "boolean" || typeof value === "string") return value;
   if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
   if (Array.isArray(value)) {
     const out: unknown[] = [];
     for (const item of value) {
-      const cleaned = sanitizeJsonValue(item, depth + 1);
+      if (budget.remaining < 0) return undefined;
+      const cleaned = sanitizeJsonValue(item, depth + 1, budget);
       if (cleaned !== undefined) out.push(cleaned);
     }
     return out;
@@ -80,8 +171,9 @@ function sanitizeJsonValue(value: unknown, depth: number): unknown {
   if (typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (budget.remaining < 0) return undefined;
       if (FORBIDDEN_KEYS.has(key)) continue;
-      const cleaned = sanitizeJsonValue(entry, depth + 1);
+      const cleaned = sanitizeJsonValue(entry, depth + 1, budget);
       if (cleaned !== undefined) out[key] = cleaned;
     }
     return out;
@@ -98,16 +190,40 @@ export function sanitizeWebMcpInputSchema(raw: unknown): Record<string, unknown>
     return { type: "object", properties: {} };
   }
   if (typeof raw !== "object" || Array.isArray(raw)) return null;
-  const cleaned = sanitizeJsonValue(raw, 0);
-  if (!cleaned || typeof cleaned !== "object" || Array.isArray(cleaned)) return null;
+  let rawSerialized: string;
+  try {
+    rawSerialized = JSON.stringify(raw);
+  } catch {
+    return null;
+  }
+  if (
+    typeof rawSerialized !== "string" ||
+    rawSerialized.length > MAX_WEBMCP_SCHEMA_BYTES ||
+    utf8Bytes(rawSerialized) > MAX_WEBMCP_SCHEMA_BYTES
+  ) {
+    return null;
+  }
+  const budget = { remaining: MAX_WEBMCP_SCHEMA_NODES };
+  const cleaned = sanitizeJsonValue(raw, 0, budget);
+  if (!cleaned || typeof cleaned !== "object" || Array.isArray(cleaned) || budget.remaining < 0) {
+    return null;
+  }
   const record = cleaned as Record<string, unknown>;
   if ("type" in record && record.type !== "object") return null;
   const normalized: Record<string, unknown> =
     "type" in record ? record : { type: "object", ...record };
-  try {
-    if (utf8Bytes(JSON.stringify(normalized)) > MAX_WEBMCP_SCHEMA_BYTES) return null;
-  } catch {
-    return null;
+  if (!("type" in record)) {
+    try {
+      const finalSerialized = JSON.stringify(normalized);
+      if (
+        finalSerialized.length > MAX_WEBMCP_SCHEMA_BYTES ||
+        utf8Bytes(finalSerialized) > MAX_WEBMCP_SCHEMA_BYTES
+      ) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
   }
   return normalized;
 }
@@ -139,8 +255,14 @@ export function normalizeReportedWebMcpTools(input: {
   const seenApp = new Set<string>();
   let totalBytes = 0;
 
+  const pushRejected = (name: string) => {
+    if (rejected.length < MAX_WEBMCP_REJECTED_TOOLS) {
+      rejected.push(name);
+    }
+  };
+
   if (Array.isArray(input.uiTools)) {
-    for (const candidate of input.uiTools) {
+    for (const candidate of input.uiTools.slice(0, MAX_WEBMCP_REPORTED_TOOLS)) {
       if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
       const rec = candidate as Record<string, unknown>;
       if (!isUiSdkToolName(rec.name) || seenUi.has(rec.name)) continue;
@@ -162,22 +284,22 @@ export function normalizeReportedWebMcpTools(input: {
   }
 
   if (Array.isArray(input.appTools)) {
-    for (const candidate of input.appTools) {
+    for (const candidate of input.appTools.slice(0, MAX_WEBMCP_REPORTED_TOOLS)) {
       if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
       const rec = candidate as Record<string, unknown>;
       const rawName = rec.name;
       if (!isValidCustomWebMcpName(rawName)) {
-        rejected.push(typeof rawName === "string" ? rawName.slice(0, 64) : "<non-string>");
+        pushRejected(typeof rawName === "string" ? rawName.slice(0, 64) : "<non-string>");
         continue;
       }
       if (seenApp.has(rawName)) continue;
       if (appTools.length >= MAX_WEBMCP_CUSTOM_TOOLS) {
-        rejected.push(rawName);
+        pushRejected(rawName);
         continue;
       }
       const schema = sanitizeWebMcpInputSchema(rec.inputSchema);
       if (!schema) {
-        rejected.push(rawName);
+        pushRejected(rawName);
         continue;
       }
       const tool: NormalizedWebMcpTool = {
@@ -189,7 +311,7 @@ export function normalizeReportedWebMcpTools(input: {
       };
       const bytes = utf8Bytes(JSON.stringify(tool));
       if (totalBytes + bytes > MAX_WEBMCP_LIST_BYTES) {
-        rejected.push(rawName);
+        pushRejected(rawName);
         continue;
       }
       totalBytes += bytes;

@@ -15,6 +15,10 @@ import {
 } from "../../capabilities/registry.ts";
 import { MAX_VFS_BATCH_BYTES } from "../../capabilities/vfs/paths.ts";
 import {
+  boundDriveResultValue,
+  MAX_WEBMCP_REPORTED_TOOLS,
+} from "../../capabilities/webmcp-contract.ts";
+import {
   formatRuntimeErrorMessage,
   mergeDriveTraceEntries,
   parseUiSnapshotItems,
@@ -24,6 +28,15 @@ import {
 
 const RUNTIME_ERROR_LIMIT = 100;
 const SNAPSHOT_TIMEOUT_MS = 5_000;
+const MAX_DRIVE_CONFIRM_QUEUE = 20;
+const MAX_DRIVE_CONFIRM_TEXT_CHARS = 300;
+const MAX_DRIVE_CONFIRM_META_CHARS = 120;
+
+function truncateConfirmText(value: string, maxChars: number): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  return `${trimmed.slice(0, maxChars - 1)}…`;
+}
 
 export { appFrameName };
 
@@ -217,24 +230,37 @@ export function useAppCapabilitiesHost({
     void window.scope.stopAppDrive?.(tabId).catch(() => {});
   }, [tabId]);
 
-  const resolveDriveConfirmation = useCallback((id: string, allow: boolean) => {
-    const index = driveConfirmationsRef.current.findIndex((item) => item.id === id);
-    if (index === -1) return;
-    const prompt = driveConfirmationsRef.current[index]!;
-    const nextQueue = [
-      ...driveConfirmationsRef.current.slice(0, index),
-      ...driveConfirmationsRef.current.slice(index + 1),
-    ];
-    driveConfirmationsRef.current = nextQueue;
-    setDriveConfirmations(nextQueue);
-    const entry = framesRef.current.get(prompt.windowId);
-    if (entry && entry.channel === prompt.channel) {
-      entry.element?.contentWindow?.postMessage(
-        { type: "scope:drive-confirm-result", channel: entry.channel, id: prompt.id, allow },
-        "*",
-      );
-    }
-  }, []);
+  const resolveDriveConfirmation = useCallback(
+    (id: string, allow: boolean) => {
+      const index = driveConfirmationsRef.current.findIndex((item) => item.id === id);
+      if (index === -1) return;
+      const prompt = driveConfirmationsRef.current[index]!;
+      const nextQueue = [
+        ...driveConfirmationsRef.current.slice(0, index),
+        ...driveConfirmationsRef.current.slice(index + 1),
+      ];
+      driveConfirmationsRef.current = nextQueue;
+      setDriveConfirmations(nextQueue);
+      if (nextQueue.length === 0) {
+        void window.scope
+          .setAppDriveConfirmState?.({
+            tabId,
+            driveId: prompt.driveId,
+            channel: prompt.channel,
+            pending: false,
+          })
+          .catch(() => {});
+      }
+      const entry = framesRef.current.get(prompt.windowId);
+      if (entry && entry.channel === prompt.channel) {
+        entry.element?.contentWindow?.postMessage(
+          { type: "scope:drive-confirm-result", channel: entry.channel, id: prompt.id, allow },
+          "*",
+        );
+      }
+    },
+    [tabId],
+  );
 
   const requestSnapshot = useCallback((): Promise<AppUiSnapshotItem[]> => {
     const mainEntry = framesRef.current.get("main");
@@ -704,8 +730,12 @@ export function useAppCapabilitiesHost({
         return;
       }
       if (data.type === "scope:webmcp-tools") {
-        const uiTools = Array.isArray(data.uiTools) ? data.uiTools : [];
-        const appTools = Array.isArray(data.appTools) ? data.appTools : [];
+        const uiTools = Array.isArray(data.uiTools)
+          ? data.uiTools.slice(0, MAX_WEBMCP_REPORTED_TOOLS)
+          : [];
+        const appTools = Array.isArray(data.appTools)
+          ? data.appTools.slice(0, MAX_WEBMCP_REPORTED_TOOLS)
+          : [];
         entry.latestWebMcpTools = { uiTools, appTools };
         void ensureRegistered(entry)
           .then(() =>
@@ -720,15 +750,22 @@ export function useAppCapabilitiesHost({
         return;
       }
       if (data.type === "scope:drive-result" && typeof data.driveId === "string") {
+        const ok = Boolean(data.ok);
+        const boundedResult = ok ? boundDriveResultValue(data.result) : undefined;
         void window.scope
           .sendAppDriveResult?.({
             tabId,
             driveId: data.driveId,
             channel: entry.channel,
-            ok: Boolean(data.ok),
-            ...(data.ok
-              ? { result: data.result }
-              : { error: typeof data.error === "string" ? data.error : "Live drive failed." }),
+            ok,
+            ...(ok
+              ? { result: boundedResult }
+              : {
+                  error:
+                    typeof data.error === "string"
+                      ? data.error.slice(0, 2000)
+                      : "Live drive failed.",
+                }),
           })
           .catch(() => {});
         return;
@@ -738,31 +775,77 @@ export function useAppCapabilitiesHost({
         typeof data.id === "string" &&
         typeof data.confirm === "string"
       ) {
+        const active = activeDriveRef.current;
+        if (
+          !active ||
+          typeof data.driveId !== "string" ||
+          data.driveId !== active.driveId ||
+          entry.windowId !== active.windowId
+        ) {
+          return;
+        }
+        if (
+          driveConfirmationsRef.current.length >= MAX_DRIVE_CONFIRM_QUEUE ||
+          driveConfirmationsRef.current.some((item) => item.id === data.id)
+        ) {
+          return;
+        }
+        const wasEmpty = driveConfirmationsRef.current.length === 0;
         const prompt: PendingDriveConfirmation = {
           id: data.id,
-          driveId:
-            typeof data.driveId === "string"
-              ? data.driveId
-              : (activeDriveRef.current?.driveId ?? ""),
+          driveId: active.driveId,
           windowId: entry.windowId,
           channel: entry.channel,
-          causeId: typeof data.causeId === "string" ? data.causeId : null,
-          confirm: data.confirm,
-          ref: typeof data.ref === "string" ? data.ref : "",
-          component: typeof data.component === "string" ? data.component : "",
-          ...(typeof data.label === "string" ? { label: data.label } : {}),
-          action: typeof data.action === "string" ? data.action : "act",
+          causeId: typeof data.causeId === "string" ? data.causeId.slice(0, 128) : null,
+          confirm: truncateConfirmText(data.confirm, MAX_DRIVE_CONFIRM_TEXT_CHARS),
+          ref:
+            typeof data.ref === "string"
+              ? truncateConfirmText(data.ref, MAX_DRIVE_CONFIRM_META_CHARS)
+              : "",
+          component:
+            typeof data.component === "string"
+              ? truncateConfirmText(data.component, MAX_DRIVE_CONFIRM_META_CHARS)
+              : "",
+          ...(typeof data.label === "string"
+            ? { label: truncateConfirmText(data.label, MAX_DRIVE_CONFIRM_META_CHARS) }
+            : {}),
+          action:
+            typeof data.action === "string"
+              ? truncateConfirmText(data.action, MAX_DRIVE_CONFIRM_META_CHARS)
+              : "act",
         };
         const nextQueue = [...driveConfirmationsRef.current, prompt];
         driveConfirmationsRef.current = nextQueue;
         setDriveConfirmations(nextQueue);
+        if (wasEmpty) {
+          void window.scope
+            .setAppDriveConfirmState?.({
+              tabId,
+              driveId: active.driveId,
+              channel: entry.channel,
+              pending: true,
+            })
+            .catch(() => {});
+        }
         return;
       }
       if (data.type === "scope:drive-confirm-cancel" && typeof data.id === "string") {
+        const removed = driveConfirmationsRef.current.find(
+          (item) => item.id === data.id && item.channel === entry.channel,
+        );
+        if (!removed) return;
         const nextQueue = driveConfirmationsRef.current.filter((item) => item.id !== data.id);
-        if (nextQueue.length !== driveConfirmationsRef.current.length) {
-          driveConfirmationsRef.current = nextQueue;
-          setDriveConfirmations(nextQueue);
+        driveConfirmationsRef.current = nextQueue;
+        setDriveConfirmations(nextQueue);
+        if (nextQueue.length === 0) {
+          void window.scope
+            .setAppDriveConfirmState?.({
+              tabId,
+              driveId: removed.driveId,
+              channel: removed.channel,
+              pending: false,
+            })
+            .catch(() => {});
         }
         return;
       }

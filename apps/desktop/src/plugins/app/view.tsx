@@ -286,7 +286,7 @@ function AppStage({
           )}
         >
           <ResizablePanel id="app-stage-top" minSize="25%" className="app-stage-top">
-            {(activeDrive || driveConfirmation) && (
+            {activeDrive && (
               <div
                 className="app-drive-banner"
                 role="status"
@@ -296,12 +296,10 @@ function AppStage({
                 <div className="app-drive-banner-main">
                   <span className="app-drive-banner-dot" aria-hidden="true" />
                   <strong className="app-drive-banner-title">Agent is driving this app</strong>
-                  {activeDrive && (
-                    <span className="app-drive-banner-detail fm-mono">
-                      {formatActorLabel(activeDrive.actor)} · {activeDrive.tool}
-                      {activeDrive.windowId !== "main" ? ` (${activeDrive.windowId})` : ""}
-                    </span>
-                  )}
+                  <span className="app-drive-banner-detail fm-mono">
+                    {formatActorLabel(activeDrive.actor)} · {activeDrive.tool}
+                    {activeDrive.windowId !== "main" ? ` (${activeDrive.windowId})` : ""}
+                  </span>
                   <Button
                     size="xs"
                     variant="destructive"

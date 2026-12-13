@@ -20,6 +20,7 @@ import {
   type AppAgentTurnUpdate,
   type AppCapabilitiesSnapshot,
   type AppCapabilityLogEntry,
+  type AppLiveDriveConfirmStateRequest,
   type AppLiveDriveResultRequest,
   type AppLiveDriveTraceEntry,
   type AppVfsApplyRequest,
@@ -825,8 +826,14 @@ export class AppCapabilitiesService {
       throw new Error("Unknown floating window.");
     }
     for (const [id, existing] of this.frames) {
-      if (existing.tabId === input.tabId && existing.channel === input.channel) {
+      if (
+        existing.tabId === input.tabId &&
+        (existing.channel === input.channel || existing.windowId === input.windowId)
+      ) {
         this.frames.delete(id);
+        if (existing.channel !== input.channel) {
+          this.liveDrive.clearFrame(existing.tabId, existing.channel, existing.windowId);
+        }
       }
     }
     this.frames.set(target.frameTreeNodeId, {
@@ -868,6 +875,10 @@ export class AppCapabilitiesService {
     this.liveDrive.receiveResult(input);
   }
 
+  setDriveConfirmPending(input: AppLiveDriveConfirmStateRequest): void {
+    this.liveDrive.setConfirmPending(input);
+  }
+
   stopDrive(tabId: string): boolean {
     return this.liveDrive.stop(tabId, "Stopped by person.");
   }
@@ -887,9 +898,14 @@ export class AppCapabilitiesService {
   async listApps(): Promise<AppSummary[]> {
     const ws = await this.deps.workspace();
     const appTabs = ws.tabs.filter((entry) => entry.type === APP_TAB_TYPE);
-    return Promise.all(
-      appTabs.map(async (tab) => {
-        const decoded = Schema.decodeUnknownSync(AppTabCardState)(tab.state);
+    const summaries = await Promise.all(
+      appTabs.map(async (tab): Promise<AppSummary | null> => {
+        let decoded: typeof AppTabCardState.Type;
+        try {
+          decoded = Schema.decodeUnknownSync(AppTabCardState)(tab.state);
+        } catch {
+          return null;
+        }
         const snapshot = await this.deps.artifacts.appCapabilities.readGrants(tab.id);
         const capabilities: Record<string, boolean> = {};
         for (const def of CAPABILITIES) {
@@ -907,6 +923,7 @@ export class AppCapabilitiesService {
         };
       }),
     );
+    return summaries.filter((entry): entry is AppSummary => entry !== null);
   }
 
   async listAppTools(tabId: string): Promise<Extract<AppsReply, { type: "tools" }>> {
@@ -1071,7 +1088,7 @@ export class AppCapabilitiesService {
     const turn = this.agentTurns.get(input.tabId);
     const verifiedCause =
       input.causeId && activeDrive && input.causeId === activeDrive.causeId ? input.causeId : null;
-    const causeId = verifiedCause ?? activeDrive?.causeId ?? turn?.causeId ?? null;
+    const causeId = verifiedCause ?? turn?.causeId ?? null;
     const actor =
       input.capability === "vfs" || input.capability === "github-workspace" || activeDrive
         ? "app"

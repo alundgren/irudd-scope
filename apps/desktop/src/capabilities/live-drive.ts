@@ -7,6 +7,7 @@ import type {
   AppDriveCommandEvent,
   AppDriveStateEvent,
   AppLiveDriveAction,
+  AppLiveDriveConfirmStateRequest,
   AppLiveDriveResultRequest,
   AppLiveDriveTraceEntry,
   AppLiveDriveTraceStatus,
@@ -14,12 +15,14 @@ import type {
   CapabilityLogStatus,
 } from "./contract.ts";
 import {
+  boundDriveResultValue,
   normalizeReportedWebMcpTools,
   UI_NAVIGATE_TOOL,
   type NormalizedWebMcpTool,
 } from "./webmcp-contract.ts";
 
 export const LIVE_DRIVE_TIMEOUT_MS = 30_000;
+export const LIVE_DRIVE_MAX_TIMEOUT_MS = 5 * 60_000;
 export const LIVE_DRIVE_TRACE_LIMIT = 100;
 
 export type LiveDriveErrorCode =
@@ -84,12 +87,17 @@ type InFlightDrive = {
   readonly channel: string;
   readonly summary: string;
   readonly loggedArgs: unknown;
-  readonly timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | null;
+  readonly maxTimer: ReturnType<typeof setTimeout>;
+  remainingMs: number;
+  timerStartedAt: number | null;
+  confirmPaused: boolean;
   readonly abortSignal?: AbortSignal;
   readonly onExternalAbort?: () => void;
   readonly resolve: (value: { ok: true; result: unknown } | { ok: false; error: string }) => void;
   readonly reject: (error: LiveDriveError) => void;
   settled: boolean;
+  skipTrace: boolean;
 };
 
 export type LiveDriveCoordinatorDeps = {
@@ -111,21 +119,11 @@ export type LiveDriveCoordinatorDeps = {
     causeId?: string | null;
   }) => Promise<void>;
   readonly timeoutMs?: number;
+  readonly maxTimeoutMs?: number;
 };
 
 function frameKey(tabId: string, windowId: string): string {
   return `${tabId}:${windowId}`;
-}
-
-function safeSliceEnd(text: string, end: number): number {
-  if (end > 0 && end < text.length) {
-    const prev = text.charCodeAt(end - 1);
-    const next = text.charCodeAt(end);
-    if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-      return end - 1;
-    }
-  }
-  return end;
 }
 
 /** Bounds any JSON-serializable drive result to 64 KiB UTF-8 bytes. */
@@ -133,37 +131,7 @@ export function boundDriveResult(
   value: unknown,
   maxBytes = MAX_APP_DRIVE_RESULT_BYTES,
 ): Schema.Json {
-  let normalized: Schema.Json;
-  try {
-    normalized = JSON.parse(JSON.stringify(value ?? null)) as Schema.Json;
-  } catch {
-    normalized = null;
-  }
-  const serialized = JSON.stringify(normalized);
-  const byteLength = Buffer.byteLength(serialized, "utf8");
-  if (byteLength <= maxBytes) return normalized;
-
-  const wrapperOverhead = 160;
-  const previewBudget = Math.max(64, maxBytes - wrapperOverhead);
-  let lo = 0;
-  let hi = serialized.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    const end = safeSliceEnd(serialized, mid);
-    if (
-      Buffer.byteLength(JSON.stringify(`${serialized.slice(0, end)}…`), "utf8") <= previewBudget
-    ) {
-      lo = mid;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return {
-    truncated: true,
-    byteLength,
-    maxBytes,
-    preview: `${serialized.slice(0, safeSliceEnd(serialized, lo))}…`,
-  };
+  return boundDriveResultValue(value, maxBytes) as Schema.Json;
 }
 
 function summarizeDriveAction(
@@ -266,9 +234,11 @@ export class LiveDriveCoordinator {
   private readonly activeDrives = new Map<string, InFlightDrive>();
   private readonly traces = new Map<string, AppLiveDriveTraceEntry[]>();
   private readonly timeoutMs: number;
+  private readonly maxTimeoutMs: number;
 
   constructor(private readonly deps: LiveDriveCoordinatorDeps) {
     this.timeoutMs = deps.timeoutMs ?? LIVE_DRIVE_TIMEOUT_MS;
+    this.maxTimeoutMs = Math.max(this.timeoutMs, deps.maxTimeoutMs ?? LIVE_DRIVE_MAX_TIMEOUT_MS);
   }
 
   reportTools(input: {
@@ -318,7 +288,9 @@ export class LiveDriveCoordinator {
     for (const [key, stored] of this.frameTools) {
       if (stored.tabId === tabId) this.frameTools.delete(key);
     }
-    this.abortActive(tabId, "stopped", "The app tab closed while being driven.");
+    this.abortActive(tabId, "stopped", "The app tab closed while being driven.", {
+      skipTrace: true,
+    });
     this.traces.delete(tabId);
   }
 
@@ -376,24 +348,81 @@ export class LiveDriveCoordinator {
     this.deps.sendTrace(entry);
   }
 
-  private abortActive(tabId: string, code: LiveDriveErrorCode, message: string): boolean {
+  private startExecutionTimer(tabId: string, active: InFlightDrive): void {
+    if (active.timer !== null) clearTimeout(active.timer);
+    active.timerStartedAt = Date.now();
+    active.timer = setTimeout(() => {
+      this.abortActive(
+        tabId,
+        "timeout",
+        `Live drive timed out after ${Math.round(this.timeoutMs / 1000)} seconds.`,
+      );
+    }, active.remainingMs);
+  }
+
+  setConfirmPending(input: AppLiveDriveConfirmStateRequest): void {
+    const active = this.activeDrives.get(input.tabId);
+    if (!active || active.settled) return;
+    if (active.state.driveId !== input.driveId || active.channel !== input.channel) return;
+    if (input.pending) {
+      if (active.confirmPaused) return;
+      active.confirmPaused = true;
+      if (active.timer !== null) {
+        clearTimeout(active.timer);
+        active.timer = null;
+      }
+      if (active.timerStartedAt !== null) {
+        const elapsed = Math.max(0, Date.now() - active.timerStartedAt);
+        active.remainingMs = Math.max(1, active.remainingMs - elapsed);
+        active.timerStartedAt = null;
+      }
+      return;
+    }
+    if (!active.confirmPaused) return;
+    active.confirmPaused = false;
+    this.startExecutionTimer(input.tabId, active);
+  }
+
+  private abortActive(
+    tabId: string,
+    code: LiveDriveErrorCode,
+    message: string,
+    options?: { readonly skipTrace?: boolean },
+  ): boolean {
     const active = this.activeDrives.get(tabId);
     if (!active || active.settled) return false;
     active.settled = true;
-    clearTimeout(active.timer);
+    if (options?.skipTrace) active.skipTrace = true;
+    if (active.timer !== null) {
+      clearTimeout(active.timer);
+      active.timer = null;
+    }
+    clearTimeout(active.maxTimer);
     if (active.abortSignal && active.onExternalAbort) {
       active.abortSignal.removeEventListener("abort", active.onExternalAbort);
     }
     this.activeDrives.delete(tabId);
-    this.deps.onStopCause?.(tabId, active.state.causeId);
-    this.deps.sendAbort({
-      tabId,
-      driveId: active.state.driveId,
-      channel: active.channel,
-      windowId: active.state.windowId,
-    });
-    this.deps.sendState({ tabId, active: null });
     active.reject(new LiveDriveError(code, message));
+    try {
+      this.deps.onStopCause?.(tabId, active.state.causeId);
+    } catch {
+      // Ignore cleanup errors after rejecting the caller.
+    }
+    try {
+      this.deps.sendAbort({
+        tabId,
+        driveId: active.state.driveId,
+        channel: active.channel,
+        windowId: active.state.windowId,
+      });
+    } catch {
+      // Ignore IPC errors if the window is already gone.
+    }
+    try {
+      this.deps.sendState({ tabId, active: null });
+    } catch {
+      // Ignore IPC errors if the window is already gone.
+    }
     return true;
   }
 
@@ -412,16 +441,24 @@ export class LiveDriveCoordinator {
     if (!active || active.settled) return;
     if (active.state.driveId !== input.driveId || active.channel !== input.channel) return;
     active.settled = true;
-    clearTimeout(active.timer);
+    if (active.timer !== null) {
+      clearTimeout(active.timer);
+      active.timer = null;
+    }
+    clearTimeout(active.maxTimer);
     if (active.abortSignal && active.onExternalAbort) {
       active.abortSignal.removeEventListener("abort", active.onExternalAbort);
     }
     this.activeDrives.delete(input.tabId);
-    this.deps.sendState({ tabId: input.tabId, active: null });
     if (input.ok) {
       active.resolve({ ok: true, result: input.result });
     } else {
       active.resolve({ ok: false, error: input.error ?? "Live drive step failed." });
+    }
+    try {
+      this.deps.sendState({ tabId: input.tabId, active: null });
+    } catch {
+      // Ignore IPC errors if the window is already gone.
     }
   }
 
@@ -525,15 +562,16 @@ export class LiveDriveCoordinator {
       causeId,
     });
 
+    let inFlightRef: InFlightDrive | undefined;
     const outcome = await new Promise<{ ok: true; result: unknown } | { ok: false; error: string }>(
       (resolve, reject) => {
-        const timer = setTimeout(() => {
+        const maxTimer = setTimeout(() => {
           this.abortActive(
             input.tabId,
             "timeout",
-            `Live drive timed out after ${Math.round(this.timeoutMs / 1000)} seconds.`,
+            `Live drive timed out after ${Math.round(this.maxTimeoutMs / 1000)} seconds while waiting for confirmation.`,
           );
-        }, this.timeoutMs);
+        }, this.maxTimeoutMs);
 
         const onExternalAbort = () => {
           this.abortActive(input.tabId, "stopped", "Live drive was cancelled by caller.");
@@ -547,17 +585,24 @@ export class LiveDriveCoordinator {
           channel: targetFrame.channel,
           summary,
           loggedArgs,
-          timer,
+          timer: null,
+          maxTimer,
+          remainingMs: this.timeoutMs,
+          timerStartedAt: null,
+          confirmPaused: false,
           abortSignal: input.signal,
           onExternalAbort,
           resolve,
           reject,
           settled: false,
+          skipTrace: false,
         };
+        inFlightRef = inFlight;
         this.activeDrives.set(input.tabId, inFlight);
-        this.deps.sendState({ tabId: input.tabId, active: activeState });
+        this.startExecutionTimer(input.tabId, inFlight);
 
         try {
+          this.deps.sendState({ tabId: input.tabId, active: activeState });
           this.deps.sendCommand({
             tabId: input.tabId,
             driveId,
@@ -588,20 +633,22 @@ export class LiveDriveCoordinator {
       const traceStatus: AppLiveDriveTraceStatus =
         driveError.code === "stopped" ? "stopped" : "error";
       const logStatus: CapabilityLogStatus = driveError.code === "stopped" ? "denied" : "error";
-      this.pushTrace({
-        driveId,
-        tabId: input.tabId,
-        timestamp: startedAt,
-        actor: input.actor,
-        action: input.action,
-        tool: exposedToolName,
-        summary,
-        windowId,
-        status: traceStatus,
-        causeId,
-        durationMs,
-        detail: driveError.message,
-      });
+      if (!inFlightRef?.skipTrace) {
+        this.pushTrace({
+          driveId,
+          tabId: input.tabId,
+          timestamp: startedAt,
+          actor: input.actor,
+          action: input.action,
+          tool: exposedToolName,
+          summary,
+          windowId,
+          status: traceStatus,
+          causeId,
+          durationMs,
+          detail: driveError.message,
+        });
+      }
       await this.deps
         .recordLog({
           tabId: input.tabId,
@@ -697,7 +744,7 @@ export class LiveDriveCoordinator {
 
   dispose(): void {
     for (const tabId of [...this.activeDrives.keys()]) {
-      this.abortActive(tabId, "stopped", "Scope is shutting down.");
+      this.abortActive(tabId, "stopped", "Scope is shutting down.", { skipTrace: true });
     }
     this.frameTools.clear();
     this.traces.clear();

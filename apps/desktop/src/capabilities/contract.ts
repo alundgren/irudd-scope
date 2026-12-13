@@ -4,6 +4,7 @@ import type { AppGitHubWorkspaceChangedEvent } from "./github-workspace/types.ts
 import { CapabilityIdSchema, type CapabilityId } from "./registry.ts";
 import { MAX_FILE_BYTES } from "./vfs/paths.ts";
 import type { VfsChangeEvent } from "./vfs/types.ts";
+import { MAX_WEBMCP_REPORTED_TOOLS } from "./webmcp-contract.ts";
 
 export type { AppGitHubWorkspaceChangedEvent };
 
@@ -215,8 +216,8 @@ export type AppVfsExportResult =
 export const ReportAppWebMcpToolsRequest = Schema.Struct({
   tabId: Uuid,
   channel: ChannelNonce,
-  uiTools: Schema.Array(Schema.Unknown),
-  appTools: Schema.Array(Schema.Unknown),
+  uiTools: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(MAX_WEBMCP_REPORTED_TOOLS)),
+  appTools: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(MAX_WEBMCP_REPORTED_TOOLS)),
 });
 export type ReportAppWebMcpToolsRequest = typeof ReportAppWebMcpToolsRequest.Type;
 
@@ -229,6 +230,14 @@ export const AppLiveDriveResultRequest = Schema.Struct({
   error: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
 });
 export type AppLiveDriveResultRequest = typeof AppLiveDriveResultRequest.Type;
+
+export const AppLiveDriveConfirmStateRequest = Schema.Struct({
+  tabId: Uuid,
+  driveId: ChannelNonce,
+  channel: ChannelNonce,
+  pending: Schema.Boolean,
+});
+export type AppLiveDriveConfirmStateRequest = typeof AppLiveDriveConfirmStateRequest.Type;
 
 export const AppDriveTabRequest = Schema.Struct({
   tabId: Uuid,

@@ -27,6 +27,7 @@ import type {
   AppDriveCommandEvent,
   AppDriveStateEvent,
   AppGitHubWorkspaceChangedEvent,
+  AppLiveDriveConfirmStateRequest,
   AppLiveDriveResultRequest,
   AppLiveDriveTraceEntry,
   AppVfsApplyRequest,
@@ -349,6 +350,7 @@ export type ScopeBridge = {
   appVfsExport: (input: AppVfsExportRequest) => Promise<AppVfsExportResult>;
   reportAppWebMcpTools: (input: ReportAppWebMcpToolsRequest) => Promise<void>;
   sendAppDriveResult: (input: AppLiveDriveResultRequest) => Promise<void>;
+  setAppDriveConfirmState: (input: AppLiveDriveConfirmStateRequest) => Promise<void>;
   stopAppDrive: (tabId: string) => Promise<boolean>;
   appDriveTrace: (tabId: string) => Promise<AppLiveDriveTraceEntry[]>;
   clearAppDriveTrace: (tabId: string) => Promise<void>;

@@ -12,6 +12,7 @@ import {
   getActiveCauseId,
   runWithCauseId,
 } from "../../../../../capabilities/webmcp.ts";
+import { boundDriveResultValue } from "../../../../../capabilities/webmcp-contract.ts";
 
 const errorLimit = 50;
 const errors: string[] = [];
@@ -207,6 +208,8 @@ window.addEventListener("message", async (event) => {
   if (!channel || incoming !== channel) return;
 
   if (type === "scope:drive-confirm-result" && typeof id === "string") {
+    // Reject synthetic MessageEvents dispatched by app JS inside the same frame.
+    if (!event.isTrusted) return;
     const resolve = pendingDriveConfirms.get(id);
     if (resolve) resolve(Boolean(raw.allow));
     return;
@@ -269,7 +272,7 @@ window.addEventListener("message", async (event) => {
         }
         throw new Error(`Unknown live drive action: ${action}`);
       });
-      const result = JSON.parse(JSON.stringify(value ?? null)) as unknown;
+      const result = boundDriveResultValue(value ?? null);
       post({ type: "scope:drive-result", driveId, ok: true, result });
     } catch (error) {
       post({ type: "scope:drive-result", driveId, ok: false, error: messageOf(error) });

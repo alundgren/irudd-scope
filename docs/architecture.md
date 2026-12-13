@@ -825,8 +825,12 @@ strict namespaces (`ui_snapshot`, `ui_query`, `ui_act`, `ui_navigate`, custom
 `app_<name>` with invalid names rejected, separate from host `vfs_*`, `github_*`,
 `web_*`, and `scope_*`), a single-driver lock per app tab, a live **"Agent is driving
 this app"** banner with a **Stop** button, `edit_prototype` refusal during active
-drives, `data-agent-confirm` person approval, Option A external-link confirmation,
-30-second timeouts, 64 KiB result caps, and `causeId` causal tracing linking driven UI
+drives, `data-agent-confirm` person approval (which guards against the driving agent
+invoking marked controls without approval, not against the app's own code sharing the
+frame; the frame runtime ignores untrusted synthetic confirmation replies and the host
+gates prompts on the active drive), Option A external-link confirmation,
+30-second execution timeouts (paused while a confirmation prompt is open, with a
+5-minute outer cap), 64 KiB result caps, and `causeId` causal tracing linking driven UI
 steps to downstream capability calls in `app_capability_log`. Built-in app chat
 receives `use_app` via the generic `extraTools` provider, while external agents use
 authenticated `POST /v1/apps` (`library/apps-http.ts`, `packages/protocol/src/apps.ts`,

@@ -2,6 +2,7 @@ import { decode } from "@irudd-scope/protocol";
 import {
   type AppAgentTurnUpdate,
   AppDriveTabRequest,
+  AppLiveDriveConfirmStateRequest,
   AppLiveDriveResultRequest,
   AppVfsApplyRequest,
   AppVfsExportRequest,
@@ -82,6 +83,9 @@ export function registerAppIpc(
   });
   handle("scope:app-drive-result", (input) => {
     capabilities.receiveDriveResult(decode(AppLiveDriveResultRequest, input));
+  });
+  handle("scope:app-drive-confirm-state", (input) => {
+    capabilities.setDriveConfirmPending(decode(AppLiveDriveConfirmStateRequest, input));
   });
   handle("scope:app-drive-stop", (input) =>
     capabilities.stopDrive(decode(AppDriveTabRequest, input).tabId),

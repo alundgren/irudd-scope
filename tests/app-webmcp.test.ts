@@ -1,10 +1,15 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+import { mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { decodeLocalConnection, ScopeError } from "@irudd-scope/protocol";
 import { ScopeClient } from "@irudd-scope/protocol/client";
+import { appFrameName } from "../apps/desktop/src/capabilities/contract.ts";
+import { AppCapabilitiesService } from "../apps/desktop/src/capabilities/service.ts";
+import { ArtifactStore } from "../apps/desktop/src/library/store.ts";
 import { startHub } from "../apps/hub/src/server.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
 import { pane } from "./canvas-fixture.ts";
@@ -597,3 +602,136 @@ test("WebMCP registry, live UI driving (chat + HTTP/CLI + hub), causal tracing, 
     await application.close();
   }
 }, 90_000);
+
+test("AppCapabilitiesService evicts stale frame registrations, requires verified drive causeId, and skips malformed tabs in listApps", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scope-app-svc-re-register-"));
+  const store = await ArtifactStore.open(dir);
+  const GROUP_ID = "00000000-0000-4000-8000-000000000099";
+  let service: AppCapabilitiesService | undefined;
+
+  try {
+    const validTab = await store.createAppTab({ groupId: GROUP_ID, title: "Healthy App" });
+    const malformedTab = {
+      ...validTab,
+      id: "00000000-0000-4000-8000-0000000000aa",
+      title: "Broken App",
+      state: { version: 1, data: { unexpected: true } },
+    };
+
+    const sent: Array<{ channel: string; payload: unknown }> = [];
+    const mainFrame: Record<string, unknown> = {
+      frameTreeNodeId: 0,
+      url: "scope://app/index.html",
+      frames: [] as unknown[],
+    };
+    const makeChildFrame = (frameTreeNodeId: number, chan: string) => ({
+      frameTreeNodeId,
+      name: appFrameName(validTab.id, chan),
+      url: "about:srcdoc",
+      isDestroyed: () => false,
+      parent: mainFrame,
+    });
+    const frameOld = makeChildFrame(21, "chan-old");
+    const frameNew = makeChildFrame(22, "chan-new");
+    mainFrame.frames = [frameOld, frameNew];
+
+    const fakeWindow = {
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        send: vi.fn((channel: string, payload: unknown) => {
+          sent.push({ channel, payload });
+        }),
+        on: vi.fn(),
+        once: vi.fn(),
+        removeListener: vi.fn(),
+        mainFrame,
+      },
+    };
+
+    service = new AppCapabilitiesService({
+      window: fakeWindow as never,
+      artifacts: store,
+      workspace: async () => ({
+        version: 3,
+        groups: [{ id: GROUP_ID, owner: { kind: "workspace", id: GROUP_ID } }],
+        tabs: [validTab, malformedTab as never],
+        selected: validTab.id,
+      }),
+      openExternal: async () => {},
+    });
+
+    // 1. Register old channel, then re-register main frame with a new channel WITHOUT unregistering first.
+    await service.registerFrame({ tabId: validTab.id, channel: "chan-old", windowId: "main" });
+    await service.registerFrame({ tabId: validTab.id, channel: "chan-new", windowId: "main" });
+
+    // Late unregister of the stale channel must not evict the new channel.
+    service.unregisterFrame({ tabId: validTab.id, channel: "chan-old" });
+
+    // 2. listApps skips the malformed tab gracefully and reports the healthy tab as mounted.
+    const apps = await service.listApps();
+    expect(apps).toHaveLength(1);
+    expect(apps[0]!.tabId).toBe(validTab.id);
+    expect(apps[0]!.mounted).toBe(true);
+
+    // 3. Starting a drive targets the NEW channel ("chan-new"), never the evicted "chan-old".
+    sent.length = 0;
+    const drivePromise = service.driveApp({
+      tabId: validTab.id,
+      actor: "cli",
+      action: "snapshot",
+    });
+    await expect
+      .poll(() => sent.find((m) => m.channel === "scope:app-drive-command"))
+      .toBeDefined();
+    const cmd = sent.find((m) => m.channel === "scope:app-drive-command")!.payload as {
+      driveId: string;
+      channel: string;
+      causeId: string;
+    };
+    expect(cmd.channel).toBe("chan-new");
+
+    // 4. Concurrent capability call without a matching causeId does NOT inherit activeDrive.causeId,
+    // while a call tagged with the verified activeDrive.causeId records it.
+    await store.appCapabilities.setGrant({
+      tabId: validTab.id,
+      capability: "vfs",
+      enabled: true,
+    });
+    await service.invoke({
+      tabId: validTab.id,
+      channel: "chan-new",
+      capability: "vfs",
+      method: "list",
+      args: { path: "/" },
+    });
+    await service.invoke({
+      tabId: validTab.id,
+      channel: "chan-new",
+      capability: "vfs",
+      method: "list",
+      args: { path: "/" },
+      causeId: cmd.causeId,
+    });
+
+    service.receiveDriveResult({
+      tabId: validTab.id,
+      driveId: cmd.driveId,
+      channel: "chan-new",
+      ok: true,
+      result: [],
+    });
+    await drivePromise;
+
+    const log = await service.readLog(validTab.id, 20);
+    const vfsLogs = log.filter((entry) => entry.capability === "vfs" && entry.method === "list");
+    expect(vfsLogs).toHaveLength(2);
+    const causeIds = vfsLogs.map((entry) => entry.causeId);
+    expect(causeIds).toContain(cmd.causeId);
+    expect(causeIds).toContain(null);
+  } finally {
+    service?.dispose();
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
