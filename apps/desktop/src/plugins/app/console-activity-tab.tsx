@@ -7,6 +7,7 @@ import {
   RotateCw,
   TriangleAlert,
 } from "lucide-react";
+import { formatUsd } from "../../capabilities/ai/config.ts";
 import type { AppCapabilityLogEntry } from "../../capabilities/contract.ts";
 import { CAPABILITIES, CAPABILITY_MAP, type CapabilityId } from "../../capabilities/registry.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
@@ -122,6 +123,17 @@ export function ConsoleActivityTab({ tabId }: { tabId: string }) {
     () => buildActivityRows(entries, { kind, actor, capability, showReads }),
     [entries, kind, actor, capability, showReads],
   );
+
+  const linkedByCause = useMemo(() => {
+    const map = new Map<string, AppCapabilityLogEntry[]>();
+    for (const entry of entries) {
+      if (!entry.causeId || entry.capability === "ai") continue;
+      const list = map.get(entry.causeId) ?? [];
+      list.push(entry);
+      map.set(entry.causeId, list);
+    }
+    return map;
+  }, [entries]);
 
   const toggleExpanded = useCallback((key: string) => {
     setExpandedKeys((prev) => {
@@ -314,6 +326,65 @@ export function ConsoleActivityTab({ tabId }: { tabId: string }) {
                         <dd className="fm-mono">{entry.causeId}</dd>
                       </>
                     )}
+                    {entry.capability === "ai" &&
+                      Boolean(entry.args) &&
+                      typeof entry.args === "object" &&
+                      !Array.isArray(entry.args) &&
+                      typeof (entry.args as Record<string, unknown>).model === "string" &&
+                      (() => {
+                        const rec = entry.args as Record<string, unknown>;
+                        const modelName = typeof rec.model === "string" ? rec.model : "";
+                        const stepsCount = typeof rec.steps === "number" ? rec.steps : null;
+                        const totalTokens =
+                          typeof rec.totalTokens === "number" ? rec.totalTokens : null;
+                        const promptTokens =
+                          typeof rec.promptTokens === "number" ? rec.promptTokens : 0;
+                        const completionTokens =
+                          typeof rec.completionTokens === "number" ? rec.completionTokens : 0;
+                        const costUsd = typeof rec.costUsd === "number" ? rec.costUsd : null;
+                        const linked = entry.causeId
+                          ? (linkedByCause.get(entry.causeId) ?? [])
+                          : [];
+                        return (
+                          <>
+                            <dt>Model</dt>
+                            <dd className="fm-mono">{modelName}</dd>
+                            {stepsCount !== null && (
+                              <>
+                                <dt>Steps</dt>
+                                <dd className="fm-mono">{stepsCount}</dd>
+                              </>
+                            )}
+                            {totalTokens !== null && (
+                              <>
+                                <dt>Tokens</dt>
+                                <dd className="fm-mono">
+                                  {totalTokens} ({promptTokens} in / {completionTokens} out)
+                                </dd>
+                              </>
+                            )}
+                            {costUsd !== null && (
+                              <>
+                                <dt>Cost</dt>
+                                <dd className="fm-mono">{formatUsd(costUsd)}</dd>
+                              </>
+                            )}
+                            {linked.length > 0 && (
+                              <>
+                                <dt>Linked calls</dt>
+                                <dd className="fm-mono">
+                                  {linked
+                                    .map(
+                                      (child) =>
+                                        `${child.capability}.${child.method} (${child.status})`,
+                                    )
+                                    .join(", ")}
+                                </dd>
+                              </>
+                            )}
+                          </>
+                        );
+                      })()}
                     {entry.detail && (
                       <>
                         <dt>Detail</dt>

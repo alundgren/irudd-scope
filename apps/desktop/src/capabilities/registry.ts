@@ -1,6 +1,12 @@
 import { Schema } from "effect";
 
-export const CAPABILITY_IDS = ["external-links", "windows", "vfs", "github-workspace"] as const;
+export const CAPABILITY_IDS = [
+  "external-links",
+  "windows",
+  "vfs",
+  "github-workspace",
+  "ai",
+] as const;
 export type CapabilityId = (typeof CAPABILITY_IDS)[number];
 
 export const CapabilityIdSchema = Schema.Literals(CAPABILITY_IDS);
@@ -43,6 +49,14 @@ export const CAPABILITIES: readonly CapabilityDefinition[] = [
     defaultOn: false,
     requires: ["external-links", "vfs"],
   },
+  {
+    id: "ai",
+    label: "AI models",
+    description:
+      "Run OpenRouter model completions and tool loops using Scope's shared API key under your spend caps.",
+    defaultOn: false,
+    requires: [],
+  },
 ] as const;
 
 export const CAPABILITY_MAP: ReadonlyMap<CapabilityId, CapabilityDefinition> = new Map(
@@ -65,6 +79,7 @@ export function defaultCapabilityGrants(): Record<CapabilityId, boolean> {
     windows: getCapability("windows").defaultOn,
     vfs: getCapability("vfs").defaultOn,
     "github-workspace": getCapability("github-workspace").defaultOn,
+    ai: getCapability("ai").defaultOn,
   };
 }
 

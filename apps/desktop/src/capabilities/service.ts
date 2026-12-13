@@ -10,14 +10,25 @@ import {
   WorkspaceNodeId,
 } from "@irudd-scope/protocol/github-workspace";
 import { APP_TAB_TYPE } from "../canvas-records/contract.ts";
+import type { DesktopStore } from "../desktop-store.ts";
 import { sanitizeUrlForLog } from "../library/app-capability-store.ts";
 import type { ArtifactStore } from "../library/store.ts";
 import { prototypeParts } from "../prototype/assemble.ts";
 import { checkAppApiCompatibility } from "../prototype/contract.ts";
+import type { SettingsView } from "../settings.ts";
 import type { Tab, Workspace } from "../workspace/contract.ts";
+import {
+  DEFAULT_APP_MODEL_ROLES,
+  DEFAULT_GLOBAL_DAILY_CAP_USD,
+  parseAppAiCapabilityConfig,
+  readAppAiCapabilityConfig,
+} from "./ai/config.ts";
+import type { OpenRouterAiClient } from "./ai/openrouter.ts";
+import { AppAiRunner, INTERRUPTED_DETAIL } from "./ai/runner.ts";
 import {
   APP_FRAME_PREFIX,
   appFrameName,
+  type AbortAppAiRunRequest,
   type AppAgentTurnUpdate,
   type AppCapabilitiesSnapshot,
   type AppCapabilityLogEntry,
@@ -326,11 +337,26 @@ type StoredConfirmation = {
 export type AppCapabilitiesServiceDeps = {
   readonly window: BrowserWindow;
   readonly artifacts: ArtifactStore;
+  readonly store?: DesktopStore;
   readonly workspace: () => Promise<Workspace>;
   readonly githubWorkspaceSync?: GitHubWorkspaceSync;
   readonly openExternal?: (url: string) => Promise<void>;
+  readonly openRouter?: OpenRouterAiClient;
   readonly now?: () => number;
   readonly githubSyncCooldownMs?: number;
+  readonly aiToolTimeoutMs?: number;
+  readonly liveDriveTimeoutMs?: number;
+};
+
+const DEFAULT_FALLBACK_SETTINGS: SettingsView = {
+  voiceGenerationEnabled: false,
+  appModelsEnabled: false,
+  appModelRoles: { ...DEFAULT_APP_MODEL_ROLES },
+  appModelsDailyCapUsd: DEFAULT_GLOBAL_DAILY_CAP_USD,
+  cardChatEnabled: false,
+  cardChatProgram: null,
+  hasApiKey: false,
+  keyStorage: "session",
 };
 
 export class AppCapabilitiesService {
@@ -338,6 +364,7 @@ export class AppCapabilitiesService {
   private readonly openWindows = new Map<string, Set<string>>();
   private readonly agentTurns = new Map<string, ActiveAgentTurn>();
   private readonly confirmations = new Map<string, StoredConfirmation>();
+  private activeTabId: string | null = null;
   private readonly linkLimiter = createBurstRateLimiter({
     maxBurst: EXTERNAL_LINK_BURST_MAX,
     windowMs: EXTERNAL_LINK_BURST_WINDOW_MS,
@@ -359,8 +386,10 @@ export class AppCapabilitiesService {
   private readonly stopVfsDeletedWatch: () => void;
   private readonly stopLogWatch: () => void;
   private readonly stopGitHubWorkspaceWatch: () => void;
+  private readonly stopSettingsWatch: () => void;
   private readonly openUrl: (url: string) => Promise<void>;
   private readonly liveDrive: LiveDriveCoordinator;
+  private readonly aiRunner: AppAiRunner;
 
   constructor(private readonly deps: AppCapabilitiesServiceDeps) {
     this.now = deps.now ?? (() => Date.now());
@@ -442,7 +471,48 @@ export class AppCapabilitiesService {
         }
       },
       recordLog: (entry) => this.recordLog(entry),
+      ...(deps.liveDriveTimeoutMs !== undefined ? { timeoutMs: deps.liveDriveTimeoutMs } : {}),
     });
+    this.aiRunner = new AppAiRunner({
+      artifacts: deps.artifacts,
+      readSettings: () => deps.store?.settings() ?? DEFAULT_FALLBACK_SETTINGS,
+      getApiKey: async () => (deps.store ? deps.store.secret("apiKey") : undefined),
+      readDailySpend: async (tabId, dayUtc) =>
+        deps.store ? deps.store.readAppAiDailySpend(tabId, dayUtc) : { globalUsd: 0, appUsd: 0 },
+      recordSpend: async (entry) => {
+        if (deps.store) await deps.store.recordAppAiSpend(entry);
+      },
+      isActiveTab: (tabId) => this.activeTabId === tabId,
+      listWindowWebMcpTools: (tabId, windowId) =>
+        this.liveDrive.listToolsForTab(tabId, [windowId])[0],
+      executeWebMcpTool: (driveInput) => this.driveApp(driveInput),
+      sendStreamEvent: (payload) => {
+        if (!this.deps.window.isDestroyed()) {
+          this.deps.window.webContents.send("scope:app-ai-event", payload);
+        }
+      },
+      recordLog: (entry) => {
+        const steps =
+          entry.args && typeof entry.args === "object" && !Array.isArray(entry.args)
+            ? (entry.args as { steps?: unknown }).steps
+            : 0;
+        if (typeof steps === "number" && steps > 0) {
+          return this.deps.artifacts.appCapabilities.recordLog(entry);
+        }
+        return this.recordLog(entry);
+      },
+      ...(deps.openRouter ? { openRouter: deps.openRouter } : {}),
+      now: this.now,
+      ...(deps.aiToolTimeoutMs !== undefined ? { toolTimeoutMs: deps.aiToolTimeoutMs } : {}),
+    });
+    this.stopSettingsWatch =
+      deps.store?.onSettingsChanged((nextSettings) => {
+        if (!nextSettings.appModelsEnabled) {
+          this.aiRunner.abortAll(`App AI models turned off (${INTERRUPTED_DETAIL}).`, "denied");
+        } else if (nextSettings.hasApiKey === false) {
+          this.aiRunner.abortAll(`OpenRouter API key removed (${INTERRUPTED_DETAIL}).`, "error");
+        }
+      }) ?? (() => {});
   }
 
   private findRegisteredFrameByWindow(
@@ -472,16 +542,17 @@ export class AppCapabilitiesService {
 
   private logBlockedNavigation(tabId: string, rawUrl: string): void {
     const turn = this.agentTurns.get(tabId);
+    const activeAi = this.aiRunner.activeForTab(tabId);
     void this.recordLog({
       tabId,
-      actor: turn?.actor ?? "app",
+      actor: turn?.actor ?? activeAi?.actor ?? "app",
       capability: "external-links",
       method: "navigate",
       args: { url: sanitizeUrlForLog(rawUrl) },
       durationMs: 0,
       status: "denied",
       detail: "Blocked unintercepted frame navigation.",
-      causeId: turn?.causeId ?? null,
+      causeId: turn?.causeId ?? activeAi?.causeId ?? null,
     }).catch(() => {});
   }
 
@@ -543,7 +614,9 @@ export class AppCapabilitiesService {
     const normalizedConfig =
       input.capability === "github-workspace" && input.config !== undefined
         ? (parseAppGitHubWorkspaceConfig(input.config) as Record<string, unknown>)
-        : input.config;
+        : input.capability === "ai" && input.config !== undefined
+          ? (parseAppAiCapabilityConfig(input.config) as Record<string, unknown>)
+          : input.config;
     const result = await this.deps.artifacts.appCapabilities.setGrant({
       tabId: input.tabId,
       capability: input.capability,
@@ -554,6 +627,13 @@ export class AppCapabilitiesService {
     if (result.ok) {
       if (!result.snapshot.grants.windows.enabled) {
         this.clearFloatingWindows(input.tabId);
+      }
+      if (!result.snapshot.grants.ai.enabled) {
+        this.aiRunner.abortForTab(
+          input.tabId,
+          `Capability "ai" was revoked (${INTERRUPTED_DETAIL}).`,
+          "denied",
+        );
       }
       const ghGrant = result.snapshot.grants["github-workspace"];
       const ghConfig = readAppGitHubWorkspaceConfig(ghGrant.config);
@@ -590,12 +670,20 @@ export class AppCapabilitiesService {
           logArgs.board = `${ghConfig.board.ownerType}:${ghConfig.board.owner}#${ghConfig.board.number}`;
         }
       }
+      if (input.capability === "ai" && normalizedConfig !== undefined) {
+        const aiCfg = readAppAiCapabilityConfig(result.snapshot.grants.ai.config);
+        if (aiCfg.runCapUsd !== undefined) logArgs.runCapUsd = aiCfg.runCapUsd;
+        if (aiCfg.dailyCapUsd !== undefined) logArgs.dailyCapUsd = aiCfg.dailyCapUsd;
+        if (aiCfg.roleOverrides) logArgs.roleOverrides = aiCfg.roleOverrides;
+      }
       await this.deps.artifacts.appCapabilities.recordLog({
         tabId: input.tabId,
         actor: "person",
         capability: input.capability,
         method:
-          input.capability === "github-workspace" && input.enabled && normalizedConfig !== undefined
+          (input.capability === "github-workspace" || input.capability === "ai") &&
+          input.enabled &&
+          normalizedConfig !== undefined
             ? "configure"
             : input.enabled
               ? "grant"
@@ -833,6 +921,7 @@ export class AppCapabilitiesService {
       ) {
         this.frames.delete(id);
         if (existing.channel !== input.channel) {
+          this.aiRunner.abortForFrame(existing.tabId, existing.channel, existing.windowId);
           this.liveDrive.clearFrame(existing.tabId, existing.channel, existing.windowId);
         }
       }
@@ -846,6 +935,7 @@ export class AppCapabilitiesService {
   }
 
   unregisterFrame(input: UnregisterAppFrameRequest): void {
+    this.aiRunner.abortForFrame(input.tabId, input.channel, input.windowId);
     this.liveDrive.clearFrame(input.tabId, input.channel, input.windowId);
     if (input.windowId && input.windowId !== "main") {
       this.openWindows.get(input.tabId)?.delete(input.windowId);
@@ -880,8 +970,26 @@ export class AppCapabilitiesService {
     this.liveDrive.setConfirmPending(input);
   }
 
+  setTabActive(tabId: string, active: boolean): void {
+    if (active) {
+      this.activeTabId = tabId;
+    } else if (this.activeTabId === tabId) {
+      this.activeTabId = null;
+    }
+  }
+
+  abortAiRun(input: AbortAppAiRunRequest): boolean {
+    return this.aiRunner.abortRun(input.tabId, input.channel, input.runId);
+  }
+
   stopDrive(tabId: string): boolean {
-    return this.liveDrive.stop(tabId, "Stopped by person.");
+    const aiStopped = this.aiRunner.abortForTab(
+      tabId,
+      `Stopped by person (${INTERRUPTED_DETAIL}).`,
+      "denied",
+    );
+    const driveStopped = this.liveDrive.stop(tabId, "Stopped by person.");
+    return driveStopped || aiStopped;
   }
 
   readDriveTrace(tabId: string): AppLiveDriveTraceEntry[] {
@@ -1079,6 +1187,53 @@ export class AppCapabilitiesService {
 
   async invoke(input: InvokeAppCapabilityRequest): Promise<InvokeAppCapabilityResult> {
     const started = Date.now();
+    if (input.capability === "ai") {
+      // Reserve the per-app run slot synchronously before any `await` to eliminate TOCTOU races.
+      const registeredSync = this.findRegisteredFrame(input.tabId, input.channel);
+      if (!registeredSync) {
+        return { ok: false, denied: true, error: "Unregistered app frame." };
+      }
+      const rawRunId =
+        input.args &&
+        typeof input.args === "object" &&
+        !Array.isArray(input.args) &&
+        typeof (input.args as { runId?: unknown }).runId === "string" &&
+        (input.args as { runId: string }).runId.length > 0 &&
+        (input.args as { runId: string }).runId.length <= 128
+          ? (input.args as { runId: string }).runId
+          : randomUUID();
+      const reservation = this.aiRunner.reserveSlot(
+        input.tabId,
+        input.channel,
+        registeredSync.windowId,
+        rawRunId,
+      );
+      if (!reservation.ok) {
+        await this.recordLog({
+          tabId: input.tabId,
+          actor: "app",
+          capability: "ai",
+          method: input.method,
+          args: { reason: "concurrent-run" },
+          durationMs: Date.now() - started,
+          status: "denied",
+          detail: reservation.error,
+        }).catch(() => {});
+        return { ok: false, denied: true, code: "busy", error: reservation.error };
+      }
+      try {
+        const { tab } = await this.requireAppTab(input.tabId);
+        return await this.aiRunner.execute({
+          slot: reservation.slot,
+          method: input.method,
+          rawArgs: input.args,
+          tabHidden: Boolean(tab.hidden),
+        });
+      } finally {
+        this.aiRunner.releaseSlot(input.tabId, reservation.slot.token);
+      }
+    }
+
     const { cardId } = await this.requireAppTab(input.tabId);
     const registered = this.findRegisteredFrame(input.tabId, input.channel);
     if (!registered) {
@@ -1086,14 +1241,19 @@ export class AppCapabilitiesService {
     }
 
     const activeDrive = this.liveDrive.activeForTab(input.tabId);
+    const activeAi = this.aiRunner.activeForTab(input.tabId);
     const turn = this.agentTurns.get(input.tabId);
     const verifiedCause =
-      input.causeId && activeDrive && input.causeId === activeDrive.causeId ? input.causeId : null;
-    const causeId = verifiedCause ?? turn?.causeId ?? null;
+      input.causeId &&
+      ((activeDrive && input.causeId === activeDrive.causeId) ||
+        (activeAi && input.causeId === activeAi.causeId))
+        ? input.causeId
+        : null;
+    const causeId = verifiedCause ?? turn?.causeId ?? activeAi?.causeId ?? null;
     const actor =
       input.capability === "vfs" || input.capability === "github-workspace" || activeDrive
         ? "app"
-        : (turn?.actor ?? "app");
+        : (turn?.actor ?? activeAi?.actor ?? "app");
     const enabled = await this.deps.artifacts.appCapabilities.isEnabled(
       input.tabId,
       input.capability,
@@ -1124,7 +1284,7 @@ export class AppCapabilitiesService {
         started,
         actor,
         causeId,
-        agentTurn: Boolean(activeDrive || turn),
+        agentTurn: Boolean(activeDrive || turn || activeAi),
       });
     }
     if (input.capability === "vfs") {
@@ -1829,8 +1989,18 @@ export class AppCapabilitiesService {
     }
   }
 
+  hiddenTabs(ids: readonly string[]): void {
+    for (const id of ids) {
+      if (this.activeTabId === id) this.activeTabId = null;
+      this.aiRunner.abortForTab(id, `App tab hidden (${INTERRUPTED_DETAIL}).`);
+    }
+  }
+
   cancelTabs(ids: readonly string[]): void {
     const removed = new Set(ids);
+    if (this.activeTabId && removed.has(this.activeTabId)) {
+      this.activeTabId = null;
+    }
     for (const [nodeId, frame] of this.frames) {
       if (removed.has(frame.tabId)) this.frames.delete(nodeId);
     }
@@ -1838,6 +2008,7 @@ export class AppCapabilitiesService {
       if (removed.has(confirmation.tabId)) this.confirmations.delete(token);
     }
     for (const id of ids) {
+      this.aiRunner.abortForTab(id, `App tab closed or trashed (${INTERRUPTED_DETAIL}).`);
       this.liveDrive.clearTab(id);
       this.openWindows.delete(id);
       this.agentTurns.delete(id);
@@ -1853,6 +2024,8 @@ export class AppCapabilitiesService {
   }
 
   dispose(): void {
+    this.aiRunner.abortAll(`Scope is shutting down (${INTERRUPTED_DETAIL}).`, "error");
+    this.stopSettingsWatch();
     this.liveDrive.dispose();
     this.stopLogWatch();
     this.stopVfsDeletedWatch();

@@ -21,6 +21,8 @@ import type { Tab, Workspace } from "./workspace/contract.ts";
 import type { SketchpadDraft } from "./plugins/sketchpad/contract.ts";
 import type { CreateAppRequest, PromotePrototypeRequest } from "./plugins/app/contract.ts";
 import type {
+  AbortAppAiRunRequest,
+  AppAiEventEnvelope,
   AppCapabilitiesSnapshot,
   AppCapabilityChangedEvent,
   AppCapabilityLogEntry,
@@ -47,6 +49,7 @@ import type {
   ReportAppWebMcpToolsRequest,
   SetAppCapabilityRequest,
   SetAppCapabilityResult,
+  SetAppTabActiveRequest,
   UnregisterAppFrameRequest,
 } from "./capabilities/contract.ts";
 import type {
@@ -391,6 +394,9 @@ export type ScopeBridge = {
   onAppDriveAbort: (listener: (event: AppDriveAbortEvent) => void) => () => void;
   onAppDriveState: (listener: (event: AppDriveStateEvent) => void) => () => void;
   onAppDriveTrace: (listener: (entry: AppLiveDriveTraceEntry) => void) => () => void;
+  abortAppAiRun: (input: AbortAppAiRunRequest) => Promise<boolean>;
+  setAppTabActive: (input: SetAppTabActiveRequest) => Promise<void>;
+  onAppAiEvent: (listener: (envelope: AppAiEventEnvelope) => void) => () => void;
   canvasRead: (tabId: string) => Promise<CanvasSnapshot | null>;
   canvasChange: (change: CanvasChange) => Promise<CanvasWriteResult>;
   /** Undoes or redoes the person's own latest step on the board or in one card. */

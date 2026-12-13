@@ -26,6 +26,12 @@ const settingsSections = [
     terms: "speech tts text audio gemini aoede leda kore conversational podcast openrouter",
   },
   {
+    id: "app-models",
+    title: "App AI models",
+    description: "Let apps run OpenRouter models with role defaults and daily spend cap",
+    terms: "ai models app openrouter fast smart spend cap budget daily limit cost tools",
+  },
+  {
     id: "chat",
     title: "Card chat",
     description: "Chat with your own Claude Code or Codex inside a canvas card",
@@ -36,7 +42,7 @@ const settingsSections = [
     id: "credentials",
     title: "OpenRouter",
     description: "Save, replace, or remove the shared API key",
-    terms: "provider credentials key keychain windows dpapi gemini voice speech tts",
+    terms: "provider credentials key keychain windows dpapi gemini voice speech tts ai models app",
   },
   {
     id: "remotes",

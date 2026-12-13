@@ -4,15 +4,15 @@ Electron main owns Scope's persistent data. The first table gives macOS defaults
 Use the [development environment variables](development.md#isolated-development)
 to select separate directories for development.
 
-| Data                | Location                                                       | Contents                                                                                                                                                                                                                                                       |
-| ------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Artifact library    | `~/Library/Application Support/irudd-scope/artifacts/scope.db` | Active, queued, and trashed tabs, retention timestamps, published metadata, content references, bytes, the Sketchpad drawing, canvases, retro reports and independent session tracking.                                                                        |
-| Desktop preferences | `~/Library/Application Support/irudd-scope/desktop.db`         | Provider settings, the card chat switch and its program choice, whether the unified canvas toolbar is stowed, workspace groups and selection, remote, retro and memory configuration, retained speech receipts/audio, and the latest harness scan per machine. |
-| Provider API key    | macOS Keychain                                                 | One credential entry per desktop profile.                                                                                                                                                                                                                      |
-| Remote credentials  | macOS Keychain                                                 | Connection tokens keyed by hub ID, in the desktop profile's credential entry.                                                                                                                                                                                  |
-| CLI discovery       | `~/.config/irudd-scope/desktop.json`                           | Versioned loopback endpoint and publishing token, mode `0600`.                                                                                                                                                                                                 |
-| Hub settings        | `~/.local/share/irudd-scope/hub/hub.db` on the remote          | Hub identity, listener configuration, credential hashes, pairing expiry, remote update status, memory configuration, buffered publication bytes/metadata, and recently observed artifact metadata.                                                             |
-| Memory clone        | `~/.local/share/irudd-scope/memory/NAME` on macOS and Linux    | The user's git working copy of their personal irudd-okf repository. GitHub holds the shared copy.                                                                                                                                                              |
+| Data                | Location                                                       | Contents                                                                                                                                                                                                                                                                                            |
+| ------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Artifact library    | `~/Library/Application Support/irudd-scope/artifacts/scope.db` | Active, queued, and trashed tabs, retention timestamps, published metadata, content references, bytes, the Sketchpad drawing, canvases, retro reports and independent session tracking.                                                                                                             |
+| Desktop preferences | `~/Library/Application Support/irudd-scope/desktop.db`         | Provider settings, app AI model roles and spend ledger, the card chat switch and its program choice, whether the unified canvas toolbar is stowed, workspace groups and selection, remote, retro and memory configuration, retained speech receipts/audio, and the latest harness scan per machine. |
+| Provider API key    | macOS Keychain                                                 | One credential entry per desktop profile.                                                                                                                                                                                                                                                           |
+| Remote credentials  | macOS Keychain                                                 | Connection tokens keyed by hub ID, in the desktop profile's credential entry.                                                                                                                                                                                                                       |
+| CLI discovery       | `~/.config/irudd-scope/desktop.json`                           | Versioned loopback endpoint and publishing token, mode `0600`.                                                                                                                                                                                                                                      |
+| Hub settings        | `~/.local/share/irudd-scope/hub/hub.db` on the remote          | Hub identity, listener configuration, credential hashes, pairing expiry, remote update status, memory configuration, buffered publication bytes/metadata, and recently observed artifact metadata.                                                                                                  |
+| Memory clone        | `~/.local/share/irudd-scope/memory/NAME` on macOS and Linux    | The user's git working copy of their personal irudd-okf repository. GitHub holds the shared copy.                                                                                                                                                                                                   |
 
 Windows 11 x64 uses an independent profile with these defaults:
 
@@ -198,7 +198,7 @@ token. The library and preferences remain intact.
 
 ## Supported data imports
 
-Scope reads artifact schema version 24, desktop schema version 7, and hub schema
+Scope reads artifact schema version 24, desktop schema version 8, and hub schema
 version 4. It rejects
 newer schema versions. Back up the complete data directories before an upgrade
 when you need the option to return to an older desktop.
@@ -346,6 +346,22 @@ unknown and the audio unavailable. Scope never automatically regenerates.
 Schema version 7 adds the table and the optional, default-off
 `voiceGenerationEnabled` setting without changing existing preference fields.
 Older desktops reject this newer database; restore a compatible backup to downgrade.
+
+## App AI model settings and spend ledger
+
+Desktop schema version 8 adds `app_ai_spend` in `desktop.db` (keyed by autoincrement `id`
+and indexed by `(day_utc, tab_id)`) to record each dispatched OpenRouter step's UTC day,
+owning app tab UUID, run ID, resolved model ID, optional OpenRouter generation ID, dollar
+cost (actual billed cost, or a conservative remaining per-run cap charge when a step is
+aborted, errors, overflows, or lacks billing data), token counts, and timestamp. Daily
+spend totals survive desktop restarts and are not cleared when an app tab is trashed or
+deleted so global daily spend caps remain accurate. On desktop startup, Scope deletes
+`app_ai_spend` rows older than 90 UTC days; normal SQLite maintenance reclaims the freed
+pages. Global app AI settings (`enabled`, `fast`/`smart` role model IDs, and `dailyCapUsd`)
+live in the `app-models` preference row in `desktop.db` (default off). Per-app opt-in
+grants, per-run and per-app daily spend caps, and optional host role overrides live in
+`app_capabilities.config` in `scope.db`. Older desktops reject desktop schema version 8;
+restore a compatible backup to downgrade.
 
 ## Plans
 

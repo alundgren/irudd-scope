@@ -19,6 +19,15 @@ import { memoryCredentials, type CredentialStore, type CredentialFactory } from 
 
 import { decodeSettingsUpdate, type SettingsUpdate, type SettingsView } from "./settings.ts";
 import {
+  AppModelRolesSchema,
+  DEFAULT_APP_MODEL_ROLES,
+  DEFAULT_GLOBAL_DAILY_CAP_USD,
+  normalizeOpenRouterModelId,
+  normalizeSpendCapUsd,
+  SpendCapUsdSchema,
+  type AppModelRoles,
+} from "./capabilities/ai/config.ts";
+import {
   Uuid,
   TabGroup,
   importWorkspace,
@@ -47,6 +56,38 @@ const SavedSettings = Schema.Struct({
   model: Schema.Literal(SAVED_MODEL),
 });
 const CardChatPreference = Schema.Struct({ enabled: Schema.Boolean });
+const AppModelsPreference = Schema.Struct({
+  enabled: Schema.Boolean,
+  models: AppModelRolesSchema,
+  dailyCapUsd: SpendCapUsdSchema,
+});
+type AppModelsPreferenceType = {
+  enabled: boolean;
+  models: AppModelRoles;
+  dailyCapUsd: number;
+};
+function defaultAppModelsPreference(): AppModelsPreferenceType {
+  return {
+    enabled: false,
+    models: { ...DEFAULT_APP_MODEL_ROLES },
+    dailyCapUsd: DEFAULT_GLOBAL_DAILY_CAP_USD,
+  };
+}
+function readAppModelsPreference(document: string): AppModelsPreferenceType {
+  try {
+    const parsed = decode(AppModelsPreference, JSON.parse(document));
+    return {
+      enabled: parsed.enabled,
+      models: {
+        fast: normalizeOpenRouterModelId(parsed.models.fast, "Fast model"),
+        smart: normalizeOpenRouterModelId(parsed.models.smart, "Smart model"),
+      },
+      dailyCapUsd: normalizeSpendCapUsd(parsed.dailyCapUsd, "Global daily spend cap"),
+    };
+  } catch {
+    return defaultAppModelsPreference();
+  }
+}
 function readProgramChoice(document: string): ChatProgramChoice | null {
   try {
     return decode(ChatProgramChoice, JSON.parse(document));
@@ -98,6 +139,8 @@ export class DesktopStore {
   // Kept in its own row because older builds reject unknown fields in the settings document.
   private cardChatEnabled = false;
   private cardChatProgram: ChatProgramChoice | null = null;
+  private appModels: AppModelsPreferenceType = defaultAppModelsPreference();
+  private readonly settingsListeners = new Set<(settings: SettingsView) => void>();
   private credentialError?: string;
   private legacyApiKey?: string;
   private pending = Promise.resolve();
@@ -155,7 +198,7 @@ export class DesktopStore {
       const [{ user_version: version }] = await this.run(
         sql<{ user_version: number }>`PRAGMA user_version`,
       );
-      if (version > 7) throw new Error("The desktop database requires a newer Scope version.");
+      if (version > 8) throw new Error("The desktop database requires a newer Scope version.");
       await this.run(
         sql`CREATE TABLE IF NOT EXISTS preferences (
           name TEXT PRIMARY KEY, document TEXT NOT NULL CHECK (json_valid(document))
@@ -177,6 +220,14 @@ export class DesktopStore {
       );
       // A choice this build can't read, such as one from a newer Scope, falls back to the default.
       this.cardChatProgram = program ? readProgramChoice(program.document) : null;
+      const [appModelsRow] = await this.run(
+        sql<{
+          document: string;
+        }>`SELECT document FROM preferences WHERE name = 'app-models'`,
+      );
+      this.appModels = appModelsRow
+        ? readAppModelsPreference(appModelsRow.document)
+        : defaultAppModelsPreference();
       const legacy = await readFile(join(this.directory, "settings.json"), "utf8").catch(
         (error: unknown) => {
           if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
@@ -226,6 +277,24 @@ export class DesktopStore {
             ) STRICT`;
             yield* sql`CREATE TABLE IF NOT EXISTS retro_configuration_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
             yield* sql`CREATE TABLE IF NOT EXISTS librarian_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
+            yield* sql`CREATE TABLE IF NOT EXISTS app_ai_spend (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              day_utc TEXT NOT NULL,
+              tab_id TEXT NOT NULL,
+              run_id TEXT NOT NULL,
+              model TEXT NOT NULL,
+              generation_id TEXT,
+              cost_usd REAL NOT NULL CHECK (cost_usd >= 0),
+              prompt_tokens INTEGER NOT NULL DEFAULT 0 CHECK (prompt_tokens >= 0),
+              completion_tokens INTEGER NOT NULL DEFAULT 0 CHECK (completion_tokens >= 0),
+              created_at INTEGER NOT NULL
+            ) STRICT`;
+            yield* sql`CREATE INDEX IF NOT EXISTS app_ai_spend_day_tab_idx
+              ON app_ai_spend(day_utc, tab_id)`;
+            const spendCutoffDayUtc = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
+              .toISOString()
+              .slice(0, 10);
+            yield* sql`DELETE FROM app_ai_spend WHERE day_utc < ${spendCutoffDayUtc}`;
             // Tabs shared by another desktop, their unsent input and the pairing
             // records were removed with guest sharing.
             yield* sql`DROP TABLE IF EXISTS guest_tabs`;
@@ -233,7 +302,7 @@ export class DesktopStore {
             yield* sql`DROP TABLE IF EXISTS guest_recovery`;
             yield* sql`DROP TABLE IF EXISTS guest_folder_routes`;
             yield* sql`DELETE FROM preferences WHERE name IN ('guest-device', 'guest-peers', 'guest-settings', 'guest-catalog-version')`;
-            yield* sql`PRAGMA user_version = 7`;
+            yield* sql`PRAGMA user_version = 8`;
           }),
         ),
       );
@@ -614,9 +683,19 @@ export class DesktopStore {
     });
   }
 
+  onSettingsChanged(listener: (settings: SettingsView) => void): () => void {
+    this.settingsListeners.add(listener);
+    return () => {
+      this.settingsListeners.delete(listener);
+    };
+  }
+
   settings(): SettingsView {
     return {
       voiceGenerationEnabled: this.saved.voiceGenerationEnabled ?? false,
+      appModelsEnabled: this.appModels.enabled,
+      appModelRoles: { ...this.appModels.models },
+      appModelsDailyCapUsd: this.appModels.dailyCapUsd,
       cardChatEnabled: this.cardChatEnabled,
       cardChatProgram: this.cardChatProgram,
       hasApiKey: this.hasApiKey,
@@ -676,8 +755,88 @@ export class DesktopStore {
         );
         this.cardChatProgram = input.cardChatProgram;
       }
+      if (
+        input.appModelsEnabled !== undefined ||
+        input.appModelRoles !== undefined ||
+        input.appModelsDailyCapUsd !== undefined
+      ) {
+        const nextAppModels: AppModelsPreferenceType = {
+          enabled: input.appModelsEnabled ?? this.appModels.enabled,
+          models: input.appModelRoles
+            ? {
+                fast: normalizeOpenRouterModelId(input.appModelRoles.fast, "Fast model"),
+                smart: normalizeOpenRouterModelId(input.appModelRoles.smart, "Smart model"),
+              }
+            : { ...this.appModels.models },
+          dailyCapUsd:
+            input.appModelsDailyCapUsd !== undefined
+              ? normalizeSpendCapUsd(input.appModelsDailyCapUsd, "Global daily spend cap")
+              : this.appModels.dailyCapUsd,
+        };
+        const document = JSON.stringify(nextAppModels);
+        await this.run(
+          this.sql!`INSERT INTO preferences(name, document) VALUES ('app-models', ${document}) ON CONFLICT(name) DO UPDATE SET document = excluded.document`,
+        );
+        this.appModels = nextAppModels;
+      }
       this.saved = next;
-      return this.settings();
+      const view = this.settings();
+      for (const listener of this.settingsListeners) {
+        try {
+          listener(view);
+        } catch {
+          // Isolate listener errors.
+        }
+      }
+      return view;
+    });
+  }
+
+  recordAppAiSpend(entry: {
+    readonly dayUtc: string;
+    readonly tabId: string;
+    readonly runId: string;
+    readonly model: string;
+    readonly generationId: string | null;
+    readonly costUsd: number;
+    readonly promptTokens: number;
+    readonly completionTokens: number;
+    readonly createdAt: number;
+  }): Promise<void> {
+    const costUsd = Math.max(0, Number.isFinite(entry.costUsd) ? entry.costUsd : 0);
+    const promptTokens = Math.max(0, Math.round(entry.promptTokens));
+    const completionTokens = Math.max(0, Math.round(entry.completionTokens));
+    return this.enqueue(async () => {
+      await this.run(
+        this.sql!`INSERT INTO app_ai_spend(
+          day_utc, tab_id, run_id, model, generation_id, cost_usd, prompt_tokens, completion_tokens, created_at
+        ) VALUES (
+          ${entry.dayUtc}, ${entry.tabId}, ${entry.runId}, ${entry.model}, ${entry.generationId},
+          ${costUsd}, ${promptTokens}, ${completionTokens}, ${entry.createdAt}
+        )`,
+      );
+    });
+  }
+
+  readAppAiDailySpend(
+    tabId: string,
+    dayUtc: string,
+  ): Promise<{ globalUsd: number; appUsd: number }> {
+    return this.enqueue(async () => {
+      const [row] = await this.run(
+        this.sql!<{
+          global_usd: number | null;
+          app_usd: number | null;
+        }>`SELECT
+            COALESCE(SUM(cost_usd), 0) AS global_usd,
+            COALESCE(SUM(CASE WHEN tab_id = ${tabId} THEN cost_usd ELSE 0 END), 0) AS app_usd
+          FROM app_ai_spend
+          WHERE day_utc = ${dayUtc}`,
+      );
+      return {
+        globalUsd: Number(row?.global_usd ?? 0),
+        appUsd: Number(row?.app_usd ?? 0),
+      };
     });
   }
 

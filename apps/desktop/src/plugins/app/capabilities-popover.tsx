@@ -1,7 +1,14 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useContext, useEffect, useState, type FormEvent } from "react";
 import { Shield } from "lucide-react";
 import { decode } from "@irudd-scope/protocol";
 import { WorkspaceBoardRef } from "@irudd-scope/protocol/github-workspace";
+import {
+  DEFAULT_APP_DAILY_CAP_USD,
+  DEFAULT_RUN_CAP_USD,
+  formatUsd,
+  parseAppAiCapabilityConfig,
+  readAppAiCapabilityConfig,
+} from "../../capabilities/ai/config.ts";
 import type { AppCapabilitiesSnapshot, AppCapabilityConfig } from "../../capabilities/contract.ts";
 import {
   parseRepositorySlug,
@@ -27,6 +34,7 @@ import {
   SegmentedControlItem,
 } from "../../renderer/components/ui/segmented-control.tsx";
 import { Switch } from "../../renderer/components/ui/switch.tsx";
+import { SettingsContext } from "../../renderer/settings-context.tsx";
 
 type PendingDisable = {
   readonly capability: CapabilityId;
@@ -196,6 +204,164 @@ function GitHubWorkspaceConfigForm({
   );
 }
 
+function AiCapabilityConfigForm({
+  config,
+  disabled,
+  onSave,
+}: {
+  config: Record<string, unknown>;
+  disabled: boolean;
+  onSave: (nextConfig: AppCapabilityConfig) => Promise<void>;
+}) {
+  const settingsContext = useContext(SettingsContext);
+  const globalSettings = settingsContext?.settings;
+  const saved = readAppAiCapabilityConfig(config);
+  const savedRunCap = saved.runCapUsd !== undefined ? String(saved.runCapUsd) : "";
+  const savedDailyCap = saved.dailyCapUsd !== undefined ? String(saved.dailyCapUsd) : "";
+  const savedFast = saved.roleOverrides?.fast ?? "";
+  const savedSmart = saved.roleOverrides?.smart ?? "";
+  const hasCustom =
+    saved.runCapUsd !== undefined ||
+    saved.dailyCapUsd !== undefined ||
+    Boolean(saved.roleOverrides?.fast) ||
+    Boolean(saved.roleOverrides?.smart);
+
+  const [runCap, setRunCap] = useState(savedRunCap);
+  const [dailyCap, setDailyCap] = useState(savedDailyCap);
+  const [fastOverride, setFastOverride] = useState(savedFast);
+  const [smartOverride, setSmartOverride] = useState(savedSmart);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setRunCap(savedRunCap);
+    setDailyCap(savedDailyCap);
+    setFastOverride(savedFast);
+    setSmartOverride(savedSmart);
+    setError("");
+  }, [savedRunCap, savedDailyCap, savedFast, savedSmart]);
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    const candidate: Record<string, unknown> = {};
+    const trimmedRun = runCap.trim();
+    if (trimmedRun) {
+      const value = Number(trimmedRun);
+      if (!Number.isFinite(value)) {
+        setError("Per-run spend cap must be a dollar amount.");
+        return;
+      }
+      candidate.runCapUsd = value;
+    }
+    const trimmedDaily = dailyCap.trim();
+    if (trimmedDaily) {
+      const value = Number(trimmedDaily);
+      if (!Number.isFinite(value)) {
+        setError("Per-app daily spend cap must be a dollar amount.");
+        return;
+      }
+      candidate.dailyCapUsd = value;
+    }
+    const trimmedFast = fastOverride.trim();
+    const trimmedSmart = smartOverride.trim();
+    if (trimmedFast || trimmedSmart) {
+      candidate.roleOverrides = {
+        ...(trimmedFast ? { fast: trimmedFast } : {}),
+        ...(trimmedSmart ? { smart: trimmedSmart } : {}),
+      };
+    }
+    try {
+      const normalized = parseAppAiCapabilityConfig(candidate);
+      await onSave(normalized as AppCapabilityConfig);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Invalid AI configuration.");
+    }
+  }
+
+  const effectiveRunCap = saved.runCapUsd ?? DEFAULT_RUN_CAP_USD;
+  const effectiveDailyCap = saved.dailyCapUsd ?? DEFAULT_APP_DAILY_CAP_USD;
+
+  return (
+    <form
+      className="app-capability-config"
+      aria-label="AI models configuration"
+      onSubmit={(event) => void handleSubmit(event)}
+    >
+      <p className="app-capability-config-status">
+        Caps: {formatUsd(effectiveRunCap)}/run · {formatUsd(effectiveDailyCap)}/day
+        {globalSettings && !globalSettings.appModelsEnabled
+          ? " · Global App AI models switch is off in Settings."
+          : ""}
+      </p>
+      <div className="app-capability-board-row">
+        <label className="app-capability-field">
+          <span>Per-run cap (USD)</span>
+          <Input
+            aria-label="Per-run spend cap (USD)"
+            inputMode="decimal"
+            placeholder={String(DEFAULT_RUN_CAP_USD)}
+            value={runCap}
+            disabled={disabled}
+            onChange={(event) => setRunCap(event.target.value)}
+          />
+        </label>
+        <label className="app-capability-field">
+          <span>Daily cap (USD)</span>
+          <Input
+            aria-label="Per-app daily spend cap (USD)"
+            inputMode="decimal"
+            placeholder={String(DEFAULT_APP_DAILY_CAP_USD)}
+            value={dailyCap}
+            disabled={disabled}
+            onChange={(event) => setDailyCap(event.target.value)}
+          />
+        </label>
+      </div>
+      <label className="app-capability-field">
+        <span>Fast model override (optional)</span>
+        <Input
+          aria-label="Fast model override"
+          placeholder={globalSettings?.appModelRoles.fast ?? "Use Settings default"}
+          value={fastOverride}
+          disabled={disabled}
+          onChange={(event) => setFastOverride(event.target.value)}
+        />
+      </label>
+      <label className="app-capability-field">
+        <span>Smart model override (optional)</span>
+        <Input
+          aria-label="Smart model override"
+          placeholder={globalSettings?.appModelRoles.smart ?? "Use Settings default"}
+          value={smartOverride}
+          disabled={disabled}
+          onChange={(event) => setSmartOverride(event.target.value)}
+        />
+      </label>
+      {error && (
+        <p className="app-capability-config-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="app-capability-config-actions">
+        <Button size="xs" variant="secondary" type="submit" disabled={disabled}>
+          Save
+        </Button>
+        {hasCustom && (
+          <Button
+            size="xs"
+            variant="ghost"
+            type="button"
+            disabled={disabled}
+            onClick={() => void onSave({})}
+          >
+            Reset defaults
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}
+
 export function AppCapabilitiesPopover({
   tabId,
   snapshot,
@@ -258,6 +424,11 @@ export function AppCapabilitiesPopover({
           saved.repository
             ? `Saved ${saved.repository.owner}/${saved.repository.name}.`
             : "Cleared GitHub repository configuration.",
+        );
+      } else if (capability === "ai" && options.config !== undefined) {
+        const saved = readAppAiCapabilityConfig(result.snapshot.grants.ai.config);
+        setNotice(
+          `Saved AI caps (${formatUsd(saved.runCapUsd ?? DEFAULT_RUN_CAP_USD)}/run, ${formatUsd(saved.dailyCapUsd ?? DEFAULT_APP_DAILY_CAP_USD)}/day).`,
         );
       }
     } catch (error) {
@@ -382,6 +553,13 @@ export function AppCapabilitiesPopover({
                     onSave={(nextConfig) =>
                       applyToggle("github-workspace", true, { config: nextConfig })
                     }
+                  />
+                )}
+                {def.id === "ai" && enabled && (
+                  <AiCapabilityConfigForm
+                    config={snapshot?.grants.ai.config ?? {}}
+                    disabled={busy !== null}
+                    onSave={(nextConfig) => applyToggle("ai", true, { config: nextConfig })}
                   />
                 )}
               </div>

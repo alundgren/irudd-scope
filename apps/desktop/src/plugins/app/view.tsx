@@ -840,6 +840,18 @@ export function AppView({
     capabilitiesHost.snapshot?.grants["github-workspace"]?.enabled,
   );
   useEffect(() => {
+    const isActive = active && !tab.hidden;
+    void window.scope.setAppTabActive?.({ tabId: context.tabId, active: isActive }).catch(() => {});
+    return () => {
+      if (isActive) {
+        void window.scope
+          .setAppTabActive?.({ tabId: context.tabId, active: false })
+          .catch(() => {});
+      }
+    };
+  }, [active, tab.hidden, context.tabId]);
+
+  useEffect(() => {
     if (!githubWorkspaceEnabled) return;
     const isActive = active && !tab.hidden;
     void window.scope

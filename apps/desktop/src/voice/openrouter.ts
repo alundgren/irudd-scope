@@ -22,6 +22,38 @@ const Generation = Schema.Struct({
   }),
 });
 
+export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
+
+/**
+ * Reads OpenRouter generation metadata (`/generation?id=`) using the shared billing schema.
+ */
+export async function fetchOpenRouterGeneration(
+  key: string,
+  generationId: string,
+  signal: AbortSignal,
+  options: {
+    readonly baseUrl?: string;
+    readonly fetcher?: typeof fetch;
+  } = {},
+) {
+  const fetcher = options.fetcher ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const baseUrl = (options.baseUrl ?? OPENROUTER_DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const response = await fetcher(`${baseUrl}/generation?id=${encodeURIComponent(generationId)}`, {
+    redirect: "error",
+    signal,
+    headers: { Authorization: `Bearer ${key}` },
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    return null;
+  }
+  // Generation metadata includes unrelated usage fields; retain only receipt fields.
+  const value = Schema.decodeUnknownSync(Generation)(await readRemoteJson(response));
+  if (value.data.id !== generationId)
+    throw new Error("OpenRouter returned a different generation.");
+  return value.data;
+}
+
 export function voiceProvider(fetcher: typeof fetch = (...args) => fetch(...args)) {
   return {
     async generate(
@@ -85,24 +117,8 @@ export function voiceProvider(fetcher: typeof fetch = (...args) => fetch(...args
       }
       return speechWav(Buffer.concat(parts), mediaType);
     },
-    async billing(key: string, generationId: string, signal: AbortSignal) {
-      const response = await fetcher(
-        `https://openrouter.ai/api/v1/generation?id=${encodeURIComponent(generationId)}`,
-        {
-          redirect: "error",
-          signal,
-          headers: { Authorization: `Bearer ${key}` },
-        },
-      );
-      if (!response.ok) {
-        await response.body?.cancel();
-        return null;
-      }
-      // Generation metadata includes unrelated usage fields; retain only receipt fields.
-      const value = Schema.decodeUnknownSync(Generation)(await readRemoteJson(response));
-      if (value.data.id !== generationId)
-        throw new Error("OpenRouter returned a different generation.");
-      return value.data;
+    billing(key: string, generationId: string, signal: AbortSignal) {
+      return fetchOpenRouterGeneration(key, generationId, signal, { fetcher });
     },
   };
 }

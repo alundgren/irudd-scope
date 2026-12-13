@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { Uuid } from "../workspace/contract.ts";
+import type { AiModelRole } from "./ai/config.ts";
 import type { AppGitHubWorkspaceChangedEvent } from "./github-workspace/types.ts";
 import { CapabilityIdSchema, type CapabilityId } from "./registry.ts";
 import { MAX_FILE_BYTES } from "./vfs/paths.ts";
@@ -310,4 +311,96 @@ export type PendingDriveConfirmation = {
   readonly component: string;
   readonly label?: string;
   readonly action: string;
+};
+
+export const AbortAppAiRunRequest = Schema.Struct({
+  tabId: Uuid,
+  channel: ChannelNonce,
+  runId: ChannelNonce,
+});
+export type AbortAppAiRunRequest = typeof AbortAppAiRunRequest.Type;
+
+export const SetAppTabActiveRequest = Schema.Struct({
+  tabId: Uuid,
+  active: Schema.Boolean,
+});
+export type SetAppTabActiveRequest = typeof SetAppTabActiveRequest.Type;
+
+export type AppAiUsage = {
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+  readonly costUsd: number;
+};
+
+export type AppAiToolCallSummary = {
+  readonly step: number;
+  readonly callId: string;
+  readonly tool: string;
+  readonly ok: boolean;
+  readonly durationMs: number;
+  readonly error?: string;
+};
+
+export type AppAiRunResult = {
+  readonly runId: string;
+  readonly causeId: string;
+  readonly role: AiModelRole;
+  readonly model: string;
+  readonly text: string;
+  readonly steps: number;
+  readonly usage: AppAiUsage;
+  readonly toolCalls: readonly AppAiToolCallSummary[];
+  readonly preview?: true;
+};
+
+export type AppAiStreamEvent =
+  | {
+      readonly type: "start";
+      readonly runId: string;
+      readonly causeId: string;
+      readonly model: string;
+      readonly role: AiModelRole;
+    }
+  | {
+      readonly type: "delta";
+      readonly runId: string;
+      readonly step: number;
+      readonly text: string;
+    }
+  | {
+      readonly type: "tool_call";
+      readonly runId: string;
+      readonly step: number;
+      readonly callId: string;
+      readonly tool: string;
+      readonly args: Record<string, unknown>;
+    }
+  | {
+      readonly type: "tool_result";
+      readonly runId: string;
+      readonly step: number;
+      readonly callId: string;
+      readonly tool: string;
+      readonly ok: boolean;
+      readonly preview?: string;
+      readonly error?: string;
+    }
+  | {
+      readonly type: "done";
+      readonly runId: string;
+      readonly result: AppAiRunResult;
+    }
+  | {
+      readonly type: "error";
+      readonly runId: string;
+      readonly error: string;
+      readonly code?: string;
+    };
+
+export type AppAiEventEnvelope = {
+  readonly tabId: string;
+  readonly channel: string;
+  readonly runId: string;
+  readonly event: AppAiStreamEvent;
 };

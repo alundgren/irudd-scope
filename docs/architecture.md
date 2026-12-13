@@ -19,7 +19,7 @@ flowchart LR
     Desktop --> DPAPI[Windows DPAPI]
     DPAPI -->|encrypted credentials| Preferences
     Desktop <-->|validated IPC| UI[Workspace host and built-in tab plugins]
-    Desktop -->|speech requests| Provider[OpenRouter]
+    Desktop -->|speech and app AI requests| Provider[OpenRouter]
 ```
 
 Speech generation lives in `apps/desktop/src/voice/`. Desktop main submits
@@ -1234,18 +1234,48 @@ asked for, so redrawing the board reuses it and a new version captures again.
 Thumbnails are never stored. A run that fails or never starts leaves no
 thumbnail.
 
-OpenRouter provides voice generation. The settings form submits a new key to main and clears the input after saving.
+OpenRouter provides voice generation and optional app AI models. The settings form submits a new key to main and clears the input after saving.
 Main stores the key through its credential store in a profile-specific macOS
 Keychain entry or a Windows DPAPI-encrypted record in `desktop.db`, and returns
 only presence or an access error. Linux and isolated development sessions
-keep keys in memory. Plaintext provider keys never enter SQLite, the hub, or artifact
-content.
+keep keys in memory. Plaintext provider keys never enter SQLite, the hub, renderer,
+VFS, app frames, or artifact content.
 
-Voice generation requires an explicit opt-in stored with desktop settings.
+Voice generation and app AI models each require an explicit opt-in stored with desktop
+settings (`voiceGenerationEnabled` and `appModelsEnabled`, both off by default).
 Ordinary settings reads and writes do not access provider credentials. The
 OpenRouter settings section checks key presence through a named desktop IPC
-operation regardless of the feature switch. Saving and removing the key do not
-require voice generation to be enabled.
+operation regardless of feature switches. Saving and removing the key do not
+require voice generation or app AI models to be enabled.
+
+### App AI model capability
+
+Standalone `app` tabs can opt into the `ai` capability (`defaultOn: false`). Settings maps
+model roles (`fast`, `smart`) to OpenRouter model IDs and sets a global daily spend cap;
+each app's host-owned `app_capabilities.config` sets optional per-run and per-app daily
+spend caps and optional role overrides (never writable by app scripts or VFS).
+
+`capabilities/ai/runner.ts` runs the streaming completion and tool loop in Electron main
+using `capabilities/ai/openrouter.ts` (reusing `voice/openrouter.ts`'s `/generation?id=`
+billing lookup when `usage.cost` is omitted). `@scope/app` exposes `ai.run` and
+`ai.complete` over the channel-nonce `postMessage` bridge, streaming text deltas and
+tool-call updates back to the calling frame and supporting caller abort. Tool loops combine
+explicitly requested granted host tools (`vfs_*`, `github_*`) executed in main with live
+page WebMCP tools (`ui_snapshot`, `ui_query`, `ui_act`, `ui_navigate`, `app_<name>`)
+executed via `live-drive.ts` under `data-agent-confirm` and Option A external-link
+confirmation. Unknown or ungranted tool names fail before any OpenRouter request is sent.
+
+Main enforces active-tab-only starts, one live run per app (reserved synchronously before
+any `await` across main and floating frames), step caps (default 8, max 16), a 3
+consecutive identical tool calls breaker (canonicalized arguments), 30-second tool timeouts,
+64 KiB JSON-escaped UTF-8 tool-result caps, and per-run / per-app daily / global daily spend
+caps (smallest wins, stopping immediately if step cost cannot be determined). Frame reloads
+(channel-nonce replacement), closes, tab hiding/trashing, `ai` revocation, or switching
+`appModelsEnabled` off immediately abort in-flight OpenRouter and live-drive requests with
+no automatic retry, recording `interrupted, charge uncertain, no retry` in
+`app_capability_log`. Offscreen and Canvas preview runs return deterministic placeholder
+output (`{ preview: true }`) with zero IPC or network calls. Each run writes one grouped
+entry in `app_capability_log` linked by `causeId` to every tool call it invoked.
 
 The HTTP API accepts finished artifacts and narrow speech-generation requests.
 It does not expose arbitrary provider requests or the Sketchpad. Scope does not

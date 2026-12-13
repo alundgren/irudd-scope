@@ -50,12 +50,13 @@ describe("capability registry and dependency helpers", () => {
     { id: "cycle-b", label: "B", description: "B", defaultOn: false, requires: ["cycle-a"] },
   ];
 
-  test("registers default-on external-links and windows plus opt-in vfs and github-workspace", () => {
+  test("registers default-on external-links and windows plus opt-in vfs, github-workspace, and ai", () => {
     expect(CAPABILITIES.map((c) => c.id)).toEqual([
       "external-links",
       "windows",
       "vfs",
       "github-workspace",
+      "ai",
     ]);
     expect(CAPABILITIES.filter((c) => c.defaultOn).map((c) => c.id)).toEqual([
       "external-links",
@@ -196,6 +197,7 @@ describe("AppCapabilitiesPopover UI", () => {
         windows: { enabled: false, config: {}, updatedAt: 1000 },
         vfs: { enabled: false, config: {}, updatedAt: null },
         "github-workspace": { enabled: false, config: {}, updatedAt: null },
+        ai: { enabled: false, config: {}, updatedAt: null },
       },
     };
     const setAppCapability = vi
@@ -214,6 +216,7 @@ describe("AppCapabilitiesPopover UI", () => {
             windows: { enabled: false, config: {}, updatedAt: 2000 },
             vfs: { enabled: false, config: {}, updatedAt: null },
             "github-workspace": { enabled: false, config: {}, updatedAt: null },
+            ai: { enabled: false, config: {}, updatedAt: null },
           },
         },
         autoEnabled: [],
@@ -263,6 +266,7 @@ describe("AppCapabilitiesPopover UI", () => {
         windows: { enabled: true, config: {}, updatedAt: null },
         vfs: { enabled: true, config: {}, updatedAt: 1000 },
         "github-workspace": { enabled: true, config: {}, updatedAt: 1000 },
+        ai: { enabled: false, config: {}, updatedAt: null },
       },
     };
     const setAppCapability = vi.fn().mockResolvedValue({
@@ -320,6 +324,80 @@ describe("AppCapabilitiesPopover UI", () => {
       },
     });
     expect(onSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  test("validates and saves host-owned AI spend caps and optional role overrides", async () => {
+    const user = userEvent.setup();
+    const tabId = "00000000-0000-4000-8000-000000000044";
+    const enabledSnapshot: AppCapabilitiesSnapshot = {
+      tabId,
+      grants: {
+        "external-links": { enabled: true, config: {}, updatedAt: null },
+        windows: { enabled: true, config: {}, updatedAt: null },
+        vfs: { enabled: false, config: {}, updatedAt: null },
+        "github-workspace": { enabled: false, config: {}, updatedAt: null },
+        ai: { enabled: true, config: {}, updatedAt: 1000 },
+      },
+    };
+    const setAppCapability = vi.fn().mockResolvedValue({
+      ok: true,
+      snapshot: {
+        tabId,
+        grants: {
+          ...enabledSnapshot.grants,
+          ai: {
+            enabled: true,
+            config: {
+              runCapUsd: 0.1,
+              dailyCapUsd: 0.5,
+              roleOverrides: { fast: "openai/gpt-4o-mini" },
+            },
+            updatedAt: 2000,
+          },
+        },
+      },
+      autoEnabled: [],
+      disabled: [],
+    });
+    Object.assign(window, { scope: { setAppCapability } });
+
+    render(
+      <AppCapabilitiesPopover
+        tabId={tabId}
+        snapshot={enabledSnapshot}
+        requested={["ai"]}
+        open
+        onOpenChange={() => {}}
+        onSnapshot={() => {}}
+      />,
+    );
+
+    const popover = screen.getByLabelText("App capabilities");
+    const runCapInput = within(popover).getByLabelText("Per-run spend cap (USD)");
+    const dailyCapInput = within(popover).getByLabelText("Per-app daily spend cap (USD)");
+    const fastInput = within(popover).getByLabelText("Fast model override");
+
+    await user.type(fastInput, "not-a-valid-model");
+    await user.click(within(popover).getByRole("button", { name: "Save" }));
+    expect(await within(popover).findByRole("alert")).toBeTruthy();
+    expect(setAppCapability).not.toHaveBeenCalled();
+
+    await user.clear(fastInput);
+    await user.type(runCapInput, "0.1");
+    await user.type(dailyCapInput, "0.5");
+    await user.type(fastInput, "openai/gpt-4o-mini");
+    await user.click(within(popover).getByRole("button", { name: "Save" }));
+
+    expect(setAppCapability).toHaveBeenCalledWith({
+      tabId,
+      capability: "ai",
+      enabled: true,
+      config: {
+        runCapUsd: 0.1,
+        dailyCapUsd: 0.5,
+        roleOverrides: { fast: "openai/gpt-4o-mini" },
+      },
+    });
   });
 });
 
@@ -389,6 +467,23 @@ describe("@scope/app SDK preview mode and in-frame hash scrolling", () => {
       await expect(sdk.githubWorkspace.issueDetail("I_1")).rejects.toThrow(
         /not connected in preview/,
       );
+
+      const previewComplete = await sdk.ai.complete({ role: "fast", prompt: "Summarize" });
+      expect(previewComplete.preview).toBe(true);
+      expect(previewComplete.usage.costUsd).toBe(0);
+      expect(previewComplete.role).toBe("fast");
+
+      const previewEvents: unknown[] = [];
+      const previewRunHandle = sdk.ai.run({
+        role: "smart",
+        messages: [{ role: "user", content: "Inspect" }],
+        tools: ["vfs_read"],
+        onEvent: (ev) => previewEvents.push(ev.type),
+      });
+      const previewRun = await previewRunHandle;
+      expect(previewRun.preview).toBe(true);
+      expect(previewRun.role).toBe("smart");
+      expect(previewEvents).toEqual(["start", "delta", "done"]);
 
       const clickEvent = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
       anchor.dispatchEvent(clickEvent);
@@ -585,6 +680,7 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
             windows: { enabled: true, config: {}, updatedAt: null },
             vfs: { enabled: false, config: {}, updatedAt: null },
             "github-workspace": { enabled: false, config: {}, updatedAt: null },
+            ai: { enabled: false, config: {}, updatedAt: null },
           },
         })),
         onAppCapabilitiesChanged: vi.fn(() => () => {}),

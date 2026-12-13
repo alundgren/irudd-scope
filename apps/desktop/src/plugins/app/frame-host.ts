@@ -451,6 +451,23 @@ export function useAppCapabilitiesHost({
         setDriveCompleteVersion((version) => version + 1);
       }
     });
+    const unsubscribeAiEvent = window.scope.onAppAiEvent?.((envelope) => {
+      if (envelope.tabId !== tabId) return;
+      for (const entry of framesRef.current.values()) {
+        if (entry.channel === envelope.channel) {
+          entry.element?.contentWindow?.postMessage(
+            {
+              type: "scope:ai-event",
+              channel: entry.channel,
+              runId: envelope.runId,
+              event: envelope.event,
+            },
+            "*",
+          );
+          break;
+        }
+      }
+    });
     void window.scope
       .appDriveTrace?.(tabId)
       .then((initial) => {
@@ -468,6 +485,7 @@ export function useAppCapabilitiesHost({
       unsubscribeDriveCommand?.();
       unsubscribeDriveAbort?.();
       unsubscribeDriveTrace?.();
+      unsubscribeAiEvent?.();
     };
   }, [tabId, applySnapshot]);
 
@@ -853,6 +871,16 @@ export function useAppCapabilitiesHost({
             })
             .catch(() => {});
         }
+        return;
+      }
+      if (data.type === "scope:ai-abort" && typeof data.runId === "string") {
+        void window.scope
+          .abortAppAiRun?.({
+            tabId,
+            channel: entry.channel,
+            runId: data.runId,
+          })
+          .catch(() => {});
         return;
       }
       if (

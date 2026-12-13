@@ -59,6 +59,7 @@ export type LiveDriveExecuteInput = {
   readonly query?: Record<string, unknown>;
   readonly tool?: string;
   readonly args?: Record<string, unknown>;
+  readonly causeId?: string;
   readonly signal?: AbortSignal;
   /** Optional saved screen names for validating `navigate`. */
   readonly availableScreens?: readonly string[];
@@ -537,7 +538,7 @@ export class LiveDriveCoordinator {
 
     const startedAt = Date.now();
     const driveId = randomUUID();
-    const causeId = `drive-${randomUUID().slice(0, 12)}`;
+    const causeId = input.causeId ?? `drive-${randomUUID().slice(0, 12)}`;
     const { summary, loggedArgs } = summarizeDriveAction(input, exposedToolName);
     const activeState: AppDriveActiveState = {
       driveId,
