@@ -251,8 +251,8 @@ async function main() {
   const externalLinks = registerExternalLinks(window);
   lifecycle!.onRemoved = (ids) => desktopIpc.cancelTabs(ids);
   lifecycle!.onHidden = (ids) => desktopIpc.hiddenTabs(ids);
-  lifecycle!.onRetentionChanged = (tabs) => {
-    if (!window.isDestroyed()) window.webContents.send("scope:retention-changed", tabs);
+  lifecycle!.onRetentionChanged = (snapshot) => {
+    if (!window.isDestroyed()) window.webContents.send("scope:retention-changed", snapshot);
   };
   lifecycle!.onClosed = (ids) => {
     if (!window.isDestroyed()) window.webContents.send("scope:tabs-closed", ids);

@@ -386,7 +386,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
     const tab = workspace.tabs.find((entry) => entry.id === id);
     if (tab) void activate(tab, keyboard);
   }
-  async function openSingletonTab(type: string, title: string, state: Tab["state"]) {
+  async function openBuiltinTab(type: string, title: string, state: Tab["state"]) {
     const saved =
       workspace.tabs.find((tab) => tab.type === type) ??
       retention.tabs.find((entry) => entry.tab.type === type)?.tab;
@@ -397,7 +397,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
     )
       setSettings(false);
   }
-  const openMemoryTab = () => openSingletonTab("memory", "Librarian", memoryTabState());
+  const openMemoryTab = () => openBuiltinTab("memory", "Librarian", memoryTabState());
   function open(id: string) {
     const artifact = artifacts.get(id);
     if (!artifact) return;
@@ -539,6 +539,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
         <TabBar
           tabs={workspace.tabs}
           retainedTabs={retention.tabs}
+          trashSummary={retention.trashSummary}
           onPermanent={retention.setPermanent}
           onRestore={restore}
           onVisible={retention.reportVisible}
@@ -727,7 +728,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             title: "Prompts",
             keywords: "prompt text image library fragments",
             icon: PencilLine,
-            onSelect: () => void openSingletonTab("prompts", "Prompts", promptsTabState()),
+            onSelect: () => void openBuiltinTab("prompts", "Prompts", promptsTabState()),
           },
           {
             id: "new-canvas",
@@ -760,7 +761,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             title: "Sketchpad",
             keywords: "draw drawing sketch whiteboard scratchpad canvas excalidraw ideas",
             icon: PencilLine,
-            onSelect: () => void openSingletonTab("sketchpad", "Sketchpad", sketchpadTabState()),
+            onSelect: () => void openBuiltinTab("sketchpad", "Sketchpad", sketchpadTabState()),
           },
           {
             id: "harnesses",
@@ -768,7 +769,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             keywords:
               "coding agents codex claude code cursor grok skills mcp servers instructions versions",
             icon: Bot,
-            onSelect: () => void openSingletonTab("harnesses", "Harnesses", harnessesTabState()),
+            onSelect: () => void openBuiltinTab("harnesses", "Harnesses", harnessesTabState()),
           },
           {
             id: "sessions",
@@ -776,7 +777,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             keywords:
               "t3 code threads tool calls tokens cost models failures commands audit time claude codex",
             icon: Activity,
-            onSelect: () => void openSingletonTab("sessions", "Agent sessions", sessionsTabState()),
+            onSelect: () => void openBuiltinTab("sessions", "Agent sessions", sessionsTabState()),
           },
           {
             id: "settings",

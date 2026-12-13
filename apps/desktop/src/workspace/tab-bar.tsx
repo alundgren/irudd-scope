@@ -13,9 +13,9 @@ import { TabDock, TabDockStrip, TabDockTab } from "../renderer/primitives/tab-do
 import { primaryShortcut } from "../renderer/shortcuts.ts";
 import { tabArtifactId, tabLabel } from "../plugins/registry.renderer.ts";
 import type { TabLabelContext } from "../plugins/api.ts";
-import { canTrashTab, isAlwaysPermanentTab, isSingletonTab } from "../plugins/registry.ts";
+import { canTrashTab, isAlwaysPermanentTab, isBuiltinTab } from "../plugins/registry.ts";
 import type { Tab } from "./contract.ts";
-import type { RetainedTab } from "./retention.ts";
+import type { RetainedTab, TrashSummary } from "./retention.ts";
 import { TabPermanence } from "./tab-permanence.tsx";
 import { TabOverflow } from "./tab-overflow.tsx";
 import type { ReorderTab } from "./use-tab-drag.ts";
@@ -23,6 +23,7 @@ import type { ReorderTab } from "./use-tab-drag.ts";
 export function TabBar({
   tabs,
   retainedTabs,
+  trashSummary,
   onPermanent,
   onRestore,
   onVisible,
@@ -45,6 +46,7 @@ export function TabBar({
 }: {
   tabs: readonly Tab[];
   retainedTabs: readonly RetainedTab[];
+  trashSummary: TrashSummary;
   onPermanent: (id: string, permanent: boolean) => Promise<void>;
   onRestore: (id: string) => Promise<void>;
   onVisible: (ids: string[]) => void;
@@ -155,6 +157,7 @@ export function TabBar({
           <TabOverflow
             tabs={tabs}
             retainedTabs={retainedTabs}
+            trashSummary={trashSummary}
             onPermanent={onPermanent}
             onRestore={onRestore}
             dragging={dragging}
@@ -239,7 +242,7 @@ export function TabBar({
                     data-tab-drag-ignore
                     aria-label={`Close ${title}`}
                     title={
-                      isSingletonTab(tab)
+                      isBuiltinTab(tab)
                         ? "Close tab"
                         : permanent
                           ? "Close tab · Reopen from drawer"

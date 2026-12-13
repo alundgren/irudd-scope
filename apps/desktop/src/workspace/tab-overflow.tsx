@@ -39,9 +39,9 @@ import {
 } from "../renderer/primitives/tab-dock-react.tsx";
 import { findPlugin, tabArtifactId, tabLabel } from "../plugins/registry.renderer.ts";
 import type { TabLabelContext } from "../plugins/api.ts";
-import { canTrashTab, isAlwaysPermanentTab, isSingletonTab } from "../plugins/registry.ts";
+import { canTrashTab, isAlwaysPermanentTab, isBuiltinTab } from "../plugins/registry.ts";
 import type { Tab } from "./contract.ts";
-import { TRASH_RETENTION_MS, type RetainedTab } from "./retention.ts";
+import { TRASH_RETENTION_MS, type RetainedTab, type TrashSummary } from "./retention.ts";
 import { TabPermanence } from "./tab-permanence.tsx";
 import { EmptyTrash } from "./empty-trash.tsx";
 
@@ -73,6 +73,7 @@ const TAB_TYPE_KINDS: Record<string, string> = {
 type DrawerTabs = {
   tabs: readonly Tab[];
   retainedTabs: readonly RetainedTab[];
+  trashSummary: TrashSummary;
   selectedId: string | null;
   artifacts: ReadonlyMap<string, Artifact>;
   unread: ReadonlySet<string>;
@@ -85,7 +86,7 @@ type DrawerTabs = {
 };
 type RetentionFilter = "all" | "permanent" | "temporary";
 
-const drawerTabs = (tabs: readonly Tab[]) => tabs.filter((tab) => !isSingletonTab(tab));
+const drawerTabs = (tabs: readonly Tab[]) => tabs.filter((tab) => !isBuiltinTab(tab));
 
 export function TabOverflow({
   hiddenIds,
@@ -171,6 +172,7 @@ export function TabOverflow({
 function TabDrawer({
   tabs: allTabs,
   retainedTabs,
+  trashSummary,
   selectedId,
   artifacts,
   unread,
@@ -434,7 +436,11 @@ function TabDrawer({
           </TabDockTrash>
         </div>
       ) : (
-        <EmptyTrash key={JSON.stringify(trashEntries)} entries={trashEntries} />
+        <EmptyTrash
+          key={JSON.stringify(trashEntries)}
+          entries={trashEntries}
+          summary={trashSummary}
+        />
       )}
     </div>
   );

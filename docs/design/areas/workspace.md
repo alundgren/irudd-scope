@@ -50,7 +50,7 @@ keep, trash and recover tabs.
   drawer shows the same control beside each title. New tabs are temporary; plans, canvases and
   retros start permanent. Toggling never reorders. Turning it off starts a fresh one-day
   allowance. _Why:_ bolted down against the sweep fits the material; the words stay plain.
-- **Always-permanent tabs show a lock and no bolt.** Singleton workspace-control tabs
+- **Always-permanent tabs show a lock and no bolt.** Built-in workspace-control tabs
   (Librarian, Prompts, Sketchpad, Harnesses, Agent sessions) are always permanent and excluded
   from the drawer; Close, Delete and dropping on Trashcan hide them, and they never enter
   Trashcan. Multi-instance always-permanent tabs (PR inboxes, GitHub workspaces and apps) also show
@@ -113,7 +113,7 @@ keep, trash and recover tabs.
   workspace controls (Librarian, Prompts, New canvas, New app, Sketchpad, Harnesses, Agent sessions,
   Settings and Fullscreen) and a separate current-tab area holding the title, Download,
   Artifact details, app mode switching (Edit app or Use app), App capabilities and Open/Close Console, the permanence action (omitted for always-permanent tabs) and Move to
-  Trashcan, or Close tab for a singleton workspace tab. Unavailable actions are omitted.
+  Trashcan, or Close tab for a built-in workspace tab. Unavailable actions are omitted.
 - **Results appear only after typing:** artifacts, tools and specific settings. Plans and PR
   inboxes have no manual creation controls; agents create them.
 

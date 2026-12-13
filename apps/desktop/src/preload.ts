@@ -3,7 +3,7 @@ import type { RetroEvent } from "@irudd-scope/protocol";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { ScopeBridge, ArtifactLibrarySnapshot } from "./bridge.ts";
 import type { AgentToolStatus, UpdateStatus } from "./installation-contract.ts";
-import type { RetainedTab } from "./workspace/retention.ts";
+import type { RetentionSnapshot } from "./workspace/retention.ts";
 import type { RemoteStatus } from "./remote-contract.ts";
 import type { MemoryStatus } from "@irudd-scope/protocol/memory";
 import type { SketchpadMenuAction } from "./menu-contract.ts";
@@ -250,9 +250,9 @@ const bridge: ScopeBridge = {
   cardChatPrograms: (input) => ipcRenderer.invoke("scope:card-chat-programs", input),
   openTab: (tab, artifactRevision) =>
     ipcRenderer.invoke("scope:open-tab", { tab, artifactRevision }),
-  retainedTabs: () => ipcRenderer.invoke("scope:retained-tabs"),
+  tabRetention: () => ipcRenderer.invoke("scope:tab-retention"),
   onRetentionChanged: (listener) => {
-    const receive = (_event: unknown, tabs: RetainedTab[]) => listener(tabs);
+    const receive = (_event: unknown, snapshot: RetentionSnapshot) => listener(snapshot);
     ipcRenderer.on("scope:retention-changed", receive);
     return () => ipcRenderer.removeListener("scope:retention-changed", receive);
   },
@@ -260,7 +260,6 @@ const bridge: ScopeBridge = {
     ipcRenderer.invoke("scope:set-tab-permanent", { id, permanent }),
   setTabHidden: (id, hidden) => ipcRenderer.invoke("scope:set-tab-hidden", { id, hidden }),
   restoreTab: (id) => ipcRenderer.invoke("scope:restore-tab", id),
-  trashSummary: (entries) => ipcRenderer.invoke("scope:trash-summary", entries),
   emptyTrash: (entries) => ipcRenderer.invoke("scope:empty-trash", entries),
   reportVisibleTabs: (ids) => ipcRenderer.invoke("scope:visible-tabs", ids),
   checkTabRetention: (ids) => ipcRenderer.invoke("scope:check-tab-retention", ids),
