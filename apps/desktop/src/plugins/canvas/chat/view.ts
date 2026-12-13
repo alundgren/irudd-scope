@@ -6,6 +6,7 @@ import type { MainPluginContext } from "../../main-api.ts";
 import {
   ChatApprove,
   ChatLayout,
+  ChatPrefill,
   ChatProgramsRequest,
   ChatSend,
   ChatUndoTurn,
@@ -51,7 +52,10 @@ export function registerCardChat(
   extraTools?: ExtraChatToolsProvider,
 ) {
   let view: WebContentsView | undefined;
+  let chatReady = false;
   let target: ChatTarget | null = null;
+  const pendingDrafts = new Map<string, string>();
+  const draftKey = (item: ChatTarget) => `${item.tabId}/${item.cardId}`;
   const saved = artifacts.chats;
   const chats = new CardChats(
     harnesses,
@@ -74,13 +78,26 @@ export function registerCardChat(
   );
   void chats.sweep();
 
+  function flushDraft() {
+    if (!chatReady || !target || !view || view.webContents.isDestroyed() || !view.getVisible()) {
+      return;
+    }
+    const key = draftKey(target);
+    const text = pendingDrafts.get(key);
+    if (!text) return;
+    pendingDrafts.delete(key);
+    view.webContents.send("scope-chat:draft", text);
+  }
+
   function publish() {
     if (view && !view.webContents.isDestroyed()) {
       view.webContents.send("scope-chat:state", chats.state(target));
+      flushDraft();
     }
   }
 
   function create(): WebContentsView {
+    chatReady = false;
     const created = new WebContentsView({
       webPreferences: {
         preload: fileURLToPath(new URL("./chat-preload.cjs", import.meta.url)),
@@ -123,7 +140,14 @@ export function registerCardChat(
     });
     view.setVisible(true);
     if (!shown) publish();
+    else flushDraft();
   }
+
+  handle("scope:chat-prefill", (input) => {
+    const prefill = decode(ChatPrefill, input);
+    pendingDrafts.set(draftKey(prefill.target), prefill.text);
+    if (sameTarget(prefill.target, target)) flushDraft();
+  });
 
   // Loading a chat takes a moment; a layout sent meanwhile wins over the one that waited.
   let layouts = 0;
@@ -198,6 +222,8 @@ export function registerCardChat(
   }
   ipcMain.handle("scope-chat:state", (event) => {
     trusted(event);
+    chatReady = true;
+    queueMicrotask(flushDraft);
     return chats.state(target);
   });
   ipcMain.handle("scope-chat:hide", async (event) => {

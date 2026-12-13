@@ -4,7 +4,7 @@ import { APP_TAB_TYPE } from "../../canvas-records/contract.ts";
 import type { ArtifactStore } from "../../library/store.ts";
 import type { Workspace } from "../../workspace/contract.ts";
 import { FileError, normalizePath } from "./paths.ts";
-import type { VfsAuthor } from "./types.ts";
+import type { AppVfsBackend, VfsAuthor } from "./types.ts";
 
 const MAX_READ_CHARS = 64 * 1024;
 const MAX_LINE_CHARS = 2000;
@@ -501,24 +501,35 @@ function parseInput<T extends z.ZodRawShape>(
     : `Invalid input: ${z.prettifyError(parsed.error).slice(0, 600)}`;
 }
 
+export type VfsBackendResolver = (
+  tabId: string,
+) => { readonly backend: AppVfsBackend; readonly staging: boolean } | null;
+
 /**
  * Builds the 10 standard `vfs_*` agent file tools scoped strictly to one app tab's VFS.
  * Every call checks the `vfs` capability grant dynamically at execution time, records
  * `author: "agent:<harness>"` on VFS writes, and logs to `app_capability_log`.
+ * When `resolveVfsBackend` returns an active staging copy, all reads and writes target the
+ * staging copy while leaving live VFS untouched.
  */
 export function buildAppVfsAgentTools({
   artifacts,
   tabId,
   harness,
   getTurnId,
+  resolveVfsBackend,
 }: {
   artifacts: ArtifactStore;
   tabId: string;
   harness: string;
   getTurnId: () => string | undefined;
+  resolveVfsBackend?: VfsBackendResolver;
 }): VfsAgentTool[] {
   const actor: VfsAuthor = `agent:${harness}`;
-  const vfs = artifacts.appVfs;
+  const getVfs = () => {
+    const resolved = resolveVfsBackend?.(tabId);
+    return resolved ?? { backend: artifacts.appVfs, staging: false };
+  };
 
   function makeTool<T extends z.ZodRawShape>({
     name,
@@ -531,7 +542,7 @@ export function buildAppVfsAgentTools({
     label: string;
     description: string;
     input: T;
-    run: (args: z.infer<z.ZodObject<T>>) => Promise<VfsToolAnswer>;
+    run: (args: z.infer<z.ZodObject<T>>, vfs: AppVfsBackend) => Promise<VfsToolAnswer>;
   }): VfsAgentTool {
     return {
       name,
@@ -541,7 +552,10 @@ export function buildAppVfsAgentTools({
       async call(rawInput) {
         const started = Date.now();
         const causeId = getTurnId() ?? null;
-        const loggedArgs = summarizeArgs(name, rawInput);
+        const { backend: vfs, staging } = getVfs();
+        const loggedArgs = staging
+          ? { ...summarizeArgs(name, rawInput), staging: true }
+          : summarizeArgs(name, rawInput);
         const enabled = await artifacts.appCapabilities.isEnabled(tabId, "vfs");
         if (!enabled) {
           const detail = 'Capability "vfs" is turned off for this app.';
@@ -574,7 +588,7 @@ export function buildAppVfsAgentTools({
           return { ok: false, text: parsed };
         }
         try {
-          const answer = await run(parsed);
+          const answer = await run(parsed, vfs);
           await artifacts.appCapabilities.recordLog({
             tabId,
             actor,
@@ -620,7 +634,7 @@ export function buildAppVfsAgentTools({
       input: {
         path: z.string().max(1024).optional(),
       },
-      async run({ path }) {
+      async run({ path }, vfs) {
         const target = path ?? "/";
         const entries = await vfs.list(tabId, target);
         const total = entries.length;
@@ -658,7 +672,7 @@ export function buildAppVfsAgentTools({
       input: {
         path: z.string().min(1).max(1024),
       },
-      async run({ path }) {
+      async run({ path }, vfs) {
         const entry = await vfs.stat(tabId, path);
         return { ok: true, text: JSON.stringify(entry) };
       },
@@ -674,7 +688,7 @@ export function buildAppVfsAgentTools({
         offset: z.number().int().min(1).optional(),
         limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
       },
-      async run({ path, offset, limit }) {
+      async run({ path, offset, limit }, vfs) {
         const { entry, bytes } = await vfs.read(tabId, path);
         const text = decodeUtf8Text(bytes);
         if (text === null) {
@@ -708,7 +722,7 @@ export function buildAppVfsAgentTools({
         ifVersion: z.number().int().min(0).nullable().optional(),
         parents: z.boolean().optional(),
       },
-      async run({ path, content, ifVersion, parents }) {
+      async run({ path, content, ifVersion, parents }, vfs) {
         const applied = await vfs.apply(
           tabId,
           [
@@ -747,7 +761,7 @@ export function buildAppVfsAgentTools({
         replace_all: z.boolean().optional(),
         ifVersion: z.number().int().min(1).optional(),
       },
-      async run({ path, old_string, new_string, replace_all, ifVersion }) {
+      async run({ path, old_string, new_string, replace_all, ifVersion }, vfs) {
         const { entry, bytes } = await vfs.read(tabId, path);
         if (ifVersion !== undefined && entry.version !== ifVersion) {
           throw new FileError(
@@ -822,7 +836,7 @@ export function buildAppVfsAgentTools({
         path: z.string().min(1).max(1024),
         parents: z.boolean().optional(),
       },
-      async run({ path, parents }) {
+      async run({ path, parents }, vfs) {
         const applied = await vfs.apply(
           tabId,
           [{ op: "mkdir", path, parents: parents ?? true }],
@@ -843,7 +857,7 @@ export function buildAppVfsAgentTools({
         overwrite: z.boolean().optional(),
         parents: z.boolean().optional(),
       },
-      async run({ from, to, overwrite, parents }) {
+      async run({ from, to, overwrite, parents }, vfs) {
         const applied = await vfs.apply(
           tabId,
           [
@@ -871,7 +885,7 @@ export function buildAppVfsAgentTools({
         recursive: z.boolean().optional(),
         ifVersion: z.number().int().min(0).optional(),
       },
-      async run({ path, recursive, ifVersion }) {
+      async run({ path, recursive, ifVersion }, vfs) {
         await vfs.apply(
           tabId,
           [
@@ -897,7 +911,7 @@ export function buildAppVfsAgentTools({
         pattern: z.string().min(1).max(256),
         path: z.string().max(1024).optional(),
       },
-      async run({ pattern, path }) {
+      async run({ pattern, path }, vfs) {
         const basePath = normalizePath(path ?? "/");
         const entries = await vfs.walk(tabId, basePath);
         const anchored = pattern.startsWith("/");
@@ -933,7 +947,7 @@ export function buildAppVfsAgentTools({
         glob: z.string().max(256).optional(),
         caseSensitive: z.boolean().optional(),
       },
-      async run({ pattern, path, glob, caseSensitive }) {
+      async run({ pattern, path, glob, caseSensitive }, vfs) {
         const flags = caseSensitive === false ? "i" : "";
         const isLiteral = !REGEX_META_RE.test(pattern);
         if (!isLiteral) {
@@ -1028,9 +1042,11 @@ export function buildAppVfsAgentTools({
 export function createAppVfsToolsProvider({
   artifacts,
   workspace,
+  resolveVfsBackend,
 }: {
   artifacts: ArtifactStore;
   workspace: () => Promise<Workspace>;
+  resolveVfsBackend?: VfsBackendResolver;
 }): (context: VfsToolsProviderContext) => Promise<VfsAgentTool[]> {
   return async ({ target, harness, getTurnId }) => {
     const ws = await workspace();
@@ -1043,6 +1059,7 @@ export function createAppVfsToolsProvider({
       tabId: target.tabId,
       harness,
       getTurnId,
+      resolveVfsBackend,
     });
   };
 }

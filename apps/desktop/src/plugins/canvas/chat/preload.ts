@@ -17,5 +17,6 @@ const bridge: ScopeChatBridge = {
   undoTurn: (input) => ipcRenderer.invoke("scope-chat:undo-turn", input),
   hide: () => ipcRenderer.invoke("scope-chat:hide"),
   onState: (listener) => subscribe<ChatState>("scope-chat:state", listener),
+  onDraft: (listener) => subscribe<string>("scope-chat:draft", listener),
 };
 contextBridge.exposeInMainWorld("scopeChat", bridge);

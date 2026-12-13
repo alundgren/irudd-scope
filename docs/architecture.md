@@ -816,7 +816,29 @@ for creation, inline `ifVersion`-checked edits, rename, delete, export via nativ
 save dialog, revision history, and one-click `restore` from Recently Deleted. Its
 UI & Errors tab surfaces live uncaught errors from main and floating frames and
 queries `prototype:snapshot` over the validated channel nonce for live `ui-sdk`
-component inspection. Canvas sketches
+component inspection. App SDK compatibility (`meta.api`, currently `1`, mapped through
+`SUPPORTED_API_MODULES` in `prototype/contract.ts`) and data layout versioning
+(`meta.dataVersion` compared against host-owned `app_data_state.data_version`, never
+writable by app scripts) guard live `app` tabs across upgrades. Bumping `meta.dataVersion`
+from `M` to `N` in `edit_prototype` requires `migration` records (`export async function
+migrate(vfs)`) for every step `M+1..N` in the same atomic edit. `capabilities/migrations/`
+runs forward migrations through a Copy → Migrate → Smoke-boot → Atomic Swap pipeline in a
+hidden offscreen window (`scope://app/migration-runner.html`, no preload) whose
+`sandbox="allow-scripts"` iframe uses strict VFS-only CSP (`default-src 'none'; script-src
+scope://ui-sdk 'unsafe-inline'`) and exposes only the cloned VFS (blocking network, links,
+windows, and GitHub), then smoke-boots the new app code offscreen against a throwaway copy
+of the migrated clone before swapping live VFS, bumping `data_version`, and saving a paired
+`(code + VFS)` checkpoint in `app_checkpoints` / `app_checkpoint_entries` (retaining up to
+5 per tab without duplicating `app_vfs_chunks`). Dry runs stop before swapping and display
+the file diff in the migration banner and Debug Console Files tab; failed scripts or
+smoke-boot errors discard the clone untouched. When `code < data` (such as after Undo
+across a schema bump) or `meta.api` is outside the supported range, the app opens in a
+read-only safe state offering paired checkpoint rollback (restoring both VFS data and code
+revision after explicit confirmation) or Ask agent to upgrade/fix (pre-filling the Edit
+chat composer via `scope:chat-prefill` when card chat is on). For non-deterministic
+refactors, Migrate with agent on a copy clones live VFS into an isolated staging copy that
+Edit-mode `vfs_*` agent tools target while live data stays untouched until the person
+reviews the diff in Debug Console Files and clicks Apply or Discard. Canvas sketches
 and offscreen `runFrame` executions run in preview mode (`isPreview === true`),
 run an ephemeral in-memory VFS (optionally seeded from a `data` record named
 `vfs`), never register with main, and never write to `app_capability_log` or

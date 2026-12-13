@@ -779,6 +779,9 @@ test("SQLite schema upgrades cleanly from v22 to v23 and trashSummary counts VFS
     const dbPath = join(dir, "scope.db");
     const db = new DatabaseSync(dbPath);
     try {
+      db.exec("DROP TABLE IF EXISTS app_checkpoint_entries");
+      db.exec("DROP TABLE IF EXISTS app_checkpoints");
+      db.exec("DROP TABLE IF EXISTS app_data_state");
       db.exec("DROP TABLE app_vfs_revisions");
       db.exec("DROP TABLE app_vfs_entries");
       db.exec("DROP TABLE app_vfs_chunks");
@@ -792,7 +795,7 @@ test("SQLite schema upgrades cleanly from v22 to v23 and trashSummary counts VFS
     store = await ArtifactStore.open(dir);
     const verify = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(23);
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(24);
       expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       const tables = verify
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")

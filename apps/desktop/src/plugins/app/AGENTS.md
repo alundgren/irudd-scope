@@ -9,12 +9,17 @@ and chat working folder when emptied or expired.
 - `contract.ts` defines `AppTabState` (`cardId`, `mode: "edit" | "use"`, optional `viewport`),
   `appTabContract`, `CreateAppRequest`, and `PromotePrototypeRequest`.
 - `main.ts` registers `scope:create-app`, `scope:promote-prototype-to-app`, the capability
-  IPC handlers, and the person-only VFS IPC handlers (`scope:app-vfs-snapshot`,
+  IPC handlers, the person-only VFS IPC handlers (`scope:app-vfs-snapshot`,
   `scope:app-vfs-recent-deletes`, `scope:app-vfs-read`, `scope:app-vfs-history`,
-  `scope:app-vfs-apply`, `scope:app-vfs-export`) backed by `../../capabilities/service.ts`,
-  `library/app-capability-store.ts`, and `library/app-vfs-store.ts`.
-- `view.tsx`, `toolbar.tsx`, `capabilities-popover.tsx`, `debug-console.tsx`,
-  `console-activity-tab.tsx`, `console-files-tab.tsx`, `console-ui-tab.tsx`,
+  `scope:app-vfs-apply`, `scope:app-vfs-export`), and the migration, checkpoint, and staging-copy
+  IPC handlers (`scope:app-migration-status`, `scope:app-migration-run`,
+  `scope:app-migration-restore-checkpoint`, `scope:app-migration-staging-start`,
+  `scope:app-migration-staging-read`, `scope:app-migration-staging-apply`,
+  `scope:app-migration-staging-discard`) backed by `../../capabilities/service.ts`,
+  `../../capabilities/migrations/service.ts`, `library/app-capability-store.ts`,
+  `library/app-vfs-store.ts`, and `library/app-migration-store.ts`.
+- `view.tsx`, `toolbar.tsx`, `capabilities-popover.tsx`, `migration-banner.tsx`,
+  `debug-console.tsx`, `console-activity-tab.tsx`, `console-files-tab.tsx`, `console-ui-tab.tsx`,
   `debug-console-model.ts`, and `frame-host.ts` import shared record hooks, prototype HTML
   assembly, sandbox/CSP constants, frame reporting, `ChatSlot`, `renderer/file-views.tsx`, and
   shared capability/window components from `../../canvas-records/`, `../../prototype/`,
@@ -39,10 +44,17 @@ and chat working folder when emptied or expired.
   Capabilities popover (never modifiable by app JS), streams read-only facts to `@scope/app`'s
   `githubWorkspace` client, offers bounded read-only `github_*` tools to built-in app chat, and
   cancels active sync immediately when revoked or trashed.
+- Apps targeting an unsupported `meta.api`, pending a forward `dataVersion` migration (`code > data`),
+  or behind live VFS data (`code < data`, such as after Undo across a schema bump) pause in a
+  read-only safe state with a clear banner offering Dry run, Migrate & apply, Migrate with agent
+  on a copy, paired checkpoint Restore (with explicit confirmation of lost newer writes), or
+  Ask agent to upgrade/fix (opening Edit mode and pre-filling the chat composer when card chat is on).
 - `Escape` stays reserved for the app's own dialogs and menus and never leaves Edit mode.
 
 Test through real Electron with synthetic apps and scripted chat, covering creation, Edit/Use
 switching, promotion from Canvas, channel-nonce filtering, capability grants/denials/logging,
 links and `#hash` scrolling, Option A confirmation, floating windows, VFS persistence/watch/blob
-URLs/agent tools, GitHub workspace config/live watch/details/revocation/agent tools, preview
+URLs/agent tools, GitHub workspace config/live watch/details/revocation/agent tools, SDK API v1
+compatibility, deterministic copy-migrate-smoke-swap migrations, VFS-only migration isolation,
+failure preservation, paired checkpoint rollback, AI-assisted staging copy migrations, preview
 isolation, and Trashcan cascade.

@@ -603,12 +603,59 @@ export class AppVfsStore implements AppVfsBackend {
   }
 
   apply(tabId: string, ops: readonly VfsOp[], author: VfsAuthor): Promise<VfsApplyResult> {
-    const task = this.pendingApply.then(() => this.runApply(tabId, ops, author));
+    return this.serialize(() => this.runApply(tabId, ops, author));
+  }
+
+  /** Serializes a VFS-wide transaction (such as migration swap or checkpoint restore) with normal writes. */
+  serialize<T>(taskFn: () => Promise<T>): Promise<T> {
+    const task = this.pendingApply.then(taskFn);
     this.pendingApply = task.then(
       () => {},
       () => {},
     );
     return task;
+  }
+
+  /** Emits a sequence jump notification after a transactional VFS replacement so watchers reload. */
+  notifyExternalReset(tabId: string, seq: number): void {
+    const event: VfsChangeEvent = {
+      seq,
+      change: { kind: "deleted", id: 0, path: "/", folder: true },
+    };
+    const tabListeners = this.changeListeners.get(tabId);
+    if (tabListeners) {
+      for (const listener of tabListeners) {
+        try {
+          listener(event);
+        } catch {
+          // Isolate watcher exceptions.
+        }
+      }
+    }
+    for (const listener of this.globalChangeListeners) {
+      try {
+        listener(tabId, event);
+      } catch {
+        // Isolate watcher exceptions.
+      }
+    }
+    const delListeners = this.deleteListeners.get(tabId);
+    if (delListeners) {
+      for (const listener of delListeners) {
+        try {
+          listener();
+        } catch {
+          // Isolate watcher exceptions.
+        }
+      }
+    }
+    for (const listener of this.globalDeleteListeners) {
+      try {
+        listener(tabId);
+      } catch {
+        // Isolate watcher exceptions.
+      }
+    }
   }
 
   private async runApply(
@@ -673,6 +720,10 @@ export class AppVfsStore implements AppVfsBackend {
                 AND NOT EXISTS (
                   SELECT 1 FROM app_vfs_entries e
                   WHERE e.tab_id = app_vfs_contents.tab_id AND e.content_id = app_vfs_contents.id
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM app_checkpoint_entries ce
+                  WHERE ce.tab_id = app_vfs_contents.tab_id AND ce.content_id = app_vfs_contents.id
                 )`;
 
           const clearEntryRevisionContentLinks = (entryId: number) =>
@@ -757,9 +808,10 @@ export class AppVfsStore implements AppVfsBackend {
               let reclaimable = 0;
               if (replacedContentId !== null) {
                 const [refs] = yield* sql<{ n: number }>`
-                  SELECT count(*) AS n
-                  FROM app_vfs_entries
-                  WHERE tab_id = ${tabId} AND content_id = ${replacedContentId}`;
+                  SELECT (
+                    (SELECT count(*) FROM app_vfs_entries WHERE tab_id = ${tabId} AND content_id = ${replacedContentId}) +
+                    (SELECT count(*) FROM app_checkpoint_entries WHERE tab_id = ${tabId} AND content_id = ${replacedContentId})
+                  ) AS n`;
                 if (Number(refs.n) <= 1) {
                   const [oldContent] = yield* sql<{ size: number }>`
                     SELECT size FROM app_vfs_contents
