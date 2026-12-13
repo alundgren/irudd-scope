@@ -480,13 +480,19 @@ complete pre-upgrade backup to downgrade.
 Artifact schema 21 adds `github_workspace_state`, `github_workspace_milestones`,
 `github_workspace_issues`, `github_workspace_prs`, `github_workspace_node_state`,
 `github_workspace_transitions`, and `github_workspace_receipts` in `scope.db`,
-keyed by the permanent `github-workspace` tab UUID. Synced GitHub facts, board
-items, local notes, snoozes, review baselines, agent assessments, transitions,
-and versioned app and per-node JSON state survive restarts and HTML revisions.
-Deleting the artifact cascades removal of all GitHub workspace records for that
-tab. On-demand PR diffs, files, reviews, and issue detail timelines stay in
-main-process memory and are not persisted. Older builds reject schema 21;
-restore a complete pre-upgrade backup to downgrade.
+keyed by `live_tabs(id)` (`ON DELETE CASCADE`) for permanent `github-workspace`
+artifact tabs and for `app` tabs with the `github-workspace` capability enabled.
+For standalone `github-workspace` tabs, synced GitHub facts, board items, local
+notes, snoozes, review baselines, agent assessments, transitions, and versioned
+app and per-node JSON state survive restarts and HTML revisions. For `app` tabs,
+the person's host-owned repository and optional Project v2 board binding lives
+in `app_capabilities.config` and backs the tab's `github_workspace_*` fact rows
+without requiring an `artifacts` row; app-owned local state (notes, snoozes,
+triage tags) lives in the app's `app_vfs_*` tables. Deleting the owning tab
+cascades removal of all GitHub workspace records for that tab. On-demand PR
+diffs, files, reviews, and issue detail timelines stay in main-process memory
+and are not persisted. Older builds reject schema 21; restore a complete
+pre-upgrade backup to downgrade.
 
 ## App capabilities and activity ledger
 

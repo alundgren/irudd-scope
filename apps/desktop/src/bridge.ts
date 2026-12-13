@@ -23,6 +23,7 @@ import type {
   AppCapabilitiesSnapshot,
   AppCapabilityChangedEvent,
   AppCapabilityLogEntry,
+  AppGitHubWorkspaceChangedEvent,
   AppVfsApplyRequest,
   AppVfsChangedEvent,
   AppVfsDeletedChangedEvent,
@@ -331,6 +332,9 @@ export type ScopeBridge = {
   onAppCapabilityLogEntry: (listener: (entry: AppCapabilityLogEntry) => void) => () => void;
   onAppVfsChanged: (listener: (event: AppVfsChangedEvent) => void) => () => void;
   onAppVfsDeletedChanged: (listener: (event: AppVfsDeletedChangedEvent) => void) => () => void;
+  onAppGitHubWorkspaceChanged: (
+    listener: (event: AppGitHubWorkspaceChangedEvent) => void,
+  ) => () => void;
   appVfsSnapshot: (tabId: string) => Promise<AppVfsPersonResult<VfsSnapshot>>;
   appVfsRecentDeletes: (tabId: string) => Promise<AppVfsPersonResult<VfsDeletedEntry[]>>;
   appVfsRead: (input: AppVfsReadRequest) => Promise<AppVfsPersonResult<VfsReadResult>>;

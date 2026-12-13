@@ -1,8 +1,11 @@
 import { Schema } from "effect";
 import { Uuid } from "../workspace/contract.ts";
+import type { AppGitHubWorkspaceChangedEvent } from "./github-workspace/types.ts";
 import { CapabilityIdSchema, type CapabilityId } from "./registry.ts";
 import { MAX_FILE_BYTES } from "./vfs/paths.ts";
 import type { VfsChangeEvent } from "./vfs/types.ts";
+
+export type { AppGitHubWorkspaceChangedEvent };
 
 export const APP_FRAME_PREFIX = "scope-app-";
 

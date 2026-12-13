@@ -291,6 +291,8 @@ const bridge: ScopeBridge = {
   onAppCapabilityLogEntry: (listener) => subscribe("scope:app-capability-log-entry", listener),
   onAppVfsChanged: (listener) => subscribe("scope:app-vfs-changed", listener),
   onAppVfsDeletedChanged: (listener) => subscribe("scope:app-vfs-deleted-changed", listener),
+  onAppGitHubWorkspaceChanged: (listener) =>
+    subscribe("scope:app-github-workspace-changed", listener),
   appVfsSnapshot: (tabId) => ipcRenderer.invoke("scope:app-vfs-snapshot", { tabId }),
   appVfsRecentDeletes: (tabId) => ipcRenderer.invoke("scope:app-vfs-recent-deletes", { tabId }),
   appVfsRead: (input) => ipcRenderer.invoke("scope:app-vfs-read", input),

@@ -369,26 +369,39 @@ board field definitions and items, local transition diffs, per-node notes,
 snoozes, review baselines, agent assessments, and versioned app and per-node
 JSON state in `scope.db`.
 
-`plugins/github-workspace/transport.ts` defines a `GitHubTransport` interface with a
+`capabilities/github-workspace/transport.ts` defines a `GitHubTransport` interface with a
 `GhCliTransport` implementation running the desktop user's `gh` login without a
-shell. `plugins/github-workspace/gh.ts` and `plugins/github-workspace/sync.ts` run one
-adaptive read-only scheduler per `(account, owner/name, board?)` under a
-500-point hourly self-budget and a 10% remaining quota reserve. Each fast cycle
-reads open PRs (and checks disappeared PRs for merged vs. closed state),
-incremental issue deltas and milestones, and a `ProjectV2.updatedAt` watermark
-to skip board paging when unchanged. A periodic open-issue slim sweep detects
-relation changes (`parent`, `milestone`, `subIssuesSummary`,
-`issueDependenciesSummary`) that do not bump `Issue.updatedAt`, hydrating only
-changed nodes via `nodes(ids)`. Reading a Project v2 board requires the
-`read:project` scope; missing scope degrades to repo-only sync and reports
-`sync.boardError`. Retained local history keeps all open items, non-archived
-board items, closed sub-issues of active parents, and items closed or merged
-within 30 days.
+shell. `capabilities/github-workspace/gh.ts`, `capabilities/github-workspace/sync.ts`, and
+`capabilities/github-workspace/runtime.ts` run one shared adaptive read-only scheduler per
+`(account, owner/name, board?)` under a 500-point hourly self-budget and a 10% remaining
+quota reserve across both standalone `github-workspace` artifact tabs and `app` tabs with
+the `github-workspace` capability enabled. Each fast cycle reads open PRs (and checks
+disappeared PRs for merged vs. closed state), incremental issue deltas and milestones, and a
+`ProjectV2.updatedAt` watermark to skip board paging when unchanged. A periodic open-issue
+slim sweep detects relation changes (`parent`, `milestone`, `subIssuesSummary`,
+`issueDependenciesSummary`) that do not bump `Issue.updatedAt`, hydrating only changed nodes
+via `nodes(ids)`. Reading a Project v2 board requires the `read:project` scope; missing
+scope degrades to repo-only sync and reports `sync.boardError`. Retained local history keeps
+all open items, non-archived board items, closed sub-issues of active parents, and items
+closed or merged within 30 days.
 
 `plugins/github-workspace/view.tsx` and `plugins/github-workspace/frame-host.ts` host trusted
 authored HTML and floating windows with `window.scope.githubWorkspace` and
 `window.scope.windows`. `POST /v1/github-workspace` serves authenticated CLI and hub
 commands; paired hubs forward the route without storing workspace state.
+
+Standalone `app` tabs can opt into the `github-workspace` capability (`defaultOn: false`,
+`requires: ["external-links", "vfs"]`). The person configures the repository (`owner/name`)
+and optional Project v2 board in the app's Capabilities popover (stored in main-owned
+`app_capabilities.config` and mirrored into `github_workspace_state` by tab UUID; app scripts
+cannot modify the binding). Sandboxed app frames read live read-only facts (`snapshot`,
+`watch`, `sync`, `prDetail`, `loadPrDetails`, `issueDetail`) through `@scope/app`'s
+`githubWorkspace` client and keep app-owned notes, snoozes, or triage state in `vfs`.
+Offscreen and Canvas preview runs return a deterministic fixture (`preview: true`,
+`sync.state: "preview"`) and never spawn `gh`. Built-in card chat on an `app` tab with
+`github-workspace` granted receives bounded read-only `github_snapshot`, `github_pr_detail`,
+and `github_issue_detail` tools (`capabilities/github-workspace/agent-tools.ts`, capped at
+64 KiB) that re-check the grant dynamically on every call and log to `app_capability_log`.
 
 ## Agent retrospectives
 
