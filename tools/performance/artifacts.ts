@@ -152,8 +152,8 @@ export async function tabs(s: Session) {
         s.page.evaluate(
           (id) =>
             window.scope
-              .retainedTabs()
-              .then((tabs) =>
+              .tabRetention()
+              .then(({ tabs }) =>
                 tabs.some((entry) => entry.tab.id === id && entry.trashedAt !== null),
               ),
           tabId,

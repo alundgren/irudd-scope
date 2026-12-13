@@ -182,8 +182,6 @@ export class GitHubWorkspaceSync {
         if (!group.tabs.size) {
           group.controller.abort();
           this.groups.delete(key);
-        } else {
-          void this.store.cancelSync(tabId).catch(() => {});
         }
       }
     }
@@ -593,9 +591,22 @@ export class GitHubWorkspaceSync {
       await this.setGroupStatus(group, "error", msg);
       settledStatus = true;
     } finally {
-      if (!settledStatus && signal.aborted) {
+      if (!settledStatus && signal.aborted && !this.paused) {
+        const stamp = new Date(this.now()).toISOString();
         for (const tabId of startedTabs) {
-          await this.store.cancelSync(tabId).catch(() => {});
+          try {
+            const snapshot = await this.store.snapshotByTab(tabId);
+            if (snapshot.sync.state === "syncing") {
+              await this.store.setSyncStatus(tabId, {
+                ...snapshot.sync,
+                state: "idle",
+                updatedAt: stamp,
+                error: null,
+              });
+            }
+          } catch {
+            // Tab may have been trashed, removed, or database closed.
+          }
         }
       }
     }

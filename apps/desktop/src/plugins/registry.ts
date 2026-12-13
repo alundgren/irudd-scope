@@ -36,32 +36,26 @@ export function validateTabState(tab: Tab, preserveFuture = false): void {
     decode(contract.state, tab.state);
 }
 
-/** Workspace-control tabs with one instance per type, omitted from the drawer and Trashcan. */
-export function isSingletonTab(tab: Pick<Tab, "type">): boolean {
+export type TabCategory = "builtin" | "app" | "document";
+
+export function tabCategory(tab: Pick<Tab, "type">): TabCategory {
   const contract = contracts.find((entry) => entry.type === tab.type);
-  return !!contract && "singleton" in contract && contract.singleton === true;
+  return contract && "category" in contract ? contract.category : "document";
+}
+
+/** Built-in workspace-control tabs: one instance per type, omitted from the drawer and Trashcan. */
+export function isBuiltinTab(tab: Pick<Tab, "type">): boolean {
+  return tabCategory(tab) === "builtin";
 }
 
 /** Tabs that stay permanent, skip 24-hour expiration, and offer no temporary toggle. */
 export function isAlwaysPermanentTab(tab: Pick<Tab, "type">): boolean {
-  const contract = contracts.find((entry) => entry.type === tab.type);
-  return (
-    isSingletonTab(tab) ||
-    (!!contract && "alwaysPermanent" in contract && contract.alwaysPermanent === true)
-  );
-}
-
-/** Tabs whose saved plugin type cannot change and whose artifact kind opens only in that type. */
-export function isFixedTypeTab(tab: Pick<Tab, "type">): boolean {
-  const contract = contracts.find((entry) => entry.type === tab.type);
-  return (
-    isSingletonTab(tab) || (!!contract && "fixedType" in contract && contract.fixedType === true)
-  );
+  return tabCategory(tab) !== "document";
 }
 
 /** Tabs that can move to Trashcan through explicit trash actions or temporary expiration. */
 export function canTrashTab(tab: Pick<Tab, "type">): boolean {
-  return !isSingletonTab(tab);
+  return !isBuiltinTab(tab);
 }
 
 /** Tabs that start permanent, so the Trashcan rule for unseen temporary tabs never moves them. */

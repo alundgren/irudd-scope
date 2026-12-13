@@ -37,9 +37,7 @@ export const WorkspaceTabState = Schema.Struct({
 
 export const githubWorkspaceTabContract = {
   type: "github-workspace",
-  permanentOnCreate: true as const,
-  fixedType: true as const,
-  alwaysPermanent: true as const,
+  category: "app" as const,
   version: 1,
   state: WorkspaceTabState,
 };

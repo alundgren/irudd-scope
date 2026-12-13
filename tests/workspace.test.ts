@@ -223,8 +223,9 @@ test(
 
       const originalPrTabId = await page.evaluate(
         async () =>
-          (await window.scope.retainedTabs()).find((entry) => entry.tab.type === "pull-requests")
-            ?.tab.id,
+          (await window.scope.tabRetention()).tabs.find(
+            (entry) => entry.tab.type === "pull-requests",
+          )?.tab.id,
       );
       expect(originalPrTabId).toBeTruthy();
 
@@ -319,7 +320,7 @@ test(
       await page.getByRole("tab", { name: "Scope PRs", exact: true }).waitFor();
       const restoredPrTabId = await page.evaluate(
         async () =>
-          (await window.scope.retainedTabs()).find(
+          (await window.scope.tabRetention()).tabs.find(
             (entry) => entry.tab.type === "pull-requests" && entry.trashedAt === null,
           )?.tab.id,
       );

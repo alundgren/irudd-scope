@@ -27,3 +27,19 @@ export const TrashSummary = Schema.Struct({
   vfsFiles: Count,
 });
 export type TrashSummary = typeof TrashSummary.Type;
+
+export const EMPTY_TRASH_SUMMARY: TrashSummary = {
+  tabs: 0,
+  notes: 0,
+  snoozes: 0,
+  canvases: 0,
+  cards: 0,
+  apps: 0,
+  vfsFiles: 0,
+};
+
+export const RetentionSnapshot = Schema.Struct({
+  tabs: Schema.Array(RetainedTab),
+  trashSummary: TrashSummary,
+});
+export type RetentionSnapshot = typeof RetentionSnapshot.Type;

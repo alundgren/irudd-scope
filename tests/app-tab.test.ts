@@ -267,13 +267,7 @@ async function verifyAppLifecycleAndChat(
   await page.getByRole("option", { name: "Move to Trashcan", exact: true }).click();
   await expect.poll(() => page.getByRole("tab", { name: "Daily Planner" }).count()).toBe(0);
 
-  const summary = await page.evaluate(async () => {
-    const retained = await window.scope.retainedTabs();
-    const trashed = retained
-      .filter((entry) => entry.trashedAt !== null)
-      .map((entry) => ({ id: entry.tab.id, trashedAt: entry.trashedAt! }));
-    return window.scope.trashSummary(trashed);
-  });
+  const summary = await page.evaluate(async () => (await window.scope.tabRetention()).trashSummary);
   expect(summary).toEqual({
     tabs: 1,
     notes: 0,
@@ -293,7 +287,7 @@ async function verifyAppLifecycleAndChat(
   await page.getByText(/Includes 1 app\./).waitFor();
 
   await page.evaluate(async () => {
-    const retained = await window.scope.retainedTabs();
+    const { tabs: retained } = await window.scope.tabRetention();
     const trashed = retained
       .filter((entry) => entry.trashedAt !== null)
       .map((entry) => ({ id: entry.tab.id, trashedAt: entry.trashedAt! }));

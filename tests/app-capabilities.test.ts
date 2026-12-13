@@ -566,7 +566,7 @@ async function verifyFloatingWindowsAndCascade(page: Page, tabId: string, settin
   ).toBeGreaterThan(0);
 
   await page.evaluate(async () => {
-    const retained = await window.scope.retainedTabs();
+    const { tabs: retained } = await window.scope.tabRetention();
     const trashed = retained
       .filter((entry) => entry.trashedAt !== null)
       .map((entry) => ({ id: entry.tab.id, trashedAt: entry.trashedAt! }));
