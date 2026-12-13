@@ -13,8 +13,8 @@ import { join } from "node:path";
 import { Effect, ManagedRuntime, Schema } from "effect";
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import { decode } from "@irudd-scope/protocol";
-import { ChatPanelState, ChatProgramChoice } from "./plugins/canvas/chat/contract.ts";
-import { CanvasToolbarState } from "./plugins/canvas/contract.ts";
+import { ChatPanelState, ChatProgramChoice } from "./card-chat/contract.ts";
+import { CanvasToolbarState } from "./canvas-records/contract.ts";
 import { memoryCredentials, type CredentialStore, type CredentialFactory } from "./credentials.ts";
 
 import { decodeSettingsUpdate, type SettingsUpdate, type SettingsView } from "./settings.ts";

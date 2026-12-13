@@ -11,8 +11,8 @@ import {
   ensureFrameWebMcpRegistry,
   getActiveCauseId,
   runWithCauseId,
-} from "../../../../../capabilities/webmcp.ts";
-import { boundDriveResultValue } from "../../../../../capabilities/webmcp-contract.ts";
+} from "../../capabilities/webmcp.ts";
+import { boundDriveResultValue } from "../../capabilities/webmcp-contract.ts";
 
 const errorLimit = 50;
 const errors: string[] = [];

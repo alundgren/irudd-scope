@@ -5,7 +5,7 @@ import {
   SpendCapUsdSchema,
   type AppModelRoles,
 } from "./capabilities/ai/config.ts";
-import { ChatProgramChoice } from "./plugins/canvas/chat/contract.ts";
+import { ChatProgramChoice } from "./card-chat/contract.ts";
 
 export const SettingsUpdate = Schema.Struct({
   voiceGenerationEnabled: Schema.optionalKey(Schema.Boolean),

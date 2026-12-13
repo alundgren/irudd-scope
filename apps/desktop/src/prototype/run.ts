@@ -1,6 +1,4 @@
 import { z } from "zod";
-import type { ToolAnswer } from "../../chat/harness.ts";
-import type { CardContent } from "../../contract.ts";
 import type {
   CardToolContext,
   ExtraCardTool,
@@ -8,7 +6,9 @@ import type {
   FrameRun,
   FrameRunResult,
   ReadRun,
-} from "../types.ts";
+} from "../canvas-records/card-types.ts";
+import type { CardContent } from "../canvas-records/contract.ts";
+import type { ToolAnswer } from "../card-chat/contract.ts";
 import {
   assemblePrototypeHtml,
   prototypeParts,

@@ -13,7 +13,7 @@ import {
   defaultChatPanel,
   type ChatBounds,
   type ChatTarget,
-} from "./contract.ts";
+} from "../../../card-chat/contract.ts";
 import type { CardToolService } from "./card-tools.ts";
 import type { ChatHarness } from "./harness.ts";
 import {

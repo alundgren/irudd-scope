@@ -7,6 +7,7 @@ import type {
   RevertMatchedCodeResult,
 } from "../capabilities/migrations/contract.ts";
 import { MAX_APP_CHECKPOINTS_PER_TAB } from "../capabilities/migrations/contract.ts";
+import { concatChunks } from "../capabilities/vfs/helpers.ts";
 import type { MemoryVfsSerializedEntry } from "../capabilities/vfs/memory.ts";
 import {
   CHUNK_BYTES,
@@ -130,16 +131,6 @@ function buildEntryPaths(rows: readonly VfsEntryRow[]): Map<number, string> {
   };
   for (const row of rows) resolvePath(row);
   return paths;
-}
-
-function concatChunks(chunks: readonly Uint8Array[], totalSize: number): Uint8Array {
-  const out = new Uint8Array(totalSize);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
 }
 
 function gcUnreferencedContentsSql(sql: Sql, tabId: string) {

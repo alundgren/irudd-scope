@@ -11,7 +11,7 @@ import { PrototypeEditor } from "../../apps/desktop/src/plugins/canvas/cards/pro
 import type {
   CanvasSnapshot,
   CardContent,
-} from "../../apps/desktop/src/plugins/canvas/contract.ts";
+} from "../../apps/desktop/src/canvas-records/contract.ts";
 import { saveCanvasToolbarState } from "../../apps/desktop/src/plugins/canvas/toolbar-state.ts";
 import { SettingsContext } from "../../apps/desktop/src/renderer/settings-context.tsx";
 
@@ -912,7 +912,7 @@ describe("prototype runtime camera event forwarding", () => {
     Object.defineProperty(window, "parent", { configurable: true, value: fakeParent });
 
     try {
-      await import("../../apps/desktop/src/plugins/canvas/cards/prototype/ui-sdk/runtime.ts");
+      await import("../../apps/desktop/src/prototype/ui-sdk/runtime.ts");
       posted.length = 0;
 
       // Plain wheel is ignored; Ctrl+wheel posts normalized wheel message and prevents default.

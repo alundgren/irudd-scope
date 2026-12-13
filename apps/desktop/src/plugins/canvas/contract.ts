@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { Camera, CANVAS_TAB_TYPE, CanvasId } from "../../canvas-records/contract.ts";
 
-export * from "../../canvas-records/contract.ts";
+export { CANVAS_TAB_TYPE };
 
 export const CanvasTabState = Schema.Struct({
   version: Schema.Literal(1),

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { jsonUtf8Bytes, safeSliceEnd } from "../text-bounds.ts";
 import { MAX_AI_TOOL_RESULT_BYTES } from "./config.ts";
 import type { OpenRouterToolDefinition, OpenRouterUrlCitation } from "./openrouter.ts";
 
@@ -17,23 +18,6 @@ export const MAX_WEB_SEARCH_DETAIL_CHARS = 4000;
 export const MAX_WEB_SEARCH_SUMMARY_CHARS = 1200;
 export const MAX_CACHED_SEARCHES_PER_TAB = 16;
 export const WEB_SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
-
-const textEncoder = new TextEncoder();
-
-function utf8Bytes(text: string): number {
-  return textEncoder.encode(text).byteLength;
-}
-
-function safeSliceEnd(text: string, end: number): number {
-  if (end > 0 && end < text.length) {
-    const prev = text.charCodeAt(end - 1);
-    const next = text.charCodeAt(end);
-    if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-      return end - 1;
-    }
-  }
-  return end;
-}
 
 function isBidiControlCode(code: number): boolean {
   return (
@@ -624,7 +608,7 @@ export function serializeBoundedWebSearchReply(
 ): string {
   const fits = (candidate: WebSearchToolReply): string | null => {
     const text = JSON.stringify(candidate);
-    return utf8Bytes(JSON.stringify(text)) <= maxJsonBytes ? text : null;
+    return jsonUtf8Bytes(text) <= maxJsonBytes ? text : null;
   };
 
   let current: WebSearchToolReply = reply;

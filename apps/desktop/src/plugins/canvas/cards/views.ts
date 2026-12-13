@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import type { CanvasCamera, CanvasOp, CardContent } from "../contract.ts";
+import type { CanvasCamera, CanvasOp, CardContent } from "../../../canvas-records/contract.ts";
 import { BoxesEditor } from "./boxes/editor.tsx";
 import { BOXES_IMAGE_PARTS, BoxesImage } from "./boxes/image.tsx";
 import { BoxesPicture } from "./boxes/picture.tsx";

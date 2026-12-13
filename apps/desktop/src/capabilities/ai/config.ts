@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { MAX_TOOL_OUTPUT_BYTES } from "../text-bounds.ts";
 import type { VfsAuthor } from "../vfs/types.ts";
 
 export const AI_MODEL_ROLES = ["fast", "smart"] as const;
@@ -24,7 +25,7 @@ export const MAX_AI_TOOLS = 48;
 export const MAX_AI_MESSAGES = 64;
 export const MAX_AI_SYSTEM_BYTES = 32 * 1024;
 export const MAX_AI_INPUT_BYTES = 128 * 1024;
-export const MAX_AI_TOOL_RESULT_BYTES = 64 * 1024;
+export const MAX_AI_TOOL_RESULT_BYTES = MAX_TOOL_OUTPUT_BYTES;
 export const MAX_CONSECUTIVE_IDENTICAL_TOOL_CALLS = 3;
 
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;

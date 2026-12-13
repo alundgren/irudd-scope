@@ -11,7 +11,12 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { effortLabel, STANDARD_SPEED, type ChatModel } from "./contract.ts";
+import {
+  effortLabel,
+  STANDARD_SPEED,
+  type ChatModel,
+  type ToolAnswer,
+} from "../../../card-chat/contract.ts";
 import {
   BILLED_TO_KEY,
   type ChatHarness,
@@ -19,7 +24,6 @@ import {
   type HarnessRun,
   type HarnessStart,
   type HarnessTool,
-  type ToolAnswer,
 } from "./harness.ts";
 import { startProgram, stopGroup, untilAborted } from "./process.ts";
 

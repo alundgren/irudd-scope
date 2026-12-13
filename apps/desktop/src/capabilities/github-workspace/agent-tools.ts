@@ -2,6 +2,7 @@ import { z } from "zod";
 import { APP_TAB_TYPE } from "../../canvas-records/contract.ts";
 import type { ArtifactStore } from "../../library/store.ts";
 import type { Workspace } from "../../workspace/contract.ts";
+import { MAX_TOOL_OUTPUT_BYTES, truncateJsonUtf8, utf8Bytes } from "../text-bounds.ts";
 import {
   toAppGitHubWorkspaceSnapshot,
   type AppGitHubWorkspaceSnapshot,
@@ -11,7 +12,7 @@ import {
   type WorkspacePullRequestFacts,
 } from "./types.ts";
 
-export const MAX_GITHUB_TOOL_OUTPUT_BYTES = 64 * 1024;
+export const MAX_GITHUB_TOOL_OUTPUT_BYTES = MAX_TOOL_OUTPUT_BYTES;
 const DEFAULT_SNAPSHOT_LIMIT = 50;
 const MAX_SNAPSHOT_LIMIT = 200;
 const RESERVATION_BYTES = 384;
@@ -34,48 +35,6 @@ export type GitHubToolsProviderContext = {
   readonly harness: string;
   readonly getTurnId: () => string | undefined;
 };
-
-function utf8Bytes(text: string): number {
-  return Buffer.byteLength(text, "utf8");
-}
-
-function jsonUtf8Bytes(value: unknown): number {
-  return utf8Bytes(JSON.stringify(value));
-}
-
-function safeSliceEnd(text: string, end: number): number {
-  if (end > 0 && end < text.length) {
-    const prev = text.charCodeAt(end - 1);
-    const next = text.charCodeAt(end);
-    if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-      return end - 1;
-    }
-  }
-  return end;
-}
-
-/**
- * Truncates `text` so that its JSON-encoded representation (including surrounding quotes
- * and escape sequences such as `\u0001`) fits within `maxJsonBytes` UTF-8 bytes.
- */
-function truncateJsonUtf8(
-  text: string,
-  maxJsonBytes: number,
-): { value: string; truncated: boolean } {
-  if (maxJsonBytes < 2) return { value: "", truncated: text.length > 0 };
-  if (jsonUtf8Bytes(text) <= maxJsonBytes) return { value: text, truncated: false };
-  const suffix = "…";
-  if (jsonUtf8Bytes(suffix) > maxJsonBytes) return { value: "", truncated: text.length > 0 };
-  let lo = 0;
-  let hi = text.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    const end = safeSliceEnd(text, mid);
-    if (jsonUtf8Bytes(`${text.slice(0, end)}${suffix}`) <= maxJsonBytes) lo = mid;
-    else hi = mid - 1;
-  }
-  return { value: `${text.slice(0, safeSliceEnd(text, lo))}${suffix}`, truncated: true };
-}
 
 function matchesFilter(
   item: {

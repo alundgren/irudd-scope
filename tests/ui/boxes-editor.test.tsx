@@ -4,7 +4,7 @@ import { settle } from "@ui-sdk/core/testing";
 import { createAgent } from "@ui-sdk/react/agent";
 import { useState } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
-import type { CanvasCamera, CanvasOp } from "../../apps/desktop/src/plugins/canvas/contract.ts";
+import type { CanvasCamera, CanvasOp } from "../../apps/desktop/src/canvas-records/contract.ts";
 import type {
   BoxesContent,
   BoxesRecord,

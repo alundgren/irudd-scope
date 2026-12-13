@@ -1,15 +1,16 @@
 import { Schema } from "effect";
 import { z } from "zod";
-import { CapabilityIdSchema } from "../../../../capabilities/registry.ts";
-import { OrderKey, type CanvasOp, type CardContent } from "../../contract.ts";
-import { byOrder, keyBetween } from "../../order.ts";
-import type { CardTools, ExtraCardTool } from "../types.ts";
+import type { CardTools, ExtraCardTool } from "../canvas-records/card-types.ts";
+import { OrderKey, type CanvasOp, type CardContent } from "../canvas-records/contract.ts";
+import { byOrder, keyBetween } from "../canvas-records/order.ts";
+import { CapabilityIdSchema } from "../capabilities/registry.ts";
 import { CatalogError, uiSdkCatalog, type BundledReader, type Catalog } from "./catalog.ts";
 import {
+  checkPrototypeContent,
   DEFAULT_DATA_VERSION,
   PROTOTYPE_VIEWPORTS,
   missingMigrationSteps,
-  prototypeCard,
+  validatePrototypeRecord,
   type PrototypeRecord,
 } from "./contract.ts";
 import { inspectTool, readPrototypePicture } from "./run.ts";
@@ -185,7 +186,7 @@ function between(before: string | undefined, after: string | undefined) {
 
 function validated(record: Record<string, unknown>) {
   try {
-    prototypeCard.validate(record);
+    validatePrototypeRecord(record);
   } catch (error) {
     const name = typeof record.name === "string" ? ` ${record.name}` : "";
     throw new ToolError(
@@ -524,7 +525,7 @@ export function planPrototypeEdit(content: CardContent, input: unknown) {
       );
     }
   }
-  const problems = prototypeCard.check(edit.work as CardContent);
+  const problems = checkPrototypeContent(edit.work as CardContent);
   const meta = edit.meta()?.[1];
   if (meta?.type === "meta" && meta.defaultScreen && !edit.byName("screen", meta.defaultScreen))
     problems.push(

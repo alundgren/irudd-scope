@@ -1,5 +1,5 @@
-import { sameValue } from "../../changes.ts";
-import type { CanvasOp } from "../../contract.ts";
+import { sameValue } from "../../../../canvas-records/changes.ts";
+import type { CanvasOp } from "../../../../canvas-records/contract.ts";
 import type { BoxesContent, BoxesRecord } from "./contract.ts";
 
 /** Records a gesture has changed but not saved yet. `null` means removed. */

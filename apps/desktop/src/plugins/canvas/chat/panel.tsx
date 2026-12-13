@@ -4,7 +4,12 @@ import { Button } from "../../../renderer/components/ui/button.tsx";
 import { Textarea } from "../../../renderer/components/ui/textarea.tsx";
 import { Working } from "../../../renderer/components/ui/working.tsx";
 import { Markdown } from "../../../renderer/markdown.tsx";
-import { MAX_MESSAGE, type ChatItem, type ChatState, type ScopeChatBridge } from "./contract.ts";
+import {
+  MAX_MESSAGE,
+  type ChatItem,
+  type ChatState,
+  type ScopeChatBridge,
+} from "../../../card-chat/contract.ts";
 
 declare global {
   interface Window {

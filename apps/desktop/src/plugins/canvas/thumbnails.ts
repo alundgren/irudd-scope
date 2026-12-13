@@ -1,7 +1,7 @@
+import type { CanvasThumbnail, CardContent } from "../../canvas-records/contract.ts";
 import type { CanvasStore } from "../../library/canvas-store.ts";
 import { findCardThumbnail } from "./cards/registry.ts";
 import type { CardImages } from "./chat/card-image.ts";
-import type { CanvasThumbnail, CardContent } from "./contract.ts";
 
 /** Thumbnails kept in memory, the least recently asked for going first. */
 const KEPT = 200;

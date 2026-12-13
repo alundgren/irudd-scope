@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { cp, mkdir, rm } from "node:fs/promises";
 
 const directory = import.meta.dirname;
-const uiSdk = resolve(directory, "src/plugins/canvas/cards/prototype/ui-sdk");
+const uiSdk = resolve(directory, "src/prototype/ui-sdk");
 const uiSdkCore = resolve(directory, "node_modules/@ui-sdk/core");
 const uiSdkWeb = resolve(directory, "node_modules/@ui-sdk/web");
 

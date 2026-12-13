@@ -1,6 +1,6 @@
 import type { z } from "zod";
-import type { ToolAnswer } from "../chat/harness.ts";
-import type { CanvasOp, CardContent } from "../contract.ts";
+import type { ToolAnswer } from "../card-chat/contract.ts";
+import type { CanvasOp, CardContent } from "./contract.ts";
 
 /** What main and the views know about a card type, without React or Electron. */
 export type CardTypeContract = {

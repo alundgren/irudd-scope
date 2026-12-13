@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { ChatState, ScopeChatBridge } from "./contract.ts";
+import type { ChatState, ScopeChatBridge } from "../../../card-chat/contract.ts";
 
 function subscribe<T>(channel: string, listener: (value: T) => void) {
   const receive = (_event: unknown, value: T) => listener(value);

@@ -22,10 +22,7 @@ import {
   checkPrototypeContent,
   resolveAppApiModule,
 } from "../apps/desktop/src/prototype/contract.ts";
-import {
-  describePrototype,
-  planPrototypeEdit,
-} from "../apps/desktop/src/plugins/canvas/cards/prototype/tools.ts";
+import { describePrototype, planPrototypeEdit } from "../apps/desktop/src/prototype/tools.ts";
 import { applyOps } from "../apps/desktop/src/canvas-records/changes.ts";
 import type { CardContent } from "../apps/desktop/src/canvas-records/contract.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
