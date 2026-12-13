@@ -23,8 +23,8 @@ import {
   type ModelContextLike,
 } from "../../apps/desktop/src/capabilities/webmcp.ts";
 import {
+  AppCommand,
   ReportAppWebMcpToolsRequest,
-  type AppCommand,
   type AppDriveAbortEvent,
   type AppDriveCommandEvent,
   type AppDriveStateEvent,
@@ -469,12 +469,21 @@ describe("LiveDriveCoordinator", () => {
     expect(normalized.appTools).toEqual([]);
     expect(normalized.rejected).toHaveLength(MAX_WEBMCP_REJECTED_TOOLS);
 
-    // ReportAppWebMcpToolsRequest enforces max array cap (64).
+    // Both ReportAppWebMcpToolsRequest and AppCommand ("webmcp-tools") enforce the max array cap (64).
     const tooMany = Array.from({ length: MAX_WEBMCP_REPORTED_TOOLS + 1 }, (_, i) => ({
       name: `tool_${i}`,
     }));
     expect(() =>
       decode(ReportAppWebMcpToolsRequest, {
+        tabId: TAB_ID,
+        channel: "ch-main",
+        uiTools: [],
+        appTools: tooMany,
+      }),
+    ).toThrow();
+    expect(() =>
+      decode(AppCommand, {
+        action: "webmcp-tools",
         tabId: TAB_ID,
         channel: "ch-main",
         uiTools: [],

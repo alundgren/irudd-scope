@@ -1326,10 +1326,9 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
     const tabId = "00000000-0000-4000-8000-000000000057";
     const mainChannel = "chan-preview-disabled";
     const fakeFrameWindow = { postMessage: vi.fn() };
-
-    Object.assign(window, {
-      scope: {
-        appCapabilities: vi.fn(async () => ({
+    const command = vi.fn(async (input: { action: string }) => {
+      if (input.action === "capabilities-read") {
+        return {
           tabId,
           grants: {
             "external-links": { enabled: false, config: {}, updatedAt: 1000 },
@@ -1339,20 +1338,27 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
             ai: { enabled: false, config: {}, updatedAt: null },
             "web-search": { enabled: false, config: {}, updatedAt: null },
           },
-        })),
-        onAppCapabilitiesChanged: vi.fn(() => () => {}),
-        onAppVfsChanged: vi.fn(() => () => {}),
-        onAppGitHubWorkspaceChanged: vi.fn(() => () => {}),
-        registerAppFrame: vi.fn().mockResolvedValue(undefined),
-        unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
-        invokeAppCapability: vi.fn(),
-        confirmAppCapability: vi.fn(),
+        };
+      }
+      if (input.action === "drive-trace-read") return [];
+      return undefined;
+    });
+
+    Object.assign(window, {
+      scope: {
+        app: {
+          command,
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn(),
+        },
       },
     });
 
+    let loadedSnapshot: unknown = null;
     function DisabledPreviewHarness() {
       const frameRef = useRef<HTMLIFrameElement | null>(null);
       const host = useAppCapabilitiesHost({ tabId, mainFrame: frameRef, mainChannel });
+      loadedSnapshot = host.snapshot;
       return (
         <div>
           <iframe
@@ -1374,6 +1380,11 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
 
     render(<DisabledPreviewHarness />);
     await act(settle);
+    expect(command).toHaveBeenCalledWith({ action: "capabilities-read", tabId });
+    expect(
+      (loadedSnapshot as { grants?: { "external-links"?: { enabled?: boolean } } } | null)
+        ?.grants?.["external-links"]?.enabled,
+    ).toBe(false);
 
     await act(async () => {
       window.dispatchEvent(
