@@ -278,6 +278,8 @@ const bridge: ScopeBridge = {
   saveSketchpadDraft: (id, draft) =>
     ipcRenderer.invoke("scope:save-sketchpad-draft", { id, draft }),
   deleteSketchpadDraft: (id) => ipcRenderer.invoke("scope:delete-sketchpad-draft", id),
+  createApp: (input) => ipcRenderer.invoke("scope:create-app", input),
+  promotePrototypeToApp: (input) => ipcRenderer.invoke("scope:promote-prototype-to-app", input),
   canvasRead: (tabId) => ipcRenderer.invoke("scope:canvas-read", tabId),
   canvasChange: (change) => ipcRenderer.invoke("scope:canvas-change", change),
   canvasStep: (step) => ipcRenderer.invoke("scope:canvas-step", step),

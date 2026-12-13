@@ -23,5 +23,6 @@ export const TrashSummary = Schema.Struct({
   snoozes: Count,
   canvases: Count,
   cards: Count,
+  apps: Count,
 });
 export type TrashSummary = typeof TrashSummary.Type;

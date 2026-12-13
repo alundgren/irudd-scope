@@ -50,6 +50,7 @@ import {
   openFolderTab,
   staleFolderTab,
 } from "./folder-tab-store.ts";
+import { createAppTab, promotePrototypeToApp } from "./app-tab-store.ts";
 import { FolderIdentity } from "@irudd-scope/protocol/folder";
 import type { FolderSelection } from "../plugins/folder/contract.ts";
 
@@ -647,13 +648,15 @@ export class ArtifactStore {
   }
 
   async trashSummary(entries: readonly TrashEntry[]): Promise<TrashSummary> {
-    if (!entries.length) return { tabs: 0, notes: 0, snoozes: 0, canvases: 0, cards: 0 };
+    if (!entries.length) return { tabs: 0, notes: 0, snoozes: 0, canvases: 0, cards: 0, apps: 0 };
     const sql = this.sql;
     return this.run(
       sql.withTransaction(
         Effect.gen(function* () {
           const matched: string[] = [];
+          const canvasTabIds: string[] = [];
           let canvases = 0;
+          let apps = 0;
           for (const entry of entries) {
             const [saved] = yield* sql<{
               document: string | null;
@@ -662,9 +665,15 @@ export class ArtifactStore {
             const tab = saved.document ? decode(Tab, JSON.parse(saved.document)) : undefined;
             if (tab && !canTrashTab(tab)) continue;
             matched.push(entry.id);
-            if (tab?.type === "canvas") canvases++;
+            if (tab?.type === "canvas") {
+              canvases++;
+              canvasTabIds.push(entry.id);
+            } else if (tab?.type === "app") {
+              apps++;
+            }
           }
-          if (!matched.length) return { tabs: 0, notes: 0, snoozes: 0, canvases: 0, cards: 0 };
+          if (!matched.length)
+            return { tabs: 0, notes: 0, snoozes: 0, canvases: 0, cards: 0, apps: 0 };
           const [localCounts] = yield* sql<{ notes: number; snoozes: number }>`
             SELECT
               coalesce(sum(CASE WHEN length(trim(coalesce(json_extract(local, '$.note'), ''))) > 0 THEN 1 ELSE 0 END), 0) AS notes,
@@ -676,14 +685,17 @@ export class ArtifactStore {
               UNION ALL
               SELECT local FROM github_workspace_prs WHERE ${sql.in("tab_id", matched)}
             )`;
-          const [cardCounts] = yield* sql<{ cards: number }>`
-            SELECT count(*) AS cards FROM canvas_cards WHERE ${sql.in("tab_id", matched)} AND deleted_at IS NULL`;
+          const [cardCounts] = canvasTabIds.length
+            ? yield* sql<{ cards: number }>`
+                SELECT count(*) AS cards FROM canvas_cards WHERE ${sql.in("tab_id", canvasTabIds)} AND deleted_at IS NULL`
+            : [{ cards: 0 }];
           return {
             tabs: matched.length,
             notes: Number(localCounts.notes),
             snoozes: Number(localCounts.snoozes),
             canvases,
             cards: Number(cardCounts.cards),
+            apps,
           };
         }),
       ),
@@ -895,6 +907,18 @@ export class ArtifactStore {
     const opened = await this.run(openFolderTab(this.sql, { ...input, now }));
     for (const listener of this.listeners) listener();
     return opened;
+  }
+
+  async createAppTab(input: { groupId: string; title?: string }): Promise<Tab> {
+    const tab = await this.run(createAppTab(this.sql, input));
+    for (const listener of this.listeners) listener();
+    return tab;
+  }
+
+  async promotePrototypeToApp(input: { sourceTabId: string; sourceCardId: string }): Promise<Tab> {
+    const tab = await this.run(promotePrototypeToApp(this.sql, input));
+    for (const listener of this.listeners) listener();
+    return tab;
   }
 
   /** The one tab for a folder, and whether it is in the tab strip. */

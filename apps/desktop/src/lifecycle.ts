@@ -196,6 +196,24 @@ export class DesktopLifecycle {
     });
   }
 
+  createAppTab(input: { groupId: string; title?: string }): Promise<Tab> {
+    return this.enqueue(async () => {
+      const tab = await this.artifacts.createAppTab(input);
+      await this.moveLocalTabToEnd(tab.id);
+      await this.notifyRetention();
+      return tab;
+    });
+  }
+
+  promotePrototypeToApp(input: { sourceTabId: string; sourceCardId: string }): Promise<Tab> {
+    return this.enqueue(async () => {
+      const tab = await this.artifacts.promotePrototypeToApp(input);
+      await this.moveLocalTabToEnd(tab.id);
+      await this.notifyRetention();
+      return tab;
+    });
+  }
+
   restoreTab(id: string): Promise<Tab> {
     return this.enqueue(async () => {
       const tab = await this.artifacts.restoreTab(id);

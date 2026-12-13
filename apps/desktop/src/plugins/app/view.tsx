@@ -1,0 +1,416 @@
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
+import { Pencil, X } from "lucide-react";
+import { Schema } from "effect";
+import type { CanvasWriteResult, CardContent } from "../../canvas-records/contract.ts";
+import { useCanvas } from "../../canvas-records/use-records.ts";
+import {
+  CHAT_PANEL_DEFAULT_WIDTH,
+  CHAT_PANEL_MAX_WIDTH,
+  CHAT_PANEL_MIN_WIDTH,
+  type ChatPanelState,
+} from "../../card-chat/contract.ts";
+import { useChatPanel } from "../../card-chat/panel-state.ts";
+import {
+  clampChatWidth,
+  isPlainHomeKey,
+  measureChatWidth,
+  MIN_EDITOR_WIDTH,
+} from "../../card-chat/resizable.ts";
+import { ChatSlot } from "../../card-chat/slot.tsx";
+import { assemblePrototypeHtml, prototypeParts, startScreen } from "../../prototype/assemble.ts";
+import type { PrototypeViewport } from "../../prototype/contract.ts";
+import {
+  PROTOTYPE_ASSETS,
+  PROTOTYPE_FRAME_POLICY,
+  PROTOTYPE_SANDBOX,
+} from "../../prototype/frame.ts";
+import { contentKey, useFrameReports, VIEWPORTS } from "../../prototype/frame-controls.tsx";
+import { Button } from "../../renderer/components/ui/button.tsx";
+import {
+  createResizableController,
+  Resizable,
+  ResizableHandle,
+  ResizablePanel,
+} from "../../renderer/components/ui/resizable.tsx";
+import { SettingsContext } from "../../renderer/settings-context.tsx";
+import type { Tab } from "../../workspace/contract.ts";
+import type { TabContext } from "../api.ts";
+import { AppTabState, type AppMode } from "./contract.ts";
+import { AppToolbar } from "./toolbar.tsx";
+import "./style.css";
+
+const EMPTY_CONTENT: CardContent = {};
+
+function decodeAppState(tab: Tab): AppTabState {
+  return Schema.decodeUnknownSync(AppTabState)(tab.state);
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
+
+function handleUndoShortcut(
+  event: KeyboardEvent,
+  enabled: boolean,
+  step: (direction: "undo" | "redo") => void,
+) {
+  if (!enabled || event.defaultPrevented || isEditableElement(event.target)) return;
+  const command = event.metaKey || event.ctrlKey;
+  const key = event.key.toLowerCase();
+  if (command && (key === "z" || key === "y")) {
+    event.preventDefault();
+    step(key === "y" || event.shiftKey ? "redo" : "undo");
+  }
+}
+
+function AppStage({
+  tabId,
+  cardId,
+  title,
+  frameKey,
+  frame,
+  srcDoc,
+  hasScreens,
+  editing,
+  viewing,
+  activeViewport,
+  chatOpen,
+  chatPanel,
+  onSaveChatPanel,
+  onEnterEdit,
+}: {
+  tabId: string;
+  cardId: string;
+  title: string;
+  frameKey: string;
+  frame: RefObject<HTMLIFrameElement | null>;
+  srcDoc: string;
+  hasScreens: boolean;
+  editing: boolean;
+  viewing: boolean;
+  activeViewport: PrototypeViewport;
+  chatOpen: boolean;
+  chatPanel: ChatPanelState;
+  onSaveChatPanel: (panel: ChatPanelState) => void;
+  onEnterEdit: () => void;
+}) {
+  const [resizable] = useState(createResizableController);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const chatStateRef = useRef({ open: chatOpen, panel: chatPanel });
+  chatStateRef.current = { open: chatOpen, panel: chatPanel };
+  const { size } = VIEWPORTS[activeViewport];
+
+  useEffect(() => {
+    if (!chatOpen) return;
+    resizable.resize("chat", `${chatPanel.width}px`);
+  }, [chatOpen, chatPanel.width, resizable]);
+
+  return (
+    <Resizable
+      ref={bodyRef}
+      controller={resizable}
+      orientation="horizontal"
+      step={2}
+      largeStep={6}
+      className="app-workspace"
+      render={(props, state) => (
+        <div {...props} data-resizing={chatOpen && state.dragging ? "true" : undefined} />
+      )}
+      onLayoutCommit={(layout, details) => {
+        const latest = chatStateRef.current;
+        if (!latest.open || details.reason === "resize" || details.reason === "imperative") return;
+        const width = measureChatWidth(bodyRef.current, layout, latest.panel.width);
+        if (width !== null && width !== latest.panel.width) {
+          onSaveChatPanel({ ...latest.panel, width });
+        }
+      }}
+    >
+      <ResizablePanel id="app" minSize={`${MIN_EDITOR_WIDTH}px`} className="app-stage-panel">
+        <div
+          className={`app-stage${size ? " app-stage-framed" : ""}`}
+          data-viewport={activeViewport}
+        >
+          <div
+            className="app-viewport"
+            style={size ? { width: size[0], height: size[1] } : undefined}
+          >
+            <iframe
+              key={frameKey}
+              ref={frame}
+              className="prototype-frame"
+              title={title}
+              sandbox={PROTOTYPE_SANDBOX}
+              {...{ csp: PROTOTYPE_FRAME_POLICY }}
+              srcDoc={srcDoc}
+              style={size ? { width: size[0], height: size[1] } : undefined}
+            />
+          </div>
+          {!hasScreens && (
+            <p className="prototype-empty content-notice" role="status">
+              {editing
+                ? "This app has no screens yet."
+                : "This app has no screens yet. Switch to Edit to build it."}
+            </p>
+          )}
+        </div>
+        {!editing && !viewing && (
+          <div className="app-use-controls">
+            <Button
+              size="xs"
+              variant="secondary"
+              className="app-edit-trigger"
+              aria-label="Edit app"
+              title="Edit app"
+              onClick={onEnterEdit}
+            >
+              <Pencil aria-hidden="true" /> Edit
+            </Button>
+          </div>
+        )}
+      </ResizablePanel>
+      {chatOpen && (
+        <>
+          <ResizableHandle
+            className="app-chat-resizer"
+            aria-label="Resize chat panel"
+            onKeyDownCapture={(event) => {
+              if (!isPlainHomeKey(event)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const width = clampChatWidth(
+                CHAT_PANEL_DEFAULT_WIDTH,
+                bodyRef.current?.getBoundingClientRect().width || 1200,
+              );
+              resizable.resize("chat", `${width}px`);
+              onSaveChatPanel({ ...chatPanel, width });
+            }}
+          />
+          <ResizablePanel
+            id="chat"
+            className="app-chat-panel"
+            defaultSize={`${chatPanel.width}px`}
+            minSize={`${CHAT_PANEL_MIN_WIDTH}px`}
+            maxSize={`${CHAT_PANEL_MAX_WIDTH}px`}
+          >
+            <ChatSlot tabId={tabId} cardId={cardId} width={chatPanel.width} />
+          </ResizablePanel>
+        </>
+      )}
+    </Resizable>
+  );
+}
+
+/**
+ * Standalone permanent app tab running sandboxed prototype records in Use or Edit mode.
+ * Escape is reserved for the app's own dialogs and menus and never leaves Edit mode.
+ */
+export function AppView({
+  tab,
+  context,
+  active,
+  viewing,
+}: {
+  tab: Tab;
+  context: TabContext;
+  active: boolean;
+  viewing: boolean;
+}) {
+  const appState = decodeAppState(tab);
+  const { cardId, mode } = appState.data;
+  const editing = mode === "edit" && !viewing;
+  const [notice, setNotice] = useState("");
+  const records = useCanvas(context.tabId, setNotice);
+  const content = records.snapshot?.cards[cardId]?.content ?? EMPTY_CONTENT;
+  const parts = useMemo(() => prototypeParts(content), [content]);
+
+  const [viewport, setViewport] = useState<PrototypeViewport>(
+    appState.data.viewport ?? parts.meta.viewport,
+  );
+  const [reloads, setReloads] = useState(0);
+  const [screen, setScreen] = useState<string>();
+  const shownScreen = useRef<string>(undefined);
+  const frame = useRef<HTMLIFrameElement>(null);
+
+  const show = useCallback((name: string) => {
+    shownScreen.current = name;
+    setScreen(name);
+  }, []);
+
+  useEffect(() => {
+    if (!appState.data.viewport) setViewport(parts.meta.viewport);
+  }, [parts.meta.viewport, appState.data.viewport]);
+
+  // Remount the sandboxed frame whenever the saved records change or the person reloads;
+  // updating srcDoc in place on a sandboxed iframe leaves Chromium's layout uninitialized.
+  const frameKey = `${reloads}:${contentKey(content)}`;
+  const { srcDoc, channel } = useMemo(() => {
+    const channel = crypto.randomUUID();
+    return {
+      channel,
+      srcDoc: assemblePrototypeHtml(content, {
+        assetBaseUrl: PROTOTYPE_ASSETS,
+        activeScreen: shownScreen.current,
+        channel,
+      }),
+    };
+  }, [content, reloads]);
+
+  const reports = useFrameReports(frame, channel, show);
+  useEffect(() => {
+    reports.restart();
+  }, [frameKey]);
+
+  const setMode = useCallback(
+    (next: AppMode) => {
+      if (next !== mode)
+        context.updateState({ version: 1, data: { ...appState.data, mode: next } });
+    },
+    [mode, context, appState.data],
+  );
+  const setViewportChoice = useCallback(
+    (next: PrototypeViewport) => {
+      setViewport(next);
+      context.updateState({ version: 1, data: { ...appState.data, viewport: next } });
+    },
+    [context, appState.data],
+  );
+  const navigate = useCallback(
+    (name: string) => {
+      if (reports.ready.current) {
+        frame.current?.contentWindow?.postMessage(
+          { type: "prototype:screen", id: crypto.randomUUID(), input: name, channel },
+          "*",
+        );
+        return;
+      }
+      show(name);
+      setReloads((count) => count + 1);
+    },
+    [reports.ready, channel, show],
+  );
+  const step = useCallback(
+    (direction: "undo" | "redo") => {
+      void records.step({ card: cardId }, direction).then((result: CanvasWriteResult) => {
+        if (result.ok && result.kept.length) setNotice("Kept newer changes as they are now.");
+      });
+    },
+    [records.step, cardId],
+  );
+
+  useEffect(() => context.onBeforeClose(() => records.flush()), [context, records.flush]);
+
+  // Leaving Edit mode or hiding the app tab stops its chat program; switching to another tab
+  // or previewing fullscreen View/Present hides the panel without stopping a running turn.
+  const openChatCard = mode === "edit" && !tab.hidden ? cardId : null;
+  const shownChatCard = useRef(openChatCard);
+  useEffect(() => {
+    const before = shownChatCard.current;
+    shownChatCard.current = openChatCard;
+    if (before && before !== openChatCard) {
+      void window.scope
+        .chatLayout({
+          target: { tabId: context.tabId, cardId: before },
+          bounds: null,
+          closed: true,
+        })
+        .catch(() => {});
+    }
+  }, [openChatCard, context.tabId]);
+
+  const chatEnabled = Boolean(
+    useContext(SettingsContext)?.settings?.cardChatEnabled && editing && active && !tab.hidden,
+  );
+  const { panel: chatPanel, save: saveChatPanel } = useChatPanel();
+  const chatOpen = chatEnabled && !chatPanel.hidden;
+
+  if (!records.snapshot) {
+    return (
+      <div className="content-notice" role={records.loadError ? "alert" : "status"}>
+        {records.loadError ? (
+          <>
+            <span>Could not open this app.</span>
+            <Button size="sm" onClick={() => void records.reload()}>
+              Retry
+            </Button>
+          </>
+        ) : (
+          "Opening app…"
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`app-view app-view-${editing ? "edit" : "use"}`}
+      data-mode={editing ? "edit" : "use"}
+      onKeyDown={(event) => handleUndoShortcut(event, editing && active, step)}
+    >
+      {editing && (
+        <AppToolbar
+          name={tab.title}
+          mode={mode}
+          parts={parts}
+          currentScreen={startScreen(parts, screen)}
+          viewport={viewport}
+          history={records.snapshot.history[cardId]}
+          errors={reports.errors}
+          chatEnabled={chatEnabled}
+          chatOpen={chatOpen}
+          onRename={context.rename}
+          onModeChange={setMode}
+          onStep={step}
+          onNavigate={navigate}
+          onViewportChange={setViewportChoice}
+          onReload={() => setReloads((count) => count + 1)}
+          onClearErrors={reports.clear}
+          onChatOpenChange={(nextOpen) => saveChatPanel({ ...chatPanel, hidden: !nextOpen })}
+        />
+      )}
+      {notice && (
+        <div className="content-notice" role="status">
+          <span>{notice}</span>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Dismiss app notice"
+            onClick={() => setNotice("")}
+          >
+            <X />
+          </Button>
+        </div>
+      )}
+      <AppStage
+        tabId={context.tabId}
+        cardId={cardId}
+        title={tab.title}
+        frameKey={frameKey}
+        frame={frame}
+        srcDoc={srcDoc}
+        hasScreens={parts.screens.length > 0}
+        editing={editing}
+        viewing={viewing}
+        activeViewport={editing ? viewport : "fit"}
+        chatOpen={chatOpen}
+        chatPanel={chatPanel}
+        onSaveChatPanel={saveChatPanel}
+        onEnterEdit={() => setMode("edit")}
+      />
+    </div>
+  );
+}

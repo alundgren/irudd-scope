@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Schema } from "effect";
 import type { TabContext } from "../api.ts";
 import type { Tab } from "../../workspace/contract.ts";
+import { WorkspaceNavigationContext } from "../../workspace/navigation-context.ts";
+import { PROTOTYPE_CARD_TYPE } from "../../prototype/contract.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
+import { operationError } from "../../renderer/operation-error.ts";
 import { Board, defaultCamera } from "./board.tsx";
 import { CardEditor, useIdPool } from "./card-editor.tsx";
 import { findCardView } from "./cards/views.ts";
@@ -70,6 +73,8 @@ export function CanvasView({
   viewing: boolean;
 }) {
   const [notice, setNotice] = useState("");
+  const [promoting, setPromoting] = useState(false);
+  const nav = useContext(WorkspaceNavigationContext);
   const canvas = useCanvas(context.tabId, setNotice);
   const { data, update, flush } = useViewState(tab, context);
   const newId = useIdPool(context.tabId);
@@ -128,6 +133,26 @@ export function CanvasView({
     [canvas.step, canvas.snapshot],
   );
 
+  const promote = useCallback(
+    async (cardId: string) => {
+      if (promoting) return;
+      setPromoting(true);
+      try {
+        await canvas.flush();
+        const created = await window.scope.promotePrototypeToApp({
+          sourceTabId: context.tabId,
+          sourceCardId: cardId,
+        });
+        await nav?.openCreatedTab(created);
+      } catch (error) {
+        setNotice(operationError(error, "Could not promote this prototype to an app."));
+      } finally {
+        setPromoting(false);
+      }
+    },
+    [promoting, canvas.flush, context.tabId, nav],
+  );
+
   if (!canvas.snapshot)
     return (
       <div className="content-notice" role={canvas.loadError ? "alert" : "status"}>
@@ -177,6 +202,8 @@ export function CanvasView({
           step={(direction) => step({ card: open }, direction)}
           newId={newId}
           onFlush={onFlush}
+          promoting={promoting}
+          onPromote={openCard.type === PROTOTYPE_CARD_TYPE ? () => void promote(open) : undefined}
         />
       ) : (
         <Board
@@ -189,6 +216,8 @@ export function CanvasView({
           active={active}
           onCamera={(camera) => update((data) => ({ ...data, camera }), false, false)}
           onOpen={(id) => update((data) => ({ ...data, open: id }), true)}
+          promoting={promoting}
+          onPromote={(id) => void promote(id)}
           write={canvas.write}
           step={(direction) => step({ board: true }, direction)}
         />

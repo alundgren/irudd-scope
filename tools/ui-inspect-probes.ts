@@ -141,24 +141,44 @@ async function settleFrames(page: Page, ms: number) {
   );
 }
 
-function chooseParkPoint(
+async function chooseParkPoint(
+  page: Page,
   rect: ElementSnapshot["rect"],
   viewport: { width: number; height: number },
-) {
+  ignore?: string,
+): Promise<{ readonly x: number; readonly y: number }> {
   const candidates = [
     { x: 4, y: 4 },
+    { x: 1, y: 1 },
+    { x: Math.max(4, viewport.width - 4), y: 1 },
+    { x: Math.round(viewport.width / 2), y: 1 },
     { x: Math.max(4, viewport.width - 4), y: Math.max(4, viewport.height - 4) },
     { x: 4, y: Math.max(4, viewport.height - 4) },
   ];
-  for (const pt of candidates) {
-    const inside =
-      pt.x >= rect.x - 2 &&
-      pt.x <= rect.x + rect.width + 2 &&
-      pt.y >= rect.y - 2 &&
-      pt.y <= rect.y + rect.height + 2;
-    if (!inside) return pt;
-  }
-  return candidates[1]!;
+  const outside = candidates.filter(
+    (pt) =>
+      !(
+        pt.x >= rect.x - 2 &&
+        pt.x <= rect.x + rect.width + 2 &&
+        pt.y >= rect.y - 2 &&
+        pt.y <= rect.y + rect.height + 2
+      ),
+  );
+  if (outside.length === 0) return candidates[1]!;
+  // Avoid parking over iframes (e.g. sandboxed app views): moving a synthetic pointer directly
+  // into an out-of-process iframe skips main-frame pointer exit and leaves :hover stuck.
+  return page.evaluate(
+    ({ points, ignoreSelector }) => {
+      for (const pt of points) {
+        const hit = document.elementFromPoint(pt.x, pt.y);
+        if (!hit || hit.tagName === "IFRAME") continue;
+        if (ignoreSelector && hit.closest(ignoreSelector)) continue;
+        return pt;
+      }
+      return points[0]!;
+    },
+    { points: outside, ignoreSelector: ignore ?? null },
+  );
 }
 
 export async function discoverInteractiveControls(
@@ -414,7 +434,7 @@ export async function probeInteractiveStates(
       const selector = `[data-ui-probe-id="${control.id}"]`;
       const initial = await readElementSnapshot(page, selector);
       if (!initial) continue;
-      const park = chooseParkPoint(initial.rect, viewport);
+      const park = await chooseParkPoint(page, initial.rect, viewport, options?.ignore);
 
       await page.evaluate(() => {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();

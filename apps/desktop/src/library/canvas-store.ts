@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
 import { decode, type LiveEvent } from "@irudd-scope/protocol";
 import {
+  APP_TAB_TYPE,
   BoardCard,
   CANVAS_TAB_TYPE,
   MAX_BOARD_CARDS,
@@ -21,7 +22,7 @@ import {
   type CanvasWritten,
   type CardContent,
   type KeptField,
-} from "../plugins/canvas/contract.ts";
+} from "../canvas-records/contract.ts";
 import {
   ChangeError,
   applyOps,
@@ -31,7 +32,7 @@ import {
   resolveRefs,
   touches,
   type HistoryRow,
-} from "../plugins/canvas/changes.ts";
+} from "../canvas-records/changes.ts";
 import { findCardType } from "../plugins/canvas/cards/registry.ts";
 
 type Database = {
@@ -111,7 +112,7 @@ export function createCanvasTables(sql: Sql) {
 /** How long a change's receipt answers retries of its request ID. */
 const RECEIPT_DAYS = 30;
 
-function newIds(sql: Sql, tabId: string, count: number) {
+export function newIds(sql: Sql, tabId: string, count: number) {
   return Effect.gen(function* () {
     const ids: string[] = [];
     while (ids.length < count) {
@@ -124,14 +125,28 @@ function newIds(sql: Sql, tabId: string, count: number) {
   });
 }
 
+type TabMeta = {
+  type?: string;
+  title?: string;
+  state?: { data?: { cardId?: string } };
+};
+
 function ensureBoard(sql: Sql, tabId: string) {
   return Effect.gen(function* () {
-    const [tab] = yield* sql<{
-      type: string | null;
-    }>`SELECT json_extract(document, '$.type') AS type FROM live_tabs WHERE id = ${tabId}`;
-    if (tab?.type !== CANVAS_TAB_TYPE) return false;
-    yield* sql`INSERT INTO canvas_boards(tab_id, version, document) VALUES (${tabId}, 0, '{}') ON CONFLICT(tab_id) DO NOTHING`;
-    return true;
+    const [row] = yield* sql<{
+      document: string | null;
+    }>`SELECT document FROM live_tabs WHERE id = ${tabId}`;
+    const tab = row?.document ? (JSON.parse(row.document) as TabMeta) : null;
+    if (tab?.type !== CANVAS_TAB_TYPE && tab?.type !== APP_TAB_TYPE) return null;
+    if (tab.type === CANVAS_TAB_TYPE) {
+      yield* sql`INSERT INTO canvas_boards(tab_id, version, document) VALUES (${tabId}, 0, '{}') ON CONFLICT(tab_id) DO NOTHING`;
+    } else {
+      const [board] = yield* sql<{
+        tab_id: string;
+      }>`SELECT tab_id FROM canvas_boards WHERE tab_id = ${tabId}`;
+      if (!board) return null;
+    }
+    return tab;
   });
 }
 
@@ -340,8 +355,16 @@ export class CanvasStore {
     const { sql, run } = this.database;
     return run(
       Effect.gen(function* () {
-        if (!(yield* ensureBoard(sql, tabId))) return null;
+        const tab = yield* ensureBoard(sql, tabId);
+        if (!tab) return null;
         const board = (yield* readTarget(sql, tabId, { board: true }))!;
+        const boardCards = { ...(board.content as CanvasSnapshot["board"]["cards"]) };
+        if (tab.type === APP_TAB_TYPE && tab.title) {
+          const cardId = tab.state?.data?.cardId;
+          if (cardId && boardCards[cardId]) {
+            boardCards[cardId] = { ...boardCards[cardId], title: tab.title };
+          }
+        }
         const cards = yield* sql<{
           card_id: string;
           type: string;
@@ -365,7 +388,7 @@ export class CanvasStore {
         return {
           board: {
             version: board.version,
-            cards: board.content as CanvasSnapshot["board"]["cards"],
+            cards: boardCards,
           },
           cards: Object.fromEntries(
             cards.map((row) => [

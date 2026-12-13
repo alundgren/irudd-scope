@@ -65,7 +65,11 @@ export function TabHost({
     [events, saves],
   );
   const plugin = findPlugin(tab.type);
-  if (["file", "retro", "sketchpad", "folder", "canvas"].includes(tab.type) && !active && !visited)
+  if (
+    ["file", "retro", "sketchpad", "folder", "canvas", "app"].includes(tab.type) &&
+    !active &&
+    !visited
+  )
     return null;
   if (!plugin)
     return (

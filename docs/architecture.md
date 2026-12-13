@@ -623,28 +623,29 @@ Use the same names in code, documentation, diagrams, issues, and reviews.
 Folders name the work they own. Names in saved records, commands, and wire
 formats are compatibility contracts.
 
-| Name             | Meaning                                                                                            | Owner                                                                                                     |
-| ---------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Artifact         | Latest published metadata and content for one stable ID.                                           | `packages/protocol/src/index.ts` defines the contract; `apps/desktop/src/library/` stores and serves it.  |
-| Revision         | Increasing integer for an artifact; writers supply the revision they read.                         | Artifact protocol and desktop artifact store.                                                             |
-| Tab name         | Optional second unique key, preserved across revisions and sessions.                               | Artifact protocol; desktop artifact store enforces uniqueness.                                            |
-| Blob             | Immutable bytes identified by SHA-256, stored in SQLite.                                           | `apps/desktop/src/library/store.ts`.                                                                      |
-| Source           | Optional publication provenance, such as host, repository, or agent. Unknown values stay absent.   | Protocol contract; `packages/cli` collects available values.                                              |
-| Artifact library | Published artifact metadata and the desktop's connection status.                                   | `apps/desktop/src/library/library.ts`; `library/use-library.ts` tracks unread updates.                    |
-| Workspace        | Active, queued, and trashed tab records, retention timestamps, groups, and selection.              | `apps/desktop/src/workspace/contract.ts` defines the contract; `workspace/use-workspace.ts` manages tabs. |
-| Settings         | Provider configuration, credential presence, and the card chat program and model.                  | `apps/desktop/src/settings.ts` defines the contract; `desktop-store.ts` stores preferences.               |
-| Sketchpad        | The built-in Excalidraw canvas the person uses; agents have no access to it.                       | `apps/desktop/src/plugins/sketchpad/view.tsx` owns editing.                                               |
-| Sketchpad draft  | Local Excalidraw serialization and view position, stored only while the canvas is not empty.       | `apps/desktop/src/plugins/sketchpad/contract.ts`; `library/store.ts` stores drafts.                       |
-| Canvas           | A tab holding a board of cards; the person adds, arranges and opens them.                          | `apps/desktop/src/plugins/canvas/` shows it; `library/canvas-store.ts` stores it in `scope.db`.           |
-| Card             | One diagram or prototype on a canvas, with a type such as boxes, a frame on the board and content. | `plugins/canvas/cards/` defines card types; `plugins/canvas/contract.ts` defines frames and changes.      |
-| Card editor      | The full-tab editor for one card's content; the board shows the card's read-only picture instead.  | `plugins/canvas/cards/views.ts` lists each type's editor and picture; `card-editor.tsx` hosts them.       |
-| Card chat        | The optional chat beside a card's editor, in its own web view; off until Settings turns it on.     | `plugins/canvas/chat/` owns its page, preload and main handlers; harness programs plug into `harness.ts`. |
-| Canvas change    | One gesture's `put`, `set` and `del` ops against the board or one card, from the version read.     | `plugins/canvas/changes.ts` applies and undoes them; main is the only writer.                             |
-| Publishing token | Bearer credential for the artifact HTTP API. Distinct from a provider API key.                     | Desktop discovery file; CLI and optional hub use it.                                                      |
-| Folder tab       | A live tree of one folder on one machine, keyed by machine ID and canonical path.                  | `packages/folder` reads files; `plugins/folder` shows them; `folder_tabs` in `scope.db` keeps the key.    |
-| Harness scan     | One machine's coding agent harnesses at one time, without secrets.                                 | `packages/harnesses` scans; `packages/protocol/src/harnesses.ts` defines it; `harness_scans` keeps it.    |
-| Harnesses tab    | The built-in overview of skills and instruction files per machine, with a full-tab file reader.    | `apps/desktop/src/plugins/harnesses/` shows it; `apps/desktop/src/harnesses.ts` supplies its state.       |
-| Agent sessions   | This computer's T3 Code threads, messages, tokens, cost and tool calls, read on demand.            | `packages/sessions` reads them in a separate process; `apps/desktop/src/plugins/sessions/` shows them.    |
+| Name             | Meaning                                                                                             | Owner                                                                                                     |
+| ---------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Artifact         | Latest published metadata and content for one stable ID.                                            | `packages/protocol/src/index.ts` defines the contract; `apps/desktop/src/library/` stores and serves it.  |
+| Revision         | Increasing integer for an artifact; writers supply the revision they read.                          | Artifact protocol and desktop artifact store.                                                             |
+| Tab name         | Optional second unique key, preserved across revisions and sessions.                                | Artifact protocol; desktop artifact store enforces uniqueness.                                            |
+| Blob             | Immutable bytes identified by SHA-256, stored in SQLite.                                            | `apps/desktop/src/library/store.ts`.                                                                      |
+| Source           | Optional publication provenance, such as host, repository, or agent. Unknown values stay absent.    | Protocol contract; `packages/cli` collects available values.                                              |
+| Artifact library | Published artifact metadata and the desktop's connection status.                                    | `apps/desktop/src/library/library.ts`; `library/use-library.ts` tracks unread updates.                    |
+| Workspace        | Active, queued, and trashed tab records, retention timestamps, groups, and selection.               | `apps/desktop/src/workspace/contract.ts` defines the contract; `workspace/use-workspace.ts` manages tabs. |
+| Settings         | Provider configuration, credential presence, and the card chat program and model.                   | `apps/desktop/src/settings.ts` defines the contract; `desktop-store.ts` stores preferences.               |
+| Sketchpad        | The built-in Excalidraw canvas the person uses; agents have no access to it.                        | `apps/desktop/src/plugins/sketchpad/view.tsx` owns editing.                                               |
+| Sketchpad draft  | Local Excalidraw serialization and view position, stored only while the canvas is not empty.        | `apps/desktop/src/plugins/sketchpad/contract.ts`; `library/store.ts` stores drafts.                       |
+| Canvas           | A tab holding a board of cards; the person adds, arranges and opens them.                           | `apps/desktop/src/plugins/canvas/` shows it; `library/canvas-store.ts` stores it in `scope.db`.           |
+| App tab          | A standalone permanent app backed by one prototype card, with Use and Edit modes.                   | `apps/desktop/src/plugins/app/` shows it; `library/app-tab-store.ts` and `canvas-store.ts` store it.      |
+| Card             | One diagram or prototype on a canvas, with a type such as boxes, a frame on the board and content.  | `plugins/canvas/cards/` defines card types; `canvas-records/contract.ts` defines frames and changes.      |
+| Card editor      | The full-tab editor for one card's content; the board shows the card's read-only picture instead.   | `plugins/canvas/cards/views.ts` lists each type's editor and picture; `card-editor.tsx` hosts them.       |
+| Card chat        | The optional chat beside a card or app editor, in its own web view; off until Settings turns it on. | `plugins/canvas/chat/` owns its page, preload and main handlers; `card-chat/` shares its slot and state.  |
+| Canvas change    | One gesture's `put`, `set` and `del` ops against the board or one card, from the version read.      | `canvas-records/changes.ts` applies and undoes them; main is the only writer.                             |
+| Publishing token | Bearer credential for the artifact HTTP API. Distinct from a provider API key.                      | Desktop discovery file; CLI and optional hub use it.                                                      |
+| Folder tab       | A live tree of one folder on one machine, keyed by machine ID and canonical path.                   | `packages/folder` reads files; `plugins/folder` shows them; `folder_tabs` in `scope.db` keeps the key.    |
+| Harness scan     | One machine's coding agent harnesses at one time, without secrets.                                  | `packages/harnesses` scans; `packages/protocol/src/harnesses.ts` defines it; `harness_scans` keeps it.    |
+| Harnesses tab    | The built-in overview of skills and instruction files per machine, with a full-tab file reader.     | `apps/desktop/src/plugins/harnesses/` shows it; `apps/desktop/src/harnesses.ts` supplies its state.       |
+| Agent sessions   | This computer's T3 Code threads, messages, tokens, cost and tool calls, read on demand.             | `packages/sessions` reads them in a separate process; `apps/desktop/src/plugins/sessions/` shows them.    |
 
 `packages/protocol` owns shared schemas, wire formats, limits, the discovery
 contract, and the HTTP client. It imports no app, filesystem, Electron, or
@@ -664,8 +665,11 @@ and the scheme is CORS-enabled so frames with an opaque origin can import it.
 Electron does not check that header on custom-scheme responses, and the handler
 cannot tell which frame asked for a file. The separate host lets a prototype
 frame's `csp` attribute allow the bundle and keep the frame out of
-`scope://app/`. A prototype frame has no preload and cannot reach
-`window.scope` or IPC.
+`scope://app/`. A prototype or app frame has no preload and cannot reach
+`window.scope` or IPC. Every mounted prototype or app frame receives a
+host-generated per-mount `channel` nonce in its `<meta name="scope-channel">`
+tag, and both `runtime.ts` and the host validate that `channel` on every
+`postMessage` in both directions.
 
 `updates.ts` owns the installed app's startup Git check, local build process,
 prepared update, and certificate changes that take effect on restart.
@@ -757,8 +761,11 @@ Each directory under `plugins/` owns one built-in implementation. `file/`
 keeps the existing image, Markdown, HTML, text, and download fallback views
 together. `sketchpad/` owns the built-in Excalidraw editor, its Reset and
 undo window, and its draft contract. `canvas/` owns canvas tabs: the board,
-card types, the change and undo rules, and their IPC operations; main writes
-every change. `harnesses/` owns the Harnesses overview, its reader and its
+card types, thumbnails, and card chat main handlers; main writes
+every change. `app/` owns standalone `app` tabs (Edit and Use modes, creation,
+and promotion from Canvas prototype cards) and shares record contracts
+(`canvas-records/`), prototype assembly and frame controls (`prototype/`), and
+the chat slot (`card-chat/`) without importing `plugins/canvas/`. `harnesses/` owns the Harnesses overview, its reader and its
 IPC operations; it keeps no tab data of its own. A plugin can render
 content without referencing a library item. Publication support is an optional
 registration. These are trusted modules in one renderer.
@@ -881,8 +888,8 @@ Workspace controls open; reopening clears their hidden state with the same UUID
 and order. Plugin contract flags in `plugins/registry.ts` distinguish singleton
 tabs (`singleton: true`, always permanent, fixed type, excluded from the drawer,
 and never trashable), always-permanent multi-instance tabs (`alwaysPermanent: true`,
-`fixedType: true`, `permanentOnCreate: true` for `pull-requests` and
-`github-workspace`, which stay permanent with no temporary toggle, hide on normal
+`fixedType: true`, `permanentOnCreate: true` for `pull-requests`,
+`github-workspace`, and `app`, which stay permanent with no temporary toggle, hide on normal
 close, and can enter Trashcan through explicit trash actions), and tabs that start
 permanent (`permanentOnCreate: true` for `canvas`, which can still toggle
 permanence). An artifact tab becomes fixed-type only when its artifact kind matches
@@ -905,7 +912,7 @@ Permanent deletion cascades through metadata, content references, drafts, and
 plugin-owned tables (`pull_requests_*`, `github_workspace_*`, `canvas_*`,
 `retro_*`). Shared bytes survive until their last tab reference disappears. The
 CLI/API delete command retains this immediate deletion behavior. Empty-trash
-confirmations query local-only data counts (local notes, snoozes, canvases, and
+confirmations query local-only data counts (local notes, snoozes, apps, canvases, and
 cards) for the matched trashed entries before confirmation, and empty-trash
 requests include tab IDs and trash timestamps so an old confirmation cannot
 delete a restored tab. Trashed names remain reserved and publications reject

@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import {
   createResizableController,
@@ -8,6 +8,12 @@ import {
   ResizablePanel,
 } from "../../renderer/components/ui/resizable.tsx";
 import { SettingsContext } from "../../renderer/settings-context.tsx";
+import {
+  clampChatWidth,
+  isPlainHomeKey,
+  measureChatWidth,
+  MIN_EDITOR_WIDTH,
+} from "../../card-chat/resizable.ts";
 import { HistoryButtons } from "./board-toolbar.tsx";
 import { CanvasDock, ChatLatch } from "./canvas-dock.tsx";
 import {
@@ -54,46 +60,6 @@ export function useIdPool(tabId: string) {
   }, [refill]);
 }
 
-const MIN_EDITOR_WIDTH = 280;
-
-function clampChatWidth(width: number, containerWidth: number): number {
-  const max = Math.min(
-    CHAT_PANEL_MAX_WIDTH,
-    Math.max(CHAT_PANEL_MIN_WIDTH, Math.floor(containerWidth - MIN_EDITOR_WIDTH)),
-  );
-  return Math.min(max, Math.max(CHAT_PANEL_MIN_WIDTH, Math.round(width)));
-}
-
-function measureChatWidth(
-  editor: HTMLDivElement | null,
-  layout: readonly number[],
-  fallbackWidth: number,
-): number | null {
-  const slotEl = editor?.querySelector<HTMLElement>(".canvas-chat-slot");
-  if (!slotEl) return null;
-  const containerWidth = editor?.getBoundingClientRect().width || 1200;
-  const slotWidth = slotEl.getBoundingClientRect().width;
-  const measured =
-    slotWidth > 0
-      ? slotWidth
-      : layout[1] !== undefined
-        ? (layout[1] / 100) * containerWidth
-        : fallbackWidth;
-  return clampChatWidth(measured, containerWidth);
-}
-
-function isPlainHomeKey(event: {
-  key: string;
-  altKey: boolean;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  shiftKey: boolean;
-}) {
-  return (
-    event.key === "Home" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
-  );
-}
-
 /**
  * A card's editor filling the tab, with a top-right brass latch for Card Chat and a
  * bottom-right telescoping toolbar holding Board, card tools, and view controls.
@@ -114,6 +80,8 @@ export function CardEditor({
   step,
   newId,
   onFlush,
+  promoting = false,
+  onPromote,
 }: {
   tabId: string;
   cardId: string;
@@ -130,6 +98,8 @@ export function CardEditor({
   step: (direction: "undo" | "redo") => void;
   newId: () => string;
   onFlush: (flush: () => void) => () => void;
+  promoting?: boolean;
+  onPromote?: () => void;
 }) {
   // An older Scope keeps a newer card's content byte for byte and never edits it.
   const chatEnabled = Boolean(
@@ -226,6 +196,17 @@ export function CardEditor({
           >
             <ArrowLeft /> Board
           </Button>
+          {editable && onPromote && (
+            <Button
+              size="xs"
+              variant="ghost"
+              title="Promote to standalone app tab"
+              disabled={promoting}
+              onClick={onPromote}
+            >
+              <ArrowUpRight /> Promote to App
+            </Button>
+          )}
           {view?.directEdits !== false && (
             <>
               <h2 className="canvas-card-heading" title={card.title}>

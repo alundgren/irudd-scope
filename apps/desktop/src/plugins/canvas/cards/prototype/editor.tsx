@@ -8,13 +8,6 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { TriangleAlert, X } from "lucide-react";
-import { Button } from "../../../../renderer/components/ui/button.tsx";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "../../../../renderer/components/ui/popover.tsx";
 import {
   Select,
   SelectContent,
@@ -32,110 +25,35 @@ import {
   viewportToCamera,
   type CanvasSurfaceController,
 } from "../../../../renderer/primitives/canvas-surface-react.tsx";
-import { CanvasViewControls } from "../../board-bar.tsx";
-import type { CanvasCamera, CardContent } from "../../contract.ts";
-import type { CardEditorProps } from "../views.ts";
-import { assemblePrototypeHtml, prototypeParts, startScreen } from "./assemble.ts";
-import type { PrototypeViewport } from "./contract.ts";
+import {
+  assemblePrototypeHtml,
+  prototypeParts,
+  startScreen,
+} from "../../../../prototype/assemble.ts";
 import {
   PROTOTYPE_ASSETS,
   PROTOTYPE_FRAME_POLICY,
   PROTOTYPE_SANDBOX,
-  PROTOTYPE_VIEWPORT_SIZES,
-} from "./frame.ts";
+} from "../../../../prototype/frame.ts";
+import {
+  contentKey,
+  ErrorIndicator,
+  useFrameReports,
+  VIEWPORT_ITEMS,
+  VIEWPORTS,
+  type FrameMessage,
+} from "../../../../prototype/frame-controls.tsx";
+import { CanvasViewControls } from "../../board-bar.tsx";
+import type { CanvasCamera } from "../../contract.ts";
+import type { CardEditorProps } from "../views.ts";
 import "./style.css";
 
-const ERROR_LIMIT = 50;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
 const MIN_ZOOM = ZOOM_STEPS[0];
 const MAX_ZOOM = ZOOM_STEPS[ZOOM_STEPS.length - 1];
 
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
-
-const contentIds = new WeakMap<CardContent, number>();
-let nextContentId = 0;
-
-function contentKey(content: CardContent): number {
-  let id = contentIds.get(content);
-  if (id === undefined) {
-    id = ++nextContentId;
-    contentIds.set(content, id);
-  }
-  return id;
-}
-
-const VIEWPORTS: Record<PrototypeViewport, { label: string; size?: readonly [number, number] }> = {
-  fit: { label: "Fit" },
-  desktop: { label: "Desktop 1280×800", size: PROTOTYPE_VIEWPORT_SIZES.desktop },
-  mobile: { label: "Mobile 390×844", size: PROTOTYPE_VIEWPORT_SIZES.mobile },
-};
-
-const VIEWPORT_ITEMS: { value: PrototypeViewport; label: string }[] = [
-  { value: "fit", label: VIEWPORTS.fit.label },
-  { value: "desktop", label: VIEWPORTS.desktop.label },
-  { value: "mobile", label: VIEWPORTS.mobile.label },
-];
-
-type FrameMessage = {
-  type?: unknown;
-  screen?: unknown;
-  message?: unknown;
-  kind?: unknown;
-  deltaY?: unknown;
-  x?: unknown;
-  y?: unknown;
-  width?: unknown;
-  height?: unknown;
-  key?: unknown;
-  armed?: unknown;
-  dx?: unknown;
-  dy?: unknown;
-};
-
-/**
- * Follows what the prototype's runtime reports: whether it listens for commands yet, the screen
- * it shows and its uncaught errors.
- */
-function useFrameReports(
-  frame: RefObject<HTMLIFrameElement | null>,
-  onScreen: (name: string) => void,
-  onReady: () => void,
-  onError?: () => void,
-) {
-  const [errors, setErrors] = useState<string[]>([]);
-  const ready = useRef(false);
-  const callbacks = useRef({ onScreen, onReady, onError });
-  callbacks.current = { onScreen, onReady, onError };
-  useEffect(() => {
-    const listener = (event: MessageEvent) => {
-      if (!frame.current || event.source !== frame.current.contentWindow) return;
-      const data = (event.data ?? {}) as FrameMessage;
-      if (data.type === "prototype:ready") {
-        ready.current = true;
-        callbacks.current.onReady();
-      }
-      if (data.type === "prototype:navigate" && typeof data.screen === "string")
-        callbacks.current.onScreen(data.screen);
-      if (data.type === "prototype:error") {
-        setErrors((errors) => [...errors, String(data.message)].slice(-ERROR_LIMIT));
-        callbacks.current.onError?.();
-      }
-    };
-    window.addEventListener("message", listener);
-    return () => window.removeEventListener("message", listener);
-  }, [frame]);
-  return {
-    errors,
-    ready,
-    clear: () => setErrors([]),
-    /** For a rebuilt document, which reports again from the start. */
-    restart: () => {
-      ready.current = false;
-      setErrors([]);
-    },
-  };
-}
 
 function applyWheelMessage(
   data: FrameMessage,
@@ -173,12 +91,13 @@ function applyKeyMessage(key: unknown, controller: CanvasSurfaceController, onRe
 
 function useCameraBridge(
   frame: RefObject<HTMLIFrameElement | null>,
+  channel: string,
   controller: CanvasSurfaceController,
   active: boolean,
   onReset: () => void,
 ) {
-  const latest = useRef({ active, onReset });
-  latest.current = { active, onReset };
+  const latest = useRef({ channel, active, onReset });
+  latest.current = { channel, active, onReset };
 
   useEffect(() => {
     let panFrame = 0;
@@ -211,7 +130,7 @@ function useCameraBridge(
       const iframe = frame.current;
       if (!latest.current.active || !iframe || event.source !== iframe.contentWindow) return;
       const data = (event.data ?? {}) as FrameMessage;
-      if (data.type !== "prototype:camera") return;
+      if (data.channel !== latest.current.channel || data.type !== "prototype:camera") return;
 
       if (data.kind === "wheel") return applyWheelMessage(data, iframe, controller);
       if (data.kind === "key") return applyKeyMessage(data.key, controller, latest.current.onReset);
@@ -239,47 +158,6 @@ function useCameraBridge(
       release();
     };
   }, [frame, controller]);
-}
-
-function ErrorIndicator({ errors, onClear }: { errors: string[]; onClear: () => void }) {
-  const [open, setOpen] = useState(false);
-  const count = `${errors.length} ${errors.length === 1 ? "error" : "errors"}`;
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
-          <Button
-            size="xs"
-            variant="ghost"
-            className="prototype-error-button"
-            title={errors.at(-1)}
-          />
-        }
-      >
-        <TriangleAlert aria-hidden="true" /> {count}
-      </PopoverTrigger>
-      <PopoverContent align="start" className="prototype-error-list" aria-label="Prototype errors">
-        <div className="prototype-error-log" role="log" aria-label="Prototype errors">
-          <ol>
-            {errors.map((error, index) => (
-              <li key={index}>{error}</li>
-            ))}
-          </ol>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Clear prototype errors"
-            onClick={() => {
-              setOpen(false);
-              onClear();
-            }}
-          >
-            <X />
-          </Button>
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
 }
 
 function viewportStyleFor(
@@ -354,21 +232,32 @@ export function PrototypeEditor({
     shownScreen.current = name;
     setScreen(name);
   };
-  const reports = useFrameReports(frame, show, () => controller.bridge.release(), onOpenToolbar);
-  useCameraBridge(frame, controller, active, () => setFitUnlocked(false));
 
   // Remount the sandboxed frame whenever the document rebuilds; updating srcDoc in place on a
   // sandboxed iframe in Electron 45.6+ leaves the new document unlaid out (0x0).
   const frameKey = `${reloads}:${contentKey(content)}`;
-  // A rebuilt document opens on the screen that was showing, while it still exists.
-  const srcDoc = useMemo(
-    () =>
-      assemblePrototypeHtml(content, {
+  // A rebuilt document opens on the screen that was showing, while it still exists, with a fresh
+  // per-mount channel nonce.
+  const { srcDoc, channel } = useMemo(() => {
+    const channel = crypto.randomUUID();
+    return {
+      channel,
+      srcDoc: assemblePrototypeHtml(content, {
         assetBaseUrl: PROTOTYPE_ASSETS,
         activeScreen: shownScreen.current,
+        channel,
+        camera: true,
       }),
-    [content, reloads],
+    };
+  }, [content, reloads]);
+  const reports = useFrameReports(
+    frame,
+    channel,
+    show,
+    () => controller.bridge.release(),
+    onOpenToolbar,
   );
+  useCameraBridge(frame, channel, controller, active, () => setFitUnlocked(false));
   useEffect(() => {
     reports.restart();
     controller.bridge.release();
@@ -393,7 +282,7 @@ export function PrototypeEditor({
   function navigate(name: string) {
     if (reports.ready.current)
       return frame.current?.contentWindow?.postMessage(
-        { type: "prototype:screen", id: crypto.randomUUID(), input: name },
+        { type: "prototype:screen", id: crypto.randomUUID(), input: name, channel },
         "*",
       );
     show(name);

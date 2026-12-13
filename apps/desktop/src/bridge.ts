@@ -18,6 +18,7 @@ import type {
 import type { RetainedTab, TrashEntry, TrashSummary } from "./workspace/retention.ts";
 import type { Tab, Workspace } from "./workspace/contract.ts";
 import type { SketchpadDraft } from "./plugins/sketchpad/contract.ts";
+import type { CreateAppRequest, PromotePrototypeRequest } from "./plugins/app/contract.ts";
 import type {
   CanvasChange,
   CanvasChanged,
@@ -27,7 +28,7 @@ import type {
   CanvasThumbnailRequest,
   CanvasToolbarState,
   CanvasWriteResult,
-} from "./plugins/canvas/contract.ts";
+} from "./canvas-records/contract.ts";
 import type { AgentToolStatus, SigningCertificate, UpdateStatus } from "./installation-contract.ts";
 import type { RemoteStatus } from "./remote-contract.ts";
 import type { MemoryStatus } from "@irudd-scope/protocol/memory";
@@ -287,6 +288,10 @@ export type ScopeBridge = {
   sketchpadDraft: (id: string) => Promise<SketchpadDraft | null>;
   saveSketchpadDraft: (id: string, draft: SketchpadDraft) => Promise<void>;
   deleteSketchpadDraft: (id: string) => Promise<void>;
+  /** Creates a permanent standalone app tab backed by one empty prototype card, in Edit mode. */
+  createApp: (input: CreateAppRequest) => Promise<Tab>;
+  /** Atomically copies a Canvas prototype card and its visible chat history into a new app tab. */
+  promotePrototypeToApp: (input: PromotePrototypeRequest) => Promise<Tab>;
   canvasRead: (tabId: string) => Promise<CanvasSnapshot | null>;
   canvasChange: (change: CanvasChange) => Promise<CanvasWriteResult>;
   /** Undoes or redoes the person's own latest step on the board or in one card. */

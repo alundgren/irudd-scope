@@ -11,6 +11,7 @@ import { registerFolderIpc } from "./folder/main.ts";
 import { registerHarnessesIpc } from "./harnesses/main.ts";
 import { registerSessionsIpc } from "./sessions/main.ts";
 import { registerCanvasIpc } from "./canvas/main.ts";
+import { registerAppIpc } from "./app/main.ts";
 
 export function registerMainPlugins(context: MainPluginContext) {
   registerPromptsIpc(context);
@@ -19,6 +20,7 @@ export function registerMainPlugins(context: MainPluginContext) {
   const retros = registerRetroIpc(context);
   registerSketchpadIpc(context);
   const canvases = registerCanvasIpc(context);
+  registerAppIpc(context);
   registerHarnessesIpc(context);
   const sessions = registerSessionsIpc(context);
   const pullRequests = registerPullRequestsIpc(context);
