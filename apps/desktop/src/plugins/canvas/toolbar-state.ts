@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { defaultCanvasToolbar, type CanvasToolbarState } from "./contract.ts";
+import { defaultCanvasToolbar, type CanvasToolbarState } from "../../canvas-records/contract.ts";
 
 type ToolbarSnapshot = CanvasToolbarState & { loaded: boolean };
 

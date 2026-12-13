@@ -1,5 +1,5 @@
 import { app } from "electron";
-import { fetchOpenRouterGeneration, OPENROUTER_DEFAULT_BASE_URL } from "../../voice/openrouter.ts";
+import { fetchOpenRouterGeneration, OPENROUTER_DEFAULT_BASE_URL } from "../../openrouter.ts";
 import { DEFAULT_AI_MAX_TOKENS } from "./config.ts";
 
 const MAX_STREAM_BYTES = 4 * 1024 * 1024;

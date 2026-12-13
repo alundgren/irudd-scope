@@ -43,8 +43,8 @@ import {
   VIEWPORTS,
   type FrameMessage,
 } from "../../../../prototype/frame-controls.tsx";
+import type { CanvasCamera } from "../../../../canvas-records/contract.ts";
 import { CanvasViewControls } from "../../board-bar.tsx";
-import type { CanvasCamera } from "../../contract.ts";
 import type { CardEditorProps } from "../views.ts";
 import "./style.css";
 

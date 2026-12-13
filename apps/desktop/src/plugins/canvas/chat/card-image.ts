@@ -1,6 +1,6 @@
 import { BrowserWindow } from "electron";
-import type { FrameRun, FrameRunResult } from "../cards/types.ts";
-import type { CardContent } from "../contract.ts";
+import type { FrameRun, FrameRunResult } from "../../../canvas-records/card-types.ts";
+import type { CardContent } from "../../../canvas-records/contract.ts";
 
 const PAGE = "scope://app/card-image.html";
 /** The longest side of a picture, in pixels. Larger cards are scaled down to fit. */

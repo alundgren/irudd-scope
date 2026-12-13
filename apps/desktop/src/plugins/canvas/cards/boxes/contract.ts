@@ -1,6 +1,6 @@
 import { Schema } from "effect";
-import { CanvasId, OrderKey, type CardContent } from "../../contract.ts";
-import type { CardTypeContract } from "../types.ts";
+import type { CardTypeContract } from "../../../../canvas-records/card-types.ts";
+import { CanvasId, OrderKey, type CardContent } from "../../../../canvas-records/contract.ts";
 
 export const MAX_TEXT = 2000;
 

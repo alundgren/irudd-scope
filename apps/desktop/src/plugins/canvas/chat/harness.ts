@@ -1,5 +1,10 @@
 import type { z } from "zod";
-import type { ChatHarnessId, ChatModel, ChatTarget } from "./contract.ts";
+import type {
+  ChatHarnessId,
+  ChatModel,
+  ChatTarget,
+  ToolAnswer,
+} from "../../../card-chat/contract.ts";
 
 /** What a running harness tells the panel. Text arrives in pieces and is joined per turn. */
 export type HarnessEvent =
@@ -17,9 +22,6 @@ export type HarnessEvent =
 
 /** Why chat stays off when a program would bill an API key instead of the person's plan. */
 export const BILLED_TO_KEY = "This would be billed to your API key, so chat is off.";
-
-/** A tool's reply to the agent, with an optional PNG picture as base64. */
-export type ToolAnswer = { text: string; ok: boolean; png?: string };
 
 /**
  * One of the open card's tools, bound to one chat. A harness offers it to the agent under

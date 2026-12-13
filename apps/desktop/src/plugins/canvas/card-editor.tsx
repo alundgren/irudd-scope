@@ -8,32 +8,32 @@ import {
   ResizablePanel,
 } from "../../renderer/components/ui/resizable.tsx";
 import { SettingsContext } from "../../renderer/settings-context.tsx";
-import {
-  clampChatWidth,
-  isPlainHomeKey,
-  measureChatWidth,
-  MIN_EDITOR_WIDTH,
-} from "../../card-chat/resizable.ts";
-import { HistoryButtons } from "./board-toolbar.tsx";
-import { CanvasDock, ChatLatch } from "./canvas-dock.tsx";
-import {
-  CHAT_PANEL_DEFAULT_WIDTH,
-  CHAT_PANEL_MAX_WIDTH,
-  CHAT_PANEL_MIN_WIDTH,
-} from "./chat/contract.ts";
-import { useChatPanel } from "./chat/panel-state.ts";
-import { ChatSlot } from "./chat/slot.tsx";
-import { findCardType } from "./cards/registry.ts";
-import { findCardView } from "./cards/views.ts";
 import type {
   BoardCard,
   CanvasCamera,
   CanvasCardRow,
   CanvasHistoryState,
   CanvasOp,
-} from "./contract.ts";
+} from "../../canvas-records/contract.ts";
+import type { CanvasWrite } from "../../canvas-records/use-records.ts";
+import {
+  CHAT_PANEL_DEFAULT_WIDTH,
+  CHAT_PANEL_MAX_WIDTH,
+  CHAT_PANEL_MIN_WIDTH,
+} from "../../card-chat/contract.ts";
+import { useChatPanel } from "../../card-chat/panel-state.ts";
+import {
+  clampChatWidth,
+  isPlainHomeKey,
+  measureChatWidth,
+  MIN_EDITOR_WIDTH,
+} from "../../card-chat/resizable.ts";
+import { ChatSlot } from "../../card-chat/slot.tsx";
+import { HistoryButtons } from "./board-toolbar.tsx";
+import { CanvasDock, ChatLatch } from "./canvas-dock.tsx";
+import { findCardType } from "./cards/registry.ts";
+import { findCardView } from "./cards/views.ts";
 import { useToolbarState } from "./toolbar-state.ts";
-import type { CanvasWrite } from "./use-canvas.ts";
 
 /** Hands out IDs main reserved for the canvas, and asks for more before they run out. */
 export function useIdPool(tabId: string) {

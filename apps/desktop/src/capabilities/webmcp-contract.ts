@@ -1,3 +1,5 @@
+import { boundJsonResultValue, MAX_TOOL_OUTPUT_BYTES, utf8Bytes } from "./text-bounds.ts";
+
 export const MAX_WEBMCP_CUSTOM_TOOLS = 32;
 export const MAX_WEBMCP_REPORTED_TOOLS = 64;
 export const MAX_WEBMCP_REJECTED_TOOLS = 32;
@@ -6,7 +8,7 @@ export const MAX_WEBMCP_SCHEMA_BYTES = 8 * 1024;
 export const MAX_WEBMCP_LIST_BYTES = 64 * 1024;
 export const MAX_WEBMCP_SCHEMA_DEPTH = 12;
 export const MAX_WEBMCP_SCHEMA_NODES = 1024;
-export const MAX_DRIVE_RESULT_BYTES = 64 * 1024;
+export const MAX_DRIVE_RESULT_BYTES = MAX_TOOL_OUTPUT_BYTES;
 
 export const WEBMCP_CUSTOM_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/;
 export const UI_SDK_TOOL_NAMES = ["snapshot", "query", "act"] as const;
@@ -14,7 +16,6 @@ export type UiSdkToolName = (typeof UI_SDK_TOOL_NAMES)[number];
 
 const UI_SDK_TOOL_SET: ReadonlySet<string> = new Set(UI_SDK_TOOL_NAMES);
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const textEncoder = new TextEncoder();
 
 export type RawReportedWebMcpTool = {
   readonly name: string;
@@ -65,90 +66,12 @@ export function toExposedUiToolName(rawName: UiSdkToolName | "navigate"): string
   return `ui_${rawName}`;
 }
 
-function utf8Bytes(text: string): number {
-  return textEncoder.encode(text).byteLength;
-}
-
-/**
- * Computes the largest prefix index of `text` whose JSON-stringified content fits
- * within `maxJsonUtf8Bytes` without splitting a UTF-16 surrogate pair or re-stringifying.
- */
-function prefixEndForJsonUtf8Budget(text: string, maxJsonUtf8Bytes: number): number {
-  let used = 0;
-  let i = 0;
-  const limit = Math.min(text.length, maxJsonUtf8Bytes);
-  while (i < limit) {
-    const code = text.charCodeAt(i);
-    let step = 1;
-    let bytes: number;
-    if (
-      code === 0x22 ||
-      code === 0x5c ||
-      code === 0x08 ||
-      code === 0x09 ||
-      code === 0x0a ||
-      code === 0x0c ||
-      code === 0x0d
-    ) {
-      bytes = 2;
-    } else if (code < 0x20) {
-      bytes = 6;
-    } else if (code < 0x80) {
-      bytes = 1;
-    } else if (code < 0x800) {
-      bytes = 2;
-    } else if (code >= 0xd800 && code <= 0xdbff) {
-      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        step = 2;
-        bytes = 4;
-      } else {
-        bytes = 6;
-      }
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      bytes = 6;
-    } else {
-      bytes = 3;
-    }
-    if (used + bytes > maxJsonUtf8Bytes) break;
-    used += bytes;
-    i += step;
-  }
-  return i;
-}
-
 /**
  * Bounds any JSON-serializable live-drive result to `maxBytes` UTF-8 bytes without
  * parsing oversized payloads or repeatedly re-stringifying large slices.
  */
 export function boundDriveResultValue(value: unknown, maxBytes = MAX_DRIVE_RESULT_BYTES): unknown {
-  let serialized: string | undefined;
-  try {
-    serialized = JSON.stringify(value ?? null);
-  } catch {
-    return null;
-  }
-  if (typeof serialized !== "string") return null;
-  const byteLength = utf8Bytes(serialized);
-  if (byteLength <= maxBytes) {
-    try {
-      return JSON.parse(serialized) as unknown;
-    } catch {
-      return null;
-    }
-  }
-
-  const envelopeOverhead = utf8Bytes(
-    JSON.stringify({ truncated: true, byteLength, maxBytes, preview: "…" }),
-  );
-  const previewBudget = Math.max(0, maxBytes - envelopeOverhead);
-  const end = prefixEndForJsonUtf8Budget(serialized, previewBudget);
-  return {
-    truncated: true,
-    byteLength,
-    maxBytes,
-    preview: `${serialized.slice(0, end)}…`,
-  };
+  return boundJsonResultValue(value, maxBytes);
 }
 
 function sanitizeJsonValue(value: unknown, depth: number, budget: { remaining: number }): unknown {

@@ -6,15 +6,6 @@ import type { MainPluginContext } from "../main-api.ts";
 import { homedir } from "node:os";
 import { findProgram } from "@irudd-scope/harnesses";
 import { harnessPath } from "../../harnesses.ts";
-import { claudeHarness } from "./chat/claude.ts";
-import { codexHarness } from "./chat/codex.ts";
-import { scriptedHarness } from "./chat/scripted.ts";
-import { cardImages } from "./chat/card-image.ts";
-import { cardToolService } from "./chat/card-tools.ts";
-import { ChatPanelState } from "./chat/contract.ts";
-import type { CardChatTurnEvent, ExtraChatToolsProvider } from "./chat/service.ts";
-import { registerCardChat } from "./chat/view.ts";
-import { cardThumbnails } from "./thumbnails.ts";
 import {
   CanvasChange,
   CanvasIdRequest,
@@ -25,7 +16,16 @@ import {
   type CanvasChanged,
   type CanvasTarget,
   type CanvasWriteResult,
-} from "./contract.ts";
+} from "../../canvas-records/contract.ts";
+import { ChatPanelState } from "../../card-chat/contract.ts";
+import { claudeHarness } from "./chat/claude.ts";
+import { codexHarness } from "./chat/codex.ts";
+import { scriptedHarness } from "./chat/scripted.ts";
+import { cardImages } from "./chat/card-image.ts";
+import { cardToolService } from "./chat/card-tools.ts";
+import type { CardChatTurnEvent, ExtraChatToolsProvider } from "./chat/service.ts";
+import { registerCardChat } from "./chat/view.ts";
+import { cardThumbnails } from "./thumbnails.ts";
 
 export function registerCanvasIpc(
   context: MainPluginContext,

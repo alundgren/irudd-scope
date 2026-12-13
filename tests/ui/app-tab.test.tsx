@@ -11,7 +11,7 @@ import { AppView } from "../../apps/desktop/src/plugins/app/view.tsx";
 import { appTabState, type AppTabState } from "../../apps/desktop/src/plugins/app/contract.ts";
 import { BoardToolbar } from "../../apps/desktop/src/plugins/canvas/board-toolbar.tsx";
 import { CardEditor } from "../../apps/desktop/src/plugins/canvas/card-editor.tsx";
-import { prototypeThumbnail } from "../../apps/desktop/src/plugins/canvas/cards/prototype/run.ts";
+import { prototypeThumbnail } from "../../apps/desktop/src/prototype/run.ts";
 import { saveCanvasToolbarState } from "../../apps/desktop/src/plugins/canvas/toolbar-state.ts";
 import { SettingsContext } from "../../apps/desktop/src/renderer/settings-context.tsx";
 import type { Tab, TabState } from "../../apps/desktop/src/workspace/contract.ts";
@@ -444,7 +444,7 @@ describe("prototype runtime channel nonce enforcement", () => {
     Object.defineProperty(window, "parent", { configurable: true, value: fakeParent });
 
     try {
-      await import("../../apps/desktop/src/plugins/canvas/cards/prototype/ui-sdk/runtime.ts");
+      await import("../../apps/desktop/src/prototype/ui-sdk/runtime.ts");
       expect(posted).toContainEqual({ type: "prototype:ready", channel: "nonce-test-123" });
       posted.length = 0;
 
@@ -534,7 +534,7 @@ describe("prototype runtime channel nonce enforcement", () => {
     Object.defineProperty(window, "parent", { configurable: true, value: fakeParent });
 
     try {
-      await import("../../apps/desktop/src/plugins/canvas/cards/prototype/ui-sdk/runtime.ts");
+      await import("../../apps/desktop/src/prototype/ui-sdk/runtime.ts");
       posted.length = 0;
       window.dispatchEvent(
         new MessageEvent("message", {

@@ -717,8 +717,8 @@ describe("runtime.ts synthetic confirmation trust check", () => {
     document.body.append(wrapper);
 
     try {
-      await import("../../apps/desktop/src/plugins/canvas/cards/prototype/ui-sdk/web.ts");
-      await import("../../apps/desktop/src/plugins/canvas/cards/prototype/ui-sdk/runtime.ts");
+      await import("../../apps/desktop/src/prototype/ui-sdk/web.ts");
+      await import("../../apps/desktop/src/prototype/ui-sdk/runtime.ts");
       const { ensureFrameWebMcpRegistry } =
         await import("../../apps/desktop/src/capabilities/webmcp.ts");
       const webmcp = ensureFrameWebMcpRegistry();

@@ -778,7 +778,8 @@ undo window, and its draft contract. `canvas/` owns canvas tabs: the board,
 card types, thumbnails, and card chat main handlers; main writes
 every change. `app/` owns standalone `app` tabs (Edit and Use modes, creation,
 and promotion from Canvas prototype cards) and shares record contracts
-(`canvas-records/`), prototype assembly and frame controls (`prototype/`),
+(`canvas-records/`), prototype assembly, tools, offscreen runs, ui-sdk runtime,
+and frame controls (`prototype/`),
 the chat slot (`card-chat/`), and capability/window plumbing (`capabilities/`)
 without importing `plugins/canvas/`, `plugins/github-workspace/`, or
 `plugins/pull-requests/`. `capabilities/` owns the shared capability registry
@@ -1141,9 +1142,10 @@ Choosing the other program makes the next message start a new conversation
 with it. With no choice saved, chat uses the first installed program and its
 own defaults.
 
-Each card type declares its tools in `cards/<type>/tools.ts`: a read tool, an
-edit tool and optional extra read-only tools, each with its own name, panel
-label, description and Zod parameters. Boxes cards name them `read_diagram`
+Each card type registers its tools in `cards/registry.ts` (for example
+`cards/boxes/tools.ts` for boxes and `prototype/tools.ts` for prototypes): a
+read tool, an edit tool and optional extra read-only tools, each with its own
+name, panel label, description and Zod parameters. Boxes cards name them `read_diagram`
 ("Read card") and `edit_diagram` ("Change card"). Prototype cards name them
 `read_prototype` ("Read prototype") and `edit_prototype` ("Edit prototype"),
 with `read_ui_sdk_docs` ("Read ui-sdk docs") and `inspect_prototype`
@@ -1198,7 +1200,7 @@ records, and `patch` replaces text in a screen's html, a style's css or a
 script's js when the text occurs exactly once; a missing or repeated match
 refuses the whole call. New screens, styles and scripts get fractional order
 keys after their kind's last record, or before or after a named one.
-`read_ui_sdk_docs` reads through `cards/prototype/catalog.ts`, which answers a
+`read_ui_sdk_docs` reads through `prototype/catalog.ts`, which answers a
 topic from the docs the desktop build copies to `dist/ui-sdk-docs/`: the
 `llms.txt` component index, one `components/<name>.md` page or section, one or
 more `custom-elements.json` entries, or a summary or the source of `web.css`.
@@ -1261,7 +1263,7 @@ each app's host-owned `app_capabilities.config` sets optional per-run and per-ap
 spend caps and optional role overrides (never writable by app scripts or VFS).
 
 `capabilities/ai/runner.ts` runs the streaming completion and tool loop in Electron main
-using `capabilities/ai/openrouter.ts` (reusing `voice/openrouter.ts`'s `/generation?id=`
+using `capabilities/ai/openrouter.ts` (reusing `openrouter.ts`'s `/generation?id=`
 billing lookup when `usage.cost` is omitted). `@scope/app` exposes `ai.run` and
 `ai.complete` over the channel-nonce `postMessage` bridge, streaming text deltas and
 tool-call updates back to the calling frame and supporting caller abort. Tool loops combine

@@ -12,7 +12,7 @@ import { Button } from "../../renderer/components/ui/button.tsx";
 import { Input } from "../../renderer/components/ui/input.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../../renderer/components/ui/menu.tsx";
 import { cardTypes } from "./cards/registry.ts";
-import type { CanvasHistoryState } from "./contract.ts";
+import type { CanvasHistoryState } from "../../canvas-records/contract.ts";
 
 function CanvasName({ name, onRename }: { name: string; onRename: (name: string) => void }) {
   return (

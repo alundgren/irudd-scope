@@ -12,7 +12,7 @@ import type {
   AgentToolStatus,
   UpdateStatus,
 } from "../../apps/desktop/src/installation-contract.ts";
-import type { ChatProgramModels } from "../../apps/desktop/src/plugins/canvas/chat/contract.ts";
+import type { ChatProgramModels } from "../../apps/desktop/src/card-chat/contract.ts";
 import type { RemoteStatus } from "../../apps/desktop/src/remote-contract.ts";
 import type { SettingsUpdate, SettingsView } from "../../apps/desktop/src/settings.ts";
 import { Dialog } from "../../apps/desktop/src/renderer/components/ui/dialog.tsx";

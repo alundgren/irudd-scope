@@ -1,10 +1,10 @@
+import type { CardTools, FrameRun } from "../../../canvas-records/card-types.ts";
+import type { CardContent } from "../../../canvas-records/contract.ts";
+import { prototypeThumbnail } from "../../../prototype/run.ts";
+import { prototypeTools } from "../../../prototype/tools.ts";
 import { boxesCard } from "./boxes/contract.ts";
 import { boxesTools } from "./boxes/tools.ts";
 import { prototypeCard } from "./prototype/contract.ts";
-import { prototypeThumbnail } from "./prototype/run.ts";
-import { prototypeTools } from "./prototype/tools.ts";
-import type { CardContent } from "../contract.ts";
-import type { CardTools, FrameRun } from "./types.ts";
 
 export const cardTypes = [boxesCard, prototypeCard];
 export const findCardType = (type: string) => cardTypes.find((entry) => entry.type === type);

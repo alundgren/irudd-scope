@@ -78,31 +78,19 @@ import {
 import type { GitHubWorkspaceSync } from "./github-workspace/sync.ts";
 import { toAppGitHubWorkspaceSnapshot } from "./github-workspace/types.ts";
 import { CAPABILITIES } from "./registry.ts";
+import { parseVfsRef } from "./vfs/helpers.ts";
 import { FileError, MAX_VFS_BATCH_BYTES } from "./vfs/paths.ts";
 import type {
   VfsApplyResult,
   VfsDeletedEntry,
   VfsOp,
   VfsReadResult,
-  VfsRef,
   VfsRevision,
   VfsSnapshot,
 } from "./vfs/types.ts";
 import { appWindowRequest, MAX_FLOATING_WINDOWS, windowJSON } from "./window-content.ts";
 
 const MAX_VFS_BATCH_OPS = 200;
-
-function parseVfsRef(value: unknown): VfsRef {
-  if (typeof value === "string") return value;
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const obj = value as Record<string, unknown>;
-    if (typeof obj.path === "string") return { path: obj.path };
-    if (typeof obj.id === "number" && Number.isInteger(obj.id) && obj.id >= 0) {
-      return { id: obj.id };
-    }
-  }
-  throw new FileError("InvalidPath", "", "VFS reference must be a path string or { id }.");
-}
 
 function parseVfsBytes(value: unknown, path = ""): Uint8Array {
   if (value instanceof Uint8Array) return value;

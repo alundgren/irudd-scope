@@ -3,19 +3,18 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import type { CanvasStore } from "../../../library/canvas-store.ts";
-import { findCardTools } from "../cards/registry.ts";
-import type { CardTools, FrameRun, ReadRun } from "../cards/types.ts";
+import type { CardTools, FrameRun, ReadRun } from "../../../canvas-records/card-types.ts";
 import type {
   CanvasActor,
   CanvasTarget,
   CanvasWriteResult,
   CardContent,
   KeptField,
-} from "../contract.ts";
+} from "../../../canvas-records/contract.ts";
+import type { ChatTarget, ToolAnswer } from "../../../card-chat/contract.ts";
+import type { CanvasStore } from "../../../library/canvas-store.ts";
+import { findCardTools } from "../cards/registry.ts";
 import type { CardImages } from "./card-image.ts";
-import type { ChatTarget } from "./contract.ts";
-import type { ToolAnswer } from "./harness.ts";
 
 /** The parameters of every card type's edit tool. */
 export const EDIT_INPUT = {

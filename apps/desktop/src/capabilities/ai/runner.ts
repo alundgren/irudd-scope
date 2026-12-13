@@ -17,9 +17,9 @@ import {
   type LiveDriveExecuteInput,
   type LiveDriveExecuteResult,
 } from "../live-drive.ts";
+import { capJsonEscapedText, utf8Bytes } from "../text-bounds.ts";
 import { buildAppVfsAgentTools } from "../vfs/agent-tools.ts";
 import type { VfsAuthor } from "../vfs/types.ts";
-import { boundDriveResultValue } from "../webmcp-contract.ts";
 import {
   AI_MODEL_ROLES,
   AI_TOOL_TIMEOUT_MS,
@@ -84,53 +84,12 @@ function roundUsd(amount: number): number {
   return Math.max(0, Math.round(amount * 1_000_000) / 1_000_000);
 }
 
-const textEncoder = new TextEncoder();
-
-function utf8Bytes(text: string): number {
-  return textEncoder.encode(text).byteLength;
-}
-
-function safeSliceEnd(text: string, end: number): number {
-  if (end > 0 && end < text.length) {
-    const prev = text.charCodeAt(end - 1);
-    const next = text.charCodeAt(end);
-    if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-      return end - 1;
-    }
-  }
-  return end;
-}
-
 /**
  * Caps a tool result string so its JSON-escaped UTF-8 byte length stays strictly
  * within `maxJsonBytes` (default 64 KiB).
  */
 export function capToolResultText(raw: unknown, maxJsonBytes = MAX_AI_TOOL_RESULT_BYTES): string {
-  const initial = typeof raw === "string" ? raw : (JSON.stringify(raw ?? null) ?? "null");
-  if (utf8Bytes(JSON.stringify(initial)) <= maxJsonBytes) {
-    return initial;
-  }
-  const bounded = boundDriveResultValue(raw, maxJsonBytes);
-  const candidate = typeof bounded === "string" ? bounded : JSON.stringify(bounded);
-  if (utf8Bytes(JSON.stringify(candidate)) <= maxJsonBytes) {
-    return candidate;
-  }
-  const byteLength = utf8Bytes(initial);
-  const makeEnvelope = (preview: string) =>
-    JSON.stringify({ truncated: true, byteLength, maxBytes: maxJsonBytes, preview });
-  if (utf8Bytes(JSON.stringify(makeEnvelope("…"))) > maxJsonBytes) {
-    return JSON.stringify({ truncated: true, byteLength, maxBytes: maxJsonBytes });
-  }
-  let lo = 0;
-  let hi = initial.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    const end = safeSliceEnd(initial, mid);
-    const env = makeEnvelope(`${initial.slice(0, end)}…`);
-    if (utf8Bytes(JSON.stringify(env)) <= maxJsonBytes) lo = mid;
-    else hi = mid - 1;
-  }
-  return makeEnvelope(`${initial.slice(0, safeSliceEnd(initial, lo))}…`);
+  return capJsonEscapedText(raw, maxJsonBytes);
 }
 
 function zodFieldsToJsonSchema(fields: z.ZodRawShape): Record<string, unknown> {

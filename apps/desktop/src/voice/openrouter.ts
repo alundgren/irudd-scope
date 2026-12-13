@@ -1,6 +1,4 @@
-import { Schema } from "effect";
 import { decode } from "@irudd-scope/protocol";
-import { readRemoteJson } from "@irudd-scope/protocol/remote";
 import {
   MAX_VOICE_AUDIO_BYTES,
   VOICE_MODEL,
@@ -8,51 +6,8 @@ import {
   VOICE_SOLO_INSTRUCTIONS,
   type VoiceRequest,
 } from "@irudd-scope/protocol/voice";
+import { fetchOpenRouterGeneration, OpenRouterIdentifier } from "../openrouter.ts";
 import { speechWav } from "./audio.ts";
-
-const identifier = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
-const Generation = Schema.Struct({
-  data: Schema.Struct({
-    id: identifier,
-    model: Schema.optionalKey(identifier),
-    provider_name: Schema.optionalKey(Schema.NullOr(identifier)),
-    total_cost: Schema.optionalKey(
-      Schema.NullOr(Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))),
-    ),
-  }),
-});
-
-export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
-
-/**
- * Reads OpenRouter generation metadata (`/generation?id=`) using the shared billing schema.
- */
-export async function fetchOpenRouterGeneration(
-  key: string,
-  generationId: string,
-  signal: AbortSignal,
-  options: {
-    readonly baseUrl?: string;
-    readonly fetcher?: typeof fetch;
-  } = {},
-) {
-  const fetcher = options.fetcher ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
-  const baseUrl = (options.baseUrl ?? OPENROUTER_DEFAULT_BASE_URL).replace(/\/+$/, "");
-  const response = await fetcher(`${baseUrl}/generation?id=${encodeURIComponent(generationId)}`, {
-    redirect: "error",
-    signal,
-    headers: { Authorization: `Bearer ${key}` },
-  });
-  if (!response.ok) {
-    await response.body?.cancel();
-    return null;
-  }
-  // Generation metadata includes unrelated usage fields; retain only receipt fields.
-  const value = Schema.decodeUnknownSync(Generation)(await readRemoteJson(response));
-  if (value.data.id !== generationId)
-    throw new Error("OpenRouter returned a different generation.");
-  return value.data;
-}
 
 export function voiceProvider(fetcher: typeof fetch = (...args) => fetch(...args)) {
   return {
@@ -88,7 +43,7 @@ export function voiceProvider(fetcher: typeof fetch = (...args) => fetch(...args
         }),
       });
       const id = response.headers.get("x-generation-id");
-      await received(id ? decode(identifier, id) : null);
+      await received(id ? decode(OpenRouterIdentifier, id) : null);
       if (!response.ok) {
         await response.body?.cancel();
         throw new Error(`OpenRouter speech returned HTTP ${response.status}. No retry was made.`);

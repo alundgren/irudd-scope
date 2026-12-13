@@ -15,9 +15,10 @@ import type { Tab, Workspace } from "../../workspace/contract.ts";
 import type { AppAgentTurnUpdate } from "../contract.ts";
 import { CAPABILITIES } from "../registry.ts";
 import type { VfsBackendResolution } from "../vfs/agent-tools.ts";
+import { parseVfsRef } from "../vfs/helpers.ts";
 import { MemoryVfs, type MemoryVfsSerializedEntry } from "../vfs/memory.ts";
 import { FileError } from "../vfs/paths.ts";
-import type { AppVfsBackend, VfsAuthor, VfsOp, VfsReadResult, VfsRef } from "../vfs/types.ts";
+import type { AppVfsBackend, VfsAuthor, VfsOp, VfsReadResult } from "../vfs/types.ts";
 import {
   DEFAULT_MIGRATION_STEP_TIMEOUT_MS,
   type AppMigrationStatus,
@@ -113,18 +114,6 @@ function createStagingBackend(
       return vfs.watchDeleted(listener);
     },
   };
-}
-
-function parseVfsRef(value: unknown): VfsRef {
-  if (typeof value === "string") return value;
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const obj = value as Record<string, unknown>;
-    if (typeof obj.path === "string") return { path: obj.path };
-    if (typeof obj.id === "number" && Number.isInteger(obj.id) && obj.id >= 0) {
-      return { id: obj.id };
-    }
-  }
-  throw new FileError("InvalidPath", "", "VFS reference must be a path string or { id }.");
 }
 
 export type AppMigrationServiceDeps = {

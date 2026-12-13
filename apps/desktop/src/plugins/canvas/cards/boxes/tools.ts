@@ -1,7 +1,7 @@
 import { Schema } from "effect";
-import { keyBetween } from "../../order.ts";
-import type { CanvasOp, CardContent } from "../../contract.ts";
-import type { CardTools } from "../types.ts";
+import type { CardTools } from "../../../../canvas-records/card-types.ts";
+import type { CanvasOp, CardContent } from "../../../../canvas-records/contract.ts";
+import { keyBetween } from "../../../../canvas-records/order.ts";
 import {
   MAX_TEXT,
   nameOf,

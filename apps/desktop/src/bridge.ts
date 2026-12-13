@@ -15,7 +15,7 @@ import type {
   ChatPrefill,
   ChatProgramModels,
   ChatProgramsRequest,
-} from "./plugins/canvas/chat/contract.ts";
+} from "./card-chat/contract.ts";
 import type { RetainedTab, TrashEntry, TrashSummary } from "./workspace/retention.ts";
 import type { Tab, Workspace } from "./workspace/contract.ts";
 import type { SketchpadDraft } from "./plugins/sketchpad/contract.ts";

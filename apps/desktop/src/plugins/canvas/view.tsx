@@ -10,14 +10,13 @@ import { operationError } from "../../renderer/operation-error.ts";
 import { Board, defaultCamera } from "./board.tsx";
 import { CardEditor, useIdPool } from "./card-editor.tsx";
 import { findCardView } from "./cards/views.ts";
-import {
-  CanvasTabState,
-  canvasTabState,
-  type CanvasCamera,
-  type CanvasTarget,
-  type CanvasWriteResult,
-} from "./contract.ts";
-import { useCanvas } from "./use-canvas.ts";
+import type {
+  CanvasCamera,
+  CanvasTarget,
+  CanvasWriteResult,
+} from "../../canvas-records/contract.ts";
+import { useCanvas } from "../../canvas-records/use-records.ts";
+import { CanvasTabState, canvasTabState } from "./contract.ts";
 import "./style.css";
 
 const EDITOR_CAMERA: CanvasCamera = { x: -80, y: -80, zoom: 1 };

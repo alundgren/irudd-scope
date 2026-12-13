@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
+import { concatChunks } from "../capabilities/vfs/helpers.ts";
 import {
   CHUNK_BYTES,
   FileError,
@@ -1782,17 +1783,4 @@ function collectDescendantsBottomUp(
     }
   };
   visit(rootId, rootPath);
-}
-
-function concatChunks(chunks: readonly Uint8Array[], totalSize: number): Uint8Array {
-  if (chunks.length === 1 && chunks[0]!.byteLength === totalSize) {
-    return new Uint8Array(chunks[0]!);
-  }
-  const out = new Uint8Array(totalSize);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
 }

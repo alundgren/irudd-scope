@@ -198,6 +198,9 @@ export type ChatState = {
   items: ChatItem[];
 };
 
+/** A tool's reply to the agent, with an optional PNG picture as base64. */
+export type ToolAnswer = { text: string; ok: boolean; png?: string };
+
 /** What the chat view's preload exposes as `window.scopeChat`. Nothing else reaches it. */
 export type ScopeChatBridge = {
   state: () => Promise<ChatState>;

@@ -8,11 +8,10 @@ import type {
   CanvasSnapshot,
   CardContent,
 } from "../../apps/desktop/src/canvas-records/contract.ts";
-import { MAX_MESSAGE } from "../../apps/desktop/src/card-chat/contract.ts";
+import { MAX_MESSAGE, type ChatState } from "../../apps/desktop/src/card-chat/contract.ts";
 import { appTabState } from "../../apps/desktop/src/plugins/app/contract.ts";
 import { AppView } from "../../apps/desktop/src/plugins/app/view.tsx";
 import { ChatPanel } from "../../apps/desktop/src/plugins/canvas/chat/panel.tsx";
-import type { ChatState } from "../../apps/desktop/src/plugins/canvas/chat/contract.ts";
 import { SettingsContext } from "../../apps/desktop/src/renderer/settings-context.tsx";
 import type { Tab } from "../../apps/desktop/src/workspace/contract.ts";
 import type { TabContext } from "../../apps/desktop/src/plugins/api.ts";
