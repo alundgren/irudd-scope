@@ -303,6 +303,10 @@ const bridge: ScopeBridge = {
   appMigrationRun: (input) => ipcRenderer.invoke("scope:app-migration-run", input),
   appMigrationRestoreCheckpoint: (input) =>
     ipcRenderer.invoke("scope:app-migration-restore-checkpoint", input),
+  appMigrationDeleteCheckpoint: (input) =>
+    ipcRenderer.invoke("scope:app-migration-delete-checkpoint", input),
+  appMigrationRevertCode: (tabId) =>
+    ipcRenderer.invoke("scope:app-migration-revert-code", { tabId }),
   appMigrationStagingStart: (tabId) =>
     ipcRenderer.invoke("scope:app-migration-staging-start", { tabId }),
   appMigrationStagingRead: (input) => ipcRenderer.invoke("scope:app-migration-staging-read", input),

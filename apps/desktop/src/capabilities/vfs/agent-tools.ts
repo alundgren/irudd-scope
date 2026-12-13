@@ -501,16 +501,29 @@ function parseInput<T extends z.ZodRawShape>(
     : `Invalid input: ${z.prettifyError(parsed.error).slice(0, 600)}`;
 }
 
+export type VfsBackendResolution =
+  | {
+      readonly backend: AppVfsBackend;
+      readonly staging: boolean;
+      readonly sessionId?: string;
+    }
+  | {
+      readonly error: string;
+    };
+
 export type VfsBackendResolver = (
   tabId: string,
-) => { readonly backend: AppVfsBackend; readonly staging: boolean } | null;
+  turnId?: string | null,
+) => VfsBackendResolution | null;
 
 /**
  * Builds the 10 standard `vfs_*` agent file tools scoped strictly to one app tab's VFS.
  * Every call checks the `vfs` capability grant dynamically at execution time, records
  * `author: "agent:<harness>"` on VFS writes, and logs to `app_capability_log`.
  * When `resolveVfsBackend` returns an active staging copy, all reads and writes target the
- * staging copy while leaving live VFS untouched.
+ * staging copy while leaving live VFS untouched. If a turn started against a staging copy
+ * and that copy ends or disappears mid-turn, subsequent tool calls fail instead of falling
+ * back to live VFS.
  */
 export function buildAppVfsAgentTools({
   artifacts,
@@ -526,9 +539,55 @@ export function buildAppVfsAgentTools({
   resolveVfsBackend?: VfsBackendResolver;
 }): VfsAgentTool[] {
   const actor: VfsAuthor = `agent:${harness}`;
-  const getVfs = () => {
-    const resolved = resolveVfsBackend?.(tabId);
-    return resolved ?? { backend: artifacts.appVfs, staging: false };
+  // Remember per-turn staging session binding so a turn that began on staging never silently
+  // falls back to live VFS if the staging session disappears mid-turn.
+  const turnStagingBindings = new Map<string, string | null>();
+  const initialTurnId = getTurnId();
+  if (initialTurnId !== undefined && resolveVfsBackend) {
+    const initial = resolveVfsBackend(tabId, initialTurnId);
+    if (initial && !("error" in initial) && initial.staging) {
+      turnStagingBindings.set(initialTurnId, initial.sessionId ?? "staging");
+    } else if (!initial || (!("error" in initial) && !initial.staging)) {
+      turnStagingBindings.set(initialTurnId, null);
+    }
+  }
+
+  const getVfs = (
+    turnId: string | null,
+  ):
+    | { readonly ok: true; readonly backend: AppVfsBackend; readonly staging: boolean }
+    | { readonly ok: false; readonly error: string; readonly staging: boolean } => {
+    const turnKey = turnId ?? "__untracked__";
+    const resolved = resolveVfsBackend?.(tabId, turnId) ?? null;
+    if (resolved && "error" in resolved) {
+      return { ok: false, error: resolved.error, staging: true };
+    }
+    const currentSessionId =
+      resolved && resolved.staging ? (resolved.sessionId ?? "staging") : null;
+    if (!turnStagingBindings.has(turnKey)) {
+      turnStagingBindings.set(turnKey, currentSessionId);
+    } else {
+      const boundSessionId = turnStagingBindings.get(turnKey) ?? null;
+      if (boundSessionId !== null && currentSessionId !== boundSessionId) {
+        return {
+          ok: false,
+          error:
+            "The staging migration copy for this turn is no longer active. Refusing to fall back to live app files.",
+          staging: true,
+        };
+      }
+      if (boundSessionId === null && currentSessionId !== null) {
+        return {
+          ok: false,
+          error:
+            "A staging migration copy started mid-turn. Refusing to switch between live and staged app files during an active turn.",
+          staging: true,
+        };
+      }
+    }
+    return resolved
+      ? { ok: true, backend: resolved.backend, staging: resolved.staging }
+      : { ok: true, backend: artifacts.appVfs, staging: false };
   };
 
   function makeTool<T extends z.ZodRawShape>({
@@ -552,10 +611,25 @@ export function buildAppVfsAgentTools({
       async call(rawInput) {
         const started = Date.now();
         const causeId = getTurnId() ?? null;
-        const { backend: vfs, staging } = getVfs();
-        const loggedArgs = staging
+        const resolved = getVfs(causeId);
+        const loggedArgs = resolved.staging
           ? { ...summarizeArgs(name, rawInput), staging: true }
           : summarizeArgs(name, rawInput);
+        if (!resolved.ok) {
+          await artifacts.appCapabilities.recordLog({
+            tabId,
+            actor,
+            capability: "vfs",
+            method: name,
+            args: loggedArgs,
+            durationMs: Date.now() - started,
+            status: "error",
+            detail: resolved.error,
+            causeId,
+          });
+          return { ok: false, text: resolved.error };
+        }
+        const vfs = resolved.backend;
         const enabled = await artifacts.appCapabilities.isEnabled(tabId, "vfs");
         if (!enabled) {
           const detail = 'Capability "vfs" is turned off for this app.';

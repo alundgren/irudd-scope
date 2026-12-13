@@ -118,7 +118,12 @@ export function createAppVfsTables(sql: SqliteClient.SqliteClient) {
       const existing = yield* sql<{
         name: string;
       }>`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'app_vfs_entries'`;
-      if (user_version >= APP_VFS_SCHEMA_VERSION && existing.length > 0) return;
+      if (user_version >= APP_VFS_SCHEMA_VERSION && existing.length > 0) {
+        yield* sql`CREATE INDEX IF NOT EXISTS app_vfs_entries_content_idx
+          ON app_vfs_entries(tab_id, content_id)
+          WHERE content_id IS NOT NULL`;
+        return;
+      }
 
       yield* sql`CREATE TABLE IF NOT EXISTS app_vfs_state (
         tab_id TEXT PRIMARY KEY REFERENCES live_tabs(id) ON DELETE CASCADE,
@@ -167,6 +172,9 @@ export function createAppVfsTables(sql: SqliteClient.SqliteClient) {
 
       yield* sql`CREATE INDEX IF NOT EXISTS app_vfs_entries_deleted_idx
         ON app_vfs_entries(tab_id, deleted)`;
+      yield* sql`CREATE INDEX IF NOT EXISTS app_vfs_entries_content_idx
+        ON app_vfs_entries(tab_id, content_id)
+        WHERE content_id IS NOT NULL`;
 
       yield* sql`CREATE TABLE IF NOT EXISTS app_vfs_revisions (
         tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE,
@@ -802,16 +810,20 @@ export class AppVfsStore implements AppVfsBackend {
                 );
               }
               const [usageRow] = yield* sql<{ total: number }>`
-                SELECT coalesce(sum(size), 0) AS total
-                FROM app_vfs_contents
-                WHERE tab_id = ${tabId}`;
+                SELECT coalesce(sum(c.size), 0) AS total
+                FROM app_vfs_contents c
+                WHERE c.tab_id = ${tabId}
+                  AND c.id IN (
+                    SELECT DISTINCT content_id
+                    FROM app_vfs_entries
+                    WHERE tab_id = ${tabId} AND content_id IS NOT NULL
+                  )`;
               let reclaimable = 0;
               if (replacedContentId !== null) {
                 const [refs] = yield* sql<{ n: number }>`
-                  SELECT (
-                    (SELECT count(*) FROM app_vfs_entries WHERE tab_id = ${tabId} AND content_id = ${replacedContentId}) +
-                    (SELECT count(*) FROM app_checkpoint_entries WHERE tab_id = ${tabId} AND content_id = ${replacedContentId})
-                  ) AS n`;
+                  SELECT count(*) AS n
+                  FROM app_vfs_entries
+                  WHERE tab_id = ${tabId} AND content_id = ${replacedContentId}`;
                 if (Number(refs.n) <= 1) {
                   const [oldContent] = yield* sql<{ size: number }>`
                     SELECT size FROM app_vfs_contents

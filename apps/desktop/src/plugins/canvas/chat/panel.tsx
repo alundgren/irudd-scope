@@ -144,7 +144,21 @@ function ChatComposer({
   const [draft, setDraft] = useState("");
   useEffect(() => {
     if (!prefill) return;
-    setDraft(prefill.text);
+    setDraft((current) => {
+      const incoming = prefill.text.trim();
+      if (!incoming) return current;
+      const existing = current.trim();
+      if (!existing) {
+        return prefill.text.length > MAX_MESSAGE
+          ? `${prefill.text.slice(0, MAX_MESSAGE - 1)}…`
+          : prefill.text;
+      }
+      if (existing === incoming || current.includes(incoming)) {
+        return current;
+      }
+      const combined = `${current.trimEnd()}\n\n${prefill.text}`;
+      return combined.length > MAX_MESSAGE ? `${combined.slice(0, MAX_MESSAGE - 1)}…` : combined;
+    });
     onConsumedPrefill();
   }, [prefill, onConsumedPrefill]);
   const ready = Boolean(state.target && state.harness && !state.blocked);

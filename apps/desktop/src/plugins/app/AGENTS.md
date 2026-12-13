@@ -13,7 +13,8 @@ and chat working folder when emptied or expired.
   `scope:app-vfs-recent-deletes`, `scope:app-vfs-read`, `scope:app-vfs-history`,
   `scope:app-vfs-apply`, `scope:app-vfs-export`), and the migration, checkpoint, and staging-copy
   IPC handlers (`scope:app-migration-status`, `scope:app-migration-run`,
-  `scope:app-migration-restore-checkpoint`, `scope:app-migration-staging-start`,
+  `scope:app-migration-restore-checkpoint`, `scope:app-migration-delete-checkpoint`,
+  `scope:app-migration-revert-code`, `scope:app-migration-staging-start`,
   `scope:app-migration-staging-read`, `scope:app-migration-staging-apply`,
   `scope:app-migration-staging-discard`) backed by `../../capabilities/service.ts`,
   `../../capabilities/migrations/service.ts`, `library/app-capability-store.ts`,

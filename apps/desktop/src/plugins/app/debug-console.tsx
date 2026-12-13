@@ -30,6 +30,7 @@ export function AppDebugConsole({
   onApplyStaging,
   onDiscardStaging,
   onRequestRestoreCheckpoint,
+  onRequestDeleteCheckpoint,
   onClearErrors,
   onRequestSnapshot,
   onClose,
@@ -49,6 +50,7 @@ export function AppDebugConsole({
   onApplyStaging?: () => void;
   onDiscardStaging?: () => void;
   onRequestRestoreCheckpoint?: (checkpoint: AppCheckpointSummary) => void;
+  onRequestDeleteCheckpoint?: (checkpoint: AppCheckpointSummary) => void;
   onClearErrors: () => void;
   onRequestSnapshot: () => Promise<AppUiSnapshotItem[]>;
   onClose: () => void;
@@ -118,6 +120,7 @@ export function AppDebugConsole({
               onApplyStaging={onApplyStaging}
               onDiscardStaging={onDiscardStaging}
               onRequestRestoreCheckpoint={onRequestRestoreCheckpoint}
+              onRequestDeleteCheckpoint={onRequestDeleteCheckpoint}
             />
           </TabsPanel>
         )}

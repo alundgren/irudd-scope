@@ -503,12 +503,26 @@ async function runSmokeBoot(
       }).finally(() => waiting.delete(id));
     };
 
-    await sendCommand("prototype:settle");
+    const settleReply = await sendCommand("prototype:settle");
+    if (!settleReply.ok) {
+      return {
+        ok: false,
+        error: settleReply.error ?? "Smoke-boot failed to settle.",
+        errors,
+      };
+    }
     // Give async startup VFS reads and promise rejections a brief turn to settle.
     await new Promise((resolve) => setTimeout(resolve, 120));
     const errorsReply = await sendCommand("prototype:errors");
+    if (!errorsReply.ok) {
+      return {
+        ok: false,
+        error: errorsReply.error ?? "Smoke-boot failed to report startup errors.",
+        errors,
+      };
+    }
     const collected = new Set<string>(errors);
-    if (errorsReply.ok && Array.isArray(errorsReply.result)) {
+    if (Array.isArray(errorsReply.result)) {
       for (const item of errorsReply.result) collected.add(String(item));
     }
     const allErrors = [...collected];

@@ -43,14 +43,17 @@ import type {
   UnregisterAppFrameRequest,
 } from "./capabilities/contract.ts";
 import type {
+  AppDeleteCheckpointRequest,
   AppMigrationChangedEvent,
   AppMigrationRunRequest,
   AppMigrationStatus,
   AppRestoreCheckpointRequest,
   AppStagingReadRequest,
+  DeleteCheckpointResult,
   MigrationApplyResult,
   MigrationDryRunResult,
   RestoreCheckpointResult,
+  RevertMatchedCodeResult,
   StagingActionResult,
 } from "./capabilities/migrations/contract.ts";
 import type {
@@ -360,6 +363,10 @@ export type ScopeBridge = {
   appMigrationRestoreCheckpoint: (
     input: AppRestoreCheckpointRequest,
   ) => Promise<RestoreCheckpointResult>;
+  appMigrationDeleteCheckpoint: (
+    input: AppDeleteCheckpointRequest,
+  ) => Promise<DeleteCheckpointResult>;
+  appMigrationRevertCode: (tabId: string) => Promise<RevertMatchedCodeResult>;
   appMigrationStagingStart: (tabId: string) => Promise<StagingActionResult>;
   appMigrationStagingRead: (
     input: AppStagingReadRequest,

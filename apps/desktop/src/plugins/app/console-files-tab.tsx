@@ -78,6 +78,7 @@ export function ConsoleFilesTab({
   onApplyStaging,
   onDiscardStaging,
   onRequestRestoreCheckpoint,
+  onRequestDeleteCheckpoint,
 }: {
   tabId: string;
   migrationStatus?: AppMigrationStatus | null;
@@ -87,6 +88,7 @@ export function ConsoleFilesTab({
   onApplyStaging?: () => void;
   onDiscardStaging?: () => void;
   onRequestRestoreCheckpoint?: (checkpoint: AppCheckpointSummary) => void;
+  onRequestDeleteCheckpoint?: (checkpoint: AppCheckpointSummary) => void;
 }) {
   const [snapshot, setSnapshot] = useState<VfsSnapshot>({ seq: 0, entries: [] });
   const [recentDeletes, setRecentDeletes] = useState<VfsDeletedEntry[]>([]);
@@ -852,16 +854,32 @@ export function ConsoleFilesTab({
                       {cp.fileCount === 1 ? "file" : "files"} · {formatTimestamp(cp.createdAt)}
                     </span>
                   </div>
-                  {onRequestRestoreCheckpoint && (
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={busy || migrationBusy}
-                      aria-label={`Restore checkpoint ${cp.label}`}
-                      onClick={() => onRequestRestoreCheckpoint(cp)}
-                    >
-                      <RotateCcw aria-hidden="true" /> Restore
-                    </Button>
+                  {(onRequestRestoreCheckpoint || onRequestDeleteCheckpoint) && (
+                    <div className="app-console-checkpoint-actions">
+                      {onRequestRestoreCheckpoint && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={busy || migrationBusy}
+                          aria-label={`Restore checkpoint ${cp.label}`}
+                          onClick={() => onRequestRestoreCheckpoint(cp)}
+                        >
+                          <RotateCcw aria-hidden="true" /> Restore
+                        </Button>
+                      )}
+                      {onRequestDeleteCheckpoint && (
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          disabled={busy || migrationBusy}
+                          aria-label={`Delete checkpoint ${cp.label}`}
+                          title="Delete checkpoint"
+                          onClick={() => onRequestDeleteCheckpoint(cp)}
+                        >
+                          <Trash2 aria-hidden="true" />
+                        </Button>
+                      )}
+                    </div>
                   )}
                 </li>
               ))}

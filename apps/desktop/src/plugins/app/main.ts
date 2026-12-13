@@ -16,6 +16,7 @@ import {
 } from "../../capabilities/contract.ts";
 import type { GitHubWorkspaceSync } from "../../capabilities/github-workspace/sync.ts";
 import {
+  AppDeleteCheckpointRequest,
   AppMigrationRunRequest,
   AppMigrationTabRequest,
   AppRestoreCheckpointRequest,
@@ -99,6 +100,13 @@ export function registerAppIpc(
     const parsed = decode(AppRestoreCheckpointRequest, input);
     return migrations.restoreCheckpoint(parsed.tabId, parsed.checkpointId);
   });
+  handle("scope:app-migration-delete-checkpoint", (input) => {
+    const parsed = decode(AppDeleteCheckpointRequest, input);
+    return migrations.deleteCheckpoint(parsed.tabId, parsed.checkpointId);
+  });
+  handle("scope:app-migration-revert-code", (input) =>
+    migrations.revertToMatchedCode(decode(AppMigrationTabRequest, input).tabId),
+  );
   handle("scope:app-migration-staging-start", (input) =>
     migrations.startStagingCopy(decode(AppMigrationTabRequest, input).tabId),
   );
@@ -114,8 +122,12 @@ export function registerAppIpc(
   );
 
   return {
-    setAgentTurn: (input: AppAgentTurnUpdate) => capabilities.setAgentTurn(input),
-    resolveAgentVfsBackend: (tabId: string) => migrations.resolveAgentVfsBackend(tabId),
+    setAgentTurn: (input: AppAgentTurnUpdate) => {
+      capabilities.setAgentTurn(input);
+      migrations.setAgentTurn(input);
+    },
+    resolveAgentVfsBackend: (tabId: string, turnId?: string | null) =>
+      migrations.resolveAgentVfsBackend(tabId, turnId),
     cancelTabs: (ids: string[]) => {
       migrations.cancelTabs(ids);
       capabilities.cancelTabs(ids);

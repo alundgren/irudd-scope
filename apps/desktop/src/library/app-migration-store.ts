@@ -4,6 +4,7 @@ import type { SqliteClient } from "@effect/sql-sqlite-node";
 import type {
   AppCheckpointSummary,
   RestoreCheckpointResult,
+  RevertMatchedCodeResult,
 } from "../capabilities/migrations/contract.ts";
 import { MAX_APP_CHECKPOINTS_PER_TAB } from "../capabilities/migrations/contract.ts";
 import type { MemoryVfsSerializedEntry } from "../capabilities/vfs/memory.ts";
@@ -21,6 +22,7 @@ import type { CanvasOp, CanvasWritten, CardContent } from "../canvas-records/con
 import { prototypeParts } from "../prototype/assemble.ts";
 import {
   DEFAULT_DATA_VERSION,
+  checkAppApiCompatibility,
   checkPrototypeContent,
   validatePrototypeRecord,
 } from "../prototype/contract.ts";
@@ -34,15 +36,18 @@ type Database = {
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
 };
 
-type CheckpointRow = {
+type CheckpointSummaryRow = {
   id: number;
   tab_id: string;
   label: string;
   code_version: number;
   data_version: number;
-  code_content: string;
   vfs_snapshot: string;
   created_at: number;
+};
+
+type CheckpointRow = CheckpointSummaryRow & {
+  code_content: string;
 };
 
 type CheckpointEntryRow = {
@@ -84,7 +89,7 @@ type DataStateRow = {
   updated_at: number;
 };
 
-function mapCheckpointSummary(row: CheckpointRow): AppCheckpointSummary {
+function mapCheckpointSummary(row: CheckpointSummaryRow): AppCheckpointSummary {
   let fileCount = 0;
   let totalBytes = 0;
   try {
@@ -161,6 +166,22 @@ function computeContentDiffOps(current: CardContent, target: CardContent): Canva
     }
   }
   return ops;
+}
+
+function ensureCanvasIdsOwnedByCard(sql: Sql, tabId: string, cardId: string, content: CardContent) {
+  return Effect.gen(function* () {
+    for (const id of Object.keys(content)) {
+      const [existing] = yield* sql<{ tab_id: string }>`
+        SELECT tab_id FROM canvas_ids WHERE id = ${id}`;
+      if (existing && existing.tab_id !== tabId) {
+        return yield* Effect.fail(new Error(`Record ID "${id}" belongs to another tab.`));
+      }
+      yield* sql`INSERT INTO canvas_ids(id, tab_id, scope)
+        VALUES (${id}, ${tabId}, ${cardId})
+        ON CONFLICT(id) DO UPDATE SET scope = ${cardId}
+        WHERE canvas_ids.tab_id = ${tabId}`;
+    }
+  });
 }
 
 function findPriorMatchingCode(
@@ -276,16 +297,30 @@ export class AppMigrationStore {
     return this.database.run(createAppMigrationTables(this.database.sql));
   }
 
-  async readDataState(tabId: string): Promise<{ dataVersion: number; updatedAt: number | null }> {
+  async readDataState(tabId: string): Promise<{
+    dataVersion: number;
+    lastMatchedCodeVersion: number | null;
+    hasMatchedCode: boolean;
+    updatedAt: number | null;
+  }> {
     const { sql, run } = this.database;
     const [row] = await run(
       sql<{
         data_version: number;
+        last_matched_code_version: number | null;
+        has_matched_code: number;
         updated_at: number;
-      }>`SELECT data_version, updated_at FROM app_data_state WHERE tab_id = ${tabId}`,
+      }>`SELECT data_version,
+          last_matched_code_version,
+          (last_matched_code_content IS NOT NULL) AS has_matched_code,
+          updated_at
+        FROM app_data_state
+        WHERE tab_id = ${tabId}`,
     );
     return {
       dataVersion: row?.data_version ?? DEFAULT_DATA_VERSION,
+      lastMatchedCodeVersion: row?.last_matched_code_version ?? null,
+      hasMatchedCode: row?.has_matched_code === 1,
       updatedAt: row?.updated_at ?? null,
     };
   }
@@ -298,16 +333,30 @@ export class AppMigrationStore {
   ): Promise<void> {
     const { sql, run } = this.database;
     const now = Date.now();
-    const serialized = JSON.stringify(codeContent);
     await run(
       sql.withTransaction(
         Effect.gen(function* () {
           const [tab] = yield* sql<{ id: string }>`
             SELECT id FROM live_tabs WHERE id = ${tabId} AND trashed_at IS NULL`;
           if (!tab) return;
-          const [existing] = yield* sql<{ data_version: number }>`
-            SELECT data_version FROM app_data_state WHERE tab_id = ${tabId}`;
+          const [existing] = yield* sql<{
+            data_version: number;
+            last_matched_code_version: number | null;
+            has_matched_code: number;
+          }>`SELECT data_version,
+              last_matched_code_version,
+              (last_matched_code_content IS NOT NULL) AS has_matched_code
+            FROM app_data_state
+            WHERE tab_id = ${tabId}`;
           if (existing && existing.data_version !== dataVersion) return;
+          if (
+            existing &&
+            existing.last_matched_code_version === codeVersion &&
+            existing.has_matched_code === 1
+          ) {
+            return;
+          }
+          const serialized = JSON.stringify(codeContent);
           yield* sql`INSERT INTO app_data_state(tab_id, data_version, last_matched_code_version, last_matched_code_content, updated_at)
             VALUES (${tabId}, ${dataVersion}, ${codeVersion}, ${serialized}, ${now})
             ON CONFLICT(tab_id) DO UPDATE SET
@@ -322,7 +371,7 @@ export class AppMigrationStore {
   async listCheckpoints(tabId: string): Promise<AppCheckpointSummary[]> {
     const { sql, run } = this.database;
     const rows = await run(
-      sql<CheckpointRow>`SELECT id, tab_id, label, code_version, data_version, code_content, vfs_snapshot, created_at
+      sql<CheckpointSummaryRow>`SELECT id, tab_id, label, code_version, data_version, vfs_snapshot, created_at
         FROM app_checkpoints
         WHERE tab_id = ${tabId}
         ORDER BY id DESC`,
@@ -330,11 +379,19 @@ export class AppMigrationStore {
     return rows.map(mapCheckpointSummary);
   }
 
-  async exportLiveVfsEntries(tabId: string): Promise<MemoryVfsSerializedEntry[]> {
+  async exportLiveVfsSnapshot(tabId: string): Promise<{
+    entries: MemoryVfsSerializedEntry[];
+    vfsSeq: number;
+    dataVersion: number;
+  }> {
     const { sql, run } = this.database;
     return run(
       sql.withTransaction(
         Effect.gen(function* () {
+          const [stateRow] = yield* sql<{ data_version: number }>`
+            SELECT data_version FROM app_data_state WHERE tab_id = ${tabId}`;
+          const [vfsStateRow] = yield* sql<{ seq: number }>`
+            SELECT seq FROM app_vfs_state WHERE tab_id = ${tabId}`;
           const rows = yield* sql<VfsEntryRow>`
             SELECT id, parent, name, folder, content_id, size, version, modified
             FROM app_vfs_entries
@@ -345,11 +402,11 @@ export class AppMigrationStore {
             const pb = paths.get(b.id) ?? "";
             return pa < pb ? -1 : pa > pb ? 1 : 0;
           });
-          const out: MemoryVfsSerializedEntry[] = [];
+          const entries: MemoryVfsSerializedEntry[] = [];
           for (const row of sorted) {
             const path = paths.get(row.id) ?? `/${row.name}`;
             if (row.folder === 1) {
-              out.push({
+              entries.push({
                 path,
                 folder: true,
                 version: row.version,
@@ -358,7 +415,7 @@ export class AppMigrationStore {
               continue;
             }
             if (row.size === 0 || row.content_id === null) {
-              out.push({
+              entries.push({
                 path,
                 folder: false,
                 bytes: new Uint8Array(0),
@@ -371,7 +428,7 @@ export class AppMigrationStore {
               SELECT data FROM app_vfs_chunks
               WHERE tab_id = ${tabId} AND content_id = ${row.content_id}
               ORDER BY idx ASC`;
-            out.push({
+            entries.push({
               path,
               folder: false,
               bytes: concatChunks(
@@ -382,10 +439,19 @@ export class AppMigrationStore {
               modified: row.modified,
             });
           }
-          return out;
+          return {
+            entries,
+            vfsSeq: vfsStateRow?.seq ?? 0,
+            dataVersion: stateRow?.data_version ?? DEFAULT_DATA_VERSION,
+          };
         }),
       ),
     );
+  }
+
+  async exportLiveVfsEntries(tabId: string): Promise<MemoryVfsSerializedEntry[]> {
+    const snapshot = await this.exportLiveVfsSnapshot(tabId);
+    return snapshot.entries;
   }
 
   /**
@@ -397,6 +463,8 @@ export class AppMigrationStore {
     tabId,
     cardId,
     expectedDataVersion,
+    expectedVfsSeq,
+    expectedCardVersion,
     targetDataVersion,
     label,
     migratedEntries,
@@ -405,6 +473,8 @@ export class AppMigrationStore {
     tabId: string;
     cardId: string;
     expectedDataVersion: number;
+    expectedVfsSeq: number;
+    expectedCardVersion?: number;
     targetDataVersion: number;
     label: string;
     migratedEntries: readonly MemoryVfsSerializedEntry[];
@@ -430,7 +500,20 @@ export class AppMigrationStore {
             if (currentDataVersion !== expectedDataVersion) {
               return yield* Effect.fail(
                 new Error(
-                  `Live data version changed concurrently (expected v${expectedDataVersion}, found v${currentDataVersion}).`,
+                  `Live data version changed since the copy was taken (expected v${expectedDataVersion}, found v${currentDataVersion}). Discard and re-run on a fresh copy.`,
+                ),
+              );
+            }
+
+            const [existingVfsState] = yield* sql<VfsStateRow>`
+              SELECT next_entry_id, next_content_id, next_revision_id, seq
+              FROM app_vfs_state
+              WHERE tab_id = ${tabId}`;
+            const currentVfsSeq = existingVfsState?.seq ?? 0;
+            if (currentVfsSeq !== expectedVfsSeq) {
+              return yield* Effect.fail(
+                new Error(
+                  `Live app files changed since the migration copy was taken (expected VFS seq ${expectedVfsSeq}, found ${currentVfsSeq}). Discard or re-run on a fresh copy so newer live writes are not lost.`,
                 ),
               );
             }
@@ -440,6 +523,13 @@ export class AppMigrationStore {
               WHERE tab_id = ${tabId} AND card_id = ${cardId} AND deleted_at IS NULL`;
             if (!cardRow) {
               return yield* Effect.fail(new Error("This app card is no longer available."));
+            }
+            if (expectedCardVersion !== undefined && cardRow.version !== expectedCardVersion) {
+              return yield* Effect.fail(
+                new Error(
+                  `App code changed while the migration was running (expected revision ${expectedCardVersion}, found ${cardRow.version}). Re-run the migration against the updated code.`,
+                ),
+              );
             }
             const currentCardContent = JSON.parse(cardRow.content) as CardContent;
             const priorCode = yield* findPriorMatchingCode(
@@ -783,11 +873,7 @@ export class AppMigrationStore {
               let nextCardVersion = cardRow.version;
               const codeChanged = ops.length > 0;
               if (codeChanged) {
-                for (const id of Object.keys(targetCodeContent)) {
-                  yield* sql`INSERT INTO canvas_ids(id, tab_id, scope)
-                    VALUES (${id}, ${tabId}, ${cardId})
-                    ON CONFLICT(id) DO UPDATE SET scope = ${cardId}`;
-                }
+                yield* ensureCanvasIdsOwnedByCard(sql, tabId, cardId, targetCodeContent);
                 const applied = applyOps(currentContent, ops);
                 nextCardVersion = cardRow.version + 1;
                 const serializedTarget = JSON.stringify(applied.content);
@@ -854,6 +940,191 @@ export class AppMigrationStore {
         return {
           ok: false,
           error: failure instanceof Error ? failure.message : "Could not restore checkpoint.",
+        };
+      }
+    });
+  }
+
+  /**
+   * Restores the saved `last_matched_code_content` that matches the live `data_version`
+   * without mutating any live VFS files, revisions, or `data_version`.
+   */
+  revertToMatchedCode({
+    tabId,
+    cardId,
+  }: {
+    tabId: string;
+    cardId: string;
+  }): Promise<RevertMatchedCodeResult> {
+    return this.appVfs.serialize(async () => {
+      const { sql, run } = this.database;
+      const now = Date.now();
+      try {
+        const reverted = await run(
+          sql.withTransaction(
+            Effect.gen(function* () {
+              const [tabRow] = yield* sql<{ id: string }>`
+                SELECT id FROM live_tabs WHERE id = ${tabId} AND trashed_at IS NULL`;
+              if (!tabRow) {
+                return yield* Effect.fail(new Error("This app tab is no longer open."));
+              }
+
+              const [stateRow] = yield* sql<DataStateRow>`
+                SELECT data_version, last_matched_code_version, last_matched_code_content, updated_at
+                FROM app_data_state
+                WHERE tab_id = ${tabId}`;
+              const hostDataVersion = stateRow?.data_version ?? DEFAULT_DATA_VERSION;
+              if (!stateRow?.last_matched_code_content) {
+                return yield* Effect.fail(
+                  new Error(
+                    `No saved code revision matching live data v${hostDataVersion} is available to revert to.`,
+                  ),
+                );
+              }
+
+              const targetCodeContent = JSON.parse(
+                stateRow.last_matched_code_content,
+              ) as CardContent;
+              for (const record of Object.values(targetCodeContent)) {
+                validatePrototypeRecord(record);
+              }
+              const problems = checkPrototypeContent(targetCodeContent);
+              if (problems.length > 0) {
+                return yield* Effect.fail(
+                  new Error(`Saved code revision is invalid: ${problems.join(" ")}`),
+                );
+              }
+              const targetParts = prototypeParts(targetCodeContent);
+              if (checkAppApiCompatibility(targetParts.meta.api) !== "supported") {
+                return yield* Effect.fail(
+                  new Error(
+                    `Saved code revision targets unsupported Scope API v${targetParts.meta.api}.`,
+                  ),
+                );
+              }
+              if (targetParts.meta.dataVersion !== hostDataVersion) {
+                return yield* Effect.fail(
+                  new Error(
+                    `Saved code revision expects data v${targetParts.meta.dataVersion}, not live data v${hostDataVersion}.`,
+                  ),
+                );
+              }
+
+              const [cardRow] = yield* sql<{ version: number; content: string }>`
+                SELECT version, content FROM canvas_cards
+                WHERE tab_id = ${tabId} AND card_id = ${cardId} AND deleted_at IS NULL`;
+              if (!cardRow) {
+                return yield* Effect.fail(new Error("This app card is no longer available."));
+              }
+              const currentContent = JSON.parse(cardRow.content) as CardContent;
+              const ops = computeContentDiffOps(currentContent, targetCodeContent);
+              let nextCardVersion = cardRow.version;
+              const codeChanged = ops.length > 0;
+              if (codeChanged) {
+                yield* ensureCanvasIdsOwnedByCard(sql, tabId, cardId, targetCodeContent);
+                const applied = applyOps(currentContent, ops);
+                nextCardVersion = cardRow.version + 1;
+                const serializedTarget = JSON.stringify(applied.content);
+                yield* sql`UPDATE canvas_cards
+                  SET version = ${nextCardVersion}, content = ${serializedTarget}
+                  WHERE tab_id = ${tabId} AND card_id = ${cardId}`;
+                const requestId = `revert-matched-code-v${hostDataVersion}-${randomUUID().slice(0, 8)}`;
+                const label = `Stay on previous version (data v${hostDataVersion})`;
+                const opsJson = JSON.stringify(ops);
+                const inverseJson = JSON.stringify(applied.inverse);
+                const hash = createHash("sha256")
+                  .update(`${tabId}:${cardId}:${hostDataVersion}:${requestId}`)
+                  .digest("hex");
+                const writtenResult: CanvasWritten = {
+                  ok: true,
+                  version: nextCardVersion,
+                  refs: {},
+                  replayedOver: [],
+                  kept: [],
+                  label,
+                };
+                const bytes = Buffer.byteLength(opsJson) + Buffer.byteLength(inverseJson);
+                yield* sql`INSERT INTO canvas_requests(tab_id, request_id, request_hash, result, created_at)
+                  VALUES (${tabId}, ${requestId}, ${hash}, ${JSON.stringify(writtenResult)}, ${now})`;
+                yield* sql`INSERT INTO canvas_history(
+                    tab_id, scope, seq, request_id, request_hash, actor, kind, undoes, turn_id, label,
+                    ops, inverse, result, bytes, created_at
+                  ) VALUES (
+                    ${tabId}, ${cardId}, ${nextCardVersion}, ${requestId}, ${hash}, 'person', 'do',
+                    NULL, NULL, ${label}, ${opsJson}, ${inverseJson}, ${JSON.stringify(writtenResult)},
+                    ${bytes}, ${now}
+                  )`;
+              }
+
+              yield* sql`UPDATE app_data_state
+                SET last_matched_code_version = ${nextCardVersion},
+                    updated_at = ${now}
+                WHERE tab_id = ${tabId}`;
+
+              return {
+                dataVersion: hostDataVersion,
+                cardVersion: nextCardVersion,
+                codeChanged,
+              };
+            }),
+          ),
+        );
+        return {
+          ok: true,
+          dataVersion: reverted.dataVersion,
+          cardVersion: reverted.cardVersion,
+          codeChanged: reverted.codeChanged,
+        };
+      } catch (failure) {
+        return {
+          ok: false,
+          error: failure instanceof Error ? failure.message : "Could not revert to previous code.",
+        };
+      }
+    });
+  }
+
+  /**
+   * Deletes one checkpoint and immediately garbage-collects any content chunks that are
+   * no longer referenced by live/trashed VFS entries or remaining checkpoints.
+   */
+  deleteCheckpoint({
+    tabId,
+    checkpointId,
+  }: {
+    tabId: string;
+    checkpointId: number;
+  }): Promise<
+    | { readonly ok: true; readonly deletedId: number; readonly label: string }
+    | { readonly ok: false; readonly error: string }
+  > {
+    return this.appVfs.serialize(async () => {
+      const { sql, run } = this.database;
+      try {
+        return await run(
+          sql.withTransaction(
+            Effect.gen(function* () {
+              const [tabRow] = yield* sql<{ id: string }>`
+                SELECT id FROM live_tabs WHERE id = ${tabId} AND trashed_at IS NULL`;
+              if (!tabRow) {
+                return yield* Effect.fail(new Error("This app tab is no longer open."));
+              }
+              const deleted = yield* sql<{ id: number; label: string }>`
+                DELETE FROM app_checkpoints
+                WHERE id = ${checkpointId} AND tab_id = ${tabId}
+                RETURNING id, label`;
+              if (deleted.length === 0) {
+                return { ok: false as const, error: "That checkpoint is no longer available." };
+              }
+              yield* gcUnreferencedContentsSql(sql, tabId);
+              return { ok: true as const, deletedId: deleted[0]!.id, label: deleted[0]!.label };
+            }),
+          ),
+        );
+      } catch (failure) {
+        return {
+          ok: false as const,
+          error: failure instanceof Error ? failure.message : "Could not delete checkpoint.",
         };
       }
     });

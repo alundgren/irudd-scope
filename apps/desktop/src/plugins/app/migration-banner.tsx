@@ -18,6 +18,13 @@ import type {
 } from "../../capabilities/migrations/contract.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
 
+const MAX_PREFILL_ERROR_CHARS = 4_000;
+
+function clampPrefillError(error: string): string {
+  if (error.length <= MAX_PREFILL_ERROR_CHARS) return error;
+  return `${error.slice(0, MAX_PREFILL_ERROR_CHARS)}… [truncated]`;
+}
+
 export function formatDiffSummary(diff: VfsDiff): string {
   const parts: string[] = [];
   if (diff.added.length > 0) parts.push(`+${diff.added.length} added`);
@@ -59,7 +66,6 @@ export function DiffPathList({ diff, maxItems = 12 }: { diff: VfsDiff; maxItems?
 export function AppMigrationBanners({
   status,
   busy,
-  canUndo,
   canRedo,
   dryRunResult,
   lastFailure,
@@ -70,13 +76,12 @@ export function AppMigrationBanners({
   onDiscardStaging,
   onInspectFiles,
   onRequestRestore,
-  onUndo,
+  onRevertToMatchedCode,
   onRedo,
   onAskAgent,
 }: {
   status: AppMigrationStatus;
   busy: boolean;
-  canUndo: boolean;
   canRedo: boolean;
   dryRunResult: Extract<MigrationDryRunResult, { ok: true }> | null;
   lastFailure: Extract<MigrationDryRunResult | MigrationApplyResult, { ok: false }> | null;
@@ -87,7 +92,7 @@ export function AppMigrationBanners({
   onDiscardStaging: () => void;
   onInspectFiles: () => void;
   onRequestRestore: (checkpoint: AppCheckpointSummary) => void;
-  onUndo: () => void;
+  onRevertToMatchedCode: () => void;
   onRedo: () => void;
   onAskAgent: (prompt: string) => void;
 }) {
@@ -213,18 +218,8 @@ export function AppMigrationBanners({
                 Inspect in Files
               </Button>
             )}
-            {canUndo && (
-              <Button size="xs" variant="ghost" disabled={busy} onClick={onUndo}>
-                <RotateCcw aria-hidden="true" /> Stay on previous version
-              </Button>
-            )}
-            {!canUndo && matchingCheckpoint && (
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => onRequestRestore(matchingCheckpoint)}
-              >
+            {status.canRevertToMatchedCode && (
+              <Button size="xs" variant="ghost" disabled={busy} onClick={onRevertToMatchedCode}>
                 <RotateCcw aria-hidden="true" /> Stay on previous version
               </Button>
             )}
@@ -235,7 +230,7 @@ export function AppMigrationBanners({
                 onClick={() =>
                   onAskAgent(
                     lastFailure
-                      ? `Fix the data migration from v${status.hostDataVersion} to v${status.codeDataVersion}. Failure (${lastFailure.phase}${lastFailure.failedStep !== null ? ` step v${lastFailure.failedStep}` : ""}): ${lastFailure.error}`
+                      ? `Fix the data migration from v${status.hostDataVersion} to v${status.codeDataVersion}. Failure (${lastFailure.phase}${lastFailure.failedStep !== null ? ` step v${lastFailure.failedStep}` : ""}): ${clampPrefillError(lastFailure.error)}`
                       : `Add the missing migration record(s) for version(s) ${status.missingSteps.join(", ")} to migrate data from v${status.hostDataVersion} to v${status.codeDataVersion}.`,
                   )
                 }

@@ -12,6 +12,7 @@ import { APP_TAB_TYPE } from "../canvas-records/contract.ts";
 import { sanitizeUrlForLog } from "../library/app-capability-store.ts";
 import type { ArtifactStore } from "../library/store.ts";
 import { prototypeParts } from "../prototype/assemble.ts";
+import { checkAppApiCompatibility } from "../prototype/contract.ts";
 import type { Tab, Workspace } from "../workspace/contract.ts";
 import {
   APP_FRAME_PREFIX,
@@ -852,7 +853,7 @@ export class AppCapabilitiesService {
       return this.invokeExternalLinks(input, { started, actor, causeId, agentTurn: Boolean(turn) });
     }
     if (input.capability === "vfs") {
-      return this.invokeVfs(input, { started, actor, causeId });
+      return this.invokeVfs(input, { cardId, started, actor, causeId });
     }
     if (input.capability === "github-workspace") {
       return this.invokeGitHubWorkspace(input, { started, actor, causeId });
@@ -970,7 +971,7 @@ export class AppCapabilitiesService {
 
   private async invokeVfs(
     input: InvokeAppCapabilityRequest,
-    meta: { started: number; actor: string; causeId: string | null },
+    meta: { cardId: string; started: number; actor: string; causeId: string | null },
   ): Promise<InvokeAppCapabilityResult> {
     const vfs = this.deps.artifacts.appVfs;
     const args =
@@ -978,6 +979,60 @@ export class AppCapabilitiesService {
         ? (input.args as Record<string, unknown>)
         : {};
     const loggedArgs = summarizeVfsArgsForLog(input.method, args);
+
+    // Main-process guard: never let an app frame read or write live VFS while its code's
+    // API version is unsupported or its dataVersion disagrees with host app_data_state.
+    const [card, dataState] = await Promise.all([
+      this.deps.artifacts.canvases.card(input.tabId, meta.cardId),
+      this.deps.artifacts.appMigrations.readDataState(input.tabId),
+    ]);
+    if (!card) {
+      const error = "This app card is no longer available.";
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: meta.actor,
+        capability: "vfs",
+        method: input.method,
+        args: loggedArgs,
+        durationMs: Date.now() - meta.started,
+        status: "denied",
+        detail: error,
+        causeId: meta.causeId,
+      });
+      return { ok: false, denied: true, error };
+    }
+    const parts = prototypeParts(card.content);
+    const apiStatus = checkAppApiCompatibility(parts.meta.api);
+    if (apiStatus !== "supported") {
+      const error = `App VFS access is paused: app targets unsupported Scope API v${parts.meta.api}.`;
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: meta.actor,
+        capability: "vfs",
+        method: input.method,
+        args: loggedArgs,
+        durationMs: Date.now() - meta.started,
+        status: "denied",
+        detail: error,
+        causeId: meta.causeId,
+      });
+      return { ok: false, denied: true, error };
+    }
+    if (parts.meta.dataVersion !== dataState.dataVersion) {
+      const error = `App VFS access is paused: code expects data v${parts.meta.dataVersion}, while live data is at v${dataState.dataVersion}.`;
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: meta.actor,
+        capability: "vfs",
+        method: input.method,
+        args: loggedArgs,
+        durationMs: Date.now() - meta.started,
+        status: "denied",
+        detail: error,
+        causeId: meta.causeId,
+      });
+      return { ok: false, denied: true, error };
+    }
 
     try {
       let result: unknown;

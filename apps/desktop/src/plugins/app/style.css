@@ -473,6 +473,9 @@
   height: 28px;
   color: var(--fm-warning);
 }
+.app-safe-state-icon--failure {
+  color: var(--fm-failure);
+}
 .app-safe-state-title {
   margin: 0;
   font-size: var(--fm-text-ui);
@@ -968,6 +971,12 @@
   gap: var(--fm-space-2);
   padding: var(--fm-space-1) var(--fm-space-2);
   border-bottom: 1px solid var(--fm-steel-800);
+}
+.app-console-checkpoint-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--fm-space-1);
 }
 .app-console-deleted-meta {
   display: flex;

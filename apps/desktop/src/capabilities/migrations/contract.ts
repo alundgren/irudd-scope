@@ -63,6 +63,7 @@ export type AppMigrationStatus = {
   readonly missingSteps: number[];
   readonly checkpoints: AppCheckpointSummary[];
   readonly matchingCheckpointId: number | null;
+  readonly canRevertToMatchedCode: boolean;
   readonly staging: AppStagingSummary | null;
 };
 
@@ -121,6 +122,29 @@ export type RestoreCheckpointResult =
       readonly error: string;
     };
 
+export type RevertMatchedCodeResult =
+  | {
+      readonly ok: true;
+      readonly dataVersion: number;
+      readonly cardVersion: number;
+      readonly codeChanged: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+    };
+
+export type DeleteCheckpointResult =
+  | {
+      readonly ok: true;
+      readonly deletedId: number;
+      readonly status: AppMigrationStatus;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+    };
+
 export type StagingActionResult =
   | {
       readonly ok: true;
@@ -152,6 +176,12 @@ export const AppRestoreCheckpointRequest = Schema.Struct({
   checkpointId: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
 });
 export type AppRestoreCheckpointRequest = typeof AppRestoreCheckpointRequest.Type;
+
+export const AppDeleteCheckpointRequest = Schema.Struct({
+  tabId: Uuid,
+  checkpointId: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+});
+export type AppDeleteCheckpointRequest = typeof AppDeleteCheckpointRequest.Type;
 
 export const AppStagingReadRequest = Schema.Struct({
   tabId: Uuid,
