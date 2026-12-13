@@ -24,8 +24,19 @@ import {
   type WorkspaceRepository,
   type WorkspaceTransition,
 } from "./github-workspace/types.ts";
+import {
+  createVfsClient,
+  reconstructVfsError,
+  type VfsBlobUrl,
+  type VfsCallTransport,
+  type VfsMkdirOptions,
+  type VfsMoveOptions,
+  type VfsRemoveOptions,
+  type VfsWriteOptions,
+} from "./vfs/client.ts";
+import { dispatchVfsMethod } from "./vfs/dispatch.ts";
 import { MemoryVfs } from "./vfs/memory.ts";
-import { FileError, isFileErrorReason } from "./vfs/paths.ts";
+import { FileError } from "./vfs/paths.ts";
 import { ensureFrameWebMcpRegistry, getActiveCauseId } from "./webmcp.ts";
 import type {
   VfsApplyResult,
@@ -49,14 +60,19 @@ export type {
   AppGitHubWorkspaceSnapshot,
   AppGitHubWorkspaceSyncStatus,
   VfsApplyResult,
+  VfsBlobUrl,
   VfsChangeEvent,
   VfsEntry,
+  VfsMkdirOptions,
+  VfsMoveOptions,
   VfsOp,
   VfsReadRangeResult,
   VfsReadResult,
   VfsRef,
+  VfsRemoveOptions,
   VfsRevision,
   VfsSnapshot,
+  VfsWriteOptions,
   WorkspaceBoard,
   WorkspaceBoardRef,
   WorkspaceCommitPair,
@@ -85,30 +101,6 @@ export type OpenWindowOptions = {
   readonly screen: string;
   readonly title?: string;
   readonly context?: unknown;
-};
-
-export type VfsWriteOptions = {
-  readonly ifVersion?: number | null;
-  readonly parents?: boolean;
-};
-
-export type VfsMkdirOptions = {
-  readonly parents?: boolean;
-};
-
-export type VfsMoveOptions = {
-  readonly overwrite?: boolean;
-  readonly parents?: boolean;
-};
-
-export type VfsRemoveOptions = {
-  readonly recursive?: boolean;
-  readonly ifVersion?: number;
-};
-
-export type VfsBlobUrl = {
-  readonly url: string;
-  readonly revoke: () => void;
 };
 
 export type AiMessage = {
@@ -148,9 +140,6 @@ export const isPreview =
   document.querySelector<HTMLMetaElement>('meta[name="scope-preview"]')?.content === "1";
 
 ensureFrameWebMcpRegistry();
-
-const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 
 function readJsonScript<T>(id: string, fallback: T): T {
   const el = document.getElementById(id);
@@ -272,14 +261,7 @@ function handleHostMessage(event: MessageEvent) {
     pending.delete(data.id);
     if (data.ok) entry.resolve(data.result);
     else {
-      const errorMessage = typeof data.error === "string" ? data.error : "Capability call failed.";
-      if (isFileErrorReason(data.code)) {
-        entry.reject(
-          new FileError(data.code, typeof data.path === "string" ? data.path : "", errorMessage),
-        );
-      } else {
-        entry.reject(new Error(errorMessage));
-      }
+      entry.reject(reconstructVfsError(data, "Capability call failed."));
     }
     return;
   }
@@ -443,176 +425,17 @@ function previewVfs(): MemoryVfs {
   return previewVfsInstance;
 }
 
-function toBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
-  if (input instanceof Uint8Array) return input;
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
-  throw new FileError("InvalidOperation", "", "Expected Uint8Array or ArrayBuffer.");
-}
+const callVfsTransport: VfsCallTransport = <T>(method: string, args: unknown): Promise<T> =>
+  (isPreview
+    ? dispatchVfsMethod(previewVfs(), method, args, { author: "app" })
+    : callCapability<T>("vfs", method, args)) as Promise<T>;
 
-function normalizeReadBytes(raw: Uint8Array | ArrayBuffer): Uint8Array {
-  return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
-}
+const baseVfs = createVfsClient(callVfsTransport);
 
 export const vfs = Object.freeze({
-  async stat(ref: VfsRef): Promise<VfsEntry> {
-    if (isPreview) return previewVfs().stat(ref);
-    return callCapability<VfsEntry>("vfs", "stat", { ref });
-  },
-  async list(ref: VfsRef = "/"): Promise<VfsEntry[]> {
-    if (isPreview) return previewVfs().list(ref);
-    return callCapability<VfsEntry[]>("vfs", "list", { ref });
-  },
-  async walk(ref: VfsRef = "/"): Promise<VfsEntry[]> {
-    if (isPreview) return previewVfs().walk(ref);
-    return callCapability<VfsEntry[]>("vfs", "walk", { ref });
-  },
-  async readBytes(ref: VfsRef, limit?: number): Promise<Uint8Array> {
-    if (isPreview) return previewVfs().read(ref, limit).bytes;
-    const res = await callCapability<VfsReadResult>("vfs", "read", {
-      ref,
-      ...(limit !== undefined ? { limit } : {}),
-    });
-    return normalizeReadBytes(res.bytes);
-  },
-  async readText(ref: VfsRef, limit?: number): Promise<string> {
-    const bytes = await vfs.readBytes(ref, limit);
-    return textDecoder.decode(bytes);
-  },
-  async readRange(ref: VfsRef, start: number, length: number): Promise<VfsReadRangeResult> {
-    if (isPreview) return previewVfs().readRange(ref, start, length);
-    const res = await callCapability<VfsReadRangeResult>("vfs", "readRange", {
-      ref,
-      start,
-      length,
-    });
-    return { ...res, bytes: normalizeReadBytes(res.bytes) };
-  },
-  async writeBytes(
-    ref: VfsRef,
-    bytes: Uint8Array | ArrayBuffer,
-    options: VfsWriteOptions = {},
-  ): Promise<VfsEntry> {
-    const payload = toBytes(bytes);
-    if (isPreview) {
-      const applied = previewVfs().apply(
-        [
-          {
-            op: "write",
-            ref,
-            bytes: payload,
-            ...(options.ifVersion !== undefined ? { ifVersion: options.ifVersion } : {}),
-            parents: Boolean(options.parents),
-          },
-        ],
-        "app",
-      );
-      return applied.results[0]!;
-    }
-    return callCapability<VfsEntry>("vfs", "write", {
-      ref,
-      bytes: payload,
-      ...(options.ifVersion !== undefined ? { ifVersion: options.ifVersion } : {}),
-      parents: Boolean(options.parents),
-    });
-  },
-  async writeText(ref: VfsRef, text: string, options: VfsWriteOptions = {}): Promise<VfsEntry> {
-    return vfs.writeBytes(ref, textEncoder.encode(String(text)), options);
-  },
-  async mkdir(path: string, options: VfsMkdirOptions = {}): Promise<VfsEntry> {
-    if (isPreview) {
-      const applied = previewVfs().apply(
-        [{ op: "mkdir", path, parents: Boolean(options.parents) }],
-        "app",
-      );
-      return applied.results[0]!;
-    }
-    return callCapability<VfsEntry>("vfs", "mkdir", { path, parents: Boolean(options.parents) });
-  },
-  async rename(ref: VfsRef, name: string): Promise<VfsEntry> {
-    if (isPreview) {
-      const applied = previewVfs().apply([{ op: "rename", ref, name }], "app");
-      return applied.results[0]!;
-    }
-    return callCapability<VfsEntry>("vfs", "rename", { ref, name });
-  },
-  async move(ref: VfsRef, to: string, options: VfsMoveOptions = {}): Promise<VfsEntry> {
-    if (isPreview) {
-      const applied = previewVfs().apply(
-        [
-          {
-            op: "move",
-            ref,
-            to,
-            overwrite: Boolean(options.overwrite),
-            parents: Boolean(options.parents),
-          },
-        ],
-        "app",
-      );
-      return applied.results[0]!;
-    }
-    return callCapability<VfsEntry>("vfs", "move", {
-      ref,
-      to,
-      overwrite: Boolean(options.overwrite),
-      parents: Boolean(options.parents),
-    });
-  },
-  async copy(ref: VfsRef, to: string, options: VfsMoveOptions = {}): Promise<VfsEntry> {
-    if (isPreview) {
-      const applied = previewVfs().apply(
-        [
-          {
-            op: "copy",
-            ref,
-            to,
-            overwrite: Boolean(options.overwrite),
-            parents: Boolean(options.parents),
-          },
-        ],
-        "app",
-      );
-      return applied.results[0]!;
-    }
-    return callCapability<VfsEntry>("vfs", "copy", {
-      ref,
-      to,
-      overwrite: Boolean(options.overwrite),
-      parents: Boolean(options.parents),
-    });
-  },
-  async remove(ref: VfsRef, options: VfsRemoveOptions = {}): Promise<void> {
-    if (isPreview) {
-      previewVfs().apply(
-        [
-          {
-            op: "remove",
-            ref,
-            recursive: Boolean(options.recursive),
-            ...(options.ifVersion !== undefined ? { ifVersion: options.ifVersion } : {}),
-          },
-        ],
-        "app",
-      );
-      return;
-    }
-    await callCapability("vfs", "remove", {
-      ref,
-      recursive: Boolean(options.recursive),
-      ...(options.ifVersion !== undefined ? { ifVersion: options.ifVersion } : {}),
-    });
-  },
-  async apply(ops: readonly VfsOp[]): Promise<VfsApplyResult> {
-    if (isPreview) return previewVfs().apply(ops, "app");
-    return callCapability<VfsApplyResult>("vfs", "apply", { ops });
-  },
+  ...baseVfs,
   async history(ref: VfsRef): Promise<VfsRevision[]> {
-    if (isPreview) return previewVfs().history(ref);
-    return callCapability<VfsRevision[]>("vfs", "history", { ref });
-  },
-  async snapshot(): Promise<VfsSnapshot> {
-    if (isPreview) return previewVfs().snapshot();
-    return callCapability<VfsSnapshot>("vfs", "snapshot", {});
+    return callVfsTransport<VfsRevision[]>("history", { ref });
   },
   watch(listener: (event: VfsChangeEvent) => void): () => void {
     if (isPreview) return previewVfs().watch(listener);
@@ -622,7 +445,7 @@ export const vfs = Object.freeze({
     };
   },
   async toBlobUrl(ref: VfsRef, mediaType = "application/octet-stream"): Promise<VfsBlobUrl> {
-    const bytes = await vfs.readBytes(ref);
+    const bytes = await baseVfs.readBytes(ref);
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
     const blob = new Blob([copy], { type: mediaType });

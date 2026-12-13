@@ -1075,6 +1075,18 @@ test("AI runner checks #272 dataVersion guard before executing vfs_* host tool c
   try {
     await h.service.setGrant({ tabId: h.tabA.id, capability: "vfs", enabled: true });
     await h.service.setGrant({ tabId: h.tabA.id, capability: "ai", enabled: true });
+    await h.artifacts.appVfs.apply(
+      h.tabA.id,
+      [
+        {
+          op: "write",
+          ref: "/existing.txt",
+          bytes: new TextEncoder().encode("v1-live-data"),
+          parents: true,
+        },
+      ],
+      "person",
+    );
 
     // Bump app code meta.dataVersion to 2 while live app_data_state stays at 1 (mismatch).
     const snapshot = await h.artifacts.canvases.snapshot(h.tabA.id);
@@ -1107,11 +1119,11 @@ test("AI runner checks #272 dataVersion guard before executing vfs_* host tool c
     );
     expect(bumped.ok).toBe(true);
 
-    let observedToolError = "";
+    const observedToolErrors = new Map<string, string>();
     h.fake.setChatHandler((body, _req, res, idx) => {
-      const toolMsg = body.messages.find((m) => m.role === "tool");
+      const toolMsgs = body.messages.filter((m) => m.role === "tool");
       res.writeHead(200, { "Content-Type": "text/event-stream" });
-      if (!toolMsg) {
+      if (toolMsgs.length === 0) {
         res.write(
           sseChunk({
             id: `gen-vfs-${idx}`,
@@ -1122,7 +1134,16 @@ test("AI runner checks #272 dataVersion guard before executing vfs_* host tool c
                   tool_calls: [
                     {
                       index: 0,
-                      id: "call-vfs-mismatch",
+                      id: "call-vfs-read-mismatch",
+                      type: "function",
+                      function: {
+                        name: "vfs_read",
+                        arguments: JSON.stringify({ path: "/existing.txt" }),
+                      },
+                    },
+                    {
+                      index: 1,
+                      id: "call-vfs-write-mismatch",
                       type: "function",
                       function: {
                         name: "vfs_write",
@@ -1138,7 +1159,10 @@ test("AI runner checks #272 dataVersion guard before executing vfs_* host tool c
           }),
         );
       } else {
-        observedToolError = String(toolMsg.content);
+        for (const msg of toolMsgs) {
+          const callId = typeof msg.tool_call_id === "string" ? msg.tool_call_id : "";
+          observedToolErrors.set(callId, String(msg.content));
+        }
         res.write(
           sseChunk({
             id: `gen-vfs-done-${idx}`,
@@ -1155,15 +1179,18 @@ test("AI runner checks #272 dataVersion guard before executing vfs_* host tool c
       channel: h.channel,
       capability: "ai",
       method: "run",
-      args: { prompt: "Write to VFS", tools: ["vfs_write"] },
+      args: { prompt: "Read and write VFS", tools: ["vfs_read", "vfs_write"] },
     });
     expect(result.ok).toBe(true);
-    expect(observedToolError).toContain("App VFS access is paused");
-    expect(observedToolError).toContain("code expects data v2, while live data is at v1");
+    for (const callId of ["call-vfs-read-mismatch", "call-vfs-write-mismatch"]) {
+      const errText = observedToolErrors.get(callId) ?? "";
+      expect(errText).toContain("App VFS access is paused");
+      expect(errText).toContain("code expects data v2, while live data is at v1");
+    }
 
-    // Live VFS remains completely untouched.
+    // Live VFS remains completely untouched (only the seeded /existing.txt file).
     const liveFiles = await h.artifacts.appVfs.list(h.tabA.id, "/");
-    expect(liveFiles).toHaveLength(0);
+    expect(liveFiles.map((entry) => entry.path)).toEqual(["/existing.txt"]);
   } finally {
     await h.cleanup();
   }

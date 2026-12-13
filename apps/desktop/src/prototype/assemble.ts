@@ -78,13 +78,22 @@ export function startScreen(parts: PrototypeParts, asked?: string): string | und
   return [asked, parts.meta.defaultScreen].find((name) => name && names.includes(name)) ?? names[0];
 }
 
-const attribute = (value: string) =>
-  value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+export function escapeHtmlAttribute(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+}
+
 // Raw text ends at the first `</style` or `</script`, and `<!--` changes how a script is parsed.
-const styleText = (css: string) => css.replace(/<\/(style)/gi, "<\\/$1");
-const scriptText = (js: string) =>
-  js.replace(/<\/(script)/gi, "<\\/$1").replaceAll("<!--", "<\\x21--");
-const jsonText = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
+export function escapeStyleText(css: string): string {
+  return css.replace(/<\/(style)/gi, "<\\/$1");
+}
+
+export function escapeScriptText(js: string): string {
+  return js.replace(/<\/(script)/gi, "<\\/$1").replaceAll("<!--", "<\\x21--");
+}
+
+export function escapeJsonText(value: unknown): string {
+  return JSON.stringify(value).replaceAll("<", "\\u003c");
+}
 
 const SCHEMES = { system: "light dark", light: "light", dark: "dark" } as const;
 
@@ -127,39 +136,40 @@ export function assemblePrototypeHtml(
   const head = [
     '<meta charset="utf-8" />',
     '<meta name="viewport" content="width=device-width, initial-scale=1" />',
-    `<meta name="scope-channel" content="${attribute(channel)}" />`,
+    `<meta name="scope-channel" content="${escapeHtmlAttribute(channel)}" />`,
     ...(camera ? ['<meta name="scope-camera" content="1" />'] : []),
     ...(preview ? ['<meta name="scope-preview" content="1" />'] : []),
-    `<script type="importmap">${jsonText({ imports })}</script>`,
-    `<script type="application/json" id="scope-window-context">${jsonText(windowContext)}</script>`,
-    `<script type="application/json" id="scope-capabilities-init">${jsonText(capabilities)}</script>`,
+    `<script type="importmap">${escapeJsonText({ imports })}</script>`,
+    `<script type="application/json" id="scope-window-context">${escapeJsonText(windowContext)}</script>`,
+    `<script type="application/json" id="scope-capabilities-init">${escapeJsonText(capabilities)}</script>`,
     "<style>[data-prototype-screen][hidden] { display: none !important; }</style>",
     ...(parts.meta.useDefaultStyles
-      ? [`<link rel="stylesheet" href="${attribute(`${assetBaseUrl}web.css`)}" />`]
+      ? [`<link rel="stylesheet" href="${escapeHtmlAttribute(`${assetBaseUrl}web.css`)}" />`]
       : []),
     ...parts.styles.map(
-      (style) => `<style data-record="${attribute(style.name)}">${styleText(style.css)}</style>`,
+      (style) =>
+        `<style data-record="${escapeHtmlAttribute(style.name)}">${escapeStyleText(style.css)}</style>`,
     ),
-    `<script type="module" src="${attribute(`${assetBaseUrl}web.js`)}"></script>`,
-    `<script type="module" src="${attribute(`${assetBaseUrl}runtime.js`)}"></script>`,
-    `<script type="module" src="${attribute(`${assetBaseUrl}${appModule}`)}"></script>`,
+    `<script type="module" src="${escapeHtmlAttribute(`${assetBaseUrl}web.js`)}"></script>`,
+    `<script type="module" src="${escapeHtmlAttribute(`${assetBaseUrl}runtime.js`)}"></script>`,
+    `<script type="module" src="${escapeHtmlAttribute(`${assetBaseUrl}${appModule}`)}"></script>`,
   ];
   const body = [
     ...parts.screens.map(
       (screen) =>
-        `<div data-prototype-screen="${attribute(screen.name)}"${
+        `<div data-prototype-screen="${escapeHtmlAttribute(screen.name)}"${
           screen.name === shown ? "" : " hidden"
         }>${screen.html}</div>`,
     ),
     ...parts.data.map(
       (data) =>
-        `<script type="application/json" data-prototype-data="${attribute(data.name)}">${jsonText(
+        `<script type="application/json" data-prototype-data="${escapeHtmlAttribute(data.name)}">${escapeJsonText(
           data.json,
         )}</script>`,
     ),
     ...parts.scripts.map(
       (script) =>
-        `<script type="module" data-record="${attribute(script.name)}">${scriptText(script.js)}</script>`,
+        `<script type="module" data-record="${escapeHtmlAttribute(script.name)}">${escapeScriptText(script.js)}</script>`,
     ),
   ];
   return [
