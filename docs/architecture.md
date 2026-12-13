@@ -801,9 +801,9 @@ change and delete feeds, previews files safely through `renderer/file-views.tsx`
 VFS IPCs (`author: "person"` in both `app_vfs_revisions` and `app_capability_log`)
 for creation, inline `ifVersion`-checked edits, rename, delete, export via native
 save dialog, revision history, and one-click `restore` from Recently Deleted. Its
-UI & Errors tab surfaces live uncaught errors from main and floating frames,
+UI & Errors tab surfaces live uncaught errors from main and floating frames and
 queries `prototype:snapshot` over the validated channel nonce for live `ui-sdk`
-component inspection, and displays live UI drive events. Canvas sketches
+component inspection. Canvas sketches
 and offscreen `runFrame` executions run in preview mode (`isPreview === true`),
 run an ephemeral in-memory VFS (optionally seeded from a `data` record named
 `vfs`), never register with main, and never write to `app_capability_log` or

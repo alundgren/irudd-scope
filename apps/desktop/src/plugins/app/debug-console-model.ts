@@ -44,17 +44,146 @@ export type AppUiSnapshotItem = {
   readonly [key: string]: unknown;
 };
 
-export type AppUiDriveEvent = {
-  readonly id: string;
-  readonly timestamp: number;
-  readonly actor: string;
-  readonly action: string;
-  readonly ref?: string;
-  readonly tool?: string;
-  readonly status: "ok" | "denied" | "error";
-  readonly detail?: string | null;
-  readonly causeId?: string | null;
-};
+export const MAX_RUNTIME_ERROR_MESSAGE_CHARS = 2_000;
+const MAX_UI_SNAPSHOT_ITEMS = 1_000;
+const MAX_SNAPSHOT_ACTIONS = 50;
+const MAX_SNAPSHOT_EXTRA_KEYS = 20;
+const MAX_SNAPSHOT_TEXT_CHARS = 500;
+const MAX_SNAPSHOT_VALUE_CHARS = 200;
+const MAX_COMPONENT_STATE_CHARS = 400;
+const FORBIDDEN_SNAPSHOT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const META_SNAPSHOT_KEYS = new Set([
+  "ref",
+  "component",
+  "label",
+  "row",
+  "section",
+  "confirm",
+  "offPage",
+  "pending",
+  "error",
+  "actions",
+  "items",
+  "more",
+  "text",
+  "buttons",
+  "source",
+]);
+
+function truncateText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, Math.max(1, maxChars - 1))}…`;
+}
+
+/** Formats and bounds an untrusted frame error payload for display in the console. */
+export function formatRuntimeErrorMessage(raw: unknown): string {
+  let text: string;
+  if (typeof raw === "string") {
+    text = raw;
+  } else if (raw === undefined) {
+    text = "Unknown error";
+  } else if (typeof raw === "number" || typeof raw === "boolean" || typeof raw === "bigint") {
+    text = String(raw);
+  } else if (raw === null) {
+    text = "null";
+  } else {
+    try {
+      text = JSON.stringify(raw) ?? Object.prototype.toString.call(raw);
+    } catch {
+      text = Object.prototype.toString.call(raw);
+    }
+  }
+  return truncateText(text, MAX_RUNTIME_ERROR_MESSAGE_CHARS);
+}
+
+function sanitizeSnapshotValue(value: unknown, depth = 0): unknown {
+  if (value === null || typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
+  if (typeof value === "bigint") return truncateText(value.toString(), MAX_SNAPSHOT_VALUE_CHARS);
+  if (typeof value === "string") return truncateText(value, MAX_SNAPSHOT_VALUE_CHARS);
+  if (typeof value !== "object") return undefined;
+  if (Array.isArray(value)) {
+    if (depth >= 2) return "[…]";
+    const items: unknown[] = [];
+    const limit = Math.min(value.length, 10);
+    for (let i = 0; i < limit; i++) {
+      const cleaned = sanitizeSnapshotValue(value[i], depth + 1);
+      if (cleaned !== undefined) items.push(cleaned);
+    }
+    return items;
+  }
+  if (depth >= 2) return "{…}";
+  const record: Record<string, unknown> = {};
+  let count = 0;
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (FORBIDDEN_SNAPSHOT_KEYS.has(key)) continue;
+    const cleaned = sanitizeSnapshotValue(entry, depth + 1);
+    if (cleaned === undefined) continue;
+    record[truncateText(key, 64)] = cleaned;
+    count += 1;
+    if (count >= 10) break;
+  }
+  return record;
+}
+
+/**
+ * Runtime-validates untrusted `prototype:snapshot` payloads from an app frame,
+ * dropping malformed entries and bounding strings/nested values before rendering.
+ */
+export function parseUiSnapshotItems(raw: unknown): AppUiSnapshotItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: AppUiSnapshotItem[] = [];
+  const limit = Math.min(raw.length, MAX_UI_SNAPSHOT_ITEMS);
+  for (let i = 0; i < limit; i++) {
+    const candidate = raw[i];
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
+    const rec = candidate as Record<string, unknown>;
+    if (typeof rec.ref !== "string" || rec.ref.trim().length === 0) continue;
+    if (typeof rec.component !== "string" || rec.component.trim().length === 0) continue;
+
+    const actions: string[] = [];
+    if (Array.isArray(rec.actions)) {
+      for (const action of rec.actions) {
+        if (typeof action !== "string") continue;
+        actions.push(truncateText(action, 100));
+        if (actions.length >= MAX_SNAPSHOT_ACTIONS) break;
+      }
+    }
+
+    const item: Record<string, unknown> = {
+      ref: truncateText(rec.ref, 200),
+      component: truncateText(rec.component, 120),
+      actions,
+    };
+    if (typeof rec.label === "string")
+      item.label = truncateText(rec.label, MAX_SNAPSHOT_TEXT_CHARS);
+    if (typeof rec.row === "string") item.row = truncateText(rec.row, MAX_SNAPSHOT_TEXT_CHARS);
+    if (typeof rec.section === "string") {
+      item.section = truncateText(rec.section, MAX_SNAPSHOT_TEXT_CHARS);
+    }
+    if (typeof rec.confirm === "string") {
+      item.confirm = truncateText(rec.confirm, MAX_SNAPSHOT_TEXT_CHARS);
+    }
+    if (typeof rec.error === "string")
+      item.error = truncateText(rec.error, MAX_SNAPSHOT_TEXT_CHARS);
+    if (typeof rec.offPage === "boolean") item.offPage = rec.offPage;
+    if (typeof rec.pending === "boolean") item.pending = rec.pending;
+
+    let extraKeys = 0;
+    for (const [key, value] of Object.entries(rec)) {
+      if (META_SNAPSHOT_KEYS.has(key) || FORBIDDEN_SNAPSHOT_KEYS.has(key)) continue;
+      if (value === undefined) continue;
+      const cleaned = sanitizeSnapshotValue(value, 0);
+      if (cleaned === undefined) continue;
+      item[truncateText(key, 64)] = cleaned;
+      extraKeys += 1;
+      if (extraKeys >= MAX_SNAPSHOT_EXTRA_KEYS) break;
+    }
+
+    items.push(item as AppUiSnapshotItem);
+  }
+  return items;
+}
 
 export const ROUTINE_READ_METHODS: ReadonlySet<string> = new Set([
   "stat",
@@ -193,6 +322,8 @@ export function buildActivityRows(
       if (prev && prev.routineRead && lastSignature === signature) {
         rows[rows.length - 1] = {
           ...prev,
+          // Keep the oldest entry ID in the run as the row key so expanding stays stable as new repeats arrive.
+          key: String(entry.id),
           count: prev.count + 1,
           earliestAt: Math.min(prev.earliestAt, entry.createdAt),
         };
@@ -250,7 +381,7 @@ export function applyVfsChangeEvent(
   }
   const { change } = event;
   if (change.kind === "moved" && change.entry.folder) {
-    return { seq: event.seq, entries: [...current.entries], needsReload: true };
+    return { seq: current.seq, entries: [...current.entries], needsReload: true };
   }
   if (change.kind === "deleted" && change.folder) {
     const prefix = `${change.path}/`;
@@ -323,8 +454,8 @@ export function buildVisibleVfsRows(
   return rows;
 }
 
-const MAX_PREVIEW_TEXT_BYTES = 2 * 1024 * 1024;
-const MAX_PREVIEW_IMAGE_BYTES = 8 * 1024 * 1024;
+export const MAX_PREVIEW_TEXT_BYTES = 2 * 1024 * 1024;
+export const MAX_PREVIEW_IMAGE_BYTES = 8 * 1024 * 1024;
 
 const SAFE_IMAGE_MEDIA: Record<string, string> = {
   png: "image/png",
@@ -334,6 +465,21 @@ const SAFE_IMAGE_MEDIA: Record<string, string> = {
   webp: "image/webp",
   avif: "image/avif",
 };
+
+function pathExtension(path: string): string {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
+/** Returns the maximum byte size the Files tab will fetch over IPC for previewing a path. */
+export function vfsPreviewReadLimit(path: string): { limit: number; isImage: boolean } {
+  const isImage = pathExtension(path) in SAFE_IMAGE_MEDIA;
+  return {
+    limit: isImage ? MAX_PREVIEW_IMAGE_BYTES : MAX_PREVIEW_TEXT_BYTES,
+    isImage,
+  };
+}
 
 export function looksLikeUtf8Text(bytes: Uint8Array): boolean {
   const sampleLen = Math.min(bytes.byteLength, 8000);
@@ -357,9 +503,7 @@ export function vfsPreviewKind(
   path: string,
   bytes: Uint8Array,
 ): { kind: "markdown" | "image" | "text" | "binary"; mediaType: string; editable: boolean } {
-  const name = path.slice(path.lastIndexOf("/") + 1);
-  const dot = name.lastIndexOf(".");
-  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  const ext = pathExtension(path);
 
   const imageMedia = SAFE_IMAGE_MEDIA[ext];
   if (imageMedia && bytes.byteLength <= MAX_PREVIEW_IMAGE_BYTES) {
@@ -381,23 +525,18 @@ export function formatByteSize(size: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MiB`;
 }
 
-const META_SNAPSHOT_KEYS = new Set([
-  "ref",
-  "component",
-  "label",
-  "row",
-  "section",
-  "confirm",
-  "offPage",
-  "pending",
-  "error",
-  "actions",
-  "items",
-  "more",
-  "text",
-  "buttons",
-  "source",
-]);
+function safeBoundedJson(value: unknown, maxChars: number): string {
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+    return truncateText(String(value), maxChars);
+  }
+  if (value === null) return "null";
+  try {
+    const serialized = JSON.stringify(value);
+    return truncateText(serialized ?? Object.prototype.toString.call(value), maxChars);
+  } catch {
+    return truncateText(Object.prototype.toString.call(value), maxChars);
+  }
+}
 
 /** Summarizes the live value/state fields on a ui-sdk `AgentComponent`. */
 export function formatComponentState(item: AppUiSnapshotItem): string {
@@ -405,14 +544,14 @@ export function formatComponentState(item: AppUiSnapshotItem): string {
   for (const [key, value] of Object.entries(item)) {
     if (META_SNAPSHOT_KEYS.has(key) || value === undefined) continue;
     if (key === "value") {
-      parts.push(JSON.stringify(value));
+      parts.push(safeBoundedJson(value, MAX_SNAPSHOT_VALUE_CHARS));
     } else if (typeof value === "boolean") {
       parts.push(`${key}=${value ? "true" : "false"}`);
     } else if (typeof value === "number" || typeof value === "string") {
-      parts.push(`${key}=${value}`);
+      parts.push(`${key}=${truncateText(String(value), MAX_SNAPSHOT_VALUE_CHARS)}`);
     } else if (value !== null) {
-      parts.push(`${key}=${JSON.stringify(value)}`);
+      parts.push(`${key}=${safeBoundedJson(value, MAX_SNAPSHOT_VALUE_CHARS)}`);
     }
   }
-  return parts.join(" · ");
+  return truncateText(parts.join(" · "), MAX_COMPONENT_STATE_CHARS);
 }

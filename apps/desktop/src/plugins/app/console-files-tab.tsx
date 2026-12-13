@@ -36,14 +36,21 @@ import {
   formatByteSize,
   formatTimestamp,
   vfsPreviewKind,
+  vfsPreviewReadLimit,
 } from "./debug-console-model.ts";
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
+const LIVE_PREVIEW_RELOAD_DEBOUNCE_MS = 150;
 
 type FilePreviewState =
   | { readonly status: "idle" }
   | { readonly status: "loading" }
+  | {
+      readonly status: "too-large";
+      readonly entry: VfsEntry;
+      readonly limit: number;
+    }
   | {
       readonly status: "loaded";
       readonly entry: VfsEntry;
@@ -64,6 +71,7 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
     readonly kind: "failure" | "warning" | "info";
     readonly text: string;
     readonly canReload?: boolean;
+    readonly pendingSwitchId?: number;
   } | null>(null);
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -78,7 +86,9 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
   // Inline text edit state
   const [editing, setEditing] = useState(false);
   const [draftText, setDraftText] = useState("");
+  const [initialDraftText, setInitialDraftText] = useState("");
   const [editVersion, setEditVersion] = useState<number>(0);
+  const dirty = editing && draftText !== initialDraftText;
 
   // Inline rename state
   const [renaming, setRenaming] = useState(false);
@@ -93,6 +103,9 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
     () => snapshot.entries.find((entry) => entry.id === selectedId) ?? null,
     [snapshot.entries, selectedId],
   );
+  const snapshotRef = useRef<VfsSnapshot>({ seq: 0, entries: [] });
+  const activeTabIdRef = useRef(tabId);
+  activeTabIdRef.current = tabId;
   const selectedRef = useRef<VfsEntry | null>(null);
   selectedRef.current = selectedEntry;
   const editingRef = useRef(editing);
@@ -101,35 +114,62 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
   historyOpenRef.current = historyOpen;
   const pendingEditIdRef = useRef<number | null>(null);
   const loadGenRef = useRef(0);
+  const historyGenRef = useRef(0);
+  const liveReloadTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pendingLiveReloadRef = useRef<VfsEntry | null>(null);
+
+  const cancelLiveReload = useCallback(() => {
+    if (liveReloadTimerRef.current !== undefined) {
+      clearTimeout(liveReloadTimerRef.current);
+      liveReloadTimerRef.current = undefined;
+    }
+    pendingLiveReloadRef.current = null;
+  }, []);
 
   const loadSnapshot = useCallback(async () => {
     setTreeError("");
     const result = await window.scope.appVfsSnapshot(tabId);
+    if (activeTabIdRef.current !== tabId) return;
     if (!result.ok) {
       setTreeError(result.error);
       setLoading(false);
       return;
     }
+    if (result.result.seq < snapshotRef.current.seq) {
+      setLoading(false);
+      return;
+    }
+    snapshotRef.current = result.result;
     setSnapshot(result.result);
     setLoading(false);
   }, [tabId]);
 
   const loadDeletes = useCallback(async () => {
     const result = await window.scope.appVfsRecentDeletes(tabId);
+    if (activeTabIdRef.current !== tabId) return;
     if (result.ok) setRecentDeletes(result.result);
   }, [tabId]);
 
   const loadFilePreview = useCallback(
     async (entry: VfsEntry) => {
+      const gen = ++loadGenRef.current;
       if (entry.folder) {
         setPreview({ status: "idle" });
         return;
       }
-      const gen = ++loadGenRef.current;
+      const { limit } = vfsPreviewReadLimit(entry.path);
+      if (entry.size > limit) {
+        setPreview({ status: "too-large", entry, limit });
+        return;
+      }
       setPreview({ status: "loading" });
-      const result = await window.scope.appVfsRead({ tabId, ref: { id: entry.id } });
-      if (gen !== loadGenRef.current) return;
+      const result = await window.scope.appVfsRead({ tabId, ref: { id: entry.id }, limit });
+      if (gen !== loadGenRef.current || activeTabIdRef.current !== tabId) return;
       if (!result.ok) {
+        if (result.code === "FileTooLarge") {
+          setPreview({ status: "too-large", entry, limit });
+          return;
+        }
         setPreview({ status: "error", message: result.error });
         return;
       }
@@ -155,20 +195,50 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
 
   const loadHistory = useCallback(
     async (entryId: number) => {
+      const gen = ++historyGenRef.current;
       setHistoryLoading(true);
       const result = await window.scope.appVfsHistory({ tabId, ref: { id: entryId } });
+      if (gen !== historyGenRef.current || activeTabIdRef.current !== tabId) return;
       setHistoryLoading(false);
       if (result.ok) setHistoryItems([...result.result].reverse());
     },
     [tabId],
   );
 
+  const scheduleLiveReload = useCallback(
+    (entry: VfsEntry) => {
+      pendingLiveReloadRef.current = entry;
+      if (liveReloadTimerRef.current !== undefined) {
+        clearTimeout(liveReloadTimerRef.current);
+      }
+      liveReloadTimerRef.current = setTimeout(() => {
+        liveReloadTimerRef.current = undefined;
+        const latest = pendingLiveReloadRef.current;
+        pendingLiveReloadRef.current = null;
+        if (!latest || activeTabIdRef.current !== tabId) return;
+        if (selectedRef.current?.id !== latest.id || editingRef.current) return;
+        void loadFilePreview(latest);
+        if (historyOpenRef.current) void loadHistory(latest.id);
+      }, LIVE_PREVIEW_RELOAD_DEBOUNCE_MS);
+    },
+    [tabId, loadFilePreview, loadHistory],
+  );
+
   useEffect(() => {
     let active = true;
+    activeTabIdRef.current = tabId;
+    cancelLiveReload();
+    loadGenRef.current += 1;
+    historyGenRef.current += 1;
+    const emptySnapshot: VfsSnapshot = { seq: 0, entries: [] };
+    snapshotRef.current = emptySnapshot;
+    setSnapshot(emptySnapshot);
     setLoading(true);
     setTreeError("");
     setSelectedId(null);
     setEditing(false);
+    setDraftText("");
+    setInitialDraftText("");
     setRenaming(false);
     setHistoryOpen(false);
     setHistoryItems([]);
@@ -176,20 +246,26 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
 
     const stopChanges = window.scope.onAppVfsChanged((payload) => {
       if (!active || payload.tabId !== tabId) return;
-      let needsReload = false;
-      setSnapshot((prev) => {
-        const applied = applyVfsChangeEvent(prev, payload.event);
-        needsReload = applied.needsReload;
-        return { seq: applied.seq, entries: applied.entries };
-      });
-      if (needsReload) void loadSnapshot();
+      const applied = applyVfsChangeEvent(snapshotRef.current, payload.event);
+      const nextSnapshot: VfsSnapshot = { seq: applied.seq, entries: applied.entries };
+      snapshotRef.current = nextSnapshot;
+      setSnapshot(nextSnapshot);
+      if (applied.needsReload) void loadSnapshot();
 
       const currentSelected = selectedRef.current;
       const change = payload.event.change;
       if (currentSelected) {
-        if (change.kind === "deleted" && change.id === currentSelected.id) {
+        if (
+          change.kind === "deleted" &&
+          (change.id === currentSelected.id ||
+            (change.folder && currentSelected.path.startsWith(`${change.path}/`)))
+        ) {
+          cancelLiveReload();
+          loadGenRef.current += 1;
           setSelectedId(null);
           setEditing(false);
+          setDraftText("");
+          setInitialDraftText("");
           setRenaming(false);
           setPreview({ status: "idle" });
         } else if (
@@ -197,15 +273,16 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
           change.entry.id === currentSelected.id
         ) {
           if (editingRef.current) {
+            cancelLiveReload();
             setActionNotice({
               kind: "warning",
               text: `This file was updated to v${change.entry.version} while you were editing. Saving will check for conflicts.`,
               canReload: true,
             });
+            if (historyOpenRef.current) void loadHistory(change.entry.id);
           } else {
-            void loadFilePreview(change.entry);
+            scheduleLiveReload(change.entry);
           }
-          if (historyOpenRef.current) void loadHistory(change.entry.id);
         }
       }
     });
@@ -219,16 +296,23 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
 
     return () => {
       active = false;
+      cancelLiveReload();
+      loadGenRef.current += 1;
+      historyGenRef.current += 1;
       stopChanges();
       stopDeleted();
     };
-  }, [tabId, loadSnapshot, loadDeletes, loadFilePreview, loadHistory]);
+  }, [tabId, cancelLiveReload, loadSnapshot, loadDeletes, loadHistory, scheduleLiveReload]);
 
   useEffect(() => {
+    cancelLiveReload();
     setRenaming(false);
     setActionNotice(null);
     if (!selectedEntry) {
+      loadGenRef.current += 1;
       setEditing(false);
+      setDraftText("");
+      setInitialDraftText("");
       setPreview({ status: "idle" });
       setHistoryItems([]);
       return;
@@ -237,16 +321,20 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
       pendingEditIdRef.current = null;
       setEditing(true);
       setDraftText("");
+      setInitialDraftText("");
       setEditVersion(selectedEntry.version);
     } else {
       setEditing(false);
+      setDraftText("");
+      setInitialDraftText("");
     }
     if (!selectedEntry.folder) {
       void loadFilePreview(selectedEntry);
     } else {
+      loadGenRef.current += 1;
       setPreview({ status: "idle" });
     }
-  }, [selectedEntry?.id, selectedEntry?.folder, loadFilePreview]);
+  }, [selectedEntry?.id, selectedEntry?.folder, cancelLiveReload, loadFilePreview]);
 
   useEffect(() => {
     if (historyOpen && selectedEntry) {
@@ -314,10 +402,18 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
       await loadSnapshot();
       const created = result.result.results[0];
       if (created) {
-        if (!created.folder) {
-          pendingEditIdRef.current = created.id;
+        if (dirty && selectedEntry) {
+          setActionNotice({
+            kind: "warning",
+            text: `Created ${created.path}. Save or discard edits to ${selectedEntry.path} before switching.`,
+            pendingSwitchId: created.id,
+          });
+        } else {
+          if (!created.folder) {
+            pendingEditIdRef.current = created.id;
+          }
+          setSelectedId(created.id);
         }
-        setSelectedId(created.id);
       }
     } catch (failure) {
       setActionNotice({
@@ -329,15 +425,39 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
     }
   }
 
+  function handleSelectEntry(nextId: number) {
+    if (nextId === selectedId) return;
+    if (dirty && selectedEntry) {
+      setActionNotice({
+        kind: "warning",
+        text: `You have unsaved edits to ${selectedEntry.path}. Save or discard them before switching.`,
+        pendingSwitchId: nextId,
+      });
+      return;
+    }
+    setSelectedId(nextId);
+  }
+
+  function handleDiscardAndSwitch(nextId: number) {
+    setEditing(false);
+    setDraftText("");
+    setInitialDraftText("");
+    setActionNotice(null);
+    setSelectedId(nextId);
+  }
+
   function startEditing() {
     if (preview.status !== "loaded" || !preview.editable) return;
-    setDraftText(textDecoder.decode(preview.bytes));
+    cancelLiveReload();
+    const decoded = textDecoder.decode(preview.bytes);
+    setInitialDraftText(decoded);
+    setDraftText(decoded);
     setEditVersion(preview.entry.version);
     setEditing(true);
     setActionNotice(null);
   }
 
-  async function handleSaveEdit() {
+  async function handleSaveEdit(switchToId?: number) {
     if (!selectedEntry || selectedEntry.folder || !editing) return;
     setBusy(true);
     setActionNotice(null);
@@ -368,8 +488,11 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
       }
       const updated = result.result.results[0];
       setEditing(false);
+      setInitialDraftText(draftText);
       setActionNotice(null);
-      if (updated) {
+      if (switchToId !== undefined) {
+        setSelectedId(switchToId);
+      } else if (updated) {
         await loadFilePreview(updated);
         if (historyOpen) await loadHistory(updated.id);
       }
@@ -386,6 +509,8 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
   async function handleReloadLatest() {
     if (!selectedEntry || selectedEntry.folder) return;
     setEditing(false);
+    setDraftText("");
+    setInitialDraftText("");
     setActionNotice(null);
     await loadFilePreview(selectedEntry);
     if (historyOpen) await loadHistory(selectedEntry.id);
@@ -447,8 +572,12 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
         setActionNotice({ kind: "failure", text: result.error });
         return;
       }
+      cancelLiveReload();
+      loadGenRef.current += 1;
       setSelectedId(null);
       setEditing(false);
+      setDraftText("");
+      setInitialDraftText("");
       setRenaming(false);
       await Promise.all([loadSnapshot(), loadDeletes()]);
     } catch (failure) {
@@ -494,7 +623,7 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
       }
       await Promise.all([loadSnapshot(), loadDeletes()]);
       const restored = result.result.results[0];
-      if (restored) setSelectedId(restored.id);
+      if (restored && !dirty) setSelectedId(restored.id);
     } catch (failure) {
       setActionNotice({
         kind: "failure",
@@ -615,7 +744,7 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
                     type="button"
                     className="app-console-tree-select"
                     data-vfs-path={entry.path}
-                    onClick={() => setSelectedId(entry.id)}
+                    onClick={() => handleSelectEntry(entry.id)}
                   >
                     {entry.folder ? (
                       isCollapsed ? (
@@ -693,20 +822,41 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
             ) : (
               <TriangleAlert aria-hidden="true" />
             )}
-            <span>{actionNotice.text}</span>
-            {actionNotice.canReload && (
-              <Button size="xs" variant="outline" onClick={() => void handleReloadLatest()}>
-                Reload latest
+            <span className="app-console-notice-text">{actionNotice.text}</span>
+            <span className="app-console-notice-actions">
+              {actionNotice.canReload && (
+                <Button size="xs" variant="outline" onClick={() => void handleReloadLatest()}>
+                  Reload latest
+                </Button>
+              )}
+              {actionNotice.pendingSwitchId !== undefined && (
+                <>
+                  <Button
+                    size="xs"
+                    disabled={busy}
+                    onClick={() => void handleSaveEdit(actionNotice.pendingSwitchId)}
+                  >
+                    Save and switch
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => handleDiscardAndSwitch(actionNotice.pendingSwitchId!)}
+                  >
+                    Discard and switch
+                  </Button>
+                </>
+              )}
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label="Dismiss notice"
+                onClick={() => setActionNotice(null)}
+              >
+                <X aria-hidden="true" />
               </Button>
-            )}
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label="Dismiss notice"
-              onClick={() => setActionNotice(null)}
-            >
-              <X aria-hidden="true" />
-            </Button>
+            </span>
           </div>
         )}
 
@@ -749,6 +899,8 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
                       disabled={busy}
                       onClick={() => {
                         setEditing(false);
+                        setDraftText("");
+                        setInitialDraftText("");
                         setActionNotice(null);
                       }}
                     >
@@ -873,6 +1025,16 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
                   <p className="app-console-empty" role="status">
                     Reading file…
                   </p>
+                ) : preview.status === "too-large" ? (
+                  <div className="app-console-empty" role="status">
+                    <p>
+                      File is too large to preview ({formatByteSize(preview.entry.size)}; limit{" "}
+                      {formatByteSize(preview.limit)}).
+                    </p>
+                    <Button size="xs" disabled={busy} onClick={() => void handleExportSelected()}>
+                      <Download aria-hidden="true" /> Export
+                    </Button>
+                  </div>
                 ) : preview.status === "error" ? (
                   <div className="fm-notice fm-notice--failure app-console-notice" role="alert">
                     <OctagonAlert aria-hidden="true" />
@@ -884,9 +1046,16 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
                     fallback={
                       <div className="app-console-empty" role="status">
                         <p>
-                          Binary file ({formatByteSize(preview.entry.size)}). Use Export to save a
-                          copy to your computer.
+                          Binary file ({formatByteSize(preview.entry.size)}) cannot be previewed.
+                          Save a copy to your computer to open it.
                         </p>
+                        <Button
+                          size="xs"
+                          disabled={busy}
+                          onClick={() => void handleExportSelected()}
+                        >
+                          <Download aria-hidden="true" /> Export
+                        </Button>
                       </div>
                     }
                   />

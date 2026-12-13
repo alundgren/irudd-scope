@@ -58,7 +58,7 @@ import type { TabContext } from "../api.ts";
 import { AppTabState, type AppMode } from "./contract.ts";
 import { AppCapabilitiesPopover } from "./capabilities-popover.tsx";
 import { AppDebugConsole } from "./debug-console.tsx";
-import type { AppRuntimeError, AppUiDriveEvent, AppUiSnapshotItem } from "./debug-console-model.ts";
+import type { AppRuntimeError, AppUiSnapshotItem } from "./debug-console-model.ts";
 import {
   appFrameName,
   grantBooleanMap,
@@ -172,7 +172,7 @@ function AppStage({
   currentScreen,
   consoleOpen,
   runtimeErrors,
-  driveEvents,
+  mainFrameReadyVersion,
   chatOpen,
   chatPanel,
   onMainFrameLoad,
@@ -204,7 +204,7 @@ function AppStage({
   currentScreen: string | undefined;
   consoleOpen: boolean;
   runtimeErrors: readonly AppRuntimeError[];
-  driveEvents: readonly AppUiDriveEvent[];
+  mainFrameReadyVersion: number;
   chatOpen: boolean;
   chatPanel: ChatPanelState;
   onMainFrameLoad: () => void;
@@ -345,8 +345,9 @@ function AppStage({
                   tabId={tabId}
                   vfsGranted={Boolean(capabilityFlags.vfs)}
                   currentScreen={currentScreen}
+                  frameKey={frameKey}
+                  frameReadyVersion={mainFrameReadyVersion}
                   errors={runtimeErrors}
-                  driveEvents={driveEvents}
                   onClearErrors={onClearErrors}
                   onRequestSnapshot={onRequestSnapshot}
                   onClose={onCloseConsole}
@@ -682,7 +683,7 @@ export function AppView({
         currentScreen={currentScreenName}
         consoleOpen={consoleOpen}
         runtimeErrors={capabilitiesHost.runtimeErrors}
-        driveEvents={capabilitiesHost.driveEvents}
+        mainFrameReadyVersion={capabilitiesHost.mainFrameReadyVersion}
         chatOpen={chatOpen}
         chatPanel={chatPanel}
         onMainFrameLoad={capabilitiesHost.onMainFrameLoad}

@@ -11,10 +11,14 @@ import {
   isCapabilityId,
 } from "../../capabilities/registry.ts";
 import { MAX_VFS_BATCH_BYTES } from "../../capabilities/vfs/paths.ts";
-import type { AppRuntimeError, AppUiDriveEvent, AppUiSnapshotItem } from "./debug-console-model.ts";
+import {
+  formatRuntimeErrorMessage,
+  parseUiSnapshotItems,
+  type AppRuntimeError,
+  type AppUiSnapshotItem,
+} from "./debug-console-model.ts";
 
 const RUNTIME_ERROR_LIMIT = 100;
-const DRIVE_EVENT_LIMIT = 200;
 const SNAPSHOT_TIMEOUT_MS = 5_000;
 
 export { appFrameName };
@@ -156,7 +160,7 @@ export function useAppCapabilitiesHost({
   const [linkToast, setLinkToast] = useState("");
   const [confirmations, setConfirmations] = useState<ConfirmationPrompt[]>([]);
   const [runtimeErrors, setRuntimeErrors] = useState<AppRuntimeError[]>([]);
-  const [driveEvents, setDriveEvents] = useState<AppUiDriveEvent[]>([]);
+  const [mainFrameReadyVersion, setMainFrameReadyVersion] = useState(0);
 
   const framesRef = useRef(new Map<string, FrameEntry>());
   const windowsRef = useRef<AppFloatingWindow[]>([]);
@@ -288,6 +292,11 @@ export function useAppCapabilitiesHost({
     framesRef.current.set("main", entry);
     return () => {
       if (framesRef.current.get("main") === entry) framesRef.current.delete("main");
+      for (const pending of pendingSnapshotsRef.current.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error("App frame reloaded."));
+      }
+      pendingSnapshotsRef.current.clear();
       void window.scope.unregisterAppFrame({ tabId, channel: mainChannel }).catch(() => {});
     };
   }, [tabId, mainChannel, mainFrame]);
@@ -308,17 +317,6 @@ export function useAppCapabilitiesHost({
       closeAllWindows();
     };
   }, [closeAllWindows]);
-
-  useEffect(() => {
-    const onDriveEvent = (event: Event) => {
-      const detail = (event as CustomEvent<{ tabId?: string; event?: AppUiDriveEvent }>).detail;
-      if (detail?.tabId !== tabId || !detail.event) return;
-      const item = detail.event;
-      setDriveEvents((prev) => [item, ...prev].slice(0, DRIVE_EVENT_LIMIT));
-    };
-    window.addEventListener("scope:app-drive-event", onDriveEvent);
-    return () => window.removeEventListener("scope:app-drive-event", onDriveEvent);
-  }, [tabId]);
 
   const onMainFrameLoad = useCallback(() => {
     const entry = framesRef.current.get("main");
@@ -503,6 +501,9 @@ export function useAppCapabilitiesHost({
       if (data.type === "prototype:ready") {
         postGrants(entry, grantBooleanMap(snapshotRef.current));
         void ensureRegistered(entry);
+        if (entry.windowId === "main") {
+          setMainFrameReadyVersion((version) => version + 1);
+        }
         return;
       }
       if (data.type === "prototype:error") {
@@ -511,17 +512,11 @@ export function useAppCapabilitiesHost({
             ? "Main frame"
             : (windowsRef.current.find((w) => w.id === entry.windowId)?.title ??
               `Window ${entry.windowId.slice(0, 8)}`);
-        const message =
-          typeof data.message === "string"
-            ? data.message
-            : data.message === undefined
-              ? "Unknown error"
-              : JSON.stringify(data.message);
         const nextError: AppRuntimeError = {
           id: crypto.randomUUID(),
           timestamp: Date.now(),
           source: winTitle,
-          message,
+          message: formatRuntimeErrorMessage(data.message),
         };
         setRuntimeErrors((prev) => [...prev, nextError].slice(-RUNTIME_ERROR_LIMIT));
         return;
@@ -532,8 +527,7 @@ export function useAppCapabilitiesHost({
         pendingSnapshotsRef.current.delete(data.id);
         clearTimeout(pending.timer);
         if (data.ok === true) {
-          const items = Array.isArray(data.result) ? (data.result as AppUiSnapshotItem[]) : [];
-          pending.resolve(items);
+          pending.resolve(parseUiSnapshotItems(data.result));
         } else {
           pending.reject(
             new Error(typeof data.error === "string" ? data.error : "UI snapshot request failed."),
@@ -567,7 +561,7 @@ export function useAppCapabilitiesHost({
     dismissLinkToast,
     runtimeErrors,
     clearRuntimeErrors,
-    driveEvents,
+    mainFrameReadyVersion,
     requestSnapshot,
     confirmation: confirmations[0] ?? null,
     resolveConfirmation,

@@ -5,7 +5,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "../../renderer/components/ui
 import { ConsoleActivityTab } from "./console-activity-tab.tsx";
 import { ConsoleFilesTab } from "./console-files-tab.tsx";
 import { ConsoleUiTab } from "./console-ui-tab.tsx";
-import type { AppRuntimeError, AppUiDriveEvent, AppUiSnapshotItem } from "./debug-console-model.ts";
+import type { AppRuntimeError, AppUiSnapshotItem } from "./debug-console-model.ts";
 
 export type DebugConsoleSection = "activity" | "files" | "ui";
 
@@ -13,8 +13,9 @@ export function AppDebugConsole({
   tabId,
   vfsGranted,
   currentScreen,
+  frameKey,
+  frameReadyVersion,
   errors,
-  driveEvents,
   initialSection = "activity",
   onClearErrors,
   onRequestSnapshot,
@@ -23,8 +24,9 @@ export function AppDebugConsole({
   tabId: string;
   vfsGranted: boolean;
   currentScreen: string | undefined;
+  frameKey?: string;
+  frameReadyVersion?: number;
   errors: readonly AppRuntimeError[];
-  driveEvents: readonly AppUiDriveEvent[];
   initialSection?: DebugConsoleSection;
   onClearErrors: () => void;
   onRequestSnapshot: () => Promise<AppUiSnapshotItem[]>;
@@ -83,8 +85,9 @@ export function AppDebugConsole({
         <TabsPanel value="ui" className="app-console-panel">
           <ConsoleUiTab
             currentScreen={currentScreen}
+            frameKey={frameKey}
+            frameReadyVersion={frameReadyVersion}
             errors={errors}
-            driveEvents={driveEvents}
             onClearErrors={onClearErrors}
             onRequestSnapshot={onRequestSnapshot}
           />

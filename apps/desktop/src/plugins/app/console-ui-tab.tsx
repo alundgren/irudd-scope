@@ -1,26 +1,27 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OctagonAlert, RotateCw, ShieldAlert, Trash2 } from "lucide-react";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { Input } from "../../renderer/components/ui/input.tsx";
 import {
-  formatActorLabel,
   formatComponentState,
   formatTimestamp,
+  parseUiSnapshotItems,
   type AppRuntimeError,
-  type AppUiDriveEvent,
   type AppUiSnapshotItem,
 } from "./debug-console-model.ts";
 
 export function ConsoleUiTab({
   currentScreen,
+  frameKey,
+  frameReadyVersion,
   errors,
-  driveEvents,
   onClearErrors,
   onRequestSnapshot,
 }: {
   currentScreen: string | undefined;
+  frameKey?: string;
+  frameReadyVersion?: number;
   errors: readonly AppRuntimeError[];
-  driveEvents: readonly AppUiDriveEvent[];
   onClearErrors: () => void;
   onRequestSnapshot: () => Promise<AppUiSnapshotItem[]>;
 }) {
@@ -29,24 +30,63 @@ export function ConsoleUiTab({
   const [snapshotError, setSnapshotError] = useState("");
   const [filterText, setFilterText] = useState("");
 
+  const snapshotReqIdRef = useRef(0);
+  const prevFrameKeyRef = useRef(frameKey);
+  const lastRefreshedFrameKeyRef = useRef<string | undefined>(undefined);
+  const lastReadyVersionRef = useRef<number | undefined>(undefined);
+
   const refreshSnapshot = useCallback(async () => {
+    const reqId = ++snapshotReqIdRef.current;
     setSnapshotLoading(true);
     setSnapshotError("");
     try {
       const items = await onRequestSnapshot();
-      setSnapshot(items);
+      if (reqId !== snapshotReqIdRef.current) return;
+      setSnapshot(parseUiSnapshotItems(items));
     } catch (failure) {
+      if (reqId !== snapshotReqIdRef.current) return;
       setSnapshotError(
         failure instanceof Error ? failure.message : "Could not read UI snapshot from frame.",
       );
     } finally {
-      setSnapshotLoading(false);
+      if (reqId === snapshotReqIdRef.current) {
+        setSnapshotLoading(false);
+      }
     }
   }, [onRequestSnapshot]);
 
+  useEffect(
+    () => () => {
+      snapshotReqIdRef.current += 1;
+    },
+    [],
+  );
+
   useEffect(() => {
+    if (prevFrameKeyRef.current === frameKey) return;
+    prevFrameKeyRef.current = frameKey;
+    snapshotReqIdRef.current += 1;
+    setSnapshot(null);
+    setSnapshotError("");
+    setSnapshotLoading(false);
+  }, [frameKey]);
+
+  useEffect(() => {
+    if (frameReadyVersion === 0) return;
+    // When frameReadyVersion is tracked, wait for the reloaded frame's prototype:ready
+    // signal before querying snapshot so we don't race the remounting iframe.
+    if (
+      frameReadyVersion !== undefined &&
+      frameKey !== undefined &&
+      lastRefreshedFrameKeyRef.current !== frameKey &&
+      lastReadyVersionRef.current === frameReadyVersion
+    ) {
+      return;
+    }
+    lastRefreshedFrameKeyRef.current = frameKey;
+    lastReadyVersionRef.current = frameReadyVersion;
     void refreshSnapshot();
-  }, [refreshSnapshot, currentScreen]);
+  }, [refreshSnapshot, currentScreen, frameKey, frameReadyVersion]);
 
   const filteredComponents = useMemo(() => {
     if (!snapshot) return [];
@@ -124,24 +164,26 @@ export function ConsoleUiTab({
           </div>
         )}
 
-        {snapshot === null && snapshotLoading ? (
-          <p className="app-console-section-empty" role="status">
-            Inspecting live UI components…
-          </p>
+        {snapshot === null ? (
+          snapshotError ? null : (
+            <p className="app-console-section-empty" role="status">
+              {snapshotLoading ? "Inspecting live UI components…" : "Waiting for app frame…"}
+            </p>
+          )
         ) : filteredComponents.length === 0 ? (
           <p className="app-console-section-empty" role="status">
-            {snapshot && snapshot.length > 0
+            {snapshot.length > 0
               ? "No components match that filter."
-              : "No ui-sdk components reported on the active screen."}
+              : "No interactive components reported on the active screen."}
           </p>
         ) : (
           <div className="app-console-snapshot-list" role="list" aria-label="ui-sdk components">
-            {filteredComponents.map((item) => {
+            {filteredComponents.map((item, index) => {
               const stateSummary = formatComponentState(item);
               const label = item.label ?? item.row ?? "";
               return (
                 <div
-                  key={item.ref}
+                  key={`${item.ref}:${index}`}
                   role="listitem"
                   className="app-console-snapshot-row"
                   data-component={item.component}
@@ -173,37 +215,6 @@ export function ConsoleUiTab({
               );
             })}
           </div>
-        )}
-      </section>
-
-      <section className="app-console-ui-section" aria-label="UI action trace">
-        <header className="app-console-section-head">
-          <span className="app-console-section-title">UI action trace ({driveEvents.length})</span>
-        </header>
-        {driveEvents.length === 0 ? (
-          <p className="app-console-section-empty">
-            No live UI drive actions yet. Agent UI actions and WebMCP steps will appear here.
-          </p>
-        ) : (
-          <ol className="app-console-drive-list" role="log" aria-label="Live UI drive trace">
-            {driveEvents.map((event) => (
-              <li
-                key={event.id}
-                className={`app-console-drive-item app-console-drive-item--${event.status}`}
-              >
-                <span className="app-console-time fm-mono">{formatTimestamp(event.timestamp)}</span>
-                <span className="app-console-actor">{formatActorLabel(event.actor)}</span>
-                <span className="app-console-method fm-mono">
-                  {event.tool ? `${event.tool}: ` : ""}
-                  {event.action}
-                  {event.ref ? ` (${event.ref})` : ""}
-                </span>
-                {event.detail && (
-                  <span className="app-console-summary fm-mono">{event.detail}</span>
-                )}
-              </li>
-            ))}
-          </ol>
         )}
       </section>
     </div>

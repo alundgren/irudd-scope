@@ -21,9 +21,14 @@ import { AppDebugConsole } from "../../apps/desktop/src/plugins/app/debug-consol
 import {
   applyVfsChangeEvent,
   buildActivityRows,
+  formatComponentState,
+  formatRuntimeErrorMessage,
+  MAX_PREVIEW_IMAGE_BYTES,
+  MAX_PREVIEW_TEXT_BYTES,
+  MAX_RUNTIME_ERROR_MESSAGE_CHARS,
+  parseUiSnapshotItems,
   vfsPreviewKind,
   type AppRuntimeError,
-  type AppUiDriveEvent,
   type AppUiSnapshotItem,
 } from "../../apps/desktop/src/plugins/app/debug-console-model.ts";
 import { appTabState, type AppTabState } from "../../apps/desktop/src/plugins/app/contract.ts";
@@ -109,8 +114,29 @@ describe("debug console model helpers", () => {
       showReads: true,
     });
     expect(withReads.hiddenReadCount).toBe(0);
-    expect(withReads.rows[0]).toMatchObject({ entry: { id: 7 }, count: 3, routineRead: true });
+    // Collapsed read row is keyed by the oldest entry ID in the run (5) so expanding stays stable.
+    expect(withReads.rows[0]).toMatchObject({
+      key: "5",
+      entry: { id: 7 },
+      count: 3,
+      routineRead: true,
+    });
     expect(withReads.rows.map((r) => r.entry.id)).toEqual([7, 4, 3, 2, 1]);
+
+    // Adding a newer repeat (id 8) keeps the exact same row key ("5") and bumps count to 4.
+    const withNewRepeat = buildActivityRows(
+      [
+        makeLog({ id: 8, actor: "app", capability: "vfs", method: "read", args: { ref: "/a.md" } }),
+        ...entries,
+      ],
+      { kind: "all", actor: "all", capability: "all", showReads: true },
+    );
+    expect(withNewRepeat.rows[0]).toMatchObject({
+      key: "5",
+      entry: { id: 8 },
+      count: 4,
+      routineRead: true,
+    });
 
     const onlyIssues = buildActivityRows(entries, {
       kind: "issues",
@@ -189,6 +215,75 @@ describe("debug console model helpers", () => {
     });
     expect(gap.needsReload).toBe(true);
   });
+
+  test("validates untrusted prototype:snapshot payloads and bounds runtime error messages", () => {
+    expect(parseUiSnapshotItems(null)).toEqual([]);
+    expect(parseUiSnapshotItems("not-an-array")).toEqual([]);
+
+    const circular: Record<string, unknown> = { a: 1 };
+    circular.self = circular;
+
+    const parsed = parseUiSnapshotItems([
+      null,
+      undefined,
+      42,
+      "bad",
+      [],
+      { ref: "missing-component" },
+      { component: "button" },
+      { ref: "   ", component: "button" },
+      {
+        ref: "c1",
+        component: "input",
+        label: { nested: true },
+        section: 123,
+        confirm: ["bad"],
+        actions: ["setValue", 99, null, { bad: true }],
+        value: "x".repeat(500),
+        circular,
+        count: 10n,
+      },
+      {
+        ref: "c2",
+        component: "button",
+        label: "Save",
+        section: "Toolbar",
+        confirm: "Saves changes",
+        actions: ["press"],
+        checked: true,
+      },
+    ]);
+
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]).toMatchObject({
+      ref: "c1",
+      component: "input",
+      actions: ["setValue"],
+      count: "10",
+    });
+    expect(parsed[0]!.label).toBeUndefined();
+    expect(parsed[0]!.section).toBeUndefined();
+    expect(parsed[0]!.confirm).toBeUndefined();
+    expect(String(parsed[0]!.value).length).toBeLessThanOrEqual(200);
+    // Formatting state for circular/huge values never throws and stays bounded.
+    const stateText = formatComponentState(parsed[0]!);
+    expect(stateText.length).toBeLessThanOrEqual(400);
+    expect(parsed[1]).toEqual({
+      ref: "c2",
+      component: "button",
+      label: "Save",
+      section: "Toolbar",
+      confirm: "Saves changes",
+      actions: ["press"],
+      checked: true,
+    });
+
+    const capped = formatRuntimeErrorMessage("E".repeat(5_000));
+    expect(capped.length).toBe(MAX_RUNTIME_ERROR_MESSAGE_CHARS);
+    expect(capped.endsWith("…")).toBe(true);
+    expect(formatRuntimeErrorMessage(undefined)).toBe("Unknown error");
+    expect(formatRuntimeErrorMessage(circular)).toBe("[object Object]");
+  });
 });
 
 describe("AppDebugConsole component tabs", () => {
@@ -264,7 +359,6 @@ describe("AppDebugConsole component tabs", () => {
         vfsGranted={false}
         currentScreen="home"
         errors={[]}
-        driveEvents={[]}
         onClearErrors={vi.fn()}
         onRequestSnapshot={vi.fn().mockResolvedValue([])}
         onClose={vi.fn()}
@@ -297,11 +391,59 @@ describe("AppDebugConsole component tabs", () => {
     });
     expect(screen.getByText("vfs.restore")).toBeTruthy();
 
-    // Toggle Show reads -> reveals collapsed read row with ×2 badge.
+    // Toggle Show reads -> reveals collapsed read row with ×2 badge, and expanding it
+    // stays expanded even as another identical read arrives live at the top of the run.
     await user.click(screen.getByRole("button", { name: /Show reads/i }));
     await settle();
     expect(screen.getByText("vfs.read")).toBeTruthy();
     expect(screen.getByText("×2")).toBeTruthy();
+    const readRowButton = screen.getByRole("button", { name: /vfs\.read/ });
+    await user.click(readRowButton);
+    await settle();
+    expect(readRowButton.getAttribute("aria-expanded")).toBe("true");
+    // Stream a consecutive identical read (id 4.5 isn't realistic; stream two reads at id 6 & 7
+    // or verify before a non-read entry, or test expanding the new top run).
+    // Here id 5 (restore) is already newest, so stream id 6 & 7 as a new consecutive read run,
+    // expand it at ×2, then stream id 8 and verify it stays expanded at ×3!
+    await act(async () => {
+      logListener?.(
+        makeLog({
+          id: 6,
+          actor: "app",
+          capability: "vfs",
+          method: "read",
+          args: { ref: "/top.json" },
+        }),
+      );
+      logListener?.(
+        makeLog({
+          id: 7,
+          actor: "app",
+          capability: "vfs",
+          method: "read",
+          args: { ref: "/top.json" },
+        }),
+      );
+    });
+    const topReadButton = screen.getByRole("button", { name: /\/top\.json/ });
+    await user.click(topReadButton);
+    await settle();
+    expect(topReadButton.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => {
+      logListener?.(
+        makeLog({
+          id: 8,
+          actor: "app",
+          capability: "vfs",
+          method: "read",
+          args: { ref: "/top.json" },
+        }),
+      );
+    });
+    expect(screen.getByText("×3")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /\/top\.json/ }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
 
     // Expand agent write row -> shows causeId, actor, duration, args JSON.
     const writeRowButton = screen.getByRole("button", { name: /vfs\.vfs_write/ });
@@ -329,6 +471,7 @@ describe("AppDebugConsole component tabs", () => {
     let vfsChangeListener: ((event: AppVfsChangedEvent) => void) | null = null;
     let vfsDeleteListener: ((event: AppVfsDeletedChangedEvent) => void) | null = null;
 
+    let snapshotSeq = 1;
     let entries: VfsEntry[] = [
       {
         id: 1,
@@ -406,9 +549,10 @@ describe("AppDebugConsole component tabs", () => {
           };
           entries = [...entries, restored];
           deletes = [];
+          snapshotSeq = 3;
           return {
             ok: true,
-            result: { seq: 2, results: [restored], changes: [], deletesChanged: true },
+            result: { seq: snapshotSeq, results: [restored], changes: [], deletesChanged: true },
           };
         }
         return {
@@ -422,7 +566,7 @@ describe("AppDebugConsole component tabs", () => {
       scope: {
         appCapabilityLog: vi.fn().mockResolvedValue([]),
         onAppCapabilityLogEntry: vi.fn(() => () => {}),
-        appVfsSnapshot: vi.fn(async () => ({ ok: true, result: { seq: 1, entries } })),
+        appVfsSnapshot: vi.fn(async () => ({ ok: true, result: { seq: snapshotSeq, entries } })),
         appVfsRecentDeletes: vi.fn(async () => ({ ok: true, result: deletes })),
         appVfsRead: vi.fn(async ({ ref }: { ref: { id: number } }) => {
           const entry = entries.find((item) => item.id === ref.id)!;
@@ -456,7 +600,6 @@ describe("AppDebugConsole component tabs", () => {
         initialSection="files"
         currentScreen="home"
         errors={[]}
-        driveEvents={[]}
         onClearErrors={vi.fn()}
         onRequestSnapshot={vi.fn().mockResolvedValue([])}
         onClose={vi.fn()}
@@ -532,7 +675,339 @@ describe("AppDebugConsole component tabs", () => {
     expect(screen.getByText("old.md")).toBeTruthy();
   });
 
-  test("UI & Errors tab displays runtime errors, active screen, ui-sdk snapshot with confirm marker, and drive trace", async () => {
+  test("Files tab reloads tree on folder rename, ignores stale-seq snapshots, skips oversized files, coalesces live writes, and prompts before discarding dirty edits", async () => {
+    const user = userEvent.setup();
+    let vfsChangeListener: ((event: AppVfsChangedEvent) => void) | null = null;
+
+    const folderEntry: VfsEntry = {
+      id: 10,
+      parent: null,
+      path: "/docs",
+      name: "docs",
+      folder: true,
+      size: 0,
+      version: 1,
+      modified: 1_700_000_000_000,
+    };
+    const childEntry: VfsEntry = {
+      id: 11,
+      parent: 10,
+      path: "/docs/note.txt",
+      name: "note.txt",
+      folder: false,
+      size: 12,
+      version: 1,
+      modified: 1_700_000_000_000,
+    };
+    const secondFile: VfsEntry = {
+      id: 12,
+      parent: null,
+      path: "/other.txt",
+      name: "other.txt",
+      folder: false,
+      size: 5,
+      version: 1,
+      modified: 1_700_000_000_000,
+    };
+    const hugeBinary: VfsEntry = {
+      id: 13,
+      parent: null,
+      path: "/archive.bin",
+      name: "archive.bin",
+      folder: false,
+      size: MAX_PREVIEW_TEXT_BYTES + 1024,
+      version: 1,
+      modified: 1_700_000_000_000,
+    };
+    const hugeImage: VfsEntry = {
+      id: 14,
+      parent: null,
+      path: "/banner.png",
+      name: "banner.png",
+      folder: false,
+      size: MAX_PREVIEW_IMAGE_BYTES + 1024,
+      version: 1,
+      modified: 1_700_000_000_000,
+    };
+    const mediumImage: VfsEntry = {
+      id: 15,
+      parent: null,
+      path: "/photo.png",
+      name: "photo.png",
+      folder: false,
+      size: MAX_PREVIEW_TEXT_BYTES + 512,
+      version: 1,
+      modified: 1_700_000_000_000,
+    };
+
+    const initialEntries = [
+      folderEntry,
+      childEntry,
+      secondFile,
+      hugeBinary,
+      hugeImage,
+      mediumImage,
+    ];
+    let resolvePendingSnapshot: ((value: unknown) => void) | null = null;
+    let snapshotCalls = 0;
+
+    const appVfsSnapshot = vi.fn(async () => {
+      snapshotCalls += 1;
+      if (snapshotCalls === 1) {
+        return { ok: true, result: { seq: 1, entries: initialEntries } };
+      }
+      // Second snapshot (triggered by folder rename) stays pending so we can verify stale-seq protection.
+      return await new Promise((resolve) => {
+        resolvePendingSnapshot = resolve;
+      });
+    });
+
+    const appVfsRead = vi.fn(async ({ ref }: { ref: { id: number }; limit?: number }) => {
+      const entry =
+        ref.id === 11
+          ? childEntry
+          : ref.id === 12
+            ? secondFile
+            : ref.id === 15
+              ? mediumImage
+              : childEntry;
+      const bytes =
+        ref.id === 15
+          ? new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+          : encoder.encode(ref.id === 12 ? "other" : "hello world!");
+      return { ok: true, result: { entry, bytes } };
+    });
+
+    const appVfsApply = vi.fn(async () => ({
+      ok: true,
+      result: {
+        seq: 10,
+        results: [{ ...childEntry, version: 2 }],
+        changes: [],
+        deletesChanged: false,
+      },
+    }));
+
+    Object.assign(window, {
+      scope: {
+        appCapabilityLog: vi.fn().mockResolvedValue([]),
+        onAppCapabilityLogEntry: vi.fn(() => () => {}),
+        appVfsSnapshot,
+        appVfsRecentDeletes: vi.fn().mockResolvedValue({ ok: true, result: [] }),
+        appVfsRead,
+        appVfsHistory: vi.fn().mockResolvedValue({ ok: true, result: [] }),
+        appVfsApply,
+        appVfsExport: vi.fn().mockResolvedValue({ ok: true, exported: true }),
+        onAppVfsChanged: vi.fn((cb: (event: AppVfsChangedEvent) => void) => {
+          vfsChangeListener = cb;
+          return () => {
+            vfsChangeListener = null;
+          };
+        }),
+        onAppVfsDeletedChanged: vi.fn(() => () => {}),
+      },
+    });
+
+    render(
+      <AppDebugConsole
+        tabId={TAB_ID}
+        vfsGranted
+        initialSection="files"
+        currentScreen="home"
+        errors={[]}
+        onClearErrors={vi.fn()}
+        onRequestSnapshot={vi.fn().mockResolvedValue([])}
+        onClose={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(appVfsSnapshot).toHaveBeenCalledTimes(1);
+
+    // 1. Folder rename synchronously triggers reload snapshot.
+    await act(async () => {
+      vfsChangeListener?.({
+        tabId: TAB_ID,
+        event: {
+          seq: 2,
+          change: {
+            kind: "moved",
+            fromPath: "/docs",
+            entry: { ...folderEntry, path: "/guides", name: "guides", version: 2 },
+          },
+        },
+      });
+    });
+    expect(appVfsSnapshot).toHaveBeenCalledTimes(2);
+
+    // Resolve the rename snapshot at seq 2 -> tree updates to /guides/note.txt.
+    const renamedFolder: VfsEntry = { ...folderEntry, path: "/guides", name: "guides", version: 2 };
+    const renamedChild: VfsEntry = { ...childEntry, path: "/guides/note.txt" };
+    await act(async () => {
+      resolvePendingSnapshot?.({
+        ok: true,
+        result: {
+          seq: 2,
+          entries: [renamedFolder, renamedChild, secondFile, hugeBinary, hugeImage, mediumImage],
+        },
+      });
+    });
+    await settle();
+    expect(screen.getByText("guides")).toBeTruthy();
+
+    // 2. Stale-seq snapshot protection: trigger another reload (seq gap), then stream a newer event
+    //    before resolving the older snapshot -> the older snapshot must NOT clobber the newer tree!
+    let resolveStaleSnapshot: ((value: unknown) => void) | null = null;
+    appVfsSnapshot.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStaleSnapshot = resolve;
+        }),
+    );
+    await act(async () => {
+      // Gap from seq 2 -> seq 5 triggers a snapshot fetch.
+      vfsChangeListener?.({
+        tabId: TAB_ID,
+        event: {
+          seq: 5,
+          change: { kind: "deleted", id: 999, path: "/ghost.txt", folder: false },
+        },
+      });
+    });
+    // A fresher snapshot resolves immediately at seq 6 with /fresh.txt.
+    const freshFile: VfsEntry = {
+      id: 20,
+      parent: null,
+      path: "/fresh.txt",
+      name: "fresh.txt",
+      folder: false,
+      size: 4,
+      version: 1,
+      modified: 1_700_000_009_000,
+    };
+    appVfsSnapshot.mockResolvedValueOnce({
+      ok: true,
+      result: {
+        seq: 6,
+        entries: [
+          renamedFolder,
+          renamedChild,
+          secondFile,
+          hugeBinary,
+          hugeImage,
+          mediumImage,
+          freshFile,
+        ],
+      },
+    });
+    await act(async () => {
+      vfsChangeListener?.({
+        tabId: TAB_ID,
+        event: {
+          seq: 6,
+          change: { kind: "created", entry: freshFile },
+        },
+      });
+    });
+    await settle();
+    expect(screen.getByText("fresh.txt")).toBeTruthy();
+
+    // Now the older seq 3 snapshot resolves WITHOUT /fresh.txt -> must be ignored!
+    await act(async () => {
+      resolveStaleSnapshot?.({
+        ok: true,
+        result: {
+          seq: 3,
+          entries: [renamedFolder, renamedChild, secondFile, hugeBinary, hugeImage, mediumImage],
+        },
+      });
+    });
+    await settle();
+    expect(screen.getByText("fresh.txt")).toBeTruthy();
+
+    // 3. Oversized non-image (> 2 MiB) and image (> 8 MiB) skip appVfsRead entirely and offer Export.
+    await user.click(screen.getByRole("button", { name: /archive\.bin/ }));
+    await settle();
+    expect(appVfsRead).not.toHaveBeenCalled();
+    expect(screen.getByText(/File is too large to preview/i)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /banner\.png/ }));
+    await settle();
+    expect(appVfsRead).not.toHaveBeenCalled();
+    expect(screen.getByText(/File is too large to preview/i)).toBeTruthy();
+
+    // Image between 2 MiB and 8 MiB IS read with the 8 MiB image limit.
+    await user.click(screen.getByRole("button", { name: /photo\.png/ }));
+    await settle();
+    expect(appVfsRead).toHaveBeenCalledWith({
+      tabId: TAB_ID,
+      ref: { id: 15 },
+      limit: MAX_PREVIEW_IMAGE_BYTES,
+    });
+
+    // 4. Rapid live written events on the selected file coalesce into a single debounced read.
+    appVfsRead.mockClear();
+    await user.click(screen.getByRole("button", { name: /note\.txt/ }));
+    await settle();
+    expect(appVfsRead).toHaveBeenCalledTimes(1);
+    expect(appVfsRead).toHaveBeenLastCalledWith({
+      tabId: TAB_ID,
+      ref: { id: 11 },
+      limit: MAX_PREVIEW_TEXT_BYTES,
+    });
+
+    appVfsRead.mockClear();
+    await act(async () => {
+      for (let i = 0; i < 4; i++) {
+        vfsChangeListener?.({
+          tabId: TAB_ID,
+          event: {
+            seq: 7 + i,
+            change: {
+              kind: "written",
+              entry: { ...renamedChild, version: 2 + i, size: 12 + i },
+            },
+          },
+        });
+      }
+    });
+    // Wait for debounce window (150ms) to elapse.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 220));
+    });
+    await settle();
+    expect(appVfsRead).toHaveBeenCalledTimes(1);
+
+    // 5. Dirty edit guard: clicking another file while dirty shows Save & switch / Discard notice.
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const editor = screen.getByLabelText("Edit file contents");
+    await user.type(editor, " unsaved");
+    await user.click(screen.getByRole("button", { name: /other\.txt/ }));
+    await settle();
+
+    // Still editing /guides/note.txt with unsaved draft intact!
+    expect(screen.getByRole("alert").textContent).toContain("unsaved edits");
+    expect((screen.getByLabelText("Edit file contents") as HTMLTextAreaElement).value).toContain(
+      "unsaved",
+    );
+
+    // Discard and switch moves cleanly to /other.txt.
+    await user.click(screen.getByRole("button", { name: "Discard and switch" }));
+    await settle();
+    expect(screen.queryByLabelText("Edit file contents")).toBeNull();
+    expect(screen.getByText("other")).toBeTruthy();
+
+    // Edit /other.txt and click Save and switch back to /guides/note.txt.
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("Edit file contents"), " saved");
+    await user.click(screen.getByRole("button", { name: /note\.txt/ }));
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Save and switch" }));
+    await settle();
+    expect(appVfsApply).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText("Edit file contents")).toBeNull();
+  });
+
+  test("UI & Errors tab displays runtime errors, validates snapshots, ignores out-of-order replies, and clears/refreshes on frame reload", async () => {
     const user = userEvent.setup();
     const onClearErrors = vi.fn();
     const snapshotItems: AppUiSnapshotItem[] = [
@@ -551,25 +1026,34 @@ describe("AppDebugConsole component tabs", () => {
         actions: ["setChecked"],
       },
     ];
-    const onRequestSnapshot = vi.fn().mockResolvedValue(snapshotItems);
+    let resolveFirst: ((items: AppUiSnapshotItem[]) => void) | null = null;
+    const onRequestSnapshot = vi
+      .fn<() => Promise<AppUiSnapshotItem[]>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce([
+        // Includes malformed item alongside valid ones to verify host never crashes.
+        null as unknown as AppUiSnapshotItem,
+        ...snapshotItems,
+      ])
+      .mockResolvedValueOnce([
+        {
+          ref: "c3",
+          component: "button",
+          label: "Reloaded button",
+          actions: ["press"],
+        },
+      ]);
     const errors: AppRuntimeError[] = [
       {
         id: "err-1",
         timestamp: 1_700_000_000_000,
         source: "Main frame",
         message: "ReferenceError: missingVar is not defined",
-      },
-    ];
-    const driveEvents: AppUiDriveEvent[] = [
-      {
-        id: "drv-1",
-        timestamp: 1_700_000_001_000,
-        actor: "agent:claude",
-        tool: "ui_act",
-        action: "setChecked",
-        ref: "c2",
-        status: "ok",
-        detail: "checked=true",
       },
     ];
 
@@ -580,14 +1064,15 @@ describe("AppDebugConsole component tabs", () => {
       },
     });
 
-    render(
+    const { rerender } = render(
       <AppDebugConsole
         tabId={TAB_ID}
         vfsGranted={false}
         initialSection="ui"
-        currentScreen="settings"
+        currentScreen="home"
+        frameKey="0:v1"
+        frameReadyVersion={1}
         errors={errors}
-        driveEvents={driveEvents}
         onClearErrors={onClearErrors}
         onRequestSnapshot={onRequestSnapshot}
         onClose={vi.fn()}
@@ -595,20 +1080,78 @@ describe("AppDebugConsole component tabs", () => {
     );
     await settle();
 
+    // Navigate to "settings" before the first snapshot settles -> second request supersedes first.
+    rerender(
+      <AppDebugConsole
+        tabId={TAB_ID}
+        vfsGranted={false}
+        initialSection="ui"
+        currentScreen="settings"
+        frameKey="0:v1"
+        frameReadyVersion={1}
+        errors={errors}
+        onClearErrors={onClearErrors}
+        onRequestSnapshot={onRequestSnapshot}
+        onClose={vi.fn()}
+      />,
+    );
+    await settle();
+
+    // Now resolve the stale first request late -> must NOT overwrite the newer snapshot!
+    await act(async () => {
+      resolveFirst?.([{ ref: "stale", component: "button", label: "Stale item", actions: [] }]);
+    });
+    await settle();
+
     expect(screen.getByText("UI & Errors (1)")).toBeTruthy();
     expect(screen.getByText("ReferenceError: missingVar is not defined")).toBeTruthy();
     expect(screen.getByText("settings")).toBeTruthy();
+    // Speculative UI action trace must not be rendered.
+    expect(screen.queryByLabelText("UI action trace")).toBeNull();
     const componentsList = screen.getByLabelText("ui-sdk components");
+    expect(within(componentsList).queryByText("Stale item")).toBeNull();
     expect(within(componentsList).getByText("c1")).toBeTruthy();
     expect(within(componentsList).getByText("Delete all")).toBeTruthy();
     expect(within(componentsList).getByText(/Confirm: Deletes every saved note/)).toBeTruthy();
     expect(within(componentsList).getByText(/checked=true/)).toBeTruthy();
-    expect(screen.getByText(/ui_act: setChecked \(c2\)/)).toBeTruthy();
 
-    // Refresh snapshot button re-queries the live frame.
-    await user.click(screen.getByRole("button", { name: "Refresh snapshot" }));
+    // Frame reload clears stale snapshot immediately, then refreshes once frameReadyVersion bumps.
+    rerender(
+      <AppDebugConsole
+        tabId={TAB_ID}
+        vfsGranted={false}
+        initialSection="ui"
+        currentScreen="settings"
+        frameKey="1:v1"
+        frameReadyVersion={1}
+        errors={errors}
+        onClearErrors={onClearErrors}
+        onRequestSnapshot={onRequestSnapshot}
+        onClose={vi.fn()}
+      />,
+    );
     await settle();
+    expect(screen.queryByText("Delete all")).toBeNull();
+    expect(screen.getByText("Waiting for app frame…")).toBeTruthy();
     expect(onRequestSnapshot).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <AppDebugConsole
+        tabId={TAB_ID}
+        vfsGranted={false}
+        initialSection="ui"
+        currentScreen="settings"
+        frameKey="1:v1"
+        frameReadyVersion={2}
+        errors={errors}
+        onClearErrors={onClearErrors}
+        onRequestSnapshot={onRequestSnapshot}
+        onClose={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(onRequestSnapshot).toHaveBeenCalledTimes(3);
+    expect(screen.getByText("Reloaded button")).toBeTruthy();
 
     // Clear button invokes onClearErrors.
     await user.click(screen.getByRole("button", { name: "Clear" }));
