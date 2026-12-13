@@ -368,9 +368,25 @@ test("HTML replacement and Trashcan refusal preserve records, deletion cascades 
     "own tab type",
   );
   await f.server.store.openTab({ ...inboxTab, type: "pull-requests" });
-  await expect(f.server.store.trashTab(initial.tabId, 123)).rejects.toThrow(
-    "cannot move to Trashcan",
+  await expect(f.server.store.setTabPermanent(initial.tabId, false)).rejects.toThrow(
+    "always permanent",
   );
+  expect(await f.server.store.trashTab(initial.tabId, 123)).toEqual([initial.tabId]);
+  await expect(
+    f.client.publish(
+      "inbox",
+      {
+        title: "Blocked while trashed",
+        kind: "pull-requests",
+        mediaType: "text/html",
+        fileName: "inbox.html",
+        expectedRevision: (await f.read()).artifact.revision,
+      },
+      Buffer.from("<h1>Blocked</h1>"),
+    ),
+  ).rejects.toMatchObject({ status: 409 });
+  expect((await f.read()).prs).toHaveLength(1);
+  expect((await f.server.store.restoreTab(initial.tabId)).id).toBe(initial.tabId);
   expect((await f.read()).prs).toHaveLength(1);
   await f.server.store.removeArtifact("inbox");
   await expect(
@@ -828,7 +844,6 @@ test("inbox state survives HTML updates, sync, restart and Trashcan refusal whil
   const resumed = await startArtifactServer({ directory: f.directory, token, port: 0 });
   cleanup.push(resumed.close);
   const reopened = resumed.store;
-  const client = new ScopeClient(resumed.url, token);
   expect((await reopened.pullRequests.snapshot(name)).appState).toEqual(saved.appState);
   await reopened.openTab({
     id: initial.tabId,
@@ -837,9 +852,18 @@ test("inbox state survives HTML updates, sync, restart and Trashcan refusal whil
     title: "Inbox",
     state: { version: 1, data: { artifactId: initial.artifact.id } },
   });
-  await expect(reopened.trashTab(initial.tabId, 123)).rejects.toThrow("cannot move to Trashcan");
+  expect(await reopened.trashTab(initial.tabId, 123)).toEqual([initial.tabId]);
   expect((await reopened.pullRequests.snapshot(name)).appState).toEqual(saved.appState);
-  await reopened.removeArtifact(initial.artifact.id);
+  await resumed.close();
+  const afterRestart = await startArtifactServer({ directory: f.directory, token, port: 0 });
+  cleanup.push(afterRestart.close);
+  const trashedAfterRestart = (await afterRestart.store.retainedTabs()).find(
+    (entry) => entry.tab.id === initial.tabId,
+  );
+  expect(trashedAfterRestart?.trashedAt).toBe(123);
+  expect(await afterRestart.store.emptyTrash([{ id: initial.tabId, trashedAt: 123 }])).toEqual([
+    initial.tabId,
+  ]);
   const check = new DatabaseSync(join(f.directory, "scope.db"), { readOnly: true });
   try {
     expect(
@@ -850,7 +874,8 @@ test("inbox state survives HTML updates, sync, restart and Trashcan refusal whil
   } finally {
     check.close();
   }
-  const artifact = await client.publish(
+  const replacementClient = new ScopeClient(afterRestart.url, token);
+  const artifact = await replacementClient.publish(
     "replacement",
     {
       name,
@@ -863,11 +888,13 @@ test("inbox state survives HTML updates, sync, restart and Trashcan refusal whil
     Buffer.from("<h1>Replacement</h1>"),
   );
   expect(artifact.id).not.toBe(initial.artifact.id);
-  expect((await reopened.pullRequests.snapshot(name)).appState).toEqual({
+  expect((await afterRestart.store.pullRequests.snapshot(name)).appState).toEqual({
     version: 0,
     value: {},
   });
-  await expect(reopened.pullRequests.command(command)).rejects.toMatchObject({ status: 409 });
+  await expect(afterRestart.store.pullRequests.command(command)).rejects.toMatchObject({
+    status: 409,
+  });
 });
 
 test("per-PR JSON storage exceeds the root quota, stays isolated and sends bounded events", async () => {

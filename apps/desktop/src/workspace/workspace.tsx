@@ -57,7 +57,7 @@ import { WorkspaceNavigationContext } from "./navigation-context.ts";
 import { flushWorkspace } from "./persistence.ts";
 import { PresentationPointer } from "./presentation-pointer.tsx";
 import { observeFrameKeyboard } from "./frame-documents.ts";
-import { isBuiltinTab } from "../plugins/registry.ts";
+import { canTrashTab, isAlwaysPermanentTab } from "../plugins/registry.ts";
 import { pluginForArtifact, tabArtifactId } from "../plugins/registry.renderer.ts";
 
 type FullscreenMode = "edit" | "view" | "present";
@@ -169,9 +169,10 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   const activeArtifacts = snapshot.artifacts.filter(
     (artifact) => !trashedArtifacts.has(artifact.id),
   );
-  const activeBuiltin = active ? isBuiltinTab(active) : false;
+  const activeAlwaysPermanent = active ? isAlwaysPermanentTab(active) : false;
+  const activeCanTrash = active ? canTrashTab(active) : false;
   const activePermanent =
-    activeBuiltin ||
+    activeAlwaysPermanent ||
     (retention.tabs.find((entry) => entry.tab.id === active?.id)?.permanent ?? false);
   useEffect(() => {
     if (focus) retention.reportVisible(workspace.selected ? [workspace.selected] : []);
@@ -285,7 +286,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
     const tab = workspace.tabs.find((entry) => entry.id === id);
     if (tab) void activate(tab, keyboard);
   }
-  async function openBuiltinTab(type: string, title: string, state: Tab["state"]) {
+  async function openSingletonTab(type: string, title: string, state: Tab["state"]) {
     const saved =
       workspace.tabs.find((tab) => tab.type === type) ??
       retention.tabs.find((entry) => entry.tab.type === type)?.tab;
@@ -296,7 +297,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
     )
       setSettings(false);
   }
-  const openMemoryTab = () => openBuiltinTab("memory", "Librarian", memoryTabState());
+  const openMemoryTab = () => openSingletonTab("memory", "Librarian", memoryTabState());
   function open(id: string) {
     const artifact = artifacts.get(id);
     if (!artifact) return;
@@ -317,7 +318,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
     const tab = workspace.tabs.find((entry) => entry.id === id);
     if (
       tab &&
-      (isBuiltinTab(tab) || retention.tabs.find((entry) => entry.tab.id === id)?.permanent)
+      (isAlwaysPermanentTab(tab) || retention.tabs.find((entry) => entry.tab.id === id)?.permanent)
     ) {
       try {
         await flushWorkspace("save", id);
@@ -334,7 +335,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   }
   async function trash(id: string) {
     const tab = workspace.tabs.find((entry) => entry.id === id);
-    if (tab && isBuiltinTab(tab)) {
+    if (tab && !canTrashTab(tab)) {
       await close(id);
       return;
     }
@@ -621,7 +622,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             title: "Prompts",
             keywords: "prompt text image library fragments",
             icon: PencilLine,
-            onSelect: () => void openBuiltinTab("prompts", "Prompts", promptsTabState()),
+            onSelect: () => void openSingletonTab("prompts", "Prompts", promptsTabState()),
           },
           {
             id: "new-canvas",
@@ -642,7 +643,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             title: "Sketchpad",
             keywords: "draw drawing sketch whiteboard scratchpad canvas excalidraw ideas",
             icon: PencilLine,
-            onSelect: () => void openBuiltinTab("sketchpad", "Sketchpad", sketchpadTabState()),
+            onSelect: () => void openSingletonTab("sketchpad", "Sketchpad", sketchpadTabState()),
           },
           {
             id: "harnesses",
@@ -650,7 +651,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             keywords:
               "coding agents codex claude code cursor grok skills mcp servers instructions versions",
             icon: Bot,
-            onSelect: () => void openBuiltinTab("harnesses", "Harnesses", harnessesTabState()),
+            onSelect: () => void openSingletonTab("harnesses", "Harnesses", harnessesTabState()),
           },
           {
             id: "sessions",
@@ -658,7 +659,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             keywords:
               "t3 code threads tool calls tokens cost models failures commands audit time claude codex",
             icon: Activity,
-            onSelect: () => void openBuiltinTab("sessions", "Agent sessions", sessionsTabState()),
+            onSelect: () => void openSingletonTab("sessions", "Agent sessions", sessionsTabState()),
           },
           {
             id: "settings",
@@ -711,7 +712,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                         },
                       ]
                     : []),
-                  ...(!activeBuiltin
+                  ...(!activeAlwaysPermanent
                     ? [
                         {
                           id: "permanent",
@@ -725,10 +726,11 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                     : []),
                   {
                     id: "close",
-                    title: activeBuiltin ? "Close tab" : "Move to Trashcan",
-                    keywords: activeBuiltin ? "close hide built-in" : "close trash delete remove",
-                    icon: activeBuiltin ? X : Trash2,
-                    shortcut: activeBuiltin || !activePermanent ? primaryShortcut("W") : undefined,
+                    title: activeCanTrash ? "Move to Trashcan" : "Close tab",
+                    keywords: activeCanTrash ? "close trash delete remove" : "close hide built-in",
+                    icon: activeCanTrash ? Trash2 : X,
+                    shortcut:
+                      !activeCanTrash || !activePermanent ? primaryShortcut("W") : undefined,
                     onSelect: () => {
                       setSearch(false);
                       void trash(active.id);

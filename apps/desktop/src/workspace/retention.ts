@@ -15,3 +15,13 @@ export type RetainedTab = typeof RetainedTab.Type;
 
 export const TrashEntry = Schema.Struct({ id: Uuid, trashedAt: Timestamp });
 export type TrashEntry = typeof TrashEntry.Type;
+
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+export const TrashSummary = Schema.Struct({
+  tabs: Count,
+  notes: Count,
+  snoozes: Count,
+  canvases: Count,
+  cards: Count,
+});
+export type TrashSummary = typeof TrashSummary.Type;

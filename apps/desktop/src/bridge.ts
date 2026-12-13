@@ -15,7 +15,7 @@ import type {
   ChatProgramModels,
   ChatProgramsRequest,
 } from "./plugins/canvas/chat/contract.ts";
-import type { RetainedTab, TrashEntry } from "./workspace/retention.ts";
+import type { RetainedTab, TrashEntry, TrashSummary } from "./workspace/retention.ts";
 import type { Tab, Workspace } from "./workspace/contract.ts";
 import type { SketchpadDraft } from "./plugins/sketchpad/contract.ts";
 import type {
@@ -276,6 +276,7 @@ export type ScopeBridge = {
   /** Closes an open tab to the drawer, or reopens it, without saving the whole workspace. */
   setTabHidden: (id: string, hidden: boolean) => Promise<void>;
   restoreTab: (id: string) => Promise<Tab>;
+  trashSummary: (entries: readonly TrashEntry[]) => Promise<TrashSummary>;
   emptyTrash: (entries: readonly TrashEntry[]) => Promise<void>;
   reportVisibleTabs: (ids: readonly string[]) => Promise<void>;
   checkTabRetention: (ids: readonly string[]) => Promise<void>;

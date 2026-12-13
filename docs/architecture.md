@@ -279,8 +279,10 @@ HTML cannot replace an existing structured plan.
 ## Pull request inboxes
 
 A pull request inbox is a named `pull-requests` HTML artifact bound to one
-GitHub repository. Its tab is built-in, so it is always permanent and cannot
-move to Trashcan. Deleting the artifact removes the inbox. `packages/protocol/src/pull-requests.ts` owns its
+GitHub repository. Its tab is always permanent with a fixed type: normal closing
+hides it to the drawer, while explicit Trashcan actions move it to the 7-day
+Trashcan, cancel active sync, and delete the inbox and its local data when
+emptied or expired. CLI/API deletion removes the inbox immediately. `packages/protocol/src/pull-requests.ts` owns its
 validated commands and snapshots. `library/pull-request-store.ts` owns the
 repository binding, current open PR facts, local notes and snoozes, review
 baselines, current agent assessments, and inbox-owned JSON app state in `scope.db`. These records belong
@@ -354,8 +356,11 @@ no PR state.
 
 ## GitHub workspaces
 
-A GitHub workspace is a permanent named `github-workspace` HTML artifact bound to one
-GitHub repository and zero or one single-repository GitHub Project v2 board.
+A GitHub workspace is an always-permanent, fixed-type named `github-workspace` HTML
+artifact bound to one GitHub repository and zero or one single-repository GitHub
+Project v2 board. Normal closing hides it to the drawer; explicit Trashcan actions
+move it to the 7-day Trashcan, cancel active sync, and cascade deletion through its
+backing tables when emptied or expired.
 `packages/protocol/src/github-workspace.ts` owns its validated commands, snapshots,
 and state contracts. `library/github-workspace-store.ts` owns the repository and
 optional board binding, milestones, issues (with parent/sub-issue and blocking
@@ -870,30 +875,41 @@ update from matching an artifact recreated under the same ID.
 
 Closing a permanent tab marks its saved document hidden, reorders it to the
 end of the workspace, and selects another visible tab when available. Hidden
-tabs remain mounted and appear in the drawer, except built-in tabs that
-search's Workspace controls open; reopening clears their hidden
-state with the same UUID and order. Built-in plugin categories are authoritative
-in the shared desktop plugin registry. They always stay permanent and reject
-Trashcan operations. An artifact tab becomes built-in only when its artifact
-kind matches the built-in type, and artifacts of a built-in kind open only in
-that type. Built-in tabs never change type. Built-in tabs without an artifact
-reopen their existing tab per type. Closing a temporary tab or explicitly
-moving either kind to Trashcan sets its trash timestamp while retaining its content references,
-metadata, name, and draft. The desktop lifecycle coordinates retention changes
+tabs remain mounted and appear in the drawer, except singleton workspace-control
+tabs (`memory`, `prompts`, `sketchpad`, `harnesses`, `sessions`) that search's
+Workspace controls open; reopening clears their hidden state with the same UUID
+and order. Plugin contract flags in `plugins/registry.ts` distinguish singleton
+tabs (`singleton: true`, always permanent, fixed type, excluded from the drawer,
+and never trashable), always-permanent multi-instance tabs (`alwaysPermanent: true`,
+`fixedType: true`, `permanentOnCreate: true` for `pull-requests` and
+`github-workspace`, which stay permanent with no temporary toggle, hide on normal
+close, and can enter Trashcan through explicit trash actions), and tabs that start
+permanent (`permanentOnCreate: true` for `canvas`, which can still toggle
+permanence). An artifact tab becomes fixed-type only when its artifact kind matches
+that fixed type, and artifacts of a fixed type open only in that tab type.
+Fixed-type tabs never change type. Singleton tabs without an artifact reopen their
+existing tab per type. Closing a temporary tab or explicitly moving any trashable
+tab to Trashcan sets its trash timestamp while retaining its content references,
+metadata, name, and draft, and cancels active background work such as GitHub/PR
+sync or running card chats. The desktop lifecycle coordinates retention changes
 and notifies the renderer, which removes trashed tabs from its workspace.
 The renderer reports visible strip tabs, or the selected fullscreen tab, and
 flushes pending writes before requesting cleanup. Main validates each request
 and uses its own clock. Temporary tabs outside the strip for 24 hours enter
-Trashcan; permanent tabs skip that step. Seven days in Trashcan or explicit
-emptying deletes the records. Restore retains the UUID and permanence, resets
-visibility time, and appends the tab to the strip.
+Trashcan; permanent and always-permanent tabs skip that step. Seven days in
+Trashcan or explicit emptying deletes the records. Restore retains the UUID and
+permanence, clears any saved hidden state, resets visibility time, appends the
+tab to the strip, and resumes background sync when applicable.
 
-Permanent deletion cascades through metadata, content references, and drafts.
-Shared bytes survive until their last tab reference disappears. The CLI/API
-delete command retains this immediate deletion behavior. Empty-trash requests
-include tab IDs and trash timestamps so an old confirmation cannot delete a
-restored tab. Trashed names remain reserved and publications reject writes to
-trashed tabs. Publication list and read APIs still include retained artifacts;
+Permanent deletion cascades through metadata, content references, drafts, and
+plugin-owned tables (`pull_requests_*`, `github_workspace_*`, `canvas_*`,
+`retro_*`). Shared bytes survive until their last tab reference disappears. The
+CLI/API delete command retains this immediate deletion behavior. Empty-trash
+confirmations query local-only data counts (local notes, snoozes, canvases, and
+cards) for the matched trashed entries before confirmation, and empty-trash
+requests include tab IDs and trash timestamps so an old confirmation cannot
+delete a restored tab. Trashed names remain reserved and publications reject
+writes to trashed tabs. Publication list and read APIs still include retained artifacts;
 the renderer excludes trash from arrivals and ordinary search. Queued uploads
 expire after fifteen minutes without publication. Successful publications open
 automatically without a fixed tab count limit. Startup and maintenance reclaim

@@ -39,7 +39,7 @@ import {
 } from "../renderer/primitives/tab-dock-react.tsx";
 import { findPlugin, tabArtifactId, tabLabel } from "../plugins/registry.renderer.ts";
 import type { TabLabelContext } from "../plugins/api.ts";
-import { isBuiltinTab } from "../plugins/registry.ts";
+import { canTrashTab, isAlwaysPermanentTab, isSingletonTab } from "../plugins/registry.ts";
 import type { Tab } from "./contract.ts";
 import { TRASH_RETENTION_MS, type RetainedTab } from "./retention.ts";
 import { TabPermanence } from "./tab-permanence.tsx";
@@ -47,14 +47,6 @@ import { EmptyTrash } from "./empty-trash.tsx";
 
 const STRIP_TO_DRAWER = 5;
 const STRIP_INSET = 6;
-
-const WORKSPACE_CONTROL_TAB_TYPES = new Set([
-  "memory",
-  "prompts",
-  "sketchpad",
-  "harnesses",
-  "sessions",
-]);
 
 const TAB_TYPE_ICONS: Record<string, LucideIcon> = {
   plan: ListChecks,
@@ -93,8 +85,7 @@ type DrawerTabs = {
 };
 type RetentionFilter = "all" | "permanent" | "temporary";
 
-const drawerTabs = (tabs: readonly Tab[]) =>
-  tabs.filter((tab) => !WORKSPACE_CONTROL_TAB_TYPES.has(tab.type));
+const drawerTabs = (tabs: readonly Tab[]) => tabs.filter((tab) => !isSingletonTab(tab));
 
 export function TabOverflow({
   hiddenIds,
@@ -224,7 +215,7 @@ function TabDrawer({
     const title = artifact?.title ?? tab.title;
     const kind = label?.detail ?? artifact?.kind ?? tab.type;
     const name = artifact?.name;
-    const permanent = isBuiltinTab(tab) || (entry?.permanent ?? false);
+    const permanent = isAlwaysPermanentTab(tab) || (entry?.permanent ?? false);
     if (section === "active" && filter !== "all" && permanent !== (filter === "permanent"))
       return [];
     if (
@@ -391,9 +382,9 @@ function TabDrawer({
                     aria-label={`${title} ${name ? `${name} · ` : ""}${kind}${machine ? ` · ${machine}` : ""}`}
                     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Delete"
                     aria-description={
-                      isBuiltinTab(tab)
-                        ? "Drag or Alt and arrow keys to reorder. Delete closes this built-in tab."
-                        : "Drag to reorder or drop onto Trashcan. Alt and arrow keys reorder; Delete moves to Trashcan."
+                      canTrashTab(tab)
+                        ? "Drag to reorder or drop onto Trashcan. Alt and arrow keys reorder; Delete moves to Trashcan."
+                        : "Drag or Alt and arrow keys to reorder. Delete closes this built-in tab."
                     }
                     title={title}
                     onClick={() => {

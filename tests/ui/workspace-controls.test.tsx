@@ -68,6 +68,9 @@ beforeEach(() => {
   Object.assign(window, {
     scope: {
       platform: "win32",
+      trashSummary: vi
+        .fn()
+        .mockResolvedValue({ tabs: 1, notes: 0, snoozes: 0, canvases: 0, cards: 0 }),
       emptyTrash: vi.fn().mockResolvedValue(undefined),
     },
   });
@@ -77,7 +80,10 @@ describe("EmptyTrash", () => {
   test("expands, focuses slider, unlocks at 100, and gates agent confirmation", async () => {
     const user = userEvent.setup();
     const emptyTrash = vi.fn().mockResolvedValue(undefined);
-    Object.assign(window, { scope: { platform: "win32", emptyTrash } });
+    const trashSummary = vi
+      .fn()
+      .mockResolvedValue({ tabs: 1, notes: 0, snoozes: 0, canvases: 0, cards: 0 });
+    Object.assign(window, { scope: { platform: "win32", emptyTrash, trashSummary } });
 
     render(<EmptyTrash entries={[{ id: "tab-1", trashedAt: Date.now() - 1000 }]} />);
 
@@ -119,6 +125,34 @@ describe("EmptyTrash", () => {
     const approved = await agent.act(pressConfirm);
     expect(approved.ok, approved.error?.message).toBe(true);
     expect(emptyTrash).toHaveBeenCalledTimes(1);
+  });
+
+  test("displays local-only data counts for trashed entries before confirmation", async () => {
+    const user = userEvent.setup();
+    const trashSummary = vi
+      .fn()
+      .mockResolvedValue({ tabs: 3, notes: 2, snoozes: 1, canvases: 1, cards: 4 });
+    Object.assign(window, {
+      scope: {
+        platform: "win32",
+        trashSummary,
+        emptyTrash: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    const entries = [
+      { id: "tab-1", trashedAt: 100 },
+      { id: "tab-2", trashedAt: 200 },
+      { id: "tab-3", trashedAt: 300 },
+    ];
+    render(<EmptyTrash entries={entries} />);
+
+    await user.click(screen.getByRole("button", { name: /Empty Trashcan…/ }));
+    expect(trashSummary).toHaveBeenCalledWith(entries);
+    expect(
+      await screen.findByText(
+        /Empty Trashcan and permanently delete 3 tabs\. Includes 1 canvas \(4 cards\), 2 local notes, and 1 snooze\. Content and drafts cannot be recovered\./,
+      ),
+    ).toBeTruthy();
   });
 });
 
@@ -407,5 +441,88 @@ describe("TabOverflow and TabBar", () => {
     } finally {
       hitSpy.mockRestore();
     }
+  });
+
+  test("always-permanent pull-requests and github-workspace tabs appear in drawer with lock and support Delete to trash, while singletons stay excluded", async () => {
+    const user = userEvent.setup();
+    const onTrash = vi.fn().mockResolvedValue(undefined);
+    function PermanentTabsHarness() {
+      const [overflowOpen, setOverflowOpen] = useState(true);
+      const tabButtons = useRef(new Map<string, HTMLButtonElement>());
+      const controlsButton = useRef<HTMLButtonElement>(null);
+      const tabs: Tab[] = [
+        {
+          id: "tab-memory",
+          groupId: "g1",
+          type: "memory",
+          title: "Librarian",
+          state: { version: 2, data: {} },
+        },
+        {
+          id: "tab-pr",
+          groupId: "g1",
+          type: "pull-requests",
+          title: "Scope PRs",
+          state: { version: 1, data: { artifactId: "art-pr" } },
+        },
+        {
+          id: "tab-ws",
+          groupId: "g1",
+          type: "github-workspace",
+          title: "Scope Board",
+          state: { version: 1, data: { artifactId: "art-ws" } },
+        },
+      ];
+      const retainedTabs: RetainedTab[] = tabs.map((tab) => ({
+        tab,
+        permanent: true,
+        lastVisibleAt: Date.now(),
+        trashedAt: null,
+      }));
+      return (
+        <TabBar
+          tabs={tabs}
+          retainedTabs={retainedTabs}
+          onPermanent={vi.fn().mockResolvedValue(undefined)}
+          onRestore={vi.fn().mockResolvedValue(undefined)}
+          onVisible={vi.fn()}
+          selectedId="tab-pr"
+          artifacts={new Map()}
+          unread={new Set()}
+          unreadTabs={new Set()}
+          labels={{ remoteName: () => undefined, platform: "win32" }}
+          tabButtons={tabButtons}
+          controlsButton={controlsButton}
+          searchOpen={false}
+          overflowOpen={overflowOpen}
+          onOverflowChange={setOverflowOpen}
+          restoreOverflowFocus
+          onSelect={vi.fn()}
+          onReorder={vi.fn()}
+          onClose={vi.fn().mockResolvedValue(undefined)}
+          onTrash={onTrash}
+          onSearch={vi.fn()}
+        />
+      );
+    }
+
+    render(<PermanentTabsHarness />);
+    // Drawer excludes singleton Librarian, so count is 2 (PR inbox + GitHub workspace).
+    expect(screen.getByRole("button", { name: "Tabs and Trashcan, 2 active tabs" })).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "Active tabs" });
+    expect(within(dialog).queryByRole("button", { name: /^Librarian/ })).toBeNull();
+    const prRowButton = within(dialog).getByRole("button", { name: /^Scope PRs/ });
+    const wsRowButton = within(dialog).getByRole("button", { name: /^Scope Board/ });
+    expect(prRowButton.getAttribute("aria-description")).toContain("Delete moves to Trashcan");
+    expect(wsRowButton.getAttribute("aria-description")).toContain("Delete moves to Trashcan");
+    // Always-permanent tabs show a lock indicator and no permanence toggle button.
+    expect(within(dialog).getByRole("img", { name: "Always permanent: Scope PRs" })).toBeTruthy();
+    expect(within(dialog).getByRole("img", { name: "Always permanent: Scope Board" })).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: /Make temporary/ })).toBeNull();
+
+    // Pressing Delete on a drawer row invokes onTrash for that tab.
+    prRowButton.focus();
+    await user.keyboard("{Delete}");
+    expect(onTrash).toHaveBeenCalledWith("tab-pr");
   });
 });

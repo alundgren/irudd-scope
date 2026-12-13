@@ -12,6 +12,11 @@ import {
   TEMPORARY_RETENTION_MS as DAY,
   TRASH_RETENTION_MS,
 } from "../apps/desktop/src/workspace/retention.ts";
+import { PullRequestSync } from "../apps/desktop/src/plugins/pull-requests/sync.ts";
+import { GitHubPullRequests } from "../apps/desktop/src/plugins/pull-requests/gh.ts";
+import { GitHubWorkspaceSync } from "../apps/desktop/src/plugins/github-workspace/sync.ts";
+import { WorkspaceGitHubClient } from "../apps/desktop/src/plugins/github-workspace/gh.ts";
+import type { GitHubTransport } from "../apps/desktop/src/plugins/github-workspace/transport.ts";
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -236,6 +241,425 @@ test("built-in tabs stay permanent, reopen once with saved state, and reject ret
     db.prepare("UPDATE live_tabs SET trashed_at = ? WHERE id = ?").run(now, first.id);
     await f.lifecycle.emptyTrash([{ id: first.id, trashedAt: now }]);
     expect((await f.server.store.retainedTabs())[0].tab.id).toBe(first.id);
+  } finally {
+    db.close();
+  }
+});
+
+test("always-permanent pull-requests and github-workspace tabs trash, cancel sync, stay trashed across restart, restore, summarize local data, and cascade on empty", async () => {
+  const f = await fixture();
+  const groupId = (await f.lifecycle.workspace()).groups[0].id;
+  const now = Date.now();
+  const stamp = "2026-10-02T00:00:00.000Z";
+  const headOid = "a".repeat(40);
+  const baseOid = "b".repeat(40);
+  const repo = { owner: "example", name: "project" };
+
+  // 1. Publish and populate a pull-requests tab with a local note and snooze.
+  const prArtifact = await f.client.publish(
+    "pr-inbox",
+    {
+      name: "pr-inbox",
+      title: "PR Inbox",
+      kind: "pull-requests",
+      mediaType: "text/html",
+      fileName: "inbox.html",
+      expectedRevision: 0,
+    },
+    Buffer.from("<h1>Inbox</h1>"),
+  );
+  const prSnapshot = await f.server.store.pullRequests.snapshot("pr-inbox");
+  const prTab = (await f.lifecycle.openTab(
+    {
+      id: prSnapshot.tabId,
+      groupId,
+      type: "pull-requests",
+      title: "PR Inbox",
+      state: { version: 1, data: { artifactId: prArtifact.id } },
+    },
+    prArtifact.revision,
+  ))!;
+  await f.server.store.pullRequests.command({
+    name: "pr-inbox",
+    tabId: prTab.id,
+    requestId: crypto.randomUUID(),
+    action: "configure",
+    repository: repo,
+  });
+  await f.server.store.pullRequests.commitInventory(prTab.id, {
+    repository: repo,
+    viewer: "viewer",
+    completedAt: stamp,
+    prs: [
+      {
+        nodeId: "PR_1",
+        number: 1,
+        title: "First PR",
+        author: "alice",
+        labels: [],
+        headOid,
+        headRefName: "feat",
+        baseOid,
+        draft: false,
+        additions: 10,
+        deletions: 2,
+        changedFiles: 1,
+        url: "https://github.com/example/project/pull/1",
+        merge: { status: "clear", headOid, baseOid, observedAt: stamp },
+        checks: { status: "passing", headOid, observedAt: stamp },
+        hasUnresolvedConversations: false,
+        createdAt: stamp,
+        requestedReviewers: [],
+        updatedAt: stamp,
+      },
+    ],
+  });
+  await f.server.store.pullRequests.command({
+    name: "pr-inbox",
+    tabId: prTab.id,
+    requestId: crypto.randomUUID(),
+    action: "note",
+    nodeId: "PR_1",
+    expectedVersion: 0,
+    text: "Check edge cases before merging.",
+  });
+  await f.server.store.pullRequests.command({
+    name: "pr-inbox",
+    tabId: prTab.id,
+    requestId: crypto.randomUUID(),
+    action: "snooze",
+    nodeId: "PR_1",
+    expectedVersion: 0,
+    snooze: { until: "2026-10-03T00:00:00.000Z", wakeOnNewCommit: true, headOid },
+  });
+
+  // 2. Publish and populate a github-workspace tab with an issue note and PR snooze.
+  const wsArtifact = await f.client.publish(
+    "gh-ws",
+    {
+      name: "gh-ws",
+      title: "Project Workspace",
+      kind: "github-workspace",
+      mediaType: "text/html",
+      fileName: "workspace.html",
+      expectedRevision: 0,
+    },
+    Buffer.from("<h1>Workspace</h1>"),
+  );
+  const wsSnapshot = await f.server.store.githubWorkspaces.snapshot("gh-ws");
+  const wsTab = (await f.lifecycle.openTab(
+    {
+      id: wsSnapshot.tabId,
+      groupId,
+      type: "github-workspace",
+      title: "Project Workspace",
+      state: { version: 1, data: { artifactId: wsArtifact.id } },
+    },
+    wsArtifact.revision,
+  ))!;
+  await f.server.store.githubWorkspaces.command({
+    name: "gh-ws",
+    tabId: wsTab.id,
+    requestId: crypto.randomUUID(),
+    action: "configure",
+    repository: repo,
+  });
+  await f.server.store.githubWorkspaces.commitSync(wsTab.id, {
+    repository: repo,
+    boardRef: null,
+    viewer: "viewer",
+    milestones: [],
+    issues: [
+      {
+        nodeId: "ISSUE_1",
+        number: 10,
+        title: "Track work",
+        state: "open",
+        stateReason: null,
+        author: "alice",
+        assignees: [],
+        labels: [],
+        issueType: null,
+        milestoneId: null,
+        parentIssueId: null,
+        subIssuesSummary: { total: 0, completed: 0, percentCompleted: 0 },
+        dependenciesSummary: { blockedBy: 0, blocking: 0 },
+        blockedByIds: [],
+        blockingIds: [],
+        linkedPrIds: [],
+        url: "https://github.com/example/project/issues/10",
+        createdAt: stamp,
+        updatedAt: stamp,
+        closedAt: null,
+      },
+    ],
+    prs: [
+      {
+        nodeId: "WS_PR_1",
+        number: 11,
+        title: "Workspace PR",
+        state: "open",
+        author: "bob",
+        labels: [],
+        requestedReviewers: [],
+        headOid,
+        headRefName: "fix",
+        baseOid,
+        draft: false,
+        additions: 5,
+        deletions: 1,
+        changedFiles: 1,
+        milestoneId: null,
+        closingIssueIds: [],
+        merge: { status: "clear", headOid, baseOid, observedAt: stamp },
+        checks: { status: "passing", headOid, observedAt: stamp },
+        hasUnresolvedConversations: false,
+        url: "https://github.com/example/project/pull/11",
+        createdAt: stamp,
+        updatedAt: stamp,
+        mergedAt: null,
+        closedAt: null,
+      },
+    ],
+    board: null,
+    lastIssueUpdatedAt: stamp,
+    completedAt: stamp,
+  });
+  await f.server.store.githubWorkspaces.command({
+    name: "gh-ws",
+    tabId: wsTab.id,
+    requestId: crypto.randomUUID(),
+    action: "note",
+    nodeId: "ISSUE_1",
+    expectedVersion: 0,
+    text: "Follow up on design.",
+  });
+  await f.server.store.githubWorkspaces.command({
+    name: "gh-ws",
+    tabId: wsTab.id,
+    requestId: crypto.randomUUID(),
+    action: "snooze",
+    nodeId: "WS_PR_1",
+    expectedVersion: 0,
+    snooze: { until: "2026-10-03T00:00:00.000Z", wakeOnNewCommit: false, headOid: null },
+  });
+
+  // 3. Open a canvas tab with 2 cards.
+  const canvasTab = (await f.lifecycle.openTab({
+    id: crypto.randomUUID(),
+    groupId,
+    type: "canvas",
+    title: "Architecture Canvas",
+    state: { version: 1, data: {} },
+  }))!;
+  await f.server.store.canvases.change(
+    {
+      tabId: canvasTab.id,
+      requestId: "req-add-two-cards",
+      target: { board: true },
+      base: 0,
+      label: "Add cards",
+      ops: [
+        {
+          op: "put",
+          id: "$a",
+          value: { type: "boxes", title: "One", x: 0, y: 0, w: 200, h: 160, z: "a" },
+        },
+        {
+          op: "put",
+          id: "$b",
+          value: { type: "boxes", title: "Two", x: 240, y: 0, w: 200, h: 160, z: "b" },
+        },
+      ],
+    },
+    "person",
+  );
+
+  // Always-permanent tabs cannot toggle to temporary and never expire after 24h.
+  await expect(f.lifecycle.setTabPermanent(prTab.id, false)).rejects.toThrow("always permanent");
+  await expect(f.lifecycle.setTabPermanent(wsTab.id, false)).rejects.toThrow("always permanent");
+  await f.lifecycle.checkRetention([], now + 30 * DAY);
+  expect((await f.lifecycle.workspace()).tabs.map((tab) => tab.id)).toEqual([
+    prTab.id,
+    wsTab.id,
+    canvasTab.id,
+  ]);
+
+  // Set up sync schedulers to verify trashing cancels in-flight sync and restoring resumes cleanly.
+  let prAborted = false;
+  let prInventoryCalls = 0;
+  let releasePr!: () => void;
+  const prStarted = new Promise<void>((resolve) => {
+    releasePr = resolve;
+  });
+  const prGithub = new GitHubPullRequests();
+  prGithub.account = async () => "VIEWER";
+  prGithub.inventory = async (_repo, signal) => {
+    prInventoryCalls++;
+    if (prInventoryCalls === 1) {
+      releasePr();
+      await new Promise<void>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => {
+          prAborted = true;
+          reject(new Error("aborted"));
+        });
+      });
+    }
+    return {
+      repository: repo,
+      queriedRepository: repo,
+      viewer: "viewer",
+      account: "VIEWER",
+      startedAt: stamp,
+      cost: 1,
+      prs: [],
+    };
+  };
+  prGithub.initialInventory = async (r, signal) => prGithub.inventory(r, signal);
+  prGithub.enrichInventory = async () => ({
+    repository: repo,
+    queriedRepository: repo,
+    viewer: "viewer",
+    account: "VIEWER",
+    startedAt: stamp,
+    cost: 1,
+    prs: [],
+    closed: new Map(),
+  });
+  const prSync = new PullRequestSync(f.server.store.pullRequests, prGithub);
+  let wsAborted = false;
+  let wsCalls = 0;
+  let releaseWs!: () => void;
+  const wsStarted = new Promise<void>((resolve) => {
+    releaseWs = resolve;
+  });
+  const wsTransport: GitHubTransport = {
+    graphql: async (_query, _variables, signal) => {
+      wsCalls++;
+      if (wsCalls === 1) {
+        releaseWs();
+        await new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => {
+            wsAborted = true;
+            reject(new Error("aborted"));
+          });
+        });
+      }
+      throw new Error("unexpected");
+    },
+    rest: async () => {
+      throw new Error("unused");
+    },
+    prDiff: async () => "",
+    account: async () => "VIEWER",
+    setHooks: () => {},
+  };
+  const wsSync = new GitHubWorkspaceSync(
+    f.server.store.githubWorkspaces,
+    new WorkspaceGitHubClient(wsTransport),
+  );
+  cleanup.push(async () => {
+    prSync.cancelPending();
+    wsSync.cancelPending();
+  });
+
+  const removedIds: string[] = [];
+  f.lifecycle.onRemoved = (ids) => {
+    removedIds.push(...ids);
+    prSync.cancelTabs(ids);
+    wsSync.cancelTabs(ids);
+  };
+
+  void prSync.sync(prTab.id).catch(() => {});
+  void wsSync.sync(wsTab.id).catch(() => {});
+  await Promise.all([prStarted, wsStarted]);
+
+  // Hide PR tab to drawer first, then explicitly trash both tabs.
+  await f.lifecycle.setTabHidden(prTab.id, true);
+  await f.lifecycle.closeTab(prTab.id);
+  await f.lifecycle.closeTab(wsTab.id);
+  expect(removedIds).toEqual([prTab.id, wsTab.id]);
+  expect(prAborted).toBe(true);
+  expect(wsAborted).toBe(true);
+  expect(await f.server.store.pullRequests.configuredTabs()).toEqual([]);
+  expect(await f.server.store.githubWorkspaces.configuredTabs()).toEqual([]);
+
+  // While trashed, names remain reserved and domain/publication writes are rejected.
+  await expect(
+    f.client.publish(
+      "another-pr",
+      {
+        name: "pr-inbox",
+        title: "Duplicate",
+        kind: "pull-requests",
+        mediaType: "text/html",
+        fileName: "dup.html",
+        expectedRevision: 0,
+      },
+      Buffer.from("<h1>Dup</h1>"),
+    ),
+  ).rejects.toMatchObject({ status: 409 });
+  await expect(f.server.store.githubWorkspaces.snapshot("gh-ws")).rejects.toMatchObject({
+    status: 409,
+  });
+
+  // Trashed pull-requests and github-workspace tabs stay trashed across restart.
+  prSync.cancelPending();
+  wsSync.cancelPending();
+  await f.server.close();
+  const restarted = await ArtifactStore.open(join(f.directory, "artifacts"));
+  cleanup.push(() => restarted.close());
+  const retainedAfterRestart = await restarted.retainedTabs();
+  expect(retainedAfterRestart.find((entry) => entry.tab.id === prTab.id)?.trashedAt).not.toBeNull();
+  expect(retainedAfterRestart.find((entry) => entry.tab.id === wsTab.id)?.trashedAt).not.toBeNull();
+
+  // Restore the previously hidden PR tab: returns visible with UUID, permanence, and data intact.
+  const restoredPr = await restarted.restoreTab(prTab.id);
+  expect(restoredPr.id).toBe(prTab.id);
+  expect(restoredPr.hidden).toBe(false);
+  expect(retainedAfterRestart.find((entry) => entry.tab.id === prTab.id)?.permanent).toBe(true);
+  const restoredSnapshot = await restarted.pullRequests.snapshot("pr-inbox");
+  expect(restoredSnapshot.prs[0].local.note).toBe("Check edge cases before merging.");
+  expect(restoredSnapshot.prs[0].local.snooze?.wakeOnNewCommit).toBe(true);
+  expect((await restarted.pullRequests.configuredTabs()).map((entry) => entry.tabId)).toEqual([
+    prTab.id,
+  ]);
+
+  // Re-trash PR tab and trash canvas, then verify concrete local-only trashSummary counts.
+  await restarted.trashTab(prTab.id, now + 100);
+  await restarted.trashTab(canvasTab.id, now + 200);
+  const trashedEntries = (await restarted.retainedTabs())
+    .filter((entry) => entry.trashedAt !== null)
+    .map((entry) => ({ id: entry.tab.id, trashedAt: entry.trashedAt! }));
+  expect(await restarted.trashSummary(trashedEntries)).toEqual({
+    tabs: 3,
+    notes: 2,
+    snoozes: 2,
+    canvases: 1,
+    cards: 2,
+  });
+
+  // Emptying Trashcan cascades cleanly through all backing SQLite tables.
+  expect(await restarted.emptyTrash(trashedEntries)).toHaveLength(3);
+  const db = new DatabaseSync(restarted.filename, { readOnly: true });
+  try {
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(
+      db.prepare("SELECT count(*) AS count FROM live_tabs WHERE opened = 1").get()?.count,
+    ).toBe(0);
+    for (const table of [
+      "artifacts",
+      "pull_requests_state",
+      "pull_requests_current",
+      "pull_requests_receipts",
+      "pull_requests_pr_state",
+      "github_workspace_state",
+      "github_workspace_issues",
+      "github_workspace_prs",
+      "canvas_boards",
+      "canvas_cards",
+    ])
+      expect(db.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count, table).toBe(0);
   } finally {
     db.close();
   }

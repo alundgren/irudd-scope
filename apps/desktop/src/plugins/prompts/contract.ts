@@ -12,7 +12,7 @@ export const PromptsTabState = Schema.Struct({
 });
 export const promptsTabContract = {
   type: "prompts",
-  category: "builtin" as const,
+  singleton: true as const,
   version: 1,
   state: PromptsTabState,
 };
