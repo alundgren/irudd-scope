@@ -591,7 +591,7 @@ export class GitHubWorkspaceSync {
       await this.setGroupStatus(group, "error", msg);
       settledStatus = true;
     } finally {
-      if (!settledStatus && signal.aborted && !this.paused) {
+      if (!settledStatus && signal.aborted) {
         const stamp = new Date(this.now()).toISOString();
         for (const tabId of startedTabs) {
           try {

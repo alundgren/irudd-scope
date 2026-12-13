@@ -453,7 +453,7 @@ describe("TabOverflow and TabBar", () => {
     }
   });
 
-  test("always-permanent pull-requests and github-workspace tabs appear in drawer with lock and support Delete to trash, while singletons stay excluded", async () => {
+  test("always-permanent pull-requests and github-workspace tabs appear in drawer with lock and support Delete to trash, while built-in tabs stay excluded", async () => {
     const user = userEvent.setup();
     const onTrash = vi.fn().mockResolvedValue(undefined);
     function PermanentTabsHarness() {
@@ -518,7 +518,7 @@ describe("TabOverflow and TabBar", () => {
     }
 
     render(<PermanentTabsHarness />);
-    // Drawer excludes singleton Librarian, so count is 2 (PR inbox + GitHub workspace).
+    // Drawer excludes built-in Librarian, so count is 2 (PR inbox + GitHub workspace).
     expect(screen.getByRole("button", { name: "Tabs and Trashcan, 2 active tabs" })).toBeTruthy();
     const dialog = screen.getByRole("dialog", { name: "Active tabs" });
     expect(within(dialog).queryByRole("button", { name: /^Librarian/ })).toBeNull();
