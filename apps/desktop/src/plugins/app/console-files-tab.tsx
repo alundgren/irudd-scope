@@ -1,74 +1,38 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  Download,
-  File,
-  FilePlus,
-  Folder,
-  FolderOpen,
-  FolderPlus,
-  History,
-  OctagonAlert,
-  Pencil,
-  RotateCcw,
-  Save,
-  Trash2,
-  TriangleAlert,
-  X,
-} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { OctagonAlert, TriangleAlert, X } from "lucide-react";
 import type {
   AppCheckpointSummary,
   AppMigrationStatus,
   MigrationDryRunResult,
 } from "../../capabilities/migrations/contract.ts";
 import { joinPath, parentPath } from "../../capabilities/vfs/paths.ts";
-import type {
-  VfsDeletedEntry,
-  VfsEntry,
-  VfsRevision,
-  VfsSnapshot,
-} from "../../capabilities/vfs/types.ts";
+import type { VfsDeletedEntry, VfsEntry, VfsSnapshot } from "../../capabilities/vfs/types.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
-import { Input } from "../../renderer/components/ui/input.tsx";
-import { Textarea } from "../../renderer/components/ui/textarea.tsx";
-import { FileViews, type FileContent } from "../../renderer/file-views.tsx";
-import { hasPrimaryModifier } from "../../renderer/shortcuts.ts";
+import {
+  ConsoleCheckpointsPanel,
+  ConsoleMigrationDiffPanel,
+} from "./console-checkpoints-panel.tsx";
+import { ConsoleFileEditor, type FilePreviewState } from "./console-file-editor.tsx";
+import { ConsoleFileHistory } from "./console-file-history.tsx";
+import { ConsoleFileTree, type ConsoleCreateMode } from "./console-file-tree.tsx";
 import {
   applyVfsChangeEvent,
   buildVisibleVfsRows,
-  formatActorLabel,
-  formatByteSize,
-  formatTimestamp,
   vfsPreviewKind,
   vfsPreviewReadLimit,
 } from "./debug-console-model.ts";
 import { appIpc } from "./ipc-client.ts";
-import { DiffPathList, formatDiffSummary } from "./migration-banner.tsx";
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 const LIVE_PREVIEW_RELOAD_DEBOUNCE_MS = 150;
 
-type FilePreviewState =
-  | { readonly status: "idle" }
-  | { readonly status: "loading" }
-  | {
-      readonly status: "too-large";
-      readonly entry: VfsEntry;
-      readonly limit: number;
-    }
-  | {
-      readonly status: "loaded";
-      readonly entry: VfsEntry;
-      readonly bytes: Uint8Array;
-      readonly content: FileContent;
-      readonly editable: boolean;
-    }
-  | { readonly status: "error"; readonly message: string };
-
-type CreateMode = "file" | "folder" | null;
+type ActionNotice = {
+  readonly kind: "failure" | "warning" | "info";
+  readonly text: string;
+  readonly canReload?: boolean;
+  readonly pendingSwitchId?: number;
+};
 
 export function ConsoleFilesTab({
   tabId,
@@ -95,27 +59,18 @@ export function ConsoleFilesTab({
   const [recentDeletes, setRecentDeletes] = useState<VfsDeletedEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [treeError, setTreeError] = useState("");
-  const [viewingStaging, setViewingStaging] = useState(false);
   const staging = migrationStatus?.staging ?? null;
-  const showingStaging = Boolean(staging?.active && viewingStaging);
+  // Stores the active staging copy's `startedAt` only when the person explicitly switches to Live.
+  const [liveOverrideForStagingAt, setLiveOverrideForStagingAt] = useState<number | null>(null);
+  const showingStaging = Boolean(staging?.active && liveOverrideForStagingAt !== staging.startedAt);
 
-  useEffect(() => {
-    if (staging?.active) setViewingStaging(true);
-    else setViewingStaging(false);
-  }, [staging?.active]);
-  const [actionNotice, setActionNotice] = useState<{
-    readonly kind: "failure" | "warning" | "info";
-    readonly text: string;
-    readonly canReload?: boolean;
-    readonly pendingSwitchId?: number;
-  } | null>(null);
-
+  const [actionNotice, setActionNotice] = useState<ActionNotice | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [preview, setPreview] = useState<FilePreviewState>({ status: "idle" });
 
   // Inline create state
-  const [createMode, setCreateMode] = useState<CreateMode>(null);
+  const [createMode, setCreateMode] = useState<ConsoleCreateMode>(null);
   const [createName, setCreateName] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -123,17 +78,16 @@ export function ConsoleFilesTab({
   const [editing, setEditing] = useState(false);
   const [draftText, setDraftText] = useState("");
   const [initialDraftText, setInitialDraftText] = useState("");
-  const [editVersion, setEditVersion] = useState<number>(0);
+  const [editVersion, setEditVersion] = useState(0);
   const dirty = editing && draftText !== initialDraftText;
 
   // Inline rename state
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
 
-  // Per-file revision history
+  // Per-file revision history state
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [historyItems, setHistoryItems] = useState<VfsRevision[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyRefreshVersion, setHistoryRefreshVersion] = useState(0);
 
   const activeEntries = useMemo(
     () => (showingStaging && staging ? staging.entries : snapshot.entries),
@@ -143,6 +97,7 @@ export function ConsoleFilesTab({
     () => activeEntries.find((entry) => entry.id === selectedId) ?? null,
     [activeEntries, selectedId],
   );
+
   const snapshotRef = useRef<VfsSnapshot>({ seq: 0, entries: [] });
   const activeTabIdRef = useRef(tabId);
   activeTabIdRef.current = tabId;
@@ -152,9 +107,7 @@ export function ConsoleFilesTab({
   editingRef.current = editing;
   const historyOpenRef = useRef(historyOpen);
   historyOpenRef.current = historyOpen;
-  const pendingEditIdRef = useRef<number | null>(null);
   const loadGenRef = useRef(0);
-  const historyGenRef = useRef(0);
   const liveReloadTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingLiveReloadRef = useRef<VfsEntry | null>(null);
 
@@ -164,6 +117,14 @@ export function ConsoleFilesTab({
       liveReloadTimerRef.current = undefined;
     }
     pendingLiveReloadRef.current = null;
+  }, []);
+
+  const resetEditState = useCallback(() => {
+    setEditing(false);
+    setDraftText("");
+    setInitialDraftText("");
+    setRenaming(false);
+    setActionNotice(null);
   }, []);
 
   const loadSnapshot = useCallback(async () => {
@@ -235,18 +196,6 @@ export function ConsoleFilesTab({
     [tabId, showingStaging],
   );
 
-  const loadHistory = useCallback(
-    async (entryId: number) => {
-      const gen = ++historyGenRef.current;
-      setHistoryLoading(true);
-      const result = await appIpc.vfsHistory({ tabId, ref: { id: entryId } });
-      if (gen !== historyGenRef.current || activeTabIdRef.current !== tabId) return;
-      setHistoryLoading(false);
-      if (result.ok) setHistoryItems([...result.result].reverse());
-    },
-    [tabId],
-  );
-
   const scheduleLiveReload = useCallback(
     (entry: VfsEntry) => {
       pendingLiveReloadRef.current = entry;
@@ -260,10 +209,10 @@ export function ConsoleFilesTab({
         if (!latest || activeTabIdRef.current !== tabId) return;
         if (selectedRef.current?.id !== latest.id || editingRef.current) return;
         void loadFilePreview(latest);
-        if (historyOpenRef.current) void loadHistory(latest.id);
+        if (historyOpenRef.current) setHistoryRefreshVersion((v) => v + 1);
       }, LIVE_PREVIEW_RELOAD_DEBOUNCE_MS);
     },
-    [tabId, loadFilePreview, loadHistory],
+    [tabId, loadFilePreview],
   );
 
   useEffect(() => {
@@ -271,20 +220,14 @@ export function ConsoleFilesTab({
     activeTabIdRef.current = tabId;
     cancelLiveReload();
     loadGenRef.current += 1;
-    historyGenRef.current += 1;
     const emptySnapshot: VfsSnapshot = { seq: 0, entries: [] };
     snapshotRef.current = emptySnapshot;
     setSnapshot(emptySnapshot);
     setLoading(true);
     setTreeError("");
     setSelectedId(null);
-    setEditing(false);
-    setDraftText("");
-    setInitialDraftText("");
-    setRenaming(false);
     setHistoryOpen(false);
-    setHistoryItems([]);
-    setActionNotice(null);
+    resetEditState();
 
     const stopEvents = appIpc.subscribeEvents((payload) => {
       if (!active) return;
@@ -310,10 +253,7 @@ export function ConsoleFilesTab({
           cancelLiveReload();
           loadGenRef.current += 1;
           setSelectedId(null);
-          setEditing(false);
-          setDraftText("");
-          setInitialDraftText("");
-          setRenaming(false);
+          resetEditState();
           setPreview({ status: "idle" });
         } else if (
           (change.kind === "written" || change.kind === "moved") &&
@@ -326,7 +266,7 @@ export function ConsoleFilesTab({
               text: `This file was updated to v${change.entry.version} while you were editing. Saving will check for conflicts.`,
               canReload: true,
             });
-            if (historyOpenRef.current) void loadHistory(change.entry.id);
+            if (historyOpenRef.current) setHistoryRefreshVersion((v) => v + 1);
           } else {
             scheduleLiveReload(change.entry);
           }
@@ -340,48 +280,19 @@ export function ConsoleFilesTab({
       active = false;
       cancelLiveReload();
       loadGenRef.current += 1;
-      historyGenRef.current += 1;
       stopEvents();
     };
-  }, [tabId, cancelLiveReload, loadSnapshot, loadDeletes, loadHistory, scheduleLiveReload]);
+  }, [tabId, cancelLiveReload, resetEditState, loadSnapshot, loadDeletes, scheduleLiveReload]);
 
   useEffect(() => {
     cancelLiveReload();
-    setRenaming(false);
-    setActionNotice(null);
-    if (!selectedEntry) {
+    if (!selectedEntry || selectedEntry.folder) {
       loadGenRef.current += 1;
-      setEditing(false);
-      setDraftText("");
-      setInitialDraftText("");
       setPreview({ status: "idle" });
-      setHistoryItems([]);
       return;
     }
-    if (pendingEditIdRef.current === selectedEntry.id && !selectedEntry.folder) {
-      pendingEditIdRef.current = null;
-      setEditing(true);
-      setDraftText("");
-      setInitialDraftText("");
-      setEditVersion(selectedEntry.version);
-    } else {
-      setEditing(false);
-      setDraftText("");
-      setInitialDraftText("");
-    }
-    if (!selectedEntry.folder) {
-      void loadFilePreview(selectedEntry);
-    } else {
-      loadGenRef.current += 1;
-      setPreview({ status: "idle" });
-    }
-  }, [selectedEntry?.id, selectedEntry?.folder, cancelLiveReload, loadFilePreview]);
-
-  useEffect(() => {
-    if (historyOpen && selectedEntry) {
-      void loadHistory(selectedEntry.id);
-    }
-  }, [historyOpen, selectedEntry?.id, loadHistory]);
+    void loadFilePreview(selectedEntry);
+  }, [selectedEntry?.id, selectedEntry?.folder, showingStaging, cancelLiveReload, loadFilePreview]);
 
   const visibleRows = useMemo(
     () => buildVisibleVfsRows(activeEntries, collapsed),
@@ -415,7 +326,7 @@ export function ConsoleFilesTab({
     });
   };
 
-  async function handleCreateSubmit(event: React.FormEvent) {
+  async function handleCreateSubmit(event: FormEvent) {
     event.preventDefault();
     const raw = createName.trim();
     if (!raw || !createMode) return;
@@ -450,10 +361,19 @@ export function ConsoleFilesTab({
             pendingSwitchId: created.id,
           });
         } else {
-          if (!created.folder) {
-            pendingEditIdRef.current = created.id;
-          }
+          setRenaming(false);
+          setActionNotice(null);
           setSelectedId(created.id);
+          if (!created.folder) {
+            setEditing(true);
+            setDraftText("");
+            setInitialDraftText("");
+            setEditVersion(created.version);
+          } else {
+            setEditing(false);
+            setDraftText("");
+            setInitialDraftText("");
+          }
         }
       }
     } catch (failure) {
@@ -476,14 +396,12 @@ export function ConsoleFilesTab({
       });
       return;
     }
+    resetEditState();
     setSelectedId(nextId);
   }
 
   function handleDiscardAndSwitch(nextId: number) {
-    setEditing(false);
-    setDraftText("");
-    setInitialDraftText("");
-    setActionNotice(null);
+    resetEditState();
     setSelectedId(nextId);
   }
 
@@ -532,10 +450,13 @@ export function ConsoleFilesTab({
       setInitialDraftText(draftText);
       setActionNotice(null);
       if (switchToId !== undefined) {
+        setRenaming(false);
+        setDraftText("");
+        setInitialDraftText("");
         setSelectedId(switchToId);
       } else if (updated) {
         await loadFilePreview(updated);
-        if (historyOpen) await loadHistory(updated.id);
+        if (historyOpen) setHistoryRefreshVersion((v) => v + 1);
       }
     } catch (failure) {
       setActionNotice({
@@ -549,15 +470,12 @@ export function ConsoleFilesTab({
 
   async function handleReloadLatest() {
     if (!selectedEntry || selectedEntry.folder) return;
-    setEditing(false);
-    setDraftText("");
-    setInitialDraftText("");
-    setActionNotice(null);
+    resetEditState();
     await loadFilePreview(selectedEntry);
-    if (historyOpen) await loadHistory(selectedEntry.id);
+    if (historyOpen) setHistoryRefreshVersion((v) => v + 1);
   }
 
-  async function handleRenameSubmit(event: React.FormEvent) {
+  async function handleRenameSubmit(event: FormEvent) {
     event.preventDefault();
     if (!selectedEntry) return;
     const nextName = renameValue.trim();
@@ -582,7 +500,7 @@ export function ConsoleFilesTab({
       if (renamed && !renamed.folder) {
         await loadFilePreview(renamed);
       }
-      if (historyOpen) await loadHistory(selectedEntry.id);
+      if (historyOpen) setHistoryRefreshVersion((v) => v + 1);
     } catch (failure) {
       setActionNotice({
         kind: "failure",
@@ -616,10 +534,7 @@ export function ConsoleFilesTab({
       cancelLiveReload();
       loadGenRef.current += 1;
       setSelectedId(null);
-      setEditing(false);
-      setDraftText("");
-      setInitialDraftText("");
-      setRenaming(false);
+      resetEditState();
       await Promise.all([loadSnapshot(), loadDeletes()]);
     } catch (failure) {
       setActionNotice({
@@ -664,7 +579,10 @@ export function ConsoleFilesTab({
       }
       await Promise.all([loadSnapshot(), loadDeletes()]);
       const restored = result.result.results[0];
-      if (restored && !dirty) setSelectedId(restored.id);
+      if (restored && !dirty) {
+        resetEditState();
+        setSelectedId(restored.id);
+      }
     } catch (failure) {
       setActionNotice({
         kind: "failure",
@@ -677,301 +595,63 @@ export function ConsoleFilesTab({
 
   return (
     <div className="app-console-files" data-testid="console-files-tab">
-      <div className="app-console-vfs-sidebar">
-        <div className="app-console-vfs-actions">
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={busy || showingStaging}
-            onClick={() => {
-              setCreateMode("file");
-              setCreateName("");
-              setActionNotice(null);
-            }}
-          >
-            <FilePlus aria-hidden="true" /> New file
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={busy || showingStaging}
-            onClick={() => {
-              setCreateMode("folder");
-              setCreateName("");
-              setActionNotice(null);
-            }}
-          >
-            <FolderPlus aria-hidden="true" /> New folder
-          </Button>
-          {staging?.active && (
-            <Button
-              size="xs"
-              variant={showingStaging ? "secondary" : "outline"}
-              onClick={() => {
-                setSelectedId(null);
-                setViewingStaging((prev) => !prev);
-              }}
-            >
-              {showingStaging ? "Staging copy" : "Live files"}
-            </Button>
-          )}
-          <span className="app-console-vfs-usage fm-mono">
-            {stats.files} {stats.files === 1 ? "file" : "files"} · {formatByteSize(stats.bytes)}
-          </span>
-        </div>
-
-        {createMode && (
-          <form
-            className="app-console-vfs-inline-form"
-            onSubmit={(e) => void handleCreateSubmit(e)}
-          >
-            <Input
-              aria-label={createMode === "folder" ? "New folder path" : "New file path"}
-              placeholder={
-                createMode === "folder"
-                  ? `Folder name in ${baseDirForCreate}`
-                  : `File name in ${baseDirForCreate}`
-              }
-              value={createName}
-              onChange={(event) => setCreateName(event.target.value)}
-            />
-            <Button size="xs" type="submit" disabled={busy || !createName.trim()}>
-              Create
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              type="button"
-              onClick={() => {
-                setCreateMode(null);
-                setCreateName("");
-              }}
-            >
-              Cancel
-            </Button>
-          </form>
-        )}
-
-        {treeError && (
-          <div className="fm-notice fm-notice--failure app-console-notice" role="alert">
-            <OctagonAlert aria-hidden="true" />
-            <span>{treeError}</span>
-          </div>
-        )}
-
-        <div className="app-console-vfs-tree" role="tree" aria-label="App files">
-          {loading ? (
-            <p className="app-console-empty" role="status">
-              Loading app files…
-            </p>
-          ) : visibleRows.length === 0 ? (
-            <p className="app-console-empty" role="status">
-              No files yet.
-            </p>
-          ) : (
-            visibleRows.map(({ entry, depth }) => {
-              const isSelected = entry.id === selectedId;
-              const isCollapsed = entry.folder && collapsed.has(entry.path);
-              return (
-                <div
-                  key={entry.id}
-                  role="treeitem"
-                  aria-selected={isSelected}
-                  aria-expanded={entry.folder ? !isCollapsed : undefined}
-                  className={`app-console-tree-row${isSelected ? " app-console-tree-row--selected" : ""}`}
-                  style={{ paddingLeft: `${8 + depth * 14}px` }}
-                >
-                  {entry.folder ? (
-                    <button
-                      type="button"
-                      className="app-console-tree-toggle"
-                      aria-label={isCollapsed ? `Expand ${entry.name}` : `Collapse ${entry.name}`}
-                      onClick={() => toggleFolder(entry.path)}
-                    >
-                      {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                    </button>
-                  ) : (
-                    <span className="app-console-tree-spacer" aria-hidden="true" />
-                  )}
-                  <button
-                    type="button"
-                    className="app-console-tree-select"
-                    data-vfs-path={entry.path}
-                    onClick={() => handleSelectEntry(entry.id)}
-                  >
-                    {entry.folder ? (
-                      isCollapsed ? (
-                        <Folder size={14} aria-hidden="true" />
-                      ) : (
-                        <FolderOpen size={14} aria-hidden="true" />
-                      )
-                    ) : (
-                      <File size={14} aria-hidden="true" />
-                    )}
-                    <span className="app-console-tree-name fm-mono">{entry.name}</span>
-                    {!entry.folder && (
-                      <span className="app-console-tree-size fm-mono">
-                        {formatByteSize(entry.size)}
-                      </span>
-                    )}
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        <section className="app-console-vfs-checkpoints" aria-label="Migration checkpoints">
-          <header className="app-console-section-head">
-            <span className="app-console-section-title">
-              Checkpoints ({migrationStatus?.checkpoints.length ?? 0})
-            </span>
-            {!staging?.active && onStartStaging && (
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={busy || migrationBusy}
-                onClick={onStartStaging}
-              >
-                <Copy aria-hidden="true" /> Copy for agent
-              </Button>
-            )}
-          </header>
-          {!migrationStatus || migrationStatus.checkpoints.length === 0 ? (
-            <p className="app-console-deleted-empty">
-              No checkpoints saved yet. Data migrations save paired snapshots automatically.
-            </p>
-          ) : (
-            <ul className="app-console-deleted-list" data-testid="console-checkpoints-list">
-              {migrationStatus.checkpoints.map((cp) => (
-                <li key={cp.id} className="app-console-deleted-row">
-                  <div className="app-console-deleted-meta">
-                    <span className="app-console-deleted-path" title={cp.label}>
-                      {cp.label}
-                    </span>
-                    <span className="app-console-deleted-sub fm-mono">
-                      data v{cp.dataVersion} · {cp.fileCount}{" "}
-                      {cp.fileCount === 1 ? "file" : "files"} · {formatTimestamp(cp.createdAt)}
-                    </span>
-                  </div>
-                  {(onRequestRestoreCheckpoint || onRequestDeleteCheckpoint) && (
-                    <div className="app-console-checkpoint-actions">
-                      {onRequestRestoreCheckpoint && (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={busy || migrationBusy}
-                          aria-label={`Restore checkpoint ${cp.label}`}
-                          onClick={() => onRequestRestoreCheckpoint(cp)}
-                        >
-                          <RotateCcw aria-hidden="true" /> Restore
-                        </Button>
-                      )}
-                      {onRequestDeleteCheckpoint && (
-                        <Button
-                          size="icon-xs"
-                          variant="ghost"
-                          disabled={busy || migrationBusy}
-                          aria-label={`Delete checkpoint ${cp.label}`}
-                          title="Delete checkpoint"
-                          onClick={() => onRequestDeleteCheckpoint(cp)}
-                        >
-                          <Trash2 aria-hidden="true" />
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="app-console-vfs-deleted" aria-label="Recently deleted files">
-          <header className="app-console-section-head">
-            <span className="app-console-section-title">
-              Recently deleted ({recentDeletes.length})
-            </span>
-          </header>
-          {recentDeletes.length === 0 ? (
-            <p className="app-console-deleted-empty">No recently deleted files.</p>
-          ) : (
-            <ul className="app-console-deleted-list">
-              {recentDeletes.map((item) => (
-                <li key={`${item.id}:${item.deleteRevisionId}`} className="app-console-deleted-row">
-                  <div className="app-console-deleted-meta">
-                    <span className="app-console-deleted-path fm-mono" title={item.path}>
-                      {item.path}
-                    </span>
-                    <span className="app-console-deleted-sub">
-                      {formatActorLabel(item.author)} · {formatTimestamp(item.deletedAt)}
-                      {item.folder && item.itemCount > 1 ? ` · ${item.itemCount} items` : ""}
-                    </span>
-                  </div>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={busy}
-                    aria-label={`Restore ${item.path}`}
-                    onClick={() => void handleRestoreDeleted(item)}
-                  >
-                    <RotateCcw aria-hidden="true" /> Restore
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+      <ConsoleFileTree
+        visibleRows={visibleRows}
+        loading={loading}
+        treeError={treeError}
+        selectedId={selectedId}
+        collapsed={collapsed}
+        stats={stats}
+        busy={busy}
+        stagingActive={Boolean(staging?.active)}
+        showingStaging={showingStaging}
+        createMode={createMode}
+        createName={createName}
+        baseDirForCreate={baseDirForCreate}
+        recentDeletes={recentDeletes}
+        checkpointsSlot={
+          <ConsoleCheckpointsPanel
+            migrationStatus={migrationStatus}
+            busy={busy || migrationBusy}
+            stagingActive={Boolean(staging?.active)}
+            onStartStaging={onStartStaging}
+            onRequestRestoreCheckpoint={onRequestRestoreCheckpoint}
+            onRequestDeleteCheckpoint={onRequestDeleteCheckpoint}
+          />
+        }
+        onStartCreate={(mode) => {
+          setCreateMode(mode);
+          setCreateName("");
+          setActionNotice(null);
+        }}
+        onCreateNameChange={setCreateName}
+        onCancelCreate={() => {
+          setCreateMode(null);
+          setCreateName("");
+        }}
+        onCreateSubmit={(event) => void handleCreateSubmit(event)}
+        onToggleStaging={() => {
+          resetEditState();
+          setSelectedId(null);
+          if (staging) {
+            setLiveOverrideForStagingAt((prev) =>
+              prev === staging.startedAt ? null : staging.startedAt,
+            );
+          }
+        }}
+        onToggleFolder={toggleFolder}
+        onSelectEntry={handleSelectEntry}
+        onRestoreDeleted={(item) => void handleRestoreDeleted(item)}
+      />
 
       <div className="app-console-vfs-detail">
-        {staging?.active && (
-          <div className="app-console-staging-panel" data-testid="console-staging-diff">
-            <div className="app-console-staging-head">
-              <span className="app-console-staging-badge">Staging migration copy</span>
-              <span className="app-console-staging-summary fm-mono">
-                {formatDiffSummary(staging.diff)}
-              </span>
-              <div className="app-console-staging-actions">
-                {onApplyStaging && (
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    disabled={busy || migrationBusy}
-                    onClick={onApplyStaging}
-                  >
-                    Apply migration copy
-                  </Button>
-                )}
-                {onDiscardStaging && (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={busy || migrationBusy}
-                    onClick={onDiscardStaging}
-                  >
-                    Discard copy
-                  </Button>
-                )}
-              </div>
-            </div>
-            <DiffPathList diff={staging.diff} maxItems={10} />
-          </div>
-        )}
-
-        {dryRunResult && !staging?.active && (
-          <div className="app-console-staging-panel" data-testid="console-dry-run-diff">
-            <div className="app-console-staging-head">
-              <span className="app-console-staging-badge">
-                Dry run (v{dryRunResult.fromVersion} → v{dryRunResult.toVersion})
-              </span>
-              <span className="app-console-staging-summary fm-mono">
-                Smoke-boot OK · {formatDiffSummary(dryRunResult.diff)}
-              </span>
-            </div>
-            <DiffPathList diff={dryRunResult.diff} maxItems={10} />
-          </div>
-        )}
+        <ConsoleMigrationDiffPanel
+          migrationStatus={migrationStatus}
+          dryRunResult={dryRunResult}
+          busy={busy || migrationBusy}
+          onApplyStaging={onApplyStaging}
+          onDiscardStaging={onDiscardStaging}
+        />
 
         {actionNotice && (
           <div
@@ -1036,241 +716,49 @@ export function ConsoleFilesTab({
             </p>
           </div>
         ) : (
-          <>
-            <header className="app-console-vfs-header">
-              <div className="app-console-vfs-title">
-                <span className="app-console-vfs-path fm-mono">{selectedEntry.path}</span>
-                {!selectedEntry.folder && (
-                  <span className="app-console-vfs-meta fm-mono">
-                    v{selectedEntry.version} · {formatByteSize(selectedEntry.size)}
-                  </span>
-                )}
-              </div>
-              <div className="app-console-vfs-toolbar">
-                {!showingStaging &&
-                  !selectedEntry.folder &&
-                  !editing &&
-                  preview.status === "loaded" &&
-                  preview.editable && (
-                    <Button size="xs" variant="ghost" disabled={busy} onClick={startEditing}>
-                      <Pencil aria-hidden="true" /> Edit
-                    </Button>
-                  )}
-                {!showingStaging && editing && (
-                  <>
-                    <Button size="xs" disabled={busy} onClick={() => void handleSaveEdit()}>
-                      <Save aria-hidden="true" /> Save
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => {
-                        setEditing(false);
-                        setDraftText("");
-                        setInitialDraftText("");
-                        setActionNotice(null);
-                      }}
-                    >
-                      Cancel
-                    </Button>
-                  </>
-                )}
-                {!showingStaging && (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => {
-                      setRenaming(true);
-                      setRenameValue(selectedEntry.name);
-                    }}
-                  >
-                    Rename
-                  </Button>
-                )}
-                {!showingStaging && !selectedEntry.folder && (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => void handleExportSelected()}
-                  >
-                    <Download aria-hidden="true" /> Export
-                  </Button>
-                )}
-                {!showingStaging && (
-                  <Button
-                    size="xs"
-                    variant={historyOpen ? "default" : "ghost"}
-                    aria-pressed={historyOpen}
-                    onClick={() => {
-                      const next = !historyOpen;
-                      setHistoryOpen(next);
-                      if (next) void loadHistory(selectedEntry.id);
-                    }}
-                  >
-                    <History aria-hidden="true" /> History
-                  </Button>
-                )}
-                {!showingStaging && (
-                  <Button
-                    size="xs"
-                    variant="destructive"
-                    disabled={busy}
-                    aria-label={`Delete ${selectedEntry.path}`}
-                    onClick={() => void handleDeleteSelected()}
-                  >
-                    <Trash2 aria-hidden="true" /> Delete
-                  </Button>
-                )}
-              </div>
-            </header>
-
-            {renaming && (
-              <form
-                className="app-console-vfs-inline-form app-console-vfs-rename-form"
-                onSubmit={(e) => void handleRenameSubmit(e)}
-              >
-                <Input
-                  aria-label="Rename entry"
-                  value={renameValue}
-                  onChange={(event) => setRenameValue(event.target.value)}
+          <ConsoleFileEditor
+            entry={selectedEntry}
+            preview={preview}
+            showingStaging={showingStaging}
+            busy={busy}
+            editing={editing}
+            draftText={draftText}
+            renaming={renaming}
+            renameValue={renameValue}
+            historyOpen={historyOpen}
+            historySlot={
+              historyOpen && !showingStaging ? (
+                <ConsoleFileHistory
+                  tabId={tabId}
+                  entryId={selectedEntry.id}
+                  refreshVersion={historyRefreshVersion}
                 />
-                <Button size="xs" type="submit" disabled={busy || !renameValue.trim()}>
-                  Save name
-                </Button>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  type="button"
-                  onClick={() => setRenaming(false)}
-                >
-                  Cancel
-                </Button>
-              </form>
-            )}
-
-            <div className="app-console-vfs-body">
-              <div className="app-console-vfs-preview">
-                {selectedEntry.folder ? (
-                  <div className="app-console-empty" role="status">
-                    <p>Folder {selectedEntry.path}</p>
-                    <div className="app-console-folder-quick-actions">
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => {
-                          setCreateMode("file");
-                          setCreateName("");
-                        }}
-                      >
-                        New file here
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => {
-                          setCreateMode("folder");
-                          setCreateName("");
-                        }}
-                      >
-                        New folder here
-                      </Button>
-                    </div>
-                  </div>
-                ) : editing ? (
-                  <Textarea
-                    className="app-console-vfs-editor fm-mono"
-                    aria-label="Edit file contents"
-                    value={draftText}
-                    onChange={(event) => setDraftText(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (
-                        hasPrimaryModifier(event.nativeEvent) &&
-                        event.key.toLowerCase() === "s"
-                      ) {
-                        event.preventDefault();
-                        void handleSaveEdit();
-                      }
-                    }}
-                  />
-                ) : preview.status === "loading" ? (
-                  <p className="app-console-empty" role="status">
-                    Reading file…
-                  </p>
-                ) : preview.status === "too-large" ? (
-                  <div className="app-console-empty" role="status">
-                    <p>
-                      File is too large to preview ({formatByteSize(preview.entry.size)}; limit{" "}
-                      {formatByteSize(preview.limit)}).
-                    </p>
-                    <Button size="xs" disabled={busy} onClick={() => void handleExportSelected()}>
-                      <Download aria-hidden="true" /> Export
-                    </Button>
-                  </div>
-                ) : preview.status === "error" ? (
-                  <div className="fm-notice fm-notice--failure app-console-notice" role="alert">
-                    <OctagonAlert aria-hidden="true" />
-                    <span>{preview.message}</span>
-                  </div>
-                ) : preview.status === "loaded" ? (
-                  <FileViews
-                    content={preview.content}
-                    fallback={
-                      <div className="app-console-empty" role="status">
-                        <p>
-                          Binary file ({formatByteSize(preview.entry.size)}) cannot be previewed.
-                          Save a copy to your computer to open it.
-                        </p>
-                        <Button
-                          size="xs"
-                          disabled={busy}
-                          onClick={() => void handleExportSelected()}
-                        >
-                          <Download aria-hidden="true" /> Export
-                        </Button>
-                      </div>
-                    }
-                  />
-                ) : null}
-              </div>
-
-              {historyOpen && (
-                <aside className="app-console-vfs-history" aria-label="File revision history">
-                  <header className="app-console-section-head">
-                    <span className="app-console-section-title">Revision history</span>
-                  </header>
-                  {historyLoading ? (
-                    <p className="app-console-empty" role="status">
-                      Loading history…
-                    </p>
-                  ) : historyItems.length === 0 ? (
-                    <p className="app-console-empty">No revisions recorded.</p>
-                  ) : (
-                    <ol className="app-console-history-list">
-                      {historyItems.map((rev) => (
-                        <li key={rev.id} className="app-console-history-row">
-                          <div className="app-console-history-top">
-                            <span className="app-console-history-action">{rev.action}</span>
-                            <span className="app-console-history-author">
-                              {formatActorLabel(rev.author)}
-                            </span>
-                            <span className="app-console-time fm-mono">
-                              {formatTimestamp(rev.createdAt)}
-                            </span>
-                          </div>
-                          <div className="app-console-history-path fm-mono">
-                            {rev.fromPath ? `${rev.fromPath} → ${rev.path}` : rev.path}
-                          </div>
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                </aside>
-              )}
-            </div>
-          </>
+              ) : null
+            }
+            onStartEditing={startEditing}
+            onDraftChange={setDraftText}
+            onSaveEdit={() => void handleSaveEdit()}
+            onCancelEdit={() => {
+              setEditing(false);
+              setDraftText("");
+              setInitialDraftText("");
+              setActionNotice(null);
+            }}
+            onStartRename={() => {
+              setRenaming(true);
+              setRenameValue(selectedEntry.name);
+            }}
+            onRenameValueChange={setRenameValue}
+            onRenameSubmit={(event) => void handleRenameSubmit(event)}
+            onCancelRename={() => setRenaming(false)}
+            onExport={() => void handleExportSelected()}
+            onToggleHistory={() => setHistoryOpen((prev) => !prev)}
+            onDelete={() => void handleDeleteSelected()}
+            onQuickCreate={(mode) => {
+              setCreateMode(mode);
+              setCreateName("");
+            }}
+          />
         )}
       </div>
     </div>

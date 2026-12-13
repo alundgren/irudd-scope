@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { X } from "lucide-react";
+import type { AppLiveDriveTraceEntry } from "../../capabilities/contract.ts";
 import type {
   AppCheckpointSummary,
   AppMigrationStatus,
@@ -7,7 +8,6 @@ import type {
 } from "../../capabilities/migrations/contract.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "../../renderer/components/ui/tabs.tsx";
-import type { AppLiveDriveTraceEntry } from "../../capabilities/contract.ts";
 import { ConsoleActivityTab } from "./console-activity-tab.tsx";
 import { ConsoleFilesTab } from "./console-files-tab.tsx";
 import { ConsoleUiTab } from "./console-ui-tab.tsx";
@@ -24,8 +24,9 @@ export function AppDebugConsole({
   driveCompleteVersion,
   errors,
   driveTrace = [],
+  section,
+  onSectionChange,
   initialSection = "activity",
-  requestedSection,
   migrationStatus,
   dryRunResult,
   migrationBusy = false,
@@ -47,8 +48,9 @@ export function AppDebugConsole({
   driveCompleteVersion?: number;
   errors: readonly AppRuntimeError[];
   driveTrace?: readonly AppLiveDriveTraceEntry[];
+  section?: DebugConsoleSection;
+  onSectionChange?: (section: DebugConsoleSection) => void;
   initialSection?: DebugConsoleSection;
-  requestedSection?: { readonly section: DebugConsoleSection; readonly nonce: number };
   migrationStatus?: AppMigrationStatus | null;
   dryRunResult?: Extract<MigrationDryRunResult, { ok: true }> | null;
   migrationBusy?: boolean;
@@ -62,31 +64,22 @@ export function AppDebugConsole({
   onRequestSnapshot: () => Promise<AppUiSnapshotItem[]>;
   onClose: () => void;
 }) {
-  const [section, setSection] = useState<DebugConsoleSection>(
-    initialSection === "files" && !vfsGranted ? "activity" : initialSection,
-  );
-
-  useEffect(() => {
-    if (!requestedSection) return;
-    if (requestedSection.section === "files" && !vfsGranted) return;
-    setSection(requestedSection.section);
-  }, [requestedSection?.nonce, requestedSection?.section, vfsGranted]);
-
-  useEffect(() => {
-    if (!vfsGranted && section === "files") {
-      setSection("activity");
-    }
-  }, [vfsGranted, section]);
+  const [uncontrolledSection, setUncontrolledSection] =
+    useState<DebugConsoleSection>(initialSection);
+  const rawSection = section ?? uncontrolledSection;
+  const activeSection: DebugConsoleSection =
+    rawSection === "files" && !vfsGranted ? "activity" : rawSection;
 
   const hasStaging = Boolean(migrationStatus?.staging?.active);
 
   return (
     <section className="app-console" aria-label="Debug Console">
       <Tabs
-        value={section}
+        value={activeSection}
         onValueChange={(next) => {
           if (next === "activity" || next === "ui" || (next === "files" && vfsGranted)) {
-            setSection(next);
+            if (onSectionChange) onSectionChange(next);
+            else setUncontrolledSection(next);
           }
         }}
         className="app-console-tabs-root"

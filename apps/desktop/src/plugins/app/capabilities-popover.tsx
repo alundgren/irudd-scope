@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type FormEvent } from "react";
+import { useContext, useState, type FormEvent } from "react";
 import { Shield } from "lucide-react";
 import { decode } from "@irudd-scope/protocol";
 import { WorkspaceBoardRef } from "@irudd-scope/protocol/github-workspace";
@@ -78,12 +78,6 @@ function ExternalLinksConfigForm({
   const [policy, setPolicy] = useState<ExternalLinkPolicy>(saved.policy);
   const [domainsText, setDomainsText] = useState(savedDomainsText);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    setPolicy(saved.policy);
-    setDomainsText(savedDomainsText);
-    setError("");
-  }, [saved.policy, savedDomainsText]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -195,14 +189,6 @@ function GitHubWorkspaceConfigForm({
   const [boardType, setBoardType] = useState<"organization" | "user">(savedBoardType);
   const [boardNumber, setBoardNumber] = useState(savedBoardNumber);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    setRepoSlug(savedRepoSlug);
-    setBoardOwner(savedBoardOwner);
-    setBoardType(savedBoardType);
-    setBoardNumber(savedBoardNumber);
-    setError("");
-  }, [savedRepoSlug, savedBoardOwner, savedBoardType, savedBoardNumber]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -350,14 +336,6 @@ function AiCapabilityConfigForm({
   const [smartOverride, setSmartOverride] = useState(savedSmart);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    setRunCap(savedRunCap);
-    setDailyCap(savedDailyCap);
-    setFastOverride(savedFast);
-    setSmartOverride(savedSmart);
-    setError("");
-  }, [savedRunCap, savedDailyCap, savedFast, savedSmart]);
-
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError("");
@@ -502,7 +480,25 @@ export function AppCapabilitiesPopover({
   const requestedSet = new Set(requested);
   const enabledSet = enabledCapabilitiesSet(snapshot);
   const pendingRequestedCount = requested.filter((id) => !enabledSet.has(id)).length;
-  const externalLinksConfig = readExternalLinksConfig(snapshot?.grants["external-links"].config);
+  const externalLinksConfig = readExternalLinksConfig(snapshot?.grants["external-links"]?.config);
+  const githubWorkspaceConfig = readAppGitHubWorkspaceConfig(
+    snapshot?.grants["github-workspace"]?.config,
+  );
+  const aiConfig = readAppAiCapabilityConfig(snapshot?.grants.ai?.config);
+
+  const openPrefix = open ? "open" : "closed";
+  const externalLinksFormKey = `${openPrefix}:${externalLinksConfig.policy}:${externalLinksConfig.allowedDomains.join(",")}`;
+  const githubWorkspaceFormKey = `${openPrefix}:${
+    githubWorkspaceConfig.repository
+      ? `${githubWorkspaceConfig.repository.owner}/${githubWorkspaceConfig.repository.name}`
+      : ""
+  }:${
+    githubWorkspaceConfig.board
+      ? `${githubWorkspaceConfig.board.ownerType}:${githubWorkspaceConfig.board.owner}:${githubWorkspaceConfig.board.number}`
+      : ""
+  }`;
+  const aiFormKey = `${openPrefix}:${aiConfig.runCapUsd ?? ""}:${aiConfig.dailyCapUsd ?? ""}:${aiConfig.roleOverrides?.fast ?? ""}:${aiConfig.roleOverrides?.smart ?? ""}`;
+
   const showLinkHardeningNotice =
     enabledSet.has("web-search") &&
     (enabledSet.has("vfs") || enabledSet.has("github-workspace")) &&
@@ -711,7 +707,8 @@ export function AppCapabilitiesPopover({
                 )}
                 {def.id === "external-links" && enabled && (
                   <ExternalLinksConfigForm
-                    config={snapshot?.grants["external-links"].config ?? {}}
+                    key={externalLinksFormKey}
+                    config={snapshot?.grants["external-links"]?.config ?? {}}
                     disabled={busy !== null}
                     onSave={(nextConfig) =>
                       applyToggle("external-links", true, { config: nextConfig })
@@ -720,7 +717,8 @@ export function AppCapabilitiesPopover({
                 )}
                 {def.id === "github-workspace" && enabled && (
                   <GitHubWorkspaceConfigForm
-                    config={snapshot?.grants["github-workspace"].config ?? {}}
+                    key={githubWorkspaceFormKey}
+                    config={snapshot?.grants["github-workspace"]?.config ?? {}}
                     disabled={busy !== null}
                     onSave={(nextConfig) =>
                       applyToggle("github-workspace", true, { config: nextConfig })
@@ -729,7 +727,8 @@ export function AppCapabilitiesPopover({
                 )}
                 {def.id === "ai" && enabled && (
                   <AiCapabilityConfigForm
-                    config={snapshot?.grants.ai.config ?? {}}
+                    key={aiFormKey}
+                    config={snapshot?.grants.ai?.config ?? {}}
                     disabled={busy !== null}
                     onSave={(nextConfig) => applyToggle("ai", true, { config: nextConfig })}
                   />

@@ -29,6 +29,7 @@ async function buildUiSdk() {
           core: resolve(uiSdk, "core.ts"),
           runtime: resolve(uiSdk, "runtime.ts"),
           app: resolve(directory, "src/capabilities/app-sdk.ts"),
+          "app-preview": resolve(directory, "src/capabilities/app-sdk-preview.ts"),
           migration: resolve(directory, "src/capabilities/migrations/migration-sdk.ts"),
         },
         formats: ["es"],

@@ -6,6 +6,7 @@ import {
   DEFAULT_API,
   DEFAULT_DATA_VERSION,
   SUPPORTED_API_MODULES,
+  SUPPORTED_PREVIEW_API_MODULES,
   resolveAppApiModule,
   type DataRecord,
   type MetaRecord,
@@ -126,7 +127,9 @@ export function assemblePrototypeHtml(
 ): string {
   const parts = prototypeParts(content);
   const shown = startScreen(parts, activeScreen);
-  const appModule = resolveAppApiModule(parts.meta.api) ?? SUPPORTED_API_MODULES[DEFAULT_API]!;
+  const appModule =
+    resolveAppApiModule(parts.meta.api, { preview }) ??
+    (preview ? SUPPORTED_PREVIEW_API_MODULES[DEFAULT_API]! : SUPPORTED_API_MODULES[DEFAULT_API]!);
   const imports = {
     "@ui-sdk/core": `${assetBaseUrl}core.js`,
     "@ui-sdk/web": `${assetBaseUrl}core.js`,
