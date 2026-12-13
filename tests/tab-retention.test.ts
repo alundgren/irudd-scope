@@ -14,9 +14,9 @@ import {
 } from "../apps/desktop/src/workspace/retention.ts";
 import { PullRequestSync } from "../apps/desktop/src/plugins/pull-requests/sync.ts";
 import { GitHubPullRequests } from "../apps/desktop/src/plugins/pull-requests/gh.ts";
-import { GitHubWorkspaceSync } from "../apps/desktop/src/plugins/github-workspace/sync.ts";
-import { WorkspaceGitHubClient } from "../apps/desktop/src/plugins/github-workspace/gh.ts";
-import type { GitHubTransport } from "../apps/desktop/src/plugins/github-workspace/transport.ts";
+import { GitHubWorkspaceSync } from "../apps/desktop/src/capabilities/github-workspace/sync.ts";
+import { WorkspaceGitHubClient } from "../apps/desktop/src/capabilities/github-workspace/gh.ts";
+import type { GitHubTransport } from "../apps/desktop/src/capabilities/github-workspace/transport.ts";
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {

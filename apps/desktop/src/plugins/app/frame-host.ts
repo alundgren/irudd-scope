@@ -41,7 +41,7 @@ export function grantBooleanMap(snapshot: AppCapabilitiesSnapshot | null): Recor
   if (!snapshot) return defaultCapabilityGrants();
   const result: Record<string, boolean> = {};
   for (const def of CAPABILITIES) {
-    result[def.id] = snapshot.grants[def.id].enabled;
+    result[def.id] = snapshot.grants[def.id]?.enabled ?? def.defaultOn;
   }
   return result;
 }
@@ -233,10 +233,25 @@ export function useAppCapabilitiesHost({
         );
       }
     });
+    const unsubscribeGitHub = window.scope.onAppGitHubWorkspaceChanged?.((payload) => {
+      if (payload.tabId !== tabId) return;
+      if (!snapshotRef.current?.grants["github-workspace"].enabled) return;
+      for (const entry of framesRef.current.values()) {
+        entry.element?.contentWindow?.postMessage(
+          {
+            type: "scope:github-workspace-snapshot",
+            channel: entry.channel,
+            snapshot: payload.snapshot,
+          },
+          "*",
+        );
+      }
+    });
     return () => {
       active = false;
       unsubscribe();
       unsubscribeVfs();
+      unsubscribeGitHub?.();
     };
   }, [tabId, applySnapshot]);
 

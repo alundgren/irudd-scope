@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-export const CAPABILITY_IDS = ["external-links", "windows", "vfs"] as const;
+export const CAPABILITY_IDS = ["external-links", "windows", "vfs", "github-workspace"] as const;
 export type CapabilityId = (typeof CAPABILITY_IDS)[number];
 
 export const CapabilityIdSchema = Schema.Literals(CAPABILITY_IDS);
@@ -35,6 +35,14 @@ export const CAPABILITIES: readonly CapabilityDefinition[] = [
     defaultOn: false,
     requires: [],
   },
+  {
+    id: "github-workspace",
+    label: "GitHub workspace",
+    description:
+      "Sync read-only issues, pull requests, milestones, and optional Project v2 board data for one GitHub repository.",
+    defaultOn: false,
+    requires: ["external-links", "vfs"],
+  },
 ] as const;
 
 export const CAPABILITY_MAP: ReadonlyMap<CapabilityId, CapabilityDefinition> = new Map(
@@ -56,6 +64,7 @@ export function defaultCapabilityGrants(): Record<CapabilityId, boolean> {
     "external-links": getCapability("external-links").defaultOn,
     windows: getCapability("windows").defaultOn,
     vfs: getCapability("vfs").defaultOn,
+    "github-workspace": getCapability("github-workspace").defaultOn,
   };
 }
 

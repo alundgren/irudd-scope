@@ -312,12 +312,12 @@ export function createFrameNavigationWatcher<T>(
   }
 
   const created = (_event: Electron.Event, contents: WebContents) => watch(contents);
-  app.on("web-contents-created", created);
+  app?.on("web-contents-created", created);
   watch(window.webContents);
 
   return {
     dispose() {
-      app.removeListener("web-contents-created", created);
+      app?.removeListener("web-contents-created", created);
       for (const cleanup of watching.values()) cleanup();
     },
   };

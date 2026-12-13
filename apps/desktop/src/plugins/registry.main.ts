@@ -11,6 +11,8 @@ import { registerFolderIpc } from "./folder/main.ts";
 import { registerHarnessesIpc } from "./harnesses/main.ts";
 import { registerSessionsIpc } from "./sessions/main.ts";
 import { registerCanvasIpc } from "./canvas/main.ts";
+import { createAppGitHubWorkspaceToolsProvider } from "../capabilities/github-workspace/agent-tools.ts";
+import { startGitHubWorkspaceSync } from "../capabilities/github-workspace/runtime.ts";
 import { createAppVfsToolsProvider } from "../capabilities/vfs/agent-tools.ts";
 import { registerAppIpc } from "./app/main.ts";
 
@@ -20,7 +22,19 @@ export function registerMainPlugins(context: MainPluginContext) {
   registerPlanIpc(context);
   const retros = registerRetroIpc(context);
   registerSketchpadIpc(context);
-  const apps = registerAppIpc(context);
+  const githubWorkspaceRuntime = startGitHubWorkspaceSync({
+    artifacts: context.artifacts,
+    window: context.window,
+  });
+  const apps = registerAppIpc(context, { githubWorkspaceSync: githubWorkspaceRuntime.sync });
+  const appVfsTools = createAppVfsToolsProvider({
+    artifacts: context.artifacts,
+    workspace: context.workspace,
+  });
+  const appGitHubTools = createAppGitHubWorkspaceToolsProvider({
+    artifacts: context.artifacts,
+    workspace: context.workspace,
+  });
   const canvases = registerCanvasIpc(context, {
     onTurnChange: (event) => {
       apps.setAgentTurn({
@@ -30,29 +44,29 @@ export function registerMainPlugins(context: MainPluginContext) {
         ...(event.harness ? { actor: `agent:${event.harness}` } : {}),
       });
     },
-    extraTools: createAppVfsToolsProvider({
-      artifacts: context.artifacts,
-      workspace: context.workspace,
-    }),
+    extraTools: async (toolContext) => [
+      ...(await appVfsTools(toolContext)),
+      ...(await appGitHubTools(toolContext)),
+    ],
   });
   registerHarnessesIpc(context);
   const sessions = registerSessionsIpc(context);
   const pullRequests = registerPullRequestsIpc(context);
-  const githubWorkspaces = registerGitHubWorkspaceIpc(context);
+  const githubWorkspaces = registerGitHubWorkspaceIpc(context, githubWorkspaceRuntime.sync);
   const folders = registerFolderIpc(context);
   return {
     folderCommand: folders.command,
     watchFolder: folders.watch,
     cancelPullRequests: () => {
       pullRequests.cancelPending();
-      githubWorkspaces.cancelPending();
+      githubWorkspaceRuntime.cancelPending();
     },
     resumePullRequests: async () => {
-      await Promise.all([pullRequests.resume(), githubWorkspaces.resume()]);
+      await Promise.all([pullRequests.resume(), githubWorkspaceRuntime.resume()]);
     },
     cancelTabs: (ids: string[]) => {
       pullRequests.cancelTabs(ids);
-      githubWorkspaces.cancelTabs(ids);
+      githubWorkspaceRuntime.cancelTabs(ids);
       canvases.removed(ids);
       apps.cancelTabs(ids);
       folders.cancelTabs(ids);
@@ -66,6 +80,7 @@ export function registerMainPlugins(context: MainPluginContext) {
       sessions.dispose();
       pullRequests.dispose();
       githubWorkspaces.dispose();
+      githubWorkspaceRuntime.dispose();
     },
   };
 }

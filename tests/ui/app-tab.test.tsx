@@ -84,6 +84,7 @@ function stubScope(snapshot: CanvasSnapshot) {
           "external-links": { enabled: true, config: {}, updatedAt: null },
           windows: { enabled: true, config: {}, updatedAt: null },
           vfs: { enabled: false, config: {}, updatedAt: null },
+          "github-workspace": { enabled: false, config: {}, updatedAt: null },
         },
       })),
       setAppCapability: vi.fn(async ({ tabId, capability, enabled }) => ({
@@ -106,6 +107,11 @@ function stubScope(snapshot: CanvasSnapshot) {
               config: {},
               updatedAt: Date.now(),
             },
+            "github-workspace": {
+              enabled: capability === "github-workspace" ? enabled : false,
+              config: {},
+              updatedAt: Date.now(),
+            },
           },
         },
         autoEnabled: [],
@@ -118,6 +124,7 @@ function stubScope(snapshot: CanvasSnapshot) {
       confirmAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
       onAppCapabilitiesChanged: vi.fn(() => () => {}),
       onAppVfsChanged: vi.fn(() => () => {}),
+      onAppGitHubWorkspaceChanged: vi.fn(() => () => {}),
     },
   });
   return { canvasStep, chatLayout };

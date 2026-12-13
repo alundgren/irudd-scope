@@ -23,6 +23,7 @@ import type {
   AppCapabilitiesSnapshot,
   AppCapabilityChangedEvent,
   AppCapabilityLogEntry,
+  AppGitHubWorkspaceChangedEvent,
   AppVfsChangedEvent,
   ConfirmAppCapabilityRequest,
   InvokeAppCapabilityRequest,
@@ -315,6 +316,9 @@ export type ScopeBridge = {
   confirmAppCapability: (input: ConfirmAppCapabilityRequest) => Promise<InvokeAppCapabilityResult>;
   onAppCapabilitiesChanged: (listener: (event: AppCapabilityChangedEvent) => void) => () => void;
   onAppVfsChanged: (listener: (event: AppVfsChangedEvent) => void) => () => void;
+  onAppGitHubWorkspaceChanged: (
+    listener: (event: AppGitHubWorkspaceChangedEvent) => void,
+  ) => () => void;
   canvasRead: (tabId: string) => Promise<CanvasSnapshot | null>;
   canvasChange: (change: CanvasChange) => Promise<CanvasWriteResult>;
   /** Undoes or redoes the person's own latest step on the board or in one card. */

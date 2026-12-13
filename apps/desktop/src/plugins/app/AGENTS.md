@@ -21,9 +21,15 @@ and chat working folder when emptied or expired.
   and are toggled only by the person through the Edit-mode Capabilities popover (also reachable via
   `Cmd+K` → `App capabilities`). Enabling `vfs` grants the app frame `@scope/app`'s `vfs` client
   and offers `vfs_*` file tools to built-in app chat, strictly scoped to that tab's SQLite VFS.
+  Enabling `github-workspace` automatically enables `external-links` and `vfs`, reveals the
+  host-owned repository (`owner/name`) and optional Project v2 board configuration form in the
+  Capabilities popover (never modifiable by app JS), streams read-only facts to `@scope/app`'s
+  `githubWorkspace` client, offers bounded read-only `github_*` tools to built-in app chat, and
+  cancels active sync immediately when revoked or trashed.
 - `Escape` stays reserved for the app's own dialogs and menus and never leaves Edit mode.
 
 Test through real Electron with synthetic apps and scripted chat, covering creation, Edit/Use
 switching, promotion from Canvas, channel-nonce filtering, capability grants/denials/logging,
 links and `#hash` scrolling, Option A confirmation, floating windows, VFS persistence/watch/blob
-URLs/agent tools, preview isolation, and Trashcan cascade.
+URLs/agent tools, GitHub workspace config/live watch/details/revocation/agent tools, preview
+isolation, and Trashcan cascade.

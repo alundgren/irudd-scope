@@ -433,6 +433,22 @@ export function AppView({
   initialGrantsRef.current = capabilityFlags;
   const mainFrameName = appFrameName(context.tabId, channel);
 
+  const githubWorkspaceEnabled = Boolean(
+    capabilitiesHost.snapshot?.grants["github-workspace"]?.enabled,
+  );
+  useEffect(() => {
+    if (!githubWorkspaceEnabled) return;
+    const isActive = active && !tab.hidden;
+    void window.scope
+      .githubWorkspaceInterest?.({ tabId: context.tabId, active: isActive })
+      .catch(() => {});
+    return () => {
+      void window.scope
+        .githubWorkspaceInterest?.({ tabId: context.tabId, active: false })
+        .catch(() => {});
+    };
+  }, [githubWorkspaceEnabled, active, tab.hidden, context.tabId]);
+
   const reports = useFrameReports(frame, channel, show);
   useEffect(() => {
     reports.restart();
