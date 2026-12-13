@@ -9,7 +9,8 @@ and chat working folder when emptied or expired.
 - `contract.ts` defines `AppTabState` (`cardId`, `mode: "edit" | "use"`, optional `viewport`),
   `appTabContract`, `CreateAppRequest`, and `PromotePrototypeRequest`.
 - `main.ts` registers `scope:create-app`, `scope:promote-prototype-to-app`, the capability
-  IPC handlers, live WebMCP/drive IPC handlers (`scope:app-webmcp-tools`,
+  IPC handlers, `ai` run abort and active-tab tracking handlers (`scope:app-ai-abort`,
+  `scope:app-set-active-tab`), live WebMCP/drive IPC handlers (`scope:app-webmcp-tools`,
   `scope:app-drive-result`, `scope:app-drive-confirm-state`, `scope:app-drive-stop`,
   `scope:app-drive-trace-read`, `scope:app-drive-trace-clear`), and the person-only VFS IPC handlers (`scope:app-vfs-snapshot`,
   `scope:app-vfs-recent-deletes`, `scope:app-vfs-read`, `scope:app-vfs-history`,
@@ -48,7 +49,11 @@ and chat working folder when emptied or expired.
   host-owned repository (`owner/name`) and optional Project v2 board configuration form in the
   Capabilities popover (never modifiable by app JS), streams read-only facts to `@scope/app`'s
   `githubWorkspace` client, offers bounded read-only `github_*` tools to built-in app chat, and
-  cancels active sync immediately when revoked or trashed.
+  cancels active sync immediately when revoked or trashed. Enabling `ai` reveals per-run and
+  per-app daily spend caps plus optional `fast`/`smart` OpenRouter model overrides in the
+  Capabilities popover (host-owned, never modifiable by app JS), streams `ai.run` / `ai.complete`
+  events over the channel-nonce bridge while the tab is active, and records grouped run entries
+  with linked `causeId` tool calls in the Debug Console Activity tab.
 - `Escape` stays reserved for the app's own dialogs and menus and never leaves Edit mode.
 
 Test through real Electron with synthetic apps and scripted chat, covering creation, Edit/Use

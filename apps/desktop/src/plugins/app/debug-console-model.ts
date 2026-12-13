@@ -1,3 +1,4 @@
+import { formatUsd } from "../../capabilities/ai/config.ts";
 import type { AppCapabilityLogEntry, AppLiveDriveTraceEntry } from "../../capabilities/contract.ts";
 import {
   compareVfsEntries,
@@ -269,6 +270,19 @@ export function summarizeLogArgs(args: unknown): string {
   if (typeof args === "string") return args;
   if (typeof args !== "object" || Array.isArray(args)) return JSON.stringify(args);
   const obj = args as Record<string, unknown>;
+  if (typeof obj.model === "string") {
+    const parts = [obj.model];
+    if (typeof obj.steps === "number") {
+      parts.push(`${obj.steps} ${obj.steps === 1 ? "step" : "steps"}`);
+    }
+    if (typeof obj.toolCallCount === "number" && obj.toolCallCount > 0) {
+      parts.push(`${obj.toolCallCount} ${obj.toolCallCount === 1 ? "tool" : "tools"}`);
+    }
+    if (typeof obj.costUsd === "number") {
+      parts.push(formatUsd(obj.costUsd));
+    }
+    return parts.join(" · ");
+  }
   if (typeof obj.path === "string") return obj.path;
   if (typeof obj.ref === "string") return obj.ref;
   if (obj.ref && typeof obj.ref === "object") {

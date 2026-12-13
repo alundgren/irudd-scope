@@ -1,5 +1,6 @@
 import { decode } from "@irudd-scope/protocol";
 import {
+  AbortAppAiRunRequest,
   type AppAgentTurnUpdate,
   AppDriveTabRequest,
   AppLiveDriveConfirmStateRequest,
@@ -16,6 +17,7 @@ import {
   RegisterAppFrameRequest,
   ReportAppWebMcpToolsRequest,
   SetAppCapabilityRequest,
+  SetAppTabActiveRequest,
   UnregisterAppFrameRequest,
 } from "../../capabilities/contract.ts";
 import type { GitHubWorkspaceSync } from "../../capabilities/github-workspace/sync.ts";
@@ -24,12 +26,13 @@ import type { MainPluginContext } from "../main-api.ts";
 import { CreateAppRequest, PromotePrototypeRequest } from "./contract.ts";
 
 export function registerAppIpc(
-  { window, handle, lifecycle, artifacts, workspace }: MainPluginContext,
+  { window, handle, store, lifecycle, artifacts, workspace }: MainPluginContext,
   options?: { githubWorkspaceSync?: GitHubWorkspaceSync },
 ) {
   const capabilities = new AppCapabilitiesService({
     window,
     artifacts,
+    store,
     workspace,
     githubWorkspaceSync: options?.githubWorkspaceSync,
   });
@@ -96,6 +99,13 @@ export function registerAppIpc(
   handle("scope:app-drive-trace-clear", (input) => {
     capabilities.clearDriveTrace(decode(AppDriveTabRequest, input).tabId);
   });
+  handle("scope:app-ai-abort", (input) =>
+    capabilities.abortAiRun(decode(AbortAppAiRunRequest, input)),
+  );
+  handle("scope:app-set-active-tab", (input) => {
+    const parsed = decode(SetAppTabActiveRequest, input);
+    capabilities.setTabActive(parsed.tabId, parsed.active);
+  });
 
   return {
     capabilities,
@@ -105,6 +115,7 @@ export function registerAppIpc(
       command: Parameters<AppCapabilitiesService["handleAppsCommand"]>[0],
       signal?: AbortSignal,
     ) => capabilities.handleAppsCommand(command, signal),
+    hiddenTabs: (ids: string[]) => capabilities.hiddenTabs(ids),
     cancelTabs: (ids: string[]) => capabilities.cancelTabs(ids),
     dispose: () => capabilities.dispose(),
   };

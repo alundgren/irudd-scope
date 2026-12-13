@@ -3,6 +3,7 @@ import type { SettingsUpdate, SettingsView } from "../settings.ts";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Switch } from "./components/ui/switch.tsx";
+import { AppModelsSettings } from "./app-models-settings.tsx";
 import { CardChatSettings } from "./card-chat-settings.tsx";
 import { InstallationSettings } from "./installation-settings.tsx";
 import { RemoteSettings } from "./remote-settings.tsx";
@@ -145,6 +146,11 @@ export function SettingsViewPanel({
             Restrained conversational delivery by default. For two speakers, agents use Aoede to
             lead and Leda to reply.
           </p>
+        </SettingsSection>
+        <SettingsSection id="app-models" query={query}>
+          {(active) => (
+            <AppModelsSettings active={active} settings={settings} busy={busy} onSave={save} />
+          )}
         </SettingsSection>
         <SettingsSection id="credentials" query={query}>
           {(active) => (

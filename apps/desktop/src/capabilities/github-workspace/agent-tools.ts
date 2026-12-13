@@ -511,14 +511,16 @@ export function buildAppGitHubWorkspaceAgentTools({
   artifacts,
   tabId,
   harness,
+  actor: explicitActor,
   getTurnId,
 }: {
   artifacts: ArtifactStore;
   tabId: string;
   harness: string;
+  actor?: string;
   getTurnId: () => string | undefined;
 }): GitHubAgentTool[] {
-  const actor = `agent:${harness}`;
+  const actor = explicitActor ?? `agent:${harness}`;
 
   function makeTool<T extends z.ZodRawShape>({
     name,

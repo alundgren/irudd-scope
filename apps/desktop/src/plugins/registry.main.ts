@@ -79,7 +79,10 @@ export function registerMainPlugins(context: MainPluginContext) {
       apps.cancelTabs(ids);
       folders.cancelTabs(ids);
     },
-    hiddenTabs: (ids: string[]) => folders.tabsClosed(ids),
+    hiddenTabs: (ids: string[]) => {
+      folders.tabsClosed(ids);
+      apps.hiddenTabs(ids);
+    },
     dispose: () => {
       folders.dispose();
       apps.dispose();

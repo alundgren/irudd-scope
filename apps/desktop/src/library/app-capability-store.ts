@@ -22,6 +22,7 @@ const MAX_LOG_DETAIL_CHARS = 512;
 const MAX_STRING_CHARS = 256;
 const SENSITIVE_KEY =
   /(token|secret|password|passwd|apikey|api_key|authorization|cookie|credential)/i;
+const TOKEN_COUNT_KEY = /^(prompt|completion|total)_?tokens$/i;
 const URL_KEY = /(url|href|uri|link)/i;
 const OPAQUE_URL_SCHEME = /^(javascript|data|mailto|blob|file):/i;
 
@@ -100,7 +101,9 @@ function sanitizeValue(value: unknown, depth: number, keyName?: string): unknown
   if (typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value).slice(0, 30)) {
-      out[key] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeValue(entry, depth + 1, key);
+      const redact =
+        SENSITIVE_KEY.test(key) && !(typeof entry === "number" && TOKEN_COUNT_KEY.test(key));
+      out[key] = redact ? "[redacted]" : sanitizeValue(entry, depth + 1, key);
     }
     return out;
   }

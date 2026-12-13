@@ -17,6 +17,7 @@ import type {
   CanvasSnapshot,
   CardContent,
 } from "../../apps/desktop/src/canvas-records/contract.ts";
+import { ConsoleActivityTab } from "../../apps/desktop/src/plugins/app/console-activity-tab.tsx";
 import { AppDebugConsole } from "../../apps/desktop/src/plugins/app/debug-console.tsx";
 import {
   applyVfsChangeEvent,
@@ -1262,5 +1263,66 @@ describe("AppDebugConsole component tabs", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close Console" }));
     await settle();
     expect(screen.queryByLabelText("Debug Console")).toBeNull();
+  });
+
+  test("Activity tab renders grouped ai.run details with model, tokens, cost, and linked calls by causeId", async () => {
+    const user = userEvent.setup();
+    const causeId = "ai-1234567890ab";
+    const entries: AppCapabilityLogEntry[] = [
+      {
+        id: 2,
+        tabId: TAB_ID,
+        createdAt: 1_700_000_002_000,
+        actor: "model:openai.gpt-4o-mini",
+        capability: "ai",
+        method: "run",
+        args: {
+          role: "fast",
+          model: "openai/gpt-4o-mini",
+          steps: 2,
+          promptTokens: 30,
+          completionTokens: 12,
+          totalTokens: 42,
+          costUsd: 0.0025,
+          toolCallCount: 1,
+          toolCalls: [{ step: 1, tool: "vfs_write", ok: true, durationMs: 14 }],
+        },
+        durationMs: 250,
+        status: "ok",
+        detail: null,
+        causeId,
+      },
+      {
+        id: 1,
+        tabId: TAB_ID,
+        createdAt: 1_700_000_001_000,
+        actor: "model:openai.gpt-4o-mini",
+        capability: "vfs",
+        method: "vfs_write",
+        args: { path: "/note.md", contentLength: 10 },
+        durationMs: 14,
+        status: "ok",
+        detail: null,
+        causeId,
+      },
+    ];
+    Object.assign(window, {
+      scope: {
+        appCapabilityLog: vi.fn().mockResolvedValue(entries),
+        onAppCapabilityLogEntry: vi.fn(() => () => {}),
+      },
+    });
+
+    render(<ConsoleActivityTab tabId={TAB_ID} />);
+    const runRow = await screen.findByRole("button", { name: /ai\.run/ });
+    expect(runRow.textContent).toContain("openai/gpt-4o-mini");
+    expect(runRow.textContent).toContain("2 steps");
+    expect(runRow.textContent).toContain("$0.0025");
+
+    await user.click(runRow);
+    const tabEl = screen.getByTestId("console-activity-tab");
+    expect(tabEl.textContent).toContain(causeId);
+    expect(tabEl.textContent).toContain("42 (30 in / 12 out)");
+    expect(tabEl.textContent).toContain("vfs.vfs_write (ok)");
   });
 });
