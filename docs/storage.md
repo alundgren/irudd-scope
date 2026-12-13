@@ -550,7 +550,8 @@ pre-upgrade backup to downgrade.
 ## App migrations and paired checkpoints
 
 Artifact schema 24 adds `app_data_state` (host-owned per-tab `data_version`, last matched
-code snapshot, and timestamp; never writable by app scripts), `app_checkpoints` (paired
+code snapshot recorded atomically on matching card commits and backfilled at startup, and
+timestamp; never writable by app scripts), `app_checkpoints` (paired
 code revision and VFS summary snapshots with bounded retention of the 5 newest checkpoints
 per tab), and `app_checkpoint_entries` (entry metadata pointing at immutable
 `app_vfs_contents` rows so checkpoints share binary blobs without duplicating chunks). All

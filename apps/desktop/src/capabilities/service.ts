@@ -14,9 +14,14 @@ import type { DesktopStore } from "../desktop-store.ts";
 import { sanitizeUrlForLog } from "../library/app-capability-store.ts";
 import type { ArtifactStore } from "../library/store.ts";
 import { prototypeParts } from "../prototype/assemble.ts";
-import { checkAppApiCompatibility } from "../prototype/contract.ts";
 import type { SettingsView } from "../settings.ts";
-import type { Tab, Workspace } from "../workspace/contract.ts";
+import type { Workspace } from "../workspace/contract.ts";
+import {
+  AppAgentTurnTracker,
+  decodeAppTabState,
+  evaluateAppCompatibility,
+  requireAppTab,
+} from "./app-state.ts";
 import {
   DEFAULT_APP_MODEL_ROLES,
   DEFAULT_GLOBAL_DAILY_CAP_USD,
@@ -299,24 +304,11 @@ const CONFIRMATION_TTL_MS = 300_000;
 const APP_FRAME_TAB_RE =
   /^scope-app-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-/i;
 
-const AppTabCardState = Schema.Struct({
-  version: Schema.Literal(1),
-  data: Schema.Struct({
-    cardId: Schema.String,
-    mode: Schema.optionalKey(Schema.Literals(["edit", "use"])),
-  }),
-});
-
 type RegisteredAppFrame = {
   readonly tabId: string;
   readonly channel: string;
   readonly windowId: string;
   readonly frameName: string;
-};
-
-type ActiveAgentTurn = {
-  readonly causeId: string | null;
-  readonly actor: string;
 };
 
 type StoredConfirmation = {
@@ -336,6 +328,7 @@ export type AppCapabilitiesServiceDeps = {
   readonly artifacts: ArtifactStore;
   readonly store?: DesktopStore;
   readonly workspace: () => Promise<Workspace>;
+  readonly agentTurns?: AppAgentTurnTracker;
   readonly githubWorkspaceSync?: GitHubWorkspaceSync;
   readonly openExternal?: (url: string) => Promise<void>;
   readonly openRouter?: OpenRouterAiClient;
@@ -359,7 +352,8 @@ const DEFAULT_FALLBACK_SETTINGS: SettingsView = {
 export class AppCapabilitiesService {
   private readonly frames = new Map<number, RegisteredAppFrame>();
   private readonly openWindows = new Map<string, Set<string>>();
-  private readonly agentTurns = new Map<string, ActiveAgentTurn>();
+  private readonly agentTurns: AppAgentTurnTracker;
+  private readonly stopTurnEndWatch: () => void;
   private readonly confirmations = new Map<string, StoredConfirmation>();
   private activeTabId: string | null = null;
   private readonly linkLimiter = createBurstRateLimiter({
@@ -389,6 +383,7 @@ export class AppCapabilitiesService {
   private readonly aiRunner: AppAiRunner;
 
   constructor(private readonly deps: AppCapabilitiesServiceDeps) {
+    this.agentTurns = deps.agentTurns ?? new AppAgentTurnTracker();
     this.now = deps.now ?? (() => Date.now());
     this.githubSyncCooldownMs = deps.githubSyncCooldownMs ?? GITHUB_SYNC_COOLDOWN_MS;
     this.githubSyncLimiter = createBurstRateLimiter({
@@ -469,6 +464,9 @@ export class AppCapabilitiesService {
       },
       recordLog: (entry) => this.recordLog(entry),
       ...(deps.liveDriveTimeoutMs !== undefined ? { timeoutMs: deps.liveDriveTimeoutMs } : {}),
+    });
+    this.stopTurnEndWatch = this.agentTurns.onTurnEnded((tabId) => {
+      this.liveDrive.stopIfActorPrefix(tabId, "agent:", "Agent turn stopped.");
     });
     this.aiRunner = new AppAiRunner({
       artifacts: deps.artifacts,
@@ -575,16 +573,6 @@ export class AppCapabilitiesService {
     await this.deps.artifacts.appCapabilities.recordLog(entry);
   }
 
-  private async requireAppTab(tabId: string): Promise<{ tab: Tab; cardId: string }> {
-    const ws = await this.deps.workspace();
-    const tab = ws.tabs.find((entry) => entry.id === tabId);
-    if (!tab || tab.type !== APP_TAB_TYPE) {
-      throw new Error("This app tab is no longer open.");
-    }
-    const decoded = Schema.decodeUnknownSync(AppTabCardState)(tab.state);
-    return { tab, cardId: decoded.data.cardId };
-  }
-
   private findRegisteredFrame(tabId: string, channel: string): RegisteredAppFrame | undefined {
     for (const frame of this.frames.values()) {
       if (frame.tabId === tabId && frame.channel === channel) return frame;
@@ -602,13 +590,13 @@ export class AppCapabilitiesService {
   }
 
   async readGrants(tabId: string): Promise<AppCapabilitiesSnapshot> {
-    await this.requireAppTab(tabId);
+    await requireAppTab(this.deps.workspace, tabId);
     return this.deps.artifacts.appCapabilities.readGrants(tabId);
   }
 
   async setGrant(input: SetAppCapabilityRequest): Promise<SetAppCapabilityResult> {
     const started = Date.now();
-    await this.requireAppTab(input.tabId);
+    await requireAppTab(this.deps.workspace, input.tabId);
     const normalizedConfig =
       input.capability === "github-workspace" && input.config !== undefined
         ? (parseAppGitHubWorkspaceConfig(input.config) as Record<string, unknown>)
@@ -721,12 +709,12 @@ export class AppCapabilitiesService {
   }
 
   async readLog(tabId: string, limit?: number): Promise<AppCapabilityLogEntry[]> {
-    await this.requireAppTab(tabId);
+    await requireAppTab(this.deps.workspace, tabId);
     return this.deps.artifacts.appCapabilities.readLog(tabId, limit);
   }
 
   private async requireVfsGrant(tabId: string): Promise<string | null> {
-    await this.requireAppTab(tabId);
+    await requireAppTab(this.deps.workspace, tabId);
     const enabled = await this.deps.artifacts.appCapabilities.isEnabled(tabId, "vfs");
     return enabled ? null : 'Capability "vfs" is turned off for this app.';
   }
@@ -909,7 +897,7 @@ export class AppCapabilitiesService {
   }
 
   async registerFrame(input: RegisterAppFrameRequest): Promise<void> {
-    await this.requireAppTab(input.tabId);
+    await requireAppTab(this.deps.workspace, input.tabId);
     if (input.windowId !== "main") {
       const enabled = await this.deps.artifacts.appCapabilities.isEnabled(input.tabId, "windows");
       if (!enabled) {
@@ -1022,12 +1010,8 @@ export class AppCapabilitiesService {
     const appTabs = ws.tabs.filter((entry) => entry.type === APP_TAB_TYPE);
     const summaries = await Promise.all(
       appTabs.map(async (tab): Promise<AppSummary | null> => {
-        let decoded: typeof AppTabCardState.Type;
-        try {
-          decoded = Schema.decodeUnknownSync(AppTabCardState)(tab.state);
-        } catch {
-          return null;
-        }
+        const decoded = decodeAppTabState(tab);
+        if (!decoded) return null;
         const snapshot = await this.deps.artifacts.appCapabilities.readGrants(tab.id);
         const capabilities: Record<string, boolean> = {};
         for (const def of CAPABILITIES) {
@@ -1037,7 +1021,7 @@ export class AppCapabilitiesService {
         return {
           tabId: tab.id,
           title: tab.title,
-          mode: decoded.data.mode ?? "edit",
+          mode: decoded.mode,
           hidden: Boolean(tab.hidden),
           mounted: windows.includes("main"),
           capabilities,
@@ -1049,7 +1033,7 @@ export class AppCapabilitiesService {
   }
 
   async listAppTools(tabId: string): Promise<Extract<AppsReply, { type: "tools" }>> {
-    const { tab } = await this.requireAppTab(tabId).catch(() => {
+    const { tab } = await requireAppTab(this.deps.workspace, tabId).catch(() => {
       throw new ScopeError(404, "App tab not found.");
     });
     const snapshot = await this.deps.artifacts.appCapabilities.readGrants(tabId);
@@ -1094,7 +1078,7 @@ export class AppCapabilitiesService {
   async driveApp(
     input: Omit<LiveDriveExecuteInput, "availableScreens">,
   ): Promise<LiveDriveExecuteResult> {
-    const { cardId } = await this.requireAppTab(input.tabId).catch(() => {
+    const { cardId } = await requireAppTab(this.deps.workspace, input.tabId).catch(() => {
       throw new ScopeError(404, "App tab not found.");
     });
     let availableScreens: string[] | undefined;
@@ -1158,7 +1142,7 @@ export class AppCapabilitiesService {
         );
       }
     }
-    await this.requireAppTab(command.tabId).catch(() => {
+    await requireAppTab(this.deps.workspace, command.tabId).catch(() => {
       throw new ScopeError(404, "App tab not found.");
     });
     const { op, ...rest } = command.vfs;
@@ -1181,15 +1165,7 @@ export class AppCapabilitiesService {
   }
 
   setAgentTurn(input: AppAgentTurnUpdate): void {
-    if (input.active) {
-      this.agentTurns.set(input.tabId, {
-        causeId: input.causeId ?? null,
-        actor: input.actor ?? "agent:chat",
-      });
-    } else {
-      this.agentTurns.delete(input.tabId);
-      this.liveDrive.stopIfActorPrefix(input.tabId, "agent:", "Agent turn stopped.");
-    }
+    this.agentTurns.set(input);
   }
 
   private clearFloatingWindows(tabId: string): void {
@@ -1238,7 +1214,7 @@ export class AppCapabilitiesService {
         return { ok: false, denied: true, code: "busy", error: reservation.error };
       }
       try {
-        const { tab } = await this.requireAppTab(input.tabId);
+        const { tab } = await requireAppTab(this.deps.workspace, input.tabId);
         return await this.aiRunner.execute({
           slot: reservation.slot,
           method: input.method,
@@ -1250,7 +1226,7 @@ export class AppCapabilitiesService {
       }
     }
 
-    const { cardId } = await this.requireAppTab(input.tabId);
+    const { cardId } = await requireAppTab(this.deps.workspace, input.tabId);
     const registered = this.findRegisteredFrame(input.tabId, input.channel);
     if (!registered) {
       return { ok: false, denied: true, error: "Unregistered app frame." };
@@ -1436,21 +1412,13 @@ export class AppCapabilitiesService {
     if (!card) {
       return "This app card is no longer available.";
     }
-    const parts = prototypeParts(card.content);
-    const apiStatus = checkAppApiCompatibility(parts.meta.api);
-    if (apiStatus !== "supported") {
-      return `App VFS access is paused: app targets unsupported Scope API v${parts.meta.api}.`;
-    }
-    if (parts.meta.dataVersion !== dataState.dataVersion) {
-      return `App VFS access is paused: code expects data v${parts.meta.dataVersion}, while live data is at v${dataState.dataVersion}.`;
-    }
-    return null;
+    return evaluateAppCompatibility(card.content, dataState.dataVersion).vfsPauseReason;
   }
 
   private async checkVfsCompatibilityForTab(tabId: string): Promise<string | null> {
     let cardId: string;
     try {
-      ({ cardId } = await this.requireAppTab(tabId));
+      ({ cardId } = await requireAppTab(this.deps.workspace, tabId));
     } catch {
       return "This app tab is no longer open.";
     }
@@ -2049,7 +2017,6 @@ export class AppCapabilitiesService {
       this.aiRunner.clearWebSearchCacheForTab(id);
       this.liveDrive.clearTab(id);
       this.openWindows.delete(id);
-      this.agentTurns.delete(id);
       this.linkLimiter.clear(id);
       this.githubSyncLimiter.clear(id);
       this.failureLogLimiter.clear(id);
@@ -2057,11 +2024,13 @@ export class AppCapabilitiesService {
         this.okLogLimiter.clear(`${id}:${cap.id}`);
       }
     }
+    this.agentTurns.clearTabs(ids);
     this.deps.githubWorkspaceSync?.cancelTabs(ids);
     this.frameTracker.prune();
   }
 
   dispose(): void {
+    this.stopTurnEndWatch();
     this.aiRunner.abortAll(`Scope is shutting down (${INTERRUPTED_DETAIL}).`, "error");
     this.aiRunner.clearAllWebSearchCache();
     this.stopSettingsWatch();

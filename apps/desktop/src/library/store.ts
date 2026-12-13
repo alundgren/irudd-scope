@@ -171,6 +171,8 @@ export class ArtifactStore {
         sql,
         run: (effect) => store.run(effect),
         mutate: (effect, events) => store.mutate(effect, events),
+        onCardCommittedInTx: (txSql, event) =>
+          store.appMigrations ? store.appMigrations.syncMatchedCodeInTx(txSql, event) : Effect.void,
       });
       await store.canvases.initialize();
       store.chats = new CardChatStore({ sql, run: (effect) => store.run(effect) });
@@ -189,6 +191,7 @@ export class ArtifactStore {
       store.appMigrations = new AppMigrationStore(
         { sql, run: (effect) => store.run(effect) },
         store.appVfs,
+        store.canvases,
       );
       await store.appMigrations.initialize();
       store.maintenance = new DatabaseMaintenance(filename, "scope.db", () => store.reclaim());

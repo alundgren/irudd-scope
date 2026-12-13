@@ -35,10 +35,23 @@ import {
 } from "../canvas-records/changes.ts";
 import { findCardType } from "../plugins/canvas/cards/registry.ts";
 
+export type CardCommittedEvent = {
+  readonly tabId: string;
+  readonly tabType: string;
+  readonly appCardId: string | null;
+  readonly cardId: string;
+  readonly cardType: string;
+  readonly version: number;
+  readonly content: CardContent;
+  readonly serializedContent: string;
+  readonly now: number;
+};
+
 type Database = {
   sql: SqliteClient.SqliteClient;
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
   mutate: <A, E>(effect: Effect.Effect<A, E>, events: (result: A) => LiveEvent[]) => Promise<A>;
+  onCardCommittedInTx?: (sql: Sql, event: CardCommittedEvent) => Effect.Effect<void, unknown>;
 };
 type Sql = SqliteClient.SqliteClient;
 type Target = { content: CardContent; version: number; type?: string };
@@ -233,6 +246,35 @@ function claimNewIds(
   });
 }
 
+function computeContentDiffOps(current: CardContent, target: CardContent): CanvasOp[] {
+  const ops: CanvasOp[] = [];
+  for (const id of Object.keys(current)) {
+    if (!(id in target)) ops.push({ op: "del", id });
+  }
+  for (const [id, value] of Object.entries(target)) {
+    if (!(id in current) || JSON.stringify(current[id]) !== JSON.stringify(value)) {
+      ops.push({ op: "put", id, value: value as never });
+    }
+  }
+  return ops;
+}
+
+function ensureCanvasIdsOwnedByCard(sql: Sql, tabId: string, cardId: string, content: CardContent) {
+  return Effect.gen(function* () {
+    for (const id of Object.keys(content)) {
+      const [existing] = yield* sql<{ tab_id: string }>`
+        SELECT tab_id FROM canvas_ids WHERE id = ${id}`;
+      if (existing && existing.tab_id !== tabId) {
+        return yield* Effect.fail(new Error(`Record ID "${id}" belongs to another tab.`));
+      }
+      yield* sql`INSERT INTO canvas_ids(id, tab_id, scope)
+        VALUES (${id}, ${tabId}, ${cardId})
+        ON CONFLICT(id) DO UPDATE SET scope = ${cardId}
+        WHERE canvas_ids.tab_id = ${tabId}`;
+    }
+  });
+}
+
 function saveTarget(sql: Sql, commit: Commit, before: Target, after: CardContent, now: number) {
   return Effect.gen(function* () {
     const version = before.version + 1;
@@ -250,7 +292,7 @@ function saveTarget(sql: Sql, commit: Commit, before: Target, after: CardContent
           yield* sql`UPDATE canvas_cards SET deleted_at = ${now} WHERE tab_id = ${commit.tabId} AND card_id = ${id}`;
     } else
       yield* sql`UPDATE canvas_cards SET version = ${version}, content = ${content} WHERE tab_id = ${commit.tabId} AND card_id = ${commit.target.card}`;
-    return version;
+    return { version, serializedContent: content };
   });
 }
 
@@ -414,6 +456,116 @@ export class CanvasStore {
   ): Promise<{ type: string; version: number; content: CardContent } | null> {
     const row = await this.database.run(readTarget(this.database.sql, tabId, { card: cardId }));
     return row?.type ? { type: row.type, version: row.version, content: row.content } : null;
+  }
+
+  /** Reads one live card inside an existing SQLite transaction. */
+  readCardInTx(
+    sql: Sql,
+    tabId: string,
+    cardId: string,
+  ): Effect.Effect<
+    { type: string; version: number; content: CardContent; serializedContent: string } | null,
+    unknown
+  > {
+    return Effect.map(
+      sql<{
+        type: string;
+        version: number;
+        content: string;
+      }>`SELECT type, version, content FROM canvas_cards WHERE tab_id = ${tabId} AND card_id = ${cardId} AND deleted_at IS NULL`,
+      ([row]) =>
+        row
+          ? {
+              type: row.type,
+              version: row.version,
+              content: JSON.parse(row.content) as CardContent,
+              serializedContent: row.content,
+            }
+          : null,
+    );
+  }
+
+  /**
+   * Replaces a live card's content inside an existing SQLite transaction, enforcing `canvas_ids`
+   * ownership, recording `canvas_requests` and `canvas_history`, and trimming history.
+   */
+  replaceCardContentInTx(
+    sql: Sql,
+    {
+      tabId,
+      cardId,
+      targetContent,
+      requestId,
+      label,
+      actor = "person",
+      now = Date.now(),
+    }: {
+      tabId: string;
+      cardId: string;
+      targetContent: CardContent;
+      requestId: string;
+      label: string;
+      actor?: CanvasActor;
+      now?: number;
+    },
+  ): Effect.Effect<
+    { readonly version: number; readonly changed: boolean; readonly serializedContent: string },
+    unknown
+  > {
+    const readCard = this.readCardInTx.bind(this);
+    return Effect.gen(function* () {
+      const current = yield* readCard(sql, tabId, cardId);
+      if (!current) {
+        return yield* Effect.fail(new Error("This app card is no longer available."));
+      }
+      const ops = computeContentDiffOps(current.content, targetContent);
+      if (ops.length === 0) {
+        return {
+          version: current.version,
+          changed: false,
+          serializedContent: current.serializedContent,
+        };
+      }
+      yield* ensureCanvasIdsOwnedByCard(sql, tabId, cardId, targetContent);
+      const applied = yield* attempt(() => {
+        const result = applyOps(current.content, ops);
+        validateCard(result.content, current.type);
+        return result;
+      });
+      const nextVersion = current.version + 1;
+      const serializedTarget = JSON.stringify(applied.content);
+      yield* sql`UPDATE canvas_cards
+        SET version = ${nextVersion}, content = ${serializedTarget}
+        WHERE tab_id = ${tabId} AND card_id = ${cardId}`;
+      const hash = stableHash({ target: { card: cardId }, requestId, ops });
+      const writtenResult: CanvasWritten = {
+        ok: true,
+        version: nextVersion,
+        refs: {},
+        replayedOver: [],
+        kept: [],
+        label,
+      };
+      const commit: Commit = {
+        tabId,
+        target: { card: cardId },
+        requestId,
+        hash,
+        actor,
+        kind: "do",
+        undoes: null,
+        turnId: null,
+        label,
+        ops,
+      };
+      yield* record(sql, commit, applied.inverse, writtenResult, now);
+      yield* trimHistory(sql, tabId, cardId);
+      return {
+        version: nextVersion,
+        changed: true,
+        serializedContent: serializedTarget,
+      };
+    });
   }
 
   reserveIds(tabId: string, count: number): Promise<string[]> {
@@ -595,12 +747,13 @@ export class CanvasStore {
     hash: string,
     plan: (sql: Sql, current: Target) => Effect.Effect<Planned, unknown>,
   ): Promise<CanvasWriteResult> {
-    const { sql, mutate } = this.database;
+    const { sql, mutate, onCardCommittedInTx } = this.database;
     const transaction = sql.withTransaction(
       Effect.gen(function* () {
         const saved = yield* receipt(sql, tabId, requestId, hash);
         if (saved) return saved;
-        if (!(yield* ensureBoard(sql, tabId))) return refused("missing", "This canvas is gone.");
+        const tab = yield* ensureBoard(sql, tabId);
+        if (!tab) return refused("missing", "This canvas is gone.");
         const current = yield* readTarget(sql, tabId, target);
         if (!current) return refused("missing", "This card is gone.");
         const planned = yield* plan(sql, current);
@@ -613,7 +766,13 @@ export class CanvasStore {
           return result;
         });
         const now = Date.now();
-        const version = yield* saveTarget(sql, commit, current, applied.content, now);
+        const { version, serializedContent } = yield* saveTarget(
+          sql,
+          commit,
+          current,
+          applied.content,
+          now,
+        );
         const result: CanvasWritten = {
           ok: true,
           version,
@@ -625,6 +784,19 @@ export class CanvasStore {
         };
         yield* record(sql, commit, applied.inverse, result, now);
         yield* trimHistory(sql, tabId, targetScope(target));
+        if (!("board" in target) && onCardCommittedInTx && current.type) {
+          yield* onCardCommittedInTx(sql, {
+            tabId,
+            tabType: tab.type ?? "",
+            appCardId: tab.state?.data?.cardId ?? null,
+            cardId: target.card,
+            cardType: current.type,
+            version,
+            content: applied.content,
+            serializedContent,
+            now,
+          });
+        }
         return result;
       }),
     );
