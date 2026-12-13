@@ -29,7 +29,155 @@ import {
   type DirectChildFrameTracker,
 } from "./external-links.ts";
 import { CAPABILITIES } from "./registry.ts";
+import { FileError } from "./vfs/paths.ts";
+import type { VfsOp, VfsRef } from "./vfs/types.ts";
 import { appWindowRequest, MAX_FLOATING_WINDOWS, windowJSON } from "./window-content.ts";
+
+const MAX_VFS_BATCH_OPS = 200;
+
+function parseVfsRef(value: unknown): VfsRef {
+  if (typeof value === "string") return value;
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>;
+    if (typeof obj.path === "string") return { path: obj.path };
+    if (typeof obj.id === "number" && Number.isInteger(obj.id) && obj.id >= 0) {
+      return { id: obj.id };
+    }
+  }
+  throw new FileError("InvalidPath", "", "VFS reference must be a path string or { id }.");
+}
+
+function parseVfsBytes(value: unknown, path = ""): Uint8Array {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  throw new FileError("InvalidOperation", path, "Expected binary Uint8Array payload.");
+}
+
+function parseOptionalIfVersion(value: unknown, path: string): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
+  throw new FileError(
+    "InvalidOperation",
+    path,
+    "ifVersion must be null or a non-negative integer.",
+  );
+}
+
+function parseAppVfsOp(raw: unknown): VfsOp {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new FileError("InvalidOperation", "", "Each VFS operation must be an object.");
+  }
+  const obj = raw as Record<string, unknown>;
+  switch (obj.op) {
+    case "mkdir":
+      if (typeof obj.path !== "string") {
+        throw new FileError("InvalidPath", "", "mkdir requires a path string.");
+      }
+      return { op: "mkdir", path: obj.path, parents: Boolean(obj.parents) };
+    case "write": {
+      const ref = parseVfsRef(obj.ref);
+      const refLabel = typeof ref === "string" ? ref : "path" in ref ? ref.path : `#${ref.id}`;
+      const bytes = parseVfsBytes(obj.bytes, refLabel);
+      const ifVersion = parseOptionalIfVersion(obj.ifVersion, refLabel);
+      return {
+        op: "write",
+        ref,
+        bytes,
+        ...(ifVersion !== undefined ? { ifVersion } : {}),
+        parents: Boolean(obj.parents),
+      };
+    }
+    case "rename":
+      if (typeof obj.name !== "string") {
+        throw new FileError("InvalidPath", "", "rename requires a name string.");
+      }
+      return { op: "rename", ref: parseVfsRef(obj.ref), name: obj.name };
+    case "move":
+      if (typeof obj.to !== "string") {
+        throw new FileError("InvalidPath", "", "move requires a destination path string.");
+      }
+      return {
+        op: "move",
+        ref: parseVfsRef(obj.ref),
+        to: obj.to,
+        overwrite: Boolean(obj.overwrite),
+        parents: Boolean(obj.parents),
+      };
+    case "copy":
+      if (typeof obj.to !== "string") {
+        throw new FileError("InvalidPath", "", "copy requires a destination path string.");
+      }
+      return {
+        op: "copy",
+        ref: parseVfsRef(obj.ref),
+        to: obj.to,
+        overwrite: Boolean(obj.overwrite),
+        parents: Boolean(obj.parents),
+      };
+    case "remove": {
+      const ref = parseVfsRef(obj.ref);
+      const refLabel = typeof ref === "string" ? ref : "path" in ref ? ref.path : `#${ref.id}`;
+      const ifVersion =
+        obj.ifVersion === undefined
+          ? undefined
+          : typeof obj.ifVersion === "number" &&
+              Number.isInteger(obj.ifVersion) &&
+              obj.ifVersion >= 0
+            ? obj.ifVersion
+            : (() => {
+                throw new FileError(
+                  "InvalidOperation",
+                  refLabel,
+                  "ifVersion must be a non-negative integer.",
+                );
+              })();
+      return {
+        op: "remove",
+        ref,
+        recursive: Boolean(obj.recursive),
+        ...(ifVersion !== undefined ? { ifVersion } : {}),
+      };
+    }
+    case "restore":
+      throw new FileError("InvalidOperation", "/", "Only a person can restore deleted files.");
+    default:
+      throw new FileError("InvalidOperation", "", `Unknown VFS operation: ${String(obj.op)}.`);
+  }
+}
+
+function summarizeVfsArgsForLog(method: string, args: unknown): unknown {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+  const obj = args as Record<string, unknown>;
+  if (method === "write") {
+    const bytes = obj.bytes;
+    const byteLength = ArrayBuffer.isView(bytes)
+      ? bytes.byteLength
+      : bytes instanceof ArrayBuffer
+        ? bytes.byteLength
+        : 0;
+    return {
+      ref: obj.ref,
+      byteLength,
+      ...(obj.ifVersion !== undefined ? { ifVersion: obj.ifVersion } : {}),
+      ...(obj.parents ? { parents: true } : {}),
+    };
+  }
+  if (method === "apply" && Array.isArray(obj.ops)) {
+    return {
+      opCount: obj.ops.length,
+      ops: obj.ops.slice(0, 10).map((entry) => {
+        if (!entry || typeof entry !== "object") return "invalid";
+        const item = entry as Record<string, unknown>;
+        return item.op;
+      }),
+    };
+  }
+  return args;
+}
 
 const EXTERNAL_LINK_BURST_MAX = 5;
 const EXTERNAL_LINK_BURST_WINDOW_MS = 10_000;
@@ -94,6 +242,7 @@ export class AppCapabilitiesService {
   });
   private readonly frameTracker: DirectChildFrameTracker;
   private readonly navWatcher: { dispose: () => void };
+  private readonly stopVfsWatch: () => void;
   private readonly openUrl: (url: string) => Promise<void>;
 
   constructor(private readonly deps: AppCapabilitiesServiceDeps) {
@@ -110,6 +259,18 @@ export class AppCapabilitiesService {
         if (tabId) this.logBlockedNavigation(tabId, rawUrl);
       },
     });
+    this.stopVfsWatch = deps.artifacts.appVfs.onAnyChange((tabId, event) => {
+      if (this.deps.window.isDestroyed()) return;
+      if (!this.hasRegisteredTabFrame(tabId)) return;
+      this.deps.window.webContents.send("scope:app-vfs-changed", { tabId, event });
+    });
+  }
+
+  private hasRegisteredTabFrame(tabId: string): boolean {
+    for (const frame of this.frames.values()) {
+      if (frame.tabId === tabId) return true;
+    }
+    return false;
   }
 
   private logBlockedNavigation(tabId: string, rawUrl: string): void {
@@ -298,7 +459,7 @@ export class AppCapabilitiesService {
 
     const turn = this.agentTurns.get(input.tabId);
     const causeId = input.causeId ?? turn?.causeId ?? null;
-    const actor = turn?.actor ?? "app";
+    const actor = input.capability === "vfs" ? "app" : (turn?.actor ?? "app");
     const enabled = await this.deps.artifacts.appCapabilities.isEnabled(
       input.tabId,
       input.capability,
@@ -310,7 +471,10 @@ export class AppCapabilitiesService {
         actor,
         capability: input.capability,
         method: input.method,
-        args: input.args,
+        args:
+          input.capability === "vfs"
+            ? summarizeVfsArgsForLog(input.method, input.args)
+            : input.args,
         durationMs: Date.now() - started,
         status: "denied",
         detail: error,
@@ -322,6 +486,9 @@ export class AppCapabilitiesService {
     if (input.capability === "external-links") {
       return this.invokeExternalLinks(input, { started, actor, causeId, agentTurn: Boolean(turn) });
     }
+    if (input.capability === "vfs") {
+      return this.invokeVfs(input, { started, actor, causeId });
+    }
     return this.invokeWindows(input, {
       cardId,
       windowId: registered.windowId,
@@ -329,6 +496,187 @@ export class AppCapabilitiesService {
       actor,
       causeId,
     });
+  }
+
+  private async invokeVfs(
+    input: InvokeAppCapabilityRequest,
+    meta: { started: number; actor: string; causeId: string | null },
+  ): Promise<InvokeAppCapabilityResult> {
+    const vfs = this.deps.artifacts.appVfs;
+    const args =
+      input.args && typeof input.args === "object" && !Array.isArray(input.args)
+        ? (input.args as Record<string, unknown>)
+        : {};
+    const loggedArgs = summarizeVfsArgsForLog(input.method, args);
+
+    try {
+      let result: unknown;
+      switch (input.method) {
+        case "stat":
+          result = await vfs.stat(input.tabId, parseVfsRef(args.ref));
+          break;
+        case "list":
+          result = await vfs.list(
+            input.tabId,
+            args.ref === undefined ? "/" : parseVfsRef(args.ref),
+          );
+          break;
+        case "walk":
+          result = await vfs.walk(
+            input.tabId,
+            args.ref === undefined ? "/" : parseVfsRef(args.ref),
+          );
+          break;
+        case "read": {
+          const limit =
+            args.limit === undefined
+              ? undefined
+              : typeof args.limit === "number"
+                ? args.limit
+                : (() => {
+                    throw new FileError("InvalidOperation", "", "limit must be a number.");
+                  })();
+          result = await vfs.read(input.tabId, parseVfsRef(args.ref), limit);
+          break;
+        }
+        case "readRange": {
+          if (typeof args.start !== "number" || typeof args.length !== "number") {
+            throw new FileError(
+              "InvalidOperation",
+              "",
+              "readRange requires numeric start and length.",
+            );
+          }
+          result = await vfs.readRange(input.tabId, parseVfsRef(args.ref), args.start, args.length);
+          break;
+        }
+        case "history":
+          result = await vfs.history(input.tabId, parseVfsRef(args.ref));
+          break;
+        case "snapshot":
+          result = await vfs.snapshot(input.tabId);
+          break;
+        case "mkdir": {
+          const op = parseAppVfsOp({ op: "mkdir", path: args.path, parents: args.parents });
+          const applied = await vfs.apply(input.tabId, [op], "app");
+          result = applied.results[0];
+          break;
+        }
+        case "write": {
+          const op = parseAppVfsOp({
+            op: "write",
+            ref: args.ref,
+            bytes: args.bytes,
+            ifVersion: args.ifVersion,
+            parents: args.parents,
+          });
+          const applied = await vfs.apply(input.tabId, [op], "app");
+          result = applied.results[0];
+          break;
+        }
+        case "rename": {
+          const op = parseAppVfsOp({ op: "rename", ref: args.ref, name: args.name });
+          const applied = await vfs.apply(input.tabId, [op], "app");
+          result = applied.results[0];
+          break;
+        }
+        case "move": {
+          const op = parseAppVfsOp({
+            op: "move",
+            ref: args.ref,
+            to: args.to,
+            overwrite: args.overwrite,
+            parents: args.parents,
+          });
+          const applied = await vfs.apply(input.tabId, [op], "app");
+          result = applied.results[0];
+          break;
+        }
+        case "copy": {
+          const op = parseAppVfsOp({
+            op: "copy",
+            ref: args.ref,
+            to: args.to,
+            overwrite: args.overwrite,
+            parents: args.parents,
+          });
+          const applied = await vfs.apply(input.tabId, [op], "app");
+          result = applied.results[0];
+          break;
+        }
+        case "remove": {
+          const op = parseAppVfsOp({
+            op: "remove",
+            ref: args.ref,
+            recursive: args.recursive,
+            ifVersion: args.ifVersion,
+          });
+          await vfs.apply(input.tabId, [op], "app");
+          result = null;
+          break;
+        }
+        case "apply": {
+          if (!Array.isArray(args.ops) || args.ops.length > MAX_VFS_BATCH_OPS) {
+            throw new FileError(
+              "InvalidOperation",
+              "",
+              `apply requires an array of at most ${MAX_VFS_BATCH_OPS} operations.`,
+            );
+          }
+          const ops = args.ops.map(parseAppVfsOp);
+          result = await vfs.apply(input.tabId, ops, "app");
+          break;
+        }
+        default: {
+          const error = `Unknown vfs method: ${input.method}`;
+          await this.recordLog({
+            tabId: input.tabId,
+            actor: meta.actor,
+            capability: "vfs",
+            method: input.method,
+            args: loggedArgs,
+            durationMs: Date.now() - meta.started,
+            status: "error",
+            detail: error,
+            causeId: meta.causeId,
+          });
+          return { ok: false, error };
+        }
+      }
+
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: meta.actor,
+        capability: "vfs",
+        method: input.method,
+        args: loggedArgs,
+        durationMs: Date.now() - meta.started,
+        status: "ok",
+        causeId: meta.causeId,
+      });
+      return { ok: true, result };
+    } catch (failure) {
+      const error = failure instanceof Error ? failure.message : "VFS operation failed.";
+      const code = failure instanceof FileError ? failure.reason : undefined;
+      const path = failure instanceof FileError ? failure.path : undefined;
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: meta.actor,
+        capability: "vfs",
+        method: input.method,
+        args: loggedArgs,
+        durationMs: Date.now() - meta.started,
+        status: "error",
+        detail: code ? `${code}: ${error}` : error,
+        causeId: meta.causeId,
+      });
+      return {
+        ok: false,
+        error,
+        ...(code ? { code } : {}),
+        ...(path !== undefined ? { path } : {}),
+      };
+    }
   }
 
   private async invokeExternalLinks(
@@ -689,6 +1037,7 @@ export class AppCapabilitiesService {
   }
 
   dispose(): void {
+    this.stopVfsWatch();
     this.navWatcher.dispose();
     this.frameTracker.dispose();
     this.frames.clear();

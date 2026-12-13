@@ -198,7 +198,7 @@ token. The library and preferences remain intact.
 
 ## Supported data imports
 
-Scope reads artifact schema version 22, desktop schema version 7, and hub schema
+Scope reads artifact schema version 23, desktop schema version 7, and hub schema
 version 4. It rejects
 newer schema versions. Back up the complete data directories before an upgrade
 when you need the option to return to an older desktop.
@@ -499,6 +499,23 @@ their grants and activity log until Trashcan is emptied or expires. Each tab's
 log is ring-buffered to its newest 1,000 entries on write. Offscreen prototype
 runs (thumbnails, `read_prototype`, `inspect_prototype`) never register frames
 with main and never write to `app_capability_log`. Older builds reject schema 22;
+restore a complete pre-upgrade backup to downgrade.
+
+## App virtual filesystem
+
+Artifact schema 23 adds per-app SQLite VFS tables in `scope.db`: `app_vfs_state`
+(monotonic per-tab ID and sequence counters), `app_vfs_entries` (live and
+soft-deleted files and folders keyed by `(tab_id, id)` with unique live sibling
+names), `app_vfs_contents` (immutable content metadata and SHA-256),
+`app_vfs_chunks` (1 MiB `BLOB` chunks supporting partial range reads), and
+`app_vfs_revisions` (append-only entry history with explicit `author` attribution).
+All five tables reference `live_tabs(id) ON DELETE CASCADE`, so trashed app tabs
+retain their files until Trashcan is emptied or expires, and Empty Trashcan
+displays the live VFS file count alongside trashed apps before cascading deletion.
+Per-file size is capped at 16 MiB and per-app retained content at 128 MiB. Soft
+deletes keep the 10 newest delete revisions per tab; pruning deletes expired entry
+rows and reclaims unreferenced content and chunks while retaining revision audit
+rows with `content_id` and `replaced_id` cleared. Older builds reject schema 23;
 restore a complete pre-upgrade backup to downgrade.
 
 ## Retained external publication records

@@ -5,7 +5,11 @@ import {
   type InvokeAppCapabilityResult,
   type PendingLinkConfirmation,
 } from "../../capabilities/contract.ts";
-import { defaultCapabilityGrants, isCapabilityId } from "../../capabilities/registry.ts";
+import {
+  CAPABILITIES,
+  defaultCapabilityGrants,
+  isCapabilityId,
+} from "../../capabilities/registry.ts";
 
 export { appFrameName };
 
@@ -34,16 +38,19 @@ type FrameEntry = {
 
 export function grantBooleanMap(snapshot: AppCapabilitiesSnapshot | null): Record<string, boolean> {
   if (!snapshot) return defaultCapabilityGrants();
-  return {
-    "external-links": snapshot.grants["external-links"].enabled,
-    windows: snapshot.grants.windows.enabled,
-  };
+  const result: Record<string, boolean> = {};
+  for (const def of CAPABILITIES) {
+    result[def.id] = snapshot.grants[def.id].enabled;
+  }
+  return result;
 }
 
 function postReply(
   entry: FrameEntry,
   id: string,
-  payload: { ok: true; result: unknown } | { ok: false; error: string },
+  payload:
+    | { ok: true; result: unknown }
+    | { ok: false; error: string; code?: string; path?: string },
 ) {
   entry.element?.contentWindow?.postMessage(
     { type: "scope:capability-result", channel: entry.channel, id, ...payload },
@@ -215,9 +222,20 @@ export function useAppCapabilitiesHost({
     const unsubscribe = window.scope.onAppCapabilitiesChanged((event) => {
       if (event.tabId === tabId) applySnapshot(event.snapshot);
     });
+    const unsubscribeVfs = window.scope.onAppVfsChanged((payload) => {
+      if (payload.tabId !== tabId) return;
+      if (!snapshotRef.current?.grants.vfs.enabled) return;
+      for (const entry of framesRef.current.values()) {
+        entry.element?.contentWindow?.postMessage(
+          { type: "scope:vfs-change", channel: entry.channel, event: payload.event },
+          "*",
+        );
+      }
+    });
     return () => {
       active = false;
       unsubscribe();
+      unsubscribeVfs();
     };
   }, [tabId, applySnapshot]);
 
@@ -369,7 +387,12 @@ export function useAppCapabilitiesHost({
       }
       if (!response.ok) {
         const message = "error" in response ? response.error : "Capability call was denied.";
-        postReply(entry, callId, { ok: false, error: message });
+        postReply(entry, callId, {
+          ok: false,
+          error: message,
+          ...("code" in response && response.code ? { code: response.code } : {}),
+          ...("path" in response && response.path !== undefined ? { path: response.path } : {}),
+        });
         return;
       }
       const replyResult = applyCapabilitySuccess({

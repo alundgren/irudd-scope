@@ -11,6 +11,7 @@ import { registerFolderIpc } from "./folder/main.ts";
 import { registerHarnessesIpc } from "./harnesses/main.ts";
 import { registerSessionsIpc } from "./sessions/main.ts";
 import { registerCanvasIpc } from "./canvas/main.ts";
+import { createAppVfsToolsProvider } from "../capabilities/vfs/agent-tools.ts";
 import { registerAppIpc } from "./app/main.ts";
 
 export function registerMainPlugins(context: MainPluginContext) {
@@ -29,6 +30,10 @@ export function registerMainPlugins(context: MainPluginContext) {
         ...(event.harness ? { actor: `agent:${event.harness}` } : {}),
       });
     },
+    extraTools: createAppVfsToolsProvider({
+      artifacts: context.artifacts,
+      workspace: context.workspace,
+    }),
   });
   registerHarnessesIpc(context);
   const sessions = registerSessionsIpc(context);

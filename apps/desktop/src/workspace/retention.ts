@@ -24,5 +24,6 @@ export const TrashSummary = Schema.Struct({
   canvases: Count,
   cards: Count,
   apps: Count,
+  vfsFiles: Count,
 });
 export type TrashSummary = typeof TrashSummary.Type;

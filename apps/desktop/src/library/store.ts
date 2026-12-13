@@ -52,6 +52,7 @@ import {
 } from "./folder-tab-store.ts";
 import { createAppTab, promotePrototypeToApp } from "./app-tab-store.ts";
 import { APP_CAPABILITIES_SCHEMA_VERSION, AppCapabilityStore } from "./app-capability-store.ts";
+import { APP_VFS_SCHEMA_VERSION, AppVfsStore } from "./app-vfs-store.ts";
 import { FolderIdentity } from "@irudd-scope/protocol/folder";
 import type { FolderSelection } from "../plugins/folder/contract.ts";
 
@@ -95,6 +96,7 @@ export class ArtifactStore {
   canvases!: CanvasStore;
   chats!: CardChatStore;
   appCapabilities!: AppCapabilityStore;
+  appVfs!: AppVfsStore;
   onChanged: (event: LiveEvent) => void = () => {};
   private readonly listeners = new Set<(event?: LiveEvent) => void>();
   subscribe(listener: (event?: LiveEvent) => void): () => void {
@@ -175,6 +177,8 @@ export class ArtifactStore {
       await store.githubWorkspaces.recoverInterruptedSync();
       store.appCapabilities = new AppCapabilityStore({ sql, run: (effect) => store.run(effect) });
       await store.appCapabilities.initialize();
+      store.appVfs = new AppVfsStore({ sql, run: (effect) => store.run(effect) });
+      await store.appVfs.initialize();
       store.maintenance = new DatabaseMaintenance(filename, "scope.db", () => store.reclaim());
       return store;
     } catch (error) {
@@ -263,6 +267,7 @@ export class ArtifactStore {
         CHAT_SCHEMA_VERSION,
         GITHUB_WORKSPACE_SCHEMA_VERSION,
         APP_CAPABILITIES_SCHEMA_VERSION,
+        APP_VFS_SCHEMA_VERSION,
       )
     )
       throw new Error("The artifact database requires a newer Scope version.");
@@ -659,13 +664,15 @@ export class ArtifactStore {
   }
 
   async trashSummary(entries: readonly TrashEntry[]): Promise<TrashSummary> {
-    if (!entries.length) return { tabs: 0, notes: 0, snoozes: 0, canvases: 0, cards: 0, apps: 0 };
+    if (!entries.length)
+      return { tabs: 0, notes: 0, snoozes: 0, canvases: 0, cards: 0, apps: 0, vfsFiles: 0 };
     const sql = this.sql;
     return this.run(
       sql.withTransaction(
         Effect.gen(function* () {
           const matched: string[] = [];
           const canvasTabIds: string[] = [];
+          const appTabIds: string[] = [];
           let canvases = 0;
           let apps = 0;
           for (const entry of entries) {
@@ -681,10 +688,11 @@ export class ArtifactStore {
               canvasTabIds.push(entry.id);
             } else if (tab?.type === "app") {
               apps++;
+              appTabIds.push(entry.id);
             }
           }
           if (!matched.length)
-            return { tabs: 0, notes: 0, snoozes: 0, canvases: 0, cards: 0, apps: 0 };
+            return { tabs: 0, notes: 0, snoozes: 0, canvases: 0, cards: 0, apps: 0, vfsFiles: 0 };
           const [localCounts] = yield* sql<{ notes: number; snoozes: number }>`
             SELECT
               coalesce(sum(CASE WHEN length(trim(coalesce(json_extract(local, '$.note'), ''))) > 0 THEN 1 ELSE 0 END), 0) AS notes,
@@ -700,6 +708,10 @@ export class ArtifactStore {
             ? yield* sql<{ cards: number }>`
                 SELECT count(*) AS cards FROM canvas_cards WHERE ${sql.in("tab_id", canvasTabIds)} AND deleted_at IS NULL`
             : [{ cards: 0 }];
+          const [vfsCounts] = appTabIds.length
+            ? yield* sql<{ vfsFiles: number }>`
+                SELECT count(*) AS vfsFiles FROM app_vfs_entries WHERE ${sql.in("tab_id", appTabIds)} AND folder = 0 AND deleted IS NULL`
+            : [{ vfsFiles: 0 }];
           return {
             tabs: matched.length,
             notes: Number(localCounts.notes),
@@ -707,6 +719,7 @@ export class ArtifactStore {
             canvases,
             cards: Number(cardCounts.cards),
             apps,
+            vfsFiles: Number(vfsCounts.vfsFiles),
           };
         }),
       ),

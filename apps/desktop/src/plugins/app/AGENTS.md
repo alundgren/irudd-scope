@@ -19,10 +19,11 @@ and chat working folder when emptied or expired.
   backstop, and validates `channel` on every `postMessage` in both directions.
 - `meta.api` and `meta.capabilities` are requests only; actual grants live in `app_capabilities`
   and are toggled only by the person through the Edit-mode Capabilities popover (also reachable via
-  `Cmd+K` → `App capabilities`).
+  `Cmd+K` → `App capabilities`). Enabling `vfs` grants the app frame `@scope/app`'s `vfs` client
+  and offers `vfs_*` file tools to built-in app chat, strictly scoped to that tab's SQLite VFS.
 - `Escape` stays reserved for the app's own dialogs and menus and never leaves Edit mode.
 
 Test through real Electron with synthetic apps and scripted chat, covering creation, Edit/Use
 switching, promotion from Canvas, channel-nonce filtering, capability grants/denials/logging,
-links and `#hash` scrolling, Option A confirmation, floating windows, preview isolation, and
-Trashcan cascade.
+links and `#hash` scrolling, Option A confirmation, floating windows, VFS persistence/watch/blob
+URLs/agent tools, preview isolation, and Trashcan cascade.

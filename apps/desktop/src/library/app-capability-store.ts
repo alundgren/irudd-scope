@@ -88,6 +88,12 @@ function sanitizeValue(value: unknown, depth: number, keyName?: string): unknown
         : value;
     return cleaned.length > MAX_STRING_CHARS ? `${cleaned.slice(0, MAX_STRING_CHARS)}…` : cleaned;
   }
+  if (ArrayBuffer.isView(value)) {
+    return { byteLength: value.byteLength };
+  }
+  if (value instanceof ArrayBuffer) {
+    return { byteLength: value.byteLength };
+  }
   if (Array.isArray(value)) {
     return value.slice(0, 20).map((item) => sanitizeValue(item, depth + 1));
   }

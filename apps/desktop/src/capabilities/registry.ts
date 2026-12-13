@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-export const CAPABILITY_IDS = ["external-links", "windows"] as const;
+export const CAPABILITY_IDS = ["external-links", "windows", "vfs"] as const;
 export type CapabilityId = (typeof CAPABILITY_IDS)[number];
 
 export const CapabilityIdSchema = Schema.Literals(CAPABILITY_IDS);
@@ -28,6 +28,13 @@ export const CAPABILITIES: readonly CapabilityDefinition[] = [
     defaultOn: true,
     requires: [],
   },
+  {
+    id: "vfs",
+    label: "App files",
+    description: "Store and read files in a private virtual filesystem for this app.",
+    defaultOn: false,
+    requires: [],
+  },
 ] as const;
 
 export const CAPABILITY_MAP: ReadonlyMap<CapabilityId, CapabilityDefinition> = new Map(
@@ -48,6 +55,7 @@ export function defaultCapabilityGrants(): Record<CapabilityId, boolean> {
   return {
     "external-links": getCapability("external-links").defaultOn,
     windows: getCapability("windows").defaultOn,
+    vfs: getCapability("vfs").defaultOn,
   };
 }
 
