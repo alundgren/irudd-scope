@@ -143,29 +143,35 @@ test("the first Backspace selects a divider and the second removes it", () => {
   expect(caretAt()).toEqual({ text: "Two", offset: 0, collapsed: true });
 });
 
-test("copy and cut put the selected lines on the clipboard as HTML and text", () => {
+test("copy and cut put the selected lines on the clipboard as plain text only", () => {
   open("# Title\n\nSome **bold** text");
   select(0, 2, 1, 4);
   const copied = new Map<string, string>();
   const clipboardData = { setData: (type: string, value: string) => copied.set(type, value) };
   fireEvent.copy(editor(), { clipboardData });
-  expect(copied.get("text/html")).toBe("<h1>tle</h1><p>Some</p>");
-  expect(copied.get("text/plain")).toBe("tle\nSome");
+  expect([...copied]).toEqual([["text/plain", "tle\nSome"]]);
   expect(body()).toBe("# Title\n\nSome **bold** text");
 
   fireEvent.cut(editor(), { clipboardData });
   expect(body()).toBe("# Ti **bold** text");
 });
 
-test("pasted HTML becomes lines, and a pasted image is kept only if this notebook has it", () => {
+test("pasted text becomes plain lines, and formatting from the clipboard's HTML is ignored", () => {
   open("Start");
   select(0, 5);
   const html =
-    '<p>, here</p><ul><li>one</li><li>two</li></ul><figure data-nb-image="img00001" data-caption="Rings"></figure><figure data-nb-image="other001"></figure>';
+    '<p>, <b>here</b></p><ul><li>one</li></ul><figure data-nb-image="img00001"></figure>';
+  const getData = (type: string) => (type === "text/html" ? html : ", here\n- one\n# two");
+  fireEvent.paste(editor(), { clipboardData: { getData, items: [] } });
+  expect(saved.blocks.map((block) => block.type)).toEqual(["paragraph", "paragraph", "paragraph"]);
+  expect(editor().textContent).toBe("Start, here- one# two");
+  expect(editor().querySelector("strong, ul, h1, img")).toBeNull();
+
+  // HTML with no text beside it pastes nothing.
   fireEvent.paste(editor(), {
     clipboardData: { getData: (type: string) => (type === "text/html" ? html : ""), items: [] },
   });
-  expect(body()).toBe("Start, here\n\n- one\n- two\n\n![Rings](canvas-image:img00001)");
+  expect(editor().textContent).toBe("Start, here- one# two");
 });
 
 test("undo from the browser's menu goes to the notebook's history, not the browser's", () => {

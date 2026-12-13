@@ -8,9 +8,8 @@ import {
   serializeMarkdown,
 } from "../../apps/desktop/src/plugins/canvas/cards/notebook/doc.ts";
 import {
-  linesToHtml,
   linesToPlainText,
-  sanitizeHtmlToBlocks,
+  plainTextToLines,
 } from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor/clipboard.ts";
 import {
   activeFormat,
@@ -351,53 +350,26 @@ describe("notebook editor commands", () => {
 });
 
 describe("notebook clipboard", () => {
-  test("copied lines round-trip through HTML with marks, lists, page links and images", () => {
+  test("copied lines go out as plain text, one line of text per line", () => {
     const doc = lines(
       "# Title\n\nSee **bold** [[page:page0002]] and [site](https://scope.dev)\n\n- one\n- two\n\n```\na < b\n```\n\n---\n\n![Rings](canvas-image:img00001)",
     );
     const copied = sliceLines(doc, range(0, 0, doc.length - 1, 1));
-    const html = linesToHtml(copied, () => "Saturn");
-    expect(markdown(docToLines({ blocks: sanitizeHtmlToBlocks(html) }))).toBe(markdown(doc));
     expect(linesToPlainText(copied, () => "Saturn")).toBe(
       "Title\nSee bold Saturn and site\none\ntwo\na < b\n---\nRings",
     );
   });
 
-  test("text copied from inside one line has no block around it", () => {
-    const doc = lines("Hello **big** world");
-    const copied = sliceLines(doc, range(0, 6, 0, 9));
-    expect(linesToHtml(copied, () => "")).toBe("<strong>big</strong>");
-  });
-
-  test("sanitizes pasted HTML by stripping foreign styles, scripts, and unsafe links", () => {
-    const html = `
-      <div style="font-family: Comic Sans; color: red" class="external">
-        <script>alert("xss")</script>
-        <h2 style="font-size: 99px">Title</h2>
-        <p><strong style="color: blue">Bold</strong> and <a href="javascript:bad()">unsafe</a> and <a href="https://example.com">safe</a></p>
-        <ul><li>One</li><li><em>Two</em></li></ul>
-      </div>
-    `;
-    const blocks = sanitizeHtmlToBlocks(html);
-    expect(blocks.map((b) => b.type)).toEqual(["heading", "paragraph", "bulletList"]);
-    const md = serializeMarkdown({ blocks });
-    expect(md).toContain("## Title");
-    expect(md).toContain("**Bold** and unsafe and [safe](https://example.com)");
-    expect(md).not.toContain("script");
-    expect(md).not.toContain("Comic Sans");
-    expect(md).not.toContain("javascript:");
-  });
-
-  test("line breaks inside pasted preformatted text stay line breaks", () => {
-    expect(serializeMarkdown({ blocks: sanitizeHtmlToBlocks("<pre>one<br>two</pre>") })).toBe(
-      "```\none\ntwo\n```",
+  test("pasted text becomes one paragraph per line and is not read as Markdown or HTML", () => {
+    const pasted = plainTextToLines("# Not a heading\r\n\r\n**plain** <b>text</b>\n- item");
+    expect(pasted.map((line) => line.kind)).toEqual(["paragraph", "paragraph", "paragraph"]);
+    expect(linesToPlainText(pasted, () => "")).toBe(
+      "# Not a heading\n**plain** <b>text</b>\n- item",
     );
-  });
-
-  test("a Google Docs copy keeps its paragraphs and only the bold it marked", () => {
-    const html = `<meta charset="utf-8"><b style="font-weight:normal" id="docs-internal-guid-1"><p dir="ltr"><span style="font-weight:400">Plain and </span><span style="font-weight:700">strong</span></p><p dir="ltr"><span style="font-weight:400;font-style:italic">Second</span></p></b>`;
-    expect(serializeMarkdown({ blocks: sanitizeHtmlToBlocks(html) })).toBe(
-      "Plain and **strong**\n\n*Second*",
-    );
+    expect(parseMarkdown(markdown(pasted)).blocks.map((block) => block.type)).toEqual([
+      "paragraph",
+      "paragraph",
+      "paragraph",
+    ]);
   });
 });

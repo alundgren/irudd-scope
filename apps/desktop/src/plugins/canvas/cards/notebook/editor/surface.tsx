@@ -22,13 +22,7 @@ import type { CanvasImageMime, CardContent } from "../../../contract.ts";
 import type { ImageRecord, PageRecord } from "../contract.ts";
 import type { Doc } from "../doc.ts";
 import type { LightboxImage } from "../lightbox.tsx";
-import {
-  extractClipboardImages,
-  linesToHtml,
-  linesToPlainText,
-  sanitizeHtmlToBlocks,
-  sanitizePlainTextToBlocks,
-} from "./clipboard.ts";
+import { extractClipboardImages, linesToPlainText, plainTextToLines } from "./clipboard.ts";
 import {
   activeFormat,
   applyInputRule,
@@ -1003,7 +997,6 @@ export const NotebookEditorSurface = forwardRef<
     if (!current || isCollapsed(current)) return;
     const all = linesRef.current;
     const copied = sliceLines(all, current);
-    event.clipboardData.setData("text/html", linesToHtml(copied, pageTitle));
     event.clipboardData.setData("text/plain", linesToPlainText(copied, pageTitle));
     event.preventDefault();
     if (cut && editable) commit(deleteRange(all, current.anchor, current.focus), true, "Cut");
@@ -1017,8 +1010,8 @@ export const NotebookEditorSurface = forwardRef<
     const current = currentSel() ?? caret(endOfDoc(all));
     const plain = event.clipboardData.getData("text/plain");
 
-    // An image is pasted only when no text comes with it, so cells copied from a
-    // spreadsheet paste as text and not as the picture of them.
+    // A paste is either text or a picture, never both. An image is pasted only when no
+    // text comes with it, so cells copied from a spreadsheet paste as text.
     const images = extractClipboardImages(event.clipboardData);
     if (images.length > 0 && !plain) {
       void (async () => {
@@ -1030,19 +1023,13 @@ export const NotebookEditorSurface = forwardRef<
       return;
     }
 
-    // Text pasted into a code block stays plain; the paste lands where the selection starts.
+    // Text pasted into a code block keeps its line breaks; it lands where the selection starts.
     if (isCode(all[selRange(current).from.line])) {
       if (plain) commit(insertText(all, current, plain), true, "Paste text");
       return;
     }
-    const html = event.clipboardData.getData("text/html");
-    let blocks = html ? sanitizeHtmlToBlocks(html) : [];
-    if (!blocks.length) blocks = sanitizePlainTextToBlocks(plain);
-    if (!blocks.length) return;
-    // A copied image is kept only when it belongs to this notebook.
-    const pasted = docToLines({ blocks }).filter(
-      (line) => line.kind !== "image" || content[line.imageId]?.type === "image",
-    );
+    const pasted = plainTextToLines(plain);
+    if (!pasted.length) return;
     clearTypingMarks();
     commit(insertLines(all, current, pasted), true, "Paste text");
   };
