@@ -1,0 +1,226 @@
+import { expect, test } from "vite-plus/test";
+import { rm } from "node:fs/promises";
+import { desktopFixture } from "./desktop-fixture.ts";
+import { board, cardContent, newCanvas, openCard, pane } from "./canvas-fixture.ts";
+import { chatSeen, chatTurn, scriptChat, type ChatStep } from "./canvas-prototype-fixture.ts";
+
+// Valid 1x1 red PNG (68 bytes).
+const PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+const turns: Record<string, ChatStep[]> = {
+  "add a mission summary subpage": [
+    { call: "read_notebook" },
+    {
+      call: "edit_notebook",
+      input: {
+        changes: [
+          {
+            action: "add_page",
+            ref: "summary",
+            title: "Agent Summary",
+            body: "# Takeaways\n\nSummarized by Card Chat.",
+          },
+        ],
+      },
+    },
+    { say: "Added Agent Summary to the notebook." },
+  ],
+};
+
+test("notebook card supports tree skimming, always-editable page with clipboard PNG paste, drag-to-link, spatial search, persistence, and Card Chat", async () => {
+  const fixture = await desktopFixture({ env: { SCOPE_TEST_SCRIPTED_CHAT: "1" } });
+  const app = await fixture.launch();
+  try {
+    const page = await app.firstWindow();
+    const tabId = await newCanvas(page, "Voyager Notebook");
+
+    // Enable Card Chat through Settings so SettingsContext updates live.
+    await page.keyboard.press("ControlOrMeta+,");
+    await page.getByLabel("Search settings").waitFor();
+    await page.getByLabel("Search settings").fill("card chat");
+    const toggle = page.getByRole("switch", { name: "Card chat", exact: true });
+    await toggle.focus();
+    await page.keyboard.press("Space");
+    await expect.poll(() => toggle.getAttribute("aria-checked")).toBe("true");
+    await page.keyboard.press("Escape");
+    await page.getByLabel("Search settings").waitFor({ state: "detached" });
+
+    // Add a Notebook card via the board toolbar's Add card menu.
+    const boardToolbar = pane(page).getByRole("toolbar", { name: "Board" });
+    await boardToolbar.getByRole("button", { name: /add card/i }).click();
+    await page.getByRole("menuitem", { name: "Notebook", exact: true }).click();
+
+    await expect.poll(async () => Object.keys(await board(page, tabId)).length).toBe(1);
+    const [cardId] = Object.keys(await board(page, tabId));
+    const cardTitle = (await board(page, tabId))[cardId!]!.title;
+
+    // Open the Notebook card.
+    await openCard(page, cardTitle);
+
+    // Empty state offers Create first page; clicking opens the always-editable page view.
+    await pane(page)
+      .getByRole("button", { name: /create first page/i })
+      .click();
+    const titleInput = pane(page).getByLabel("Page title", { exact: true });
+    await titleInput.waitFor();
+
+    // Open page view hides the bottom-right CanvasDock and shifts ChatLatch below the 40 px header.
+    expect(await pane(page).locator(".canvas-dock").count()).toBe(0);
+    const latchTop = await pane(page)
+      .locator(".canvas-chat-latch")
+      .evaluate((el) => getComputedStyle(el).top);
+    expect(latchTop).toBe("50px");
+
+    // Rename root page and type body prose.
+    await titleInput.fill("Voyager Program");
+    await titleInput.press("Enter");
+
+    const firstParagraph = pane(page).locator('[data-nb-editable="true"]').first();
+    await firstParagraph.click();
+    await page.keyboard.type("Twin spacecraft exploring the outer planets.");
+
+    // Paste a real PNG image directly inline at the caret via ClipboardEvent.
+    await page.evaluate(
+      ({ base64 }) => {
+        const bin = atob(base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const file = new File([bytes], "voyager.png", { type: "image/png" });
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        const target = document.querySelector<HTMLElement>(
+          '[role="tabpanel"]:not([hidden]) [data-nb-editable="true"]',
+        )!;
+        target.focus();
+        target.dispatchEvent(
+          new ClipboardEvent("paste", {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dt,
+          }),
+        );
+      },
+      { base64: PNG_BASE64 },
+    );
+
+    // Wait for the inline pasted image to render from SQLite blob storage.
+    const pastedImg = pane(page).locator(".nb-editor-img").first();
+    await pastedImg.waitFor();
+    await expect
+      .poll(() => pastedImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0))
+      .toBe(true);
+
+    // Add a subpage via + Subpage in the putty Pages sidebar.
+    await pane(page)
+      .getByRole("button", { name: /subpage/i })
+      .click();
+    await titleInput.fill("Saturn Flyby");
+    await titleInput.press("Enter");
+    await pane(page).locator('[data-nb-editable="true"]').first().click();
+    await page.keyboard.type("Ring spokes and Titan nitrogen haze.");
+
+    // Switch back to Voyager Program in sidebar, then drag Saturn Flyby onto the document to insert a live link chip.
+    await pane(page)
+      .getByLabel("Notebook pages", { exact: true })
+      .getByRole("button", { name: "Voyager Program" })
+      .click();
+    await expect.poll(() => titleInput.inputValue()).toBe("Voyager Program");
+
+    const saturnId = await page.evaluate(
+      async ({ tabId, cardId }) => {
+        const snap = await window.scope.canvasRead(tabId);
+        const entries = Object.entries(snap!.cards[cardId!]!.content);
+        return entries.find(([, r]) => r.type === "page" && r.title === "Saturn Flyby")![0];
+      },
+      { tabId, cardId: cardId! },
+    );
+
+    // Real pointer drag from the sidebar page row onto the document sheet drops a live link chip.
+    const saturnRow = pane(page)
+      .getByLabel("Notebook pages", { exact: true })
+      .getByRole("button", { name: "Saturn Flyby" });
+    const targetPara = pane(page).locator('[data-nb-editable="true"]').first();
+    await saturnRow.dragTo(targetPara);
+
+    const chip = pane(page).locator(`[data-page-link="${saturnId}"]`).first();
+    await chip.waitFor();
+    expect(await chip.textContent()).toBe("Saturn Flyby");
+
+    // Inspecting the pasted image opens a shared Dialog lightbox and Escape closes it without leaving the page.
+    await pane(page).getByRole("button", { name: "Inspect image" }).first().click();
+    await page.getByRole("dialog").waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+    expect(await titleInput.inputValue()).toBe("Voyager Program");
+
+    // Click the chip -> navigates to Saturn Flyby; rename it -> chip updates dynamically.
+    await chip.click();
+    await expect.poll(() => titleInput.inputValue()).toBe("Saturn Flyby");
+    await titleInput.fill("Saturn & Rings");
+    await titleInput.blur();
+
+    await pane(page)
+      .getByLabel("Notebook pages", { exact: true })
+      .getByRole("button", { name: "Voyager Program" })
+      .click();
+    await expect.poll(() => chip.textContent()).toBe("Saturn & Rings");
+
+    // Return to Tree view via Escape; bottom-right CanvasDock returns.
+    await page.keyboard.press("Escape");
+    await pane(page).locator(".nb-tree-host").waitFor();
+    await pane(page).getByRole("toolbar", { name: "Card" }).waitFor();
+
+    // Search across the notebook in Tree view.
+    const searchInput = pane(page).getByLabel("Search notebook pages", { exact: true });
+    await searchInput.fill("nitrogen haze");
+    await expect
+      .poll(() => pane(page).locator(`[data-page-id="${saturnId}"]`).getAttribute("data-match"))
+      .toBe("true");
+
+    // Clear search via Escape, then return to Board via Escape and verify SVG NotebookPicture renders.
+    await page.keyboard.press("Escape");
+    await expect.poll(() => searchInput.inputValue()).toBe("");
+    await page.keyboard.press("Escape");
+    await pane(page).locator("svg.notebook-picture").waitFor();
+
+    // Reopen Notebook card and exercise Card Chat read_notebook + edit_notebook + Undo turn.
+    await openCard(page, cardTitle);
+    await scriptChat(app, turns);
+    const chatPage = await expect
+      .poll(() => app.windows().find((win) => win.url() === "scope://app/chat.html"), {
+        timeout: 10_000,
+      })
+      .toBeTruthy()
+      .then(() => app.windows().find((win) => win.url() === "scope://app/chat.html")!);
+
+    const turn = await chatTurn(chatPage, "add a mission summary subpage");
+    expect(await turn.getAttribute("data-state")).toBe("done");
+    await chatPage
+      .locator(".chat-message-agent")
+      .filter({ hasText: "Added Agent Summary" })
+      .waitFor();
+
+    const seen = await chatSeen(app);
+    expect(seen.tools).toEqual(expect.arrayContaining(["read_notebook", "edit_notebook"]));
+
+    await expect
+      .poll(async () => {
+        const content = await cardContent(page, tabId, cardId!);
+        return Object.values(content).some((r) => r.type === "page" && r.title === "Agent Summary");
+      })
+      .toBe(true);
+
+    // Undo turn removes the agent-added page cleanly.
+    await turn.getByRole("button", { name: "Undo turn" }).click();
+    await expect
+      .poll(async () => {
+        const content = await cardContent(page, tabId, cardId!);
+        return Object.values(content).some((r) => r.type === "page" && r.title === "Agent Summary");
+      })
+      .toBe(false);
+  } finally {
+    await app.close().catch(() => {});
+    await rm(fixture.directory, { recursive: true, force: true });
+  }
+}, 90_000);

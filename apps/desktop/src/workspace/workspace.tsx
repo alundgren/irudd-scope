@@ -400,6 +400,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
         event.preventDefault();
         openSettings();
       } else if (search || settings || details || overflow) return;
+      else if (event.key === "Escape" && (event.isComposing || event.keyCode === 229)) return;
       else if (event.key === "Escape" && html && presentation) {
         event.preventDefault();
         setFullscreenMode("view");

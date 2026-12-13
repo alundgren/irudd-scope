@@ -25,6 +25,7 @@ import type {
   CanvasCardRow,
   CanvasHistoryState,
   CanvasOp,
+  NotebookViewState,
 } from "./contract.ts";
 import { useToolbarState } from "./toolbar-state.ts";
 import type { CanvasWrite } from "./use-canvas.ts";
@@ -114,6 +115,9 @@ export function CardEditor({
   step,
   newId,
   onFlush,
+  onEscape,
+  notebookState,
+  onNotebookState,
 }: {
   tabId: string;
   cardId: string;
@@ -130,6 +134,9 @@ export function CardEditor({
   step: (direction: "undo" | "redo") => void;
   newId: () => string;
   onFlush: (flush: () => void) => () => void;
+  onEscape?: (handler: () => boolean) => () => void;
+  notebookState?: NotebookViewState;
+  onNotebookState?: (next: NotebookViewState) => void;
 }) {
   // An older Scope keeps a newer card's content byte for byte and never edits it.
   const chatEnabled = Boolean(
@@ -156,6 +163,11 @@ export function CardEditor({
   } = useToolbarState();
   const [tools, setTools] = useState<HTMLDivElement | null>(null);
   const [viewTools, setViewTools] = useState<HTMLDivElement | null>(null);
+  const [dockVisible, setDockVisible] = useState(true);
+
+  useEffect(() => {
+    setDockVisible(true);
+  }, [cardId]);
 
   useEffect(() => {
     if (!chatOpen) return;
@@ -182,24 +194,37 @@ export function CardEditor({
         }
       }}
     >
-      <ResizablePanel id="card" minSize={`${MIN_EDITOR_WIDTH}px`} className="canvas-card-area">
+      <ResizablePanel
+        id="card"
+        minSize={`${MIN_EDITOR_WIDTH}px`}
+        className="canvas-card-area"
+        data-header-offset={!dockVisible ? "true" : undefined}
+      >
         {view ? (
           <view.Editor
             key={cardId}
+            tabId={tabId}
             cardId={target.card}
+            cardTitle={card.title}
             content={row.content}
+            history={history}
             highlighted={highlighted}
             editable={editable}
             active={active}
             camera={camera}
             onCamera={onCamera}
+            onBack={onBack}
             write={save}
             step={step}
             newId={newId}
             onFlush={onFlush}
+            onEscape={onEscape}
             tools={tools}
             viewTools={viewTools}
             onOpenToolbar={openToolbar}
+            onDockVisible={setDockVisible}
+            notebookState={notebookState}
+            onNotebookState={onNotebookState}
           />
         ) : (
           <p className="content-notice" role="status">
@@ -212,31 +237,33 @@ export function CardEditor({
             onOpenChange={(nextOpen) => saveChatPanel({ ...chatPanel, hidden: !nextOpen })}
           />
         )}
-        <CanvasDock
-          label="Card"
-          stowed={toolbar.stowed}
-          ready={toolbarLoaded}
-          onStowedChange={(stowed) => saveToolbar({ stowed })}
-        >
-          <Button
-            size="xs"
-            variant="ghost"
-            title={view?.keepsEscape ? "Back to board" : "Back to board · Escape"}
-            onClick={onBack}
+        {dockVisible && (
+          <CanvasDock
+            label="Card"
+            stowed={toolbar.stowed}
+            ready={toolbarLoaded}
+            onStowedChange={(stowed) => saveToolbar({ stowed })}
           >
-            <ArrowLeft /> Board
-          </Button>
-          {view?.directEdits !== false && (
-            <>
-              <h2 className="canvas-card-heading" title={card.title}>
-                {card.title}
-              </h2>
-              {editable && <HistoryButtons history={history} onStep={step} />}
-            </>
-          )}
-          <div ref={setTools} className="canvas-card-type-tools" />
-          <div ref={setViewTools} className="canvas-card-type-tools" />
-        </CanvasDock>
+            <Button
+              size="xs"
+              variant="ghost"
+              title={view?.keepsEscape ? "Back to board" : "Back to board · Escape"}
+              onClick={onBack}
+            >
+              <ArrowLeft /> Board
+            </Button>
+            {view?.directEdits !== false && (
+              <>
+                <h2 className="canvas-card-heading" title={card.title}>
+                  {card.title}
+                </h2>
+                {editable && <HistoryButtons history={history} onStep={step} />}
+              </>
+            )}
+            <div ref={setTools} className="canvas-card-type-tools" />
+            <div ref={setViewTools} className="canvas-card-type-tools" />
+          </CanvasDock>
+        )}
       </ResizablePanel>
       {chatOpen && (
         <>

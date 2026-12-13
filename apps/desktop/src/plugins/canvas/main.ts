@@ -1,4 +1,4 @@
-import { app } from "electron";
+import { app, shell } from "electron";
 import { Schema } from "effect";
 import { decode } from "@irudd-scope/protocol";
 import { Uuid } from "../../workspace/contract.ts";
@@ -15,6 +15,8 @@ import { ChatPanelState } from "./chat/contract.ts";
 import { registerCardChat } from "./chat/view.ts";
 import { cardThumbnails } from "./thumbnails.ts";
 import {
+  CanvasBlobPutMeta,
+  CanvasBlobReadRequest,
   CanvasChange,
   CanvasIdRequest,
   CanvasStep,
@@ -84,6 +86,45 @@ export function registerCanvasIpc(context: MainPluginContext) {
   handle("scope:canvas-thumbnail", (input) => {
     const { tabId, cardId } = decode(CanvasThumbnailRequest, input);
     return thumbnail(tabId, cardId);
+  });
+  handle("scope:canvas-blob-put", (input) => {
+    if (!input || typeof input !== "object" || !("bytes" in input))
+      throw new Error("Image bytes are required.");
+    const raw = (input as { bytes: unknown }).bytes;
+    const bytes =
+      raw instanceof Uint8Array
+        ? raw
+        : ArrayBuffer.isView(raw)
+          ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+          : null;
+    if (!bytes) throw new Error("Image bytes must be a Uint8Array.");
+    const { tabId, cardId, mime } = decode(CanvasBlobPutMeta, {
+      tabId: (input as Record<string, unknown>).tabId,
+      cardId: (input as Record<string, unknown>).cardId,
+      mime: (input as Record<string, unknown>).mime,
+    });
+    return canvases.storeBlob(tabId, cardId, bytes, mime);
+  });
+  handle("scope:canvas-blob-read", (input) => {
+    const { tabId, cardId, blobId } = decode(CanvasBlobReadRequest, input);
+    return canvases.readBlob(tabId, cardId, blobId);
+  });
+  handle("scope:canvas-open-link", (input) => {
+    const raw = decode(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)), input);
+    let parsed: URL;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      throw new Error("Invalid link URL.");
+    }
+    if (
+      parsed.protocol !== "http:" &&
+      parsed.protocol !== "https:" &&
+      parsed.protocol !== "mailto:"
+    ) {
+      throw new Error("Only http, https, and mailto links can be opened.");
+    }
+    return shell.openExternal(parsed.toString());
   });
   handle("scope:canvas-toolbar", () => store.canvasToolbar());
   handle("scope:save-canvas-toolbar", (input) =>

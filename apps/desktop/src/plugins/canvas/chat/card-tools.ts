@@ -257,11 +257,14 @@ function keptNotices(kept: readonly KeptField[], content: Record<string, Record<
   for (const { id, field } of kept) {
     const record = content[id];
     const name =
+      (typeof record?.title === "string" && record.title.trim().slice(0, 40)) ||
       (typeof record?.text === "string" && record.text.trim().split("\n")[0].slice(0, 40)) ||
       (typeof record?.label === "string" && record.label) ||
       "a record";
-    if (field && POSITION.has(field)) notices.add(`Kept ${name} where you moved it.`);
-    else if (field === "text" || field === "label") notices.add(`Kept your text in ${name}.`);
+    if (field && (POSITION.has(field) || field === "parentId" || field === "order"))
+      notices.add(`Kept ${name} where you moved it.`);
+    else if (field === "text" || field === "label" || field === "body" || field === "title")
+      notices.add(`Kept your text in ${name}.`);
     else notices.add(`Kept your change to ${name}.`);
   }
   return [...notices];

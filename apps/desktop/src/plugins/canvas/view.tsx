@@ -77,9 +77,24 @@ export function CanvasView({
   const openCard = open && canvas.snapshot?.cards[open] && canvas.snapshot.board.cards[open];
 
   const close = useCallback(() => update(({ open: _open, ...rest }) => rest, true), [update]);
+  const editorEscape = useRef<(() => boolean) | undefined>(undefined);
+  const onEditorEscape = useCallback((handler: () => boolean) => {
+    editorEscape.current = handler;
+    return () => {
+      if (editorEscape.current === handler) editorEscape.current = undefined;
+    };
+  }, []);
   const escapeCloses = !!openCard && !findCardView(openCard.type)?.keepsEscape;
   useEffect(
-    () => context.onEscape(() => (escapeCloses ? (close(), true) : false)),
+    () =>
+      context.onEscape(() => {
+        if (editorEscape.current?.()) return true;
+        if (escapeCloses) {
+          close();
+          return true;
+        }
+        return false;
+      }),
     [escapeCloses, close],
   );
   // Closing a card's editor stops its chat program; switching to another tab does not.
@@ -177,6 +192,14 @@ export function CanvasView({
           step={(direction) => step({ card: open }, direction)}
           newId={newId}
           onFlush={onFlush}
+          onEscape={onEditorEscape}
+          notebookState={data.notebooks?.[open]}
+          onNotebookState={(next) =>
+            update((current) => ({
+              ...current,
+              notebooks: { ...current.notebooks, [open]: next },
+            }))
+          }
         />
       ) : (
         <Board

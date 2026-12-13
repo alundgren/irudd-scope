@@ -47,6 +47,12 @@ const Camera = Schema.Struct({
   zoom: Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 8 })),
 });
 export type CanvasCamera = typeof Camera.Type;
+export const NotebookViewState = Schema.Struct({
+  openPage: Schema.optionalKey(CanvasId),
+  collapsed: Schema.optionalKey(Schema.Array(CanvasId)),
+  sidebarHidden: Schema.optionalKey(Schema.Boolean),
+});
+export type NotebookViewState = typeof NotebookViewState.Type;
 export const CanvasTabState = Schema.Struct({
   version: Schema.Literal(1),
   data: Schema.Struct({
@@ -55,6 +61,8 @@ export const CanvasTabState = Schema.Struct({
     open: Schema.optionalKey(CanvasId),
     /** Each card editor's own pan and zoom. */
     cameras: Schema.optionalKey(Schema.Record(CanvasId, Camera)),
+    /** Per-notebook UI state (open page, collapsed branches, sidebar visibility); never enters undo. */
+    notebooks: Schema.optionalKey(Schema.Record(CanvasId, NotebookViewState)),
   }),
 });
 export type CanvasTabState = typeof CanvasTabState.Type;
@@ -110,6 +118,47 @@ export const CanvasIdRequest = Schema.Struct({
   tabId: Uuid,
   count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })),
 });
+
+export const MAX_CANVAS_BLOB_BYTES = 16 * 1024 * 1024;
+export const CANVAS_IMAGE_MIMES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+] as const;
+export const CanvasImageMime = Schema.Literals(CANVAS_IMAGE_MIMES);
+export type CanvasImageMime = typeof CanvasImageMime.Type;
+export const CanvasBlobId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+export const CanvasBlobPutMeta = Schema.Struct({
+  tabId: Uuid,
+  cardId: CanvasId,
+  mime: CanvasImageMime,
+});
+export const CanvasBlobReadRequest = Schema.Struct({
+  tabId: Uuid,
+  cardId: CanvasId,
+  blobId: CanvasBlobId,
+});
+export type CanvasBlobPutRequest = {
+  tabId: string;
+  cardId: string;
+  bytes: Uint8Array;
+  mime: CanvasImageMime;
+};
+export type CanvasBlobReadRequest = typeof CanvasBlobReadRequest.Type;
+export type CanvasBlobInfo = {
+  blobId: string;
+  mime: CanvasImageMime;
+  w: number;
+  h: number;
+};
+export type CanvasBlobData = {
+  bytes: Uint8Array;
+  mime: CanvasImageMime;
+  w: number;
+  h: number;
+};
 
 export type CanvasActor = "person" | "agent";
 /** A field an undo left alone because someone changed it after the undone step. */
