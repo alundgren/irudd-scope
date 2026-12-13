@@ -63,7 +63,7 @@ export function clampImageWidth(width: number): number {
   return Math.max(MIN_IMAGE_WIDTH, Math.min(MAX_IMAGE_WIDTH, Math.round(width)));
 }
 
-/** How much one press of Shrink or Enlarge changes an image's width, in percent. */
+/** How much one arrow key press on an image's corner changes its width, in percent. */
 export const IMAGE_WIDTH_STEP = 10;
 
 /**

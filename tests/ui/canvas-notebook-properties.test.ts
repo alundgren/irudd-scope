@@ -323,7 +323,7 @@ test("deleting a selection gives the same page from either end, and cut text pas
   }
 });
 
-test("Shrink never widens a picture, Enlarge never narrows it, and both stay in range", () => {
+test("a step narrower never widens a picture, a step wider never narrows it, and both stay in range", () => {
   for (let seed = 1; seed <= RUNS * 4; seed++) {
     const from = seeded(seed).next() * 130;
     const smaller = steppedImageWidth(from, -1);

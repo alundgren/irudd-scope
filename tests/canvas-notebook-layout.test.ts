@@ -9,6 +9,8 @@ type Measured = {
   lists: { tag: string; marker: string; room: number }[];
   pictures: { ratio: number; share: number; float: string; onTop: boolean }[];
   text: { tag: string; words: string; contrast: number }[];
+  /** Selected text: how it reads on the selection colour, and how that colour shows on the block. */
+  selected: { tag: string; words: string; reads: number; shows: number }[];
   pastEdge: string[];
 };
 
@@ -49,16 +51,33 @@ function measure(root: HTMLElement): Measured {
     };
     return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b);
   };
-  const contrast = (el: Element, color: string) => {
-    const back = behind(el);
+  type Colour = { r: number; g: number; b: number };
+  const over = (color: string, back: Colour): Colour => {
     const ink = rgba(color);
-    const front = {
+    return {
       r: ink.r * ink.a + back.r * (1 - ink.a),
       g: ink.g * ink.a + back.g * (1 - ink.a),
       b: ink.b * ink.a + back.b * (1 - ink.a),
     };
-    const [hi, lo] = [light(front), light(back)].sort((a, b) => b - a);
-    return (hi! + 0.05) / (lo! + 0.05);
+  };
+  const ratio = (a: Colour, b: Colour) => {
+    const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x);
+    return Math.round(((hi! + 0.05) / (lo! + 0.05)) * 10) / 10;
+  };
+  const contrast = (el: Element, color: string) => ratio(over(color, behind(el)), behind(el));
+  /** The worst case over a block and the elements inside it, which can each colour a selection. */
+  const whenSelected = (block: HTMLElement) => {
+    let reads = Infinity;
+    let shows = Infinity;
+    for (const el of [block, ...block.querySelectorAll("*")]) {
+      if (!el.textContent) continue;
+      const picked = getComputedStyle(el, "::selection");
+      const back = behind(el);
+      const fill = over(picked.backgroundColor, back);
+      reads = Math.min(reads, ratio(over(picked.color, fill), fill));
+      shows = Math.min(shows, ratio(fill, back));
+    }
+    return { reads, shows };
   };
 
   const style = getComputedStyle(root);
@@ -67,6 +86,9 @@ function measure(root: HTMLElement): Measured {
   const blocks = [
     ...root.querySelectorAll<HTMLElement>("h1, h2, h3, p, li, blockquote, pre, hr, figure"),
   ].filter((el) => !el.closest("figure") || el.tagName === "FIGURE");
+  const worded = blocks.filter(
+    (el) => el.tagName !== "HR" && el.tagName !== "FIGURE" && el.textContent,
+  );
   const edge = root.getBoundingClientRect().right + 1;
 
   return {
@@ -89,20 +111,24 @@ function measure(root: HTMLElement): Measured {
         onTop: hit !== null && figure.contains(hit),
       };
     }),
-    text: [
-      ...blocks.filter((el) => el.tagName !== "HR" && el.tagName !== "FIGURE" && el.textContent),
-      ...root.querySelectorAll<HTMLElement>("figcaption, .nb-editor-caption"),
-    ].map((el) => {
-      // A caption in the editor is a field. Empty, it shows its hint in the hint colour.
-      const field = el instanceof HTMLInputElement ? el : null;
-      const hint = field !== null && field.value === "";
-      const color = getComputedStyle(el, hint ? "::placeholder" : null).color;
-      return {
-        tag: hint ? "caption hint" : el.tagName.toLowerCase(),
-        words: (field ? field.value || field.placeholder : el.textContent!).slice(0, 24),
-        contrast: Math.round(contrast(el, color) * 10) / 10,
-      };
-    }),
+    text: [...worded, ...root.querySelectorAll<HTMLElement>("figcaption, .nb-editor-caption")].map(
+      (el) => {
+        // A caption in the editor is a field. Empty, it shows its hint in the hint colour.
+        const field = el instanceof HTMLInputElement ? el : null;
+        const hint = field !== null && field.value === "";
+        const color = getComputedStyle(el, hint ? "::placeholder" : null).color;
+        return {
+          tag: hint ? "caption hint" : el.tagName.toLowerCase(),
+          words: (field ? field.value || field.placeholder : el.textContent!).slice(0, 24),
+          contrast: contrast(el, color),
+        };
+      },
+    ),
+    selected: worded.map((el) => ({
+      tag: el.tagName.toLowerCase(),
+      words: el.textContent!.slice(0, 24),
+      ...whenSelected(el),
+    })),
     pastEdge: blocks
       .filter((el) => el.getBoundingClientRect().right > edge)
       .map((el) => `${el.tagName.toLowerCase()} ${el.textContent!.slice(0, 24)}`),
@@ -243,15 +269,32 @@ test("a page with every kind of block is readable and unclipped, and its lists a
       // All text can be read against what is behind it.
       for (const item of seen.text)
         expect(item.contrast, `${where} ${item.tag} "${item.words}"`).toBeGreaterThanOrEqual(4.5);
+      // Selected text can be read too, and the selection stands out from the block it is in.
+      for (const item of seen.selected) {
+        const what = `${where} selected ${item.tag} "${item.words}"`;
+        expect(item.reads, what).toBeGreaterThanOrEqual(4.5);
+        expect(item.shows, what).toBeGreaterThanOrEqual(3);
+      }
     }
     // A sized picture takes the same part of the text width in both views.
     for (const index of [0, 1])
       expect(inEditor.pictures[index]!.share).toBeCloseTo(inTree.pictures[index]!.share, 1);
 
-    // The buttons for selected text open inside the window, also for the first line.
+    // The page is all text, so typing in it draws no ring round it.
+    await editor.getByText("Heading one").click();
+    expect(
+      await editor.evaluate((el) => ({
+        typing: el.matches(":focus-visible"),
+        ring: getComputedStyle(el).outlineStyle,
+      })),
+    ).toEqual({ typing: true, ring: "none" });
+
+    // Selected text gets no floating buttons. A selected picture gets its own, inside the window.
     await editor.getByText("Heading one").dblclick();
-    const bar = page.getByRole("toolbar", { name: "Selection formatting" });
+    await editor.locator("figure img").first().click();
+    const bar = page.getByRole("toolbar", { name: "Image layout" });
     await bar.waitFor();
+    expect(await pane(page).getByRole("toolbar", { name: "Selection formatting" }).count()).toBe(0);
     const box = (await bar.boundingBox())!;
     const view = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
     expect(box.x).toBeGreaterThanOrEqual(0);

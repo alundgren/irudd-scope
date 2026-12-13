@@ -150,8 +150,9 @@ test("notebook card supports tree skimming, always-editable page with clipboard 
     await chip.waitFor();
     expect(await chip.textContent()).toBe("Saturn Flyby");
 
-    // Inspecting the pasted image opens a shared Dialog lightbox and Escape closes it without leaving the page.
-    await pane(page).getByRole("button", { name: "Inspect image" }).first().click();
+    // A double click on the pasted image opens it larger, and Escape closes that without leaving
+    // the page. The test picture is one pixel, too small to aim at, so the event is sent to it.
+    await pane(page).locator(".nb-editor-img").first().dispatchEvent("dblclick");
     await page.getByRole("dialog").waitFor();
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "detached" });
@@ -622,15 +623,17 @@ test("a notebook page shows list numbers and hints, and sizes and floats a paste
     expect(await titleInput.isVisible()).toBe(true);
     expect((await image())?.width).toBe(60);
 
-    // From the keyboard, Shrink can be pressed again and again without losing its place.
-    const smaller = bar.getByRole("button", { name: "Shrink" });
-    await smaller.focus();
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("Enter");
+    // From the keyboard, the corner takes the arrow keys again and again without losing its place.
+    const corner = figure.getByRole("slider", { name: "Image width" });
+    await corner.focus();
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
     await expect.poll(async () => (await image())?.width).toBe(40);
-    expect(await smaller.evaluate((el) => document.activeElement === el)).toBe(true);
+    expect(await corner.evaluate((el) => document.activeElement === el)).toBe(true);
 
-    await bar.getByRole("button", { name: "Reset size" }).click();
+    // A double click on the corner gives the picture back its own size.
+    await handle.dblclick();
+    await picture.click();
     await bar.getByRole("button", { name: "Place on own row" }).click();
     await expect
       .poll(async () => Object.keys((await image()) ?? {}).sort())

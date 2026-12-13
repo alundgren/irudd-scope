@@ -15,7 +15,7 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
-import { Maximize2, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { HintButton } from "../../../hint-button.tsx";
 import type { CanvasImageMime, CardContent } from "../../../contract.ts";
 import type { ImageRecord, PageRecord } from "../contract.ts";
@@ -35,7 +35,7 @@ import {
   type Pos,
   type TextLine,
 } from "./lines.ts";
-import { NotebookBubbleMenu, NotebookLinkPopover, NotebookSlashMenu } from "./menus.tsx";
+import { NotebookImageMenu, NotebookLinkPopover, NotebookSlashMenu } from "./menus.tsx";
 
 export { NOTEBOOK_PAGE_DRAG_MIME } from "./binding.ts";
 
@@ -221,22 +221,13 @@ function ImageView({
             {record ? "Loading image…" : "Missing image"}
           </div>
         )}
-        <div className="nb-editor-img-actions fm-dark">
-          {src && (
-            <HintButton
-              size="icon-xs"
-              hint="Inspect image"
-              onClick={() => onOpenLightbox({ src, caption: line.caption })}
-            >
-              <Maximize2 />
-            </HintButton>
-          )}
-          {editable && (
+        {editable && (
+          <div className="nb-editor-img-actions fm-dark">
             <HintButton size="icon-xs" hint="Remove image" onClick={() => api.removeBlock(index)}>
               <Trash2 />
             </HintButton>
-          )}
-        </div>
+          </div>
+        )}
         {editable && src && <ResizeHandle index={index} />}
       </div>
       <input
@@ -521,7 +512,7 @@ export const NotebookEditorSurface = forwardRef<
           <FormatReport format={format} onChange={onFormatChange} />
           <PageText resolvePageTitle={resolvePageTitle} pictures={pictures} />
           {drop && <DropCaret at={drop} title={draggedTitle} surface={surface} />}
-          <NotebookBubbleMenu />
+          <NotebookImageMenu />
           <NotebookSlashMenu />
           <NotebookLinkPopover link={link} />
         </EditorApiContext>

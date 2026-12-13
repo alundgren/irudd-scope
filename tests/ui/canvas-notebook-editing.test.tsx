@@ -41,7 +41,7 @@ function Page({
       ref={surface}
       blocks={page}
       content={cardContent}
-      blobUrls={{}}
+      blobUrls={{ ["a".repeat(64)]: "blob:rings" }}
       editable
       draggingPageId={null}
       onChange={(next, immediate, label) => {
@@ -422,25 +422,11 @@ function selectionMoved() {
   });
 }
 
-test("selected text gets a formatting toolbar, and its buttons format the selection", () => {
+test("selected text gets no floating buttons", () => {
   open("Hello World");
-  expect(screen.queryByRole("toolbar", { name: "Selection formatting" })).toBeNull();
   select(0, 0, 0, 5);
   selectionMoved();
-  const bar = () => screen.getByRole("toolbar", { name: "Selection formatting" });
-  const bold = () => within(bar()).getByRole("button", { name: "Bold" });
-  expect(bold().getAttribute("aria-pressed")).toBe("false");
-  fireEvent.click(bold());
-  expect(body()).toBe("**Hello** World");
-  expect(bold().getAttribute("aria-pressed")).toBe("true");
-
-  fireEvent.click(within(bar()).getByRole("button", { name: "Quote" }));
-  expect(body()).toBe("> **Hello** World");
-
-  // A caret selects nothing, so the toolbar goes away.
-  select(0, 2);
-  selectionMoved();
-  expect(screen.queryByRole("toolbar", { name: "Selection formatting" })).toBeNull();
+  expect(screen.queryByRole("toolbar")).toBeNull();
 });
 
 test("the link form sets, shows and removes the link on the selected text", () => {
@@ -511,30 +497,21 @@ test("the link form takes focus, and Escape gives the selection back to the text
   expect(body()).toBe("Hello World");
 });
 
-test("a selected image gets buttons that float it and change its width", () => {
+test("a selected image gets buttons that float it, and nothing else", () => {
   open("Before\n\n![Rings](canvas-image:img00001)\n\nAfter");
   const figure = () => editor().querySelector("figure")!;
   expect(screen.queryByRole("toolbar", { name: "Image layout" })).toBeNull();
   fireEvent.mouseDown(figure());
   const bar = () => screen.getByRole("toolbar", { name: "Image layout" });
   const button = (name: string) => within(bar()).getByRole("button", { name });
+  expect(within(bar()).getAllByRole("button")).toHaveLength(3);
   expect(button("Place on own row").getAttribute("aria-pressed")).toBe("true");
-  expect(button("Reset size").getAttribute("aria-disabled")).toBe("true");
 
   fireEvent.click(button("Float left"));
   expect(saved[1]).toMatchObject({ kind: "image", float: "left" });
   expect(figure().dataset.float).toBe("left");
-
-  // Nothing has a size in this test page, so an image with no set width counts as full width.
-  fireEvent.click(button("Shrink"));
-  expect(saved[1]).toMatchObject({ width: 90 });
-  expect(figure().style.width).toBe("90%");
-  fireEvent.click(button("Enlarge"));
-  expect(saved[1]).toMatchObject({ width: 100 });
-  expect(button("Enlarge").getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(button("Enlarge"));
-
-  fireEvent.click(button("Reset size"));
+  fireEvent.click(button("Float right"));
+  expect(figure().dataset.float).toBe("right");
   fireEvent.click(button("Place on own row"));
   expect(saved[1]).toEqual({
     id: saved[1]!.id,
@@ -542,53 +519,74 @@ test("a selected image gets buttons that float it and change its width", () => {
     imageId: "img00001",
     caption: "Rings",
   });
-  expect(steps.map((step) => step.label)).toEqual([
-    "Move image",
-    "Resize image",
-    "Resize image",
-    "Resize image",
-    "Move image",
-  ]);
+  expect(steps.map((step) => step.label)).toEqual(["Move image", "Move image", "Move image"]);
   // The image stays selected through all of it, so the buttons stay.
   expect(bar()).toBeTruthy();
+  // The only buttons on the image itself remove it. There is none to open it larger.
+  expect(within(figure()).getAllByRole("button")).toHaveLength(1);
+  expect(within(figure()).getByRole("button", { name: "Remove image" })).toBeTruthy();
 });
 
-test("Shrink is switched off for a picture drawn narrower than the narrowest width", () => {
+test("the corner of an image sizes it from the keyboard", () => {
+  open("Before\n\n![Rings](canvas-image:img00001)\n\nAfter");
+  const figure = () => editor().querySelector("figure")!;
+  const grip = () => within(figure()).getByRole("slider", { name: "Image width" });
+  expect(grip().getAttribute("aria-valuetext")).toBe("Own size");
+  act(() => grip().focus());
+
+  // Nothing has a size in this test page, so an image with no set width counts as full width.
+  fireEvent.keyDown(grip(), { key: "ArrowLeft" });
+  expect(saved[1]).toMatchObject({ width: 90 });
+  expect(figure().style.width).toBe("90%");
+  expect(grip().getAttribute("aria-valuenow")).toBe("90");
+  expect(document.activeElement).toBe(grip());
+  fireEvent.keyDown(grip(), { key: "ArrowRight" });
+  expect(saved[1]).toMatchObject({ width: 100 });
+  fireEvent.keyDown(grip(), { key: "ArrowRight" });
+  fireEvent.keyDown(grip(), { key: "Home" });
+  expect(saved[1]).toMatchObject({ width: 20 });
+  fireEvent.keyDown(grip(), { key: "End" });
+  expect(saved[1]).toMatchObject({ width: 100 });
+
+  // Delete gives the image back its own size, and so does a double click.
+  fireEvent.keyDown(grip(), { key: "Delete" });
+  expect(saved[1]).not.toHaveProperty("width");
+  fireEvent.keyDown(grip(), { key: "Home" });
+  fireEvent.doubleClick(grip());
+  expect(saved[1]).not.toHaveProperty("width");
+  expect(steps.every((step) => step.label === "Resize image")).toBe(true);
+  expect(steps).toHaveLength(7);
+});
+
+test("a picture drawn narrower than the narrowest width cannot be made narrower", () => {
   open("Before\n\n![Dot](canvas-image:img00001)");
   const figure = editor().querySelector("figure")!;
   const box = (width: number) => ({ width, left: 0, right: width }) as DOMRect;
   vi.spyOn(editor(), "getBoundingClientRect").mockReturnValue(box(700));
   vi.spyOn(figure, "getBoundingClientRect").mockReturnValue(box(60));
-  fireEvent.mouseDown(figure);
-  const bar = screen.getByRole("toolbar", { name: "Image layout" });
-  const button = (name: string) => within(bar).getByRole("button", { name });
+  const grip = within(figure).getByRole("slider", { name: "Image width" });
 
-  expect(button("Shrink").getAttribute("aria-disabled")).toBe("true");
-  expect(button("Enlarge").getAttribute("aria-disabled")).toBeNull();
-  fireEvent.click(button("Shrink"));
+  fireEvent.keyDown(grip, { key: "ArrowLeft" });
   expect(saved[1]).not.toHaveProperty("width");
-  fireEvent.click(button("Enlarge"));
+  fireEvent.keyDown(grip, { key: "ArrowRight" });
   expect(saved[1]).toMatchObject({ width: 20 });
 });
 
-test("closing the formatting toolbar from one of its buttons puts focus back in the text", () => {
-  open("Hello World");
-  select(0, 0, 0, 5);
-  selectionMoved();
-  const bold = within(screen.getByRole("toolbar", { name: "Selection formatting" })).getByRole(
-    "button",
-    { name: "Bold" },
-  );
-  act(() => bold.focus());
-  expect(document.activeElement).toBe(bold);
+test("closing the image buttons from one of them puts focus back in the text", () => {
+  open("Before\n\n![Rings](canvas-image:img00001)\n\nAfter");
+  fireEvent.mouseDown(editor().querySelector("figure")!);
+  const float = within(screen.getByRole("toolbar", { name: "Image layout" })).getByRole("button", {
+    name: "Float left",
+  });
+  act(() => float.focus());
+  expect(document.activeElement).toBe(float);
   // The card's Escape key asks the editor to close its topmost menu.
   let closed = false;
   act(() => {
     closed = surface.current!.closePopovers();
   });
   expect(closed).toBe(true);
-  expect(screen.queryByRole("toolbar", { name: "Selection formatting" })).toBeNull();
+  expect(screen.queryByRole("toolbar", { name: "Image layout" })).toBeNull();
   expect(document.activeElement).toBe(editor());
-  expect(document.getSelection()!.toString()).toBe("Hello");
   expect(surface.current!.closePopovers()).toBe(false);
 });

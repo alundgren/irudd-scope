@@ -1,25 +1,20 @@
 "use client";
 
-import { Toolbar, ToolbarButton, ToolbarSeparator } from "@ui-sdk/react/toolbar";
+import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import { usePart } from "@ui-sdk/react/primitive";
 import { useMemo, useState } from "react";
 import {
-  Bold,
   Code,
   Heading1,
   Heading2,
   Heading3,
-  Italic,
-  Link2,
   List,
   ListOrdered,
   Minus,
   PanelLeft,
   PanelRight,
   PanelTop,
-  Plus,
   Quote,
-  RotateCcw,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "../../../../../renderer/components/ui/button.tsx";
@@ -28,158 +23,75 @@ import { Popover, PopoverContent } from "../../../../../renderer/components/ui/p
 import {
   Tooltip,
   TooltipContent,
-  TooltipShortcut,
   TooltipTrigger,
 } from "../../../../../renderer/components/ui/tooltip.tsx";
 import { useEditorApi } from "./api-context.ts";
-import type { ActiveFormatState, BlockTargetKind } from "./commands.ts";
+import type { BlockTargetKind } from "./commands.ts";
 import {
   notebookEditor,
   type NotebookEditorState,
-  type ImageButtonsState,
+  type SelectedImage,
   type SlashItem,
 } from "./editor.ts";
 import { caret, selRange } from "./lines.ts";
 
-function BubbleButton({
+function ImageButton({
   label,
-  shortcut,
   pressed,
-  disabled,
   icon: Icon,
   onPress,
 }: {
   label: string;
-  shortcut?: string;
-  pressed?: boolean;
-  disabled?: boolean;
+  pressed: boolean;
   icon: LucideIcon;
   onPress: () => void;
 }) {
   return (
-    <Tooltip type="label" shortcut={shortcut}>
+    <Tooltip type="label">
       <TooltipTrigger
-        render={<ToolbarButton className="nb-bubble-btn" />}
+        render={<ToolbarButton className="nb-image-menu-btn" />}
         aria-pressed={pressed}
-        aria-disabled={disabled || undefined}
-        onClick={() => {
-          if (!disabled) onPress();
-        }}
+        onClick={onPress}
       >
         <Icon aria-hidden="true" />
       </TooltipTrigger>
-      <TooltipContent>
-        {label}
-        {shortcut && <TooltipShortcut />}
-      </TooltipContent>
+      <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   );
 }
 
-function TextButtons({ format }: { format: ActiveFormatState }) {
+/** The buttons over a selected image that put it beside the text or on a row of its own. */
+export function NotebookImageMenu() {
   const api = useEditorApi();
-  return (
-    <Toolbar className="nb-bubble-menu" aria-label="Selection formatting">
-      <BubbleButton
-        label="Bold"
-        shortcut="mod+b"
-        pressed={format.bold}
-        icon={Bold}
-        onPress={() => api.toggleMark("bold")}
-      />
-      <BubbleButton
-        label="Italic"
-        shortcut="mod+i"
-        pressed={format.italic}
-        icon={Italic}
-        onPress={() => api.toggleMark("italic")}
-      />
-      <BubbleButton
-        label="Link"
-        shortcut="mod+k"
-        pressed={Boolean(format.href)}
-        icon={Link2}
-        onPress={() => api.openLink()}
-      />
-      <ToolbarSeparator className="nb-bubble-sep" />
-      <BubbleButton
-        label="Heading 2"
-        pressed={format.blockType === "heading" && format.headingLevel === 2}
-        icon={Heading2}
-        onPress={() => api.setBlock("h2")}
-      />
-      <BubbleButton
-        label="Quote"
-        pressed={format.blockType === "blockquote"}
-        icon={Quote}
-        onPress={() => api.setBlock("blockquote")}
-      />
-    </Toolbar>
-  );
-}
-
-/** Where a selected image sits and how wide it is. */
-function ImageButtons({ image }: { image: ImageButtonsState }) {
-  const api = useEditorApi();
-  const { line, width, float, canShrink, canEnlarge } = image;
-  return (
-    <Toolbar className="nb-bubble-menu" aria-label="Image layout">
-      <BubbleButton
-        label="Float left"
-        pressed={float === "left"}
-        icon={PanelLeft}
-        onPress={() => api.setImageLayout(line, { float: "left" })}
-      />
-      <BubbleButton
-        label="Place on own row"
-        pressed={float === undefined}
-        icon={PanelTop}
-        onPress={() => api.setImageLayout(line, { float: null })}
-      />
-      <BubbleButton
-        label="Float right"
-        pressed={float === "right"}
-        icon={PanelRight}
-        onPress={() => api.setImageLayout(line, { float: "right" })}
-      />
-      <ToolbarSeparator className="nb-bubble-sep" />
-      <BubbleButton
-        label="Shrink"
-        disabled={!canShrink}
-        icon={Minus}
-        onPress={() => api.stepImageWidth(line, -1)}
-      />
-      <BubbleButton
-        label="Enlarge"
-        disabled={!canEnlarge}
-        icon={Plus}
-        onPress={() => api.stepImageWidth(line, 1)}
-      />
-      <BubbleButton
-        label="Reset size"
-        disabled={width === undefined}
-        icon={RotateCcw}
-        onPress={() => api.setImageLayout(line, { width: null })}
-      />
-    </Toolbar>
-  );
-}
-
-/** The buttons that float over selected text or a selected image. */
-export function NotebookBubbleMenu() {
   return usePart(
     notebookEditor,
-    "bubble",
+    "image-menu",
     {},
     {
-      className: "nb-bubble",
-      children: ({
-        format,
-        image,
-      }: {
-        format: ActiveFormatState;
-        image: ImageButtonsState | null;
-      }) => (image ? <ImageButtons image={image} /> : <TextButtons format={format} />),
+      className: "nb-image-menu",
+      children: ({ image }: { image: SelectedImage | null }) =>
+        image && (
+          <Toolbar className="nb-image-menu-bar" aria-label="Image layout">
+            <ImageButton
+              label="Float left"
+              pressed={image.float === "left"}
+              icon={PanelLeft}
+              onPress={() => api.setImageLayout(image.line, { float: "left" })}
+            />
+            <ImageButton
+              label="Place on own row"
+              pressed={image.float === undefined}
+              icon={PanelTop}
+              onPress={() => api.setImageLayout(image.line, { float: null })}
+            />
+            <ImageButton
+              label="Float right"
+              pressed={image.float === "right"}
+              icon={PanelRight}
+              onPress={() => api.setImageLayout(image.line, { float: "right" })}
+            />
+          </Toolbar>
+        ),
     },
     "div",
   );

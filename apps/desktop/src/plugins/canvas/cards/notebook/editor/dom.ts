@@ -16,9 +16,15 @@ import {
  * chip counts as one character, and the `<br>` that keeps an empty line open counts as none.
  */
 
-/** Whether an event came from a field or button inside the page, such as an image caption. */
+/**
+ * Whether an event came from a control inside the page, such as an image's caption or the
+ * corner that sizes it.
+ */
 export function isControl(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest("input, textarea, button, select") !== null;
+  return (
+    target instanceof Element &&
+    target.closest('input, textarea, button, select, [role="slider"]') !== null
+  );
 }
 
 export type PageTitle = { title: string; missing: boolean };

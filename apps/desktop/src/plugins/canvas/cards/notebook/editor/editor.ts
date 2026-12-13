@@ -13,6 +13,7 @@ import {
 import type { CanvasImageMime } from "../../../contract.ts";
 import {
   MAX_IMAGE_WIDTH,
+  MIN_IMAGE_WIDTH,
   clampImageWidth,
   steppedImageWidth,
   type Block,
@@ -189,21 +190,14 @@ export type NotebookEditorState = {
   slash: SlashState | null;
   highlighted: string | null;
   link: { sel: Sel; href: string } | null;
-  bubbleHidden: boolean;
+  imageMenuHidden: boolean;
   drop: Pos | null;
   /** The image whose corner is being dragged, and the width it has under the pointer. */
   resizing: { line: number; width: number } | null;
 };
 
-/** The image the selection covers, for the buttons that size and place it. */
-export type SelectedImage = {
-  line: number;
-  width: number | undefined;
-  float: ImageFloat | undefined;
-};
-
-/** The selected image, and whether it can still be made narrower or wider as it is drawn. */
-export type ImageButtonsState = SelectedImage & { canShrink: boolean; canEnlarge: boolean };
+/** The image the selection covers, for the buttons that place it. */
+export type SelectedImage = { line: number; float: ImageFloat | undefined };
 
 function optionFields(options: NotebookEditorOptions) {
   return { editable: options.editable ?? true, dragging: Boolean(options.draggingPageId) };
@@ -224,15 +218,13 @@ function selectedImage(state: NotebookEditorState): SelectedImage | null {
   const lines = pageLines(state.value);
   const index = sel ? selectedAtom(lines, sel) : null;
   const line = index === null ? undefined : lines[index];
-  return line?.kind === "image" ? { line: index!, width: line.width, float: line.float } : null;
+  return line?.kind === "image" ? { line: index!, float: line.float } : null;
 }
 
-/** The floating buttons show for selected text and for a selected image, not for a divider. */
-function bubbleShown(state: NotebookEditorState): boolean {
-  const sel = shownSelection(state);
-  if (!state.editable || !state.selecting || state.bubbleHidden || state.link) return false;
-  if (sel === null || isCollapsed(sel)) return false;
-  return selectedAtom(pageLines(state.value), sel) === null || selectedImage(state) !== null;
+/** The buttons that place an image float over it while it is selected. */
+function imageMenuShown(state: NotebookEditorState): boolean {
+  if (!state.editable || !state.selecting || state.imageMenuHidden) return false;
+  return selectedImage(state) !== null;
 }
 
 function selectedLine(state: NotebookEditorState): number | null {
@@ -252,10 +244,34 @@ const MARK_REASONS: Record<MarkName, EditorChangeReason> = {
   italic: "format-italic",
 };
 
+/**
+ * The width each key on an image's corner handle asks for, from the width the image is drawn
+ * at. Null is the image's own size. Undefined is a step past the narrowest or widest width.
+ */
+const HANDLE_KEYS = new Map<string, (drawn: number) => number | null | undefined>(
+  Object.entries({
+    ArrowLeft: (drawn) => steppedImageWidth(drawn, -1) ?? undefined,
+    ArrowDown: (drawn) => steppedImageWidth(drawn, -1) ?? undefined,
+    ArrowRight: (drawn) => steppedImageWidth(drawn, 1) ?? undefined,
+    ArrowUp: (drawn) => steppedImageWidth(drawn, 1) ?? undefined,
+    Home: () => MIN_IMAGE_WIDTH,
+    End: () => MAX_IMAGE_WIDTH,
+    // The same as a double click on the handle.
+    Delete: () => null,
+    Backspace: () => null,
+  }),
+);
+
 const isHighSurrogate = (char: string | undefined) => /[\uD800-\uDBFF]/.test(char ?? "");
 const isLowSurrogate = (char: string | undefined) => /[\uDC00-\uDFFF]/.test(char ?? "");
 
-type EditorSlot = "root" | "content" | "bubble" | "slash-menu" | "slash-option" | "image-handle";
+type EditorSlot =
+  | "root"
+  | "content"
+  | "image-menu"
+  | "slash-menu"
+  | "slash-option"
+  | "image-handle";
 type EditorContext = PrimitiveContext<NotebookEditorOptions, NotebookEditorState, EditorSlot>;
 type CommitOptions = { event?: Event; focus?: boolean; keepSelection?: boolean };
 
@@ -308,7 +324,7 @@ function createEditorApi(context: EditorContext) {
     selection = next;
     const state = context.store.get();
     if (moved || !state.selecting) {
-      context.store.set({ selection: next, selecting: true, bubbleHidden: false });
+      context.store.set({ selection: next, selecting: true, imageMenuHidden: false });
     }
   }
 
@@ -347,7 +363,7 @@ function createEditorApi(context: EditorContext) {
       ({ shown, lines, selection, toShow } = before);
       return false;
     }
-    if (!keepSelection) context.store.set({ selection: edit.sel, bubbleHidden: false });
+    if (!keepSelection) context.store.set({ selection: edit.sel, imageMenuHidden: false });
     return true;
   }
 
@@ -492,7 +508,6 @@ function createEditorApi(context: EditorContext) {
     const target = current() ?? caret(endOfDoc(lines));
     closeSlash();
     commit(setLineKind(lines, target, kind), "set-block", { event });
-    context.store.set({ bubbleHidden: true });
   }
 
   function chooseSlash(kind: BlockTargetKind, event?: Event) {
@@ -629,18 +644,15 @@ function createEditorApi(context: EditorContext) {
     commit({ lines: next, sel: atomSel(index) }, reason, { event, focus: false });
   }
 
-  /** Makes an image one step wider or narrower, starting from the width it is drawn at. */
-  /** The width one step narrower or wider than the image is drawn, or null at the limit. */
-  function nextImageWidth(index: number, direction: 1 | -1): number | null {
+  /** A key pressed while an image's corner handle has focus. */
+  function imageHandleKey(event: KeyboardEvent, index: number) {
     const line = lines[index];
-    if (line?.kind !== "image") return null;
-    const from = line.width ?? view?.widthOf(index) ?? MAX_IMAGE_WIDTH;
-    return steppedImageWidth(from, direction);
-  }
-
-  function stepImageWidth(index: number, direction: 1 | -1, event?: Event) {
-    const width = nextImageWidth(index, direction);
-    if (width !== null) setImageLayoutAt(index, { width }, event);
+    const widthFor = HANDLE_KEYS.get(event.key);
+    if (line?.kind !== "image" || !widthFor) return;
+    event.preventDefault();
+    const width = widthFor(line.width ?? view?.widthOf(index) ?? MAX_IMAGE_WIDTH);
+    if (width !== undefined && width !== (line.width ?? null))
+      setImageLayoutAt(index, { width }, event);
   }
 
   let stopResize: (() => void) | undefined;
@@ -782,9 +794,7 @@ function createEditorApi(context: EditorContext) {
     removeBlock,
     setCaption,
     setImageLayout: setImageLayoutAt,
-    stepImageWidth,
-    canStepImageWidth: (index: number, direction: 1 | -1) =>
-      nextImageWidth(index, direction) !== null,
+    imageHandleKey,
     startImageResize,
     selectBlock: (index: number) => moveTo(atomSel(index)),
     focusStart: () => moveTo(caret({ line: 0, offset: 0 })),
@@ -803,8 +813,8 @@ function createEditorApi(context: EditorContext) {
         closeSlash();
         return true;
       }
-      if (bubbleShown(state)) {
-        context.store.set({ bubbleHidden: true });
+      if (imageMenuShown(state)) {
+        context.store.set({ imageMenuHidden: true });
         // Focus may be on one of the menu's buttons, which is about to go away.
         if (selection) view?.showSelection(selection, true);
         return true;
@@ -946,7 +956,7 @@ export const notebookEditor = definePrimitive({
     slash: null,
     highlighted: null,
     link: null,
-    bubbleHidden: false,
+    imageMenuHidden: false,
     drop: null,
     resizing: null,
     ...optionFields(options),
@@ -998,26 +1008,16 @@ export const notebookEditor = definePrimitive({
       }),
       bind: (el, { api }) => bindPageText(el, api),
     }),
-    bubble: slot<{}, { format: ActiveFormatState; image: ImageButtonsState | null }>({
-      present: (state) => bubbleShown(state),
-      state: (state, { api }) => {
-        const image = selectedImage(state);
-        return {
-          format: formatOf(state),
-          image: image && {
-            ...image,
-            canShrink: api.canStepImageWidth(image.line, -1),
-            canEnlarge: api.canStepImageWidth(image.line, 1),
-          },
-        };
-      },
+    "image-menu": slot<{}, { image: SelectedImage | null }>({
+      present: (state) => imageMenuShown(state),
+      state: (state) => ({ image: selectedImage(state) }),
       bind: (el, { api, store }) =>
         position(() => anchorAt(api.rectOf(store.get().selection)), el, {
           side: "top",
           align: "center",
           sideOffset: 8,
         }),
-      // A press on the menu must not take the selection away from the text it formats.
+      // A press on the menu must not take the selection away from the image.
       on: { mousedown: (event) => event.preventDefault() },
     }),
     "slash-menu": slot<{}, { items: SlashItem[] }>({
@@ -1048,13 +1048,31 @@ export const notebookEditor = definePrimitive({
       },
       bind: (el, part) => part.api.listbox.bind(el, part),
     }),
-    // Pointer only. The Shrink and Enlarge buttons do the same from the keyboard.
+    // An image's corner. A drag sizes the image, a double click gives it back its own size.
     "image-handle": slot<{ value: string }>({
+      role: "slider",
+      focus: "tab-stop",
+      keys: [...HANDLE_KEYS.keys()],
       props: { value: "string" },
-      attrs: () => ({ "aria-hidden": "true", style: "touch-action:none" }),
+      attrs: (state, { key }) => {
+        const line = pageLines(state.value)[Number(key)];
+        const width = line?.kind === "image" ? line.width : undefined;
+        return {
+          tabindex: "0",
+          "aria-label": "Image width",
+          "aria-valuemin": String(MIN_IMAGE_WIDTH),
+          "aria-valuemax": String(MAX_IMAGE_WIDTH),
+          "aria-valuenow": String(width ?? MAX_IMAGE_WIDTH),
+          "aria-valuetext": width === undefined ? "Own size" : `${width}%`,
+          style: "touch-action:none",
+        };
+      },
       on: {
+        // A press sizes the image and leaves focus in the text. Tab is how focus gets here.
+        mousedown: (event) => event.preventDefault(),
         pointerdown: (event, { key, el, api }) => api.startImageResize(event, el!, Number(key)),
         dblclick: (event, { key, api }) => api.setImageLayout(Number(key), { width: null }, event),
+        keydown: (event, { key, api }) => api.imageHandleKey(event, Number(key)),
       },
     }),
   }),
