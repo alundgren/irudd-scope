@@ -385,6 +385,54 @@ export function ConsoleActivityTab({ tabId }: { tabId: string }) {
                           </>
                         );
                       })()}
+                    {entry.capability === "web-search" &&
+                      Boolean(entry.args) &&
+                      typeof entry.args === "object" &&
+                      !Array.isArray(entry.args) &&
+                      (() => {
+                        const rec = entry.args as Record<string, unknown>;
+                        const query = typeof rec.query === "string" ? rec.query : null;
+                        const mode = typeof rec.mode === "string" ? rec.mode : null;
+                        const returned =
+                          typeof rec.returnedCount === "number" ? rec.returnedCount : null;
+                        const total =
+                          typeof rec.totalResults === "number" ? rec.totalResults : null;
+                        const costUsd = typeof rec.costUsd === "number" ? rec.costUsd : null;
+                        const truncated = rec.truncated === true;
+                        const hasMore = rec.hasMore === true;
+                        return (
+                          <>
+                            {mode && (
+                              <>
+                                <dt>Mode</dt>
+                                <dd className="fm-mono">{mode}</dd>
+                              </>
+                            )}
+                            {query && (
+                              <>
+                                <dt>Query</dt>
+                                <dd>{query}</dd>
+                              </>
+                            )}
+                            {returned !== null && total !== null && (
+                              <>
+                                <dt>Results</dt>
+                                <dd className="fm-mono">
+                                  {returned} / {total}
+                                  {hasMore ? " (more pages)" : ""}
+                                  {truncated ? " · truncated" : ""}
+                                </dd>
+                              </>
+                            )}
+                            {costUsd !== null && (
+                              <>
+                                <dt>Cost</dt>
+                                <dd className="fm-mono">{formatUsd(costUsd)}</dd>
+                              </>
+                            )}
+                          </>
+                        );
+                      })()}
                     {entry.detail && (
                       <>
                         <dt>Detail</dt>

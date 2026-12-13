@@ -1,32 +1,49 @@
 import { app, BrowserWindow, type WebContents, type WebFrameMain } from "electron";
+import {
+  DEFAULT_EXTERNAL_LINK_POLICY,
+  evaluateExternalLinkPolicy,
+  EXTERNAL_LINK_POLICIES,
+  inspectExternalLinkUrl,
+  LONG_URL_WARNING_CHARS,
+  matchesAllowedDomain,
+  MAX_ALLOWED_LINK_DOMAINS,
+  MAX_DOMAIN_LENGTH,
+  MAX_EXTERNAL_URL_LENGTH,
+  normalizeAllowedDomain,
+  parseAllowedDomainsText,
+  parseExternalLinksConfig,
+  readExternalLinksConfig,
+  validateExternalUrl,
+  type AppExternalLinksConfig,
+  type EffectiveExternalLinksConfig,
+  type ExternalLinkConfirmationReason,
+  type ExternalLinkPolicy,
+  type ExternalLinkPolicyDecision,
+  type ParsedExternalLinkDisplay,
+} from "./external-links-config.ts";
 
-export const MAX_EXTERNAL_URL_LENGTH = 8192;
-
-/**
- * Validates that a link is an HTTP or HTTPS URL without embedded credentials
- * and within the length bound.
- */
-export function validateExternalUrl(rawUrl: string, errorMessage?: string): URL {
-  const fallback =
-    errorMessage ?? "External links must use HTTP or HTTPS without embedded credentials.";
-  if (
-    typeof rawUrl !== "string" ||
-    rawUrl.length === 0 ||
-    rawUrl.length > MAX_EXTERNAL_URL_LENGTH
-  ) {
-    throw new Error(fallback);
-  }
-  let url: URL;
-  try {
-    url = new URL(rawUrl);
-  } catch {
-    throw new Error(fallback);
-  }
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
-    throw new Error(fallback);
-  }
-  return url;
-}
+export {
+  DEFAULT_EXTERNAL_LINK_POLICY,
+  evaluateExternalLinkPolicy,
+  EXTERNAL_LINK_POLICIES,
+  inspectExternalLinkUrl,
+  LONG_URL_WARNING_CHARS,
+  matchesAllowedDomain,
+  MAX_ALLOWED_LINK_DOMAINS,
+  MAX_DOMAIN_LENGTH,
+  MAX_EXTERNAL_URL_LENGTH,
+  normalizeAllowedDomain,
+  parseAllowedDomainsText,
+  parseExternalLinksConfig,
+  readExternalLinksConfig,
+  validateExternalUrl,
+  type AppExternalLinksConfig,
+  type EffectiveExternalLinksConfig,
+  type ExternalLinkConfirmationReason,
+  type ExternalLinkPolicy,
+  type ExternalLinkPolicyDecision,
+  type ParsedExternalLinkDisplay,
+};
 
 /**
  * Checks whether a non-HTTP(S) navigation from a srcdoc iframe resolved a `#hash`

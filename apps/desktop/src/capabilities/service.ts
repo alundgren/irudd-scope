@@ -62,9 +62,14 @@ import {
   createBurstRateLimiter,
   createDirectChildFrameTracker,
   createFrameNavigationWatcher,
+  evaluateExternalLinkPolicy,
+  parseExternalLinksConfig,
+  readExternalLinksConfig,
   validateExternalUrl,
   type BurstRateLimiter,
   type DirectChildFrameTracker,
+  type ExternalLinkConfirmationReason,
+  type ExternalLinkPolicy,
 } from "./external-links.ts";
 import {
   parseAppGitHubWorkspaceConfig,
@@ -331,6 +336,10 @@ type StoredConfirmation = {
   readonly channel: string;
   readonly url: string;
   readonly causeId: string | null;
+  readonly reason: ExternalLinkConfirmationReason;
+  readonly policy: ExternalLinkPolicy;
+  readonly outsideAllowlist: boolean;
+  readonly host: string;
   readonly createdAt: number;
 };
 
@@ -483,6 +492,7 @@ export class AppCapabilitiesService {
         if (deps.store) await deps.store.recordAppAiSpend(entry);
       },
       isActiveTab: (tabId) => this.activeTabId === tabId,
+      checkVfsAccess: (tabId) => this.checkVfsCompatibilityForTab(tabId),
       listWindowWebMcpTools: (tabId, windowId) =>
         this.liveDrive.listToolsForTab(tabId, [windowId])[0],
       executeWebMcpTool: (driveInput) => this.driveApp(driveInput),
@@ -616,7 +626,9 @@ export class AppCapabilitiesService {
         ? (parseAppGitHubWorkspaceConfig(input.config) as Record<string, unknown>)
         : input.capability === "ai" && input.config !== undefined
           ? (parseAppAiCapabilityConfig(input.config) as Record<string, unknown>)
-          : input.config;
+          : input.capability === "external-links" && input.config !== undefined
+            ? (parseExternalLinksConfig(input.config) as Record<string, unknown>)
+            : input.config;
     const result = await this.deps.artifacts.appCapabilities.setGrant({
       tabId: input.tabId,
       capability: input.capability,
@@ -634,6 +646,9 @@ export class AppCapabilitiesService {
           `Capability "ai" was revoked (${INTERRUPTED_DETAIL}).`,
           "denied",
         );
+        this.aiRunner.clearWebSearchCacheForTab(input.tabId);
+      } else if (!result.snapshot.grants["web-search"].enabled) {
+        this.aiRunner.clearWebSearchCacheForTab(input.tabId);
       }
       const ghGrant = result.snapshot.grants["github-workspace"];
       const ghConfig = readAppGitHubWorkspaceConfig(ghGrant.config);
@@ -676,12 +691,22 @@ export class AppCapabilitiesService {
         if (aiCfg.dailyCapUsd !== undefined) logArgs.dailyCapUsd = aiCfg.dailyCapUsd;
         if (aiCfg.roleOverrides) logArgs.roleOverrides = aiCfg.roleOverrides;
       }
+      if (input.capability === "external-links" && normalizedConfig !== undefined) {
+        const linkCfg = readExternalLinksConfig(result.snapshot.grants["external-links"].config);
+        logArgs.policy = linkCfg.policy;
+        logArgs.allowedDomainCount = linkCfg.allowedDomains.length;
+        if (linkCfg.allowedDomains.length > 0) {
+          logArgs.allowedDomains = linkCfg.allowedDomains.slice(0, 10);
+        }
+      }
       await this.deps.artifacts.appCapabilities.recordLog({
         tabId: input.tabId,
         actor: "person",
         capability: input.capability,
         method:
-          (input.capability === "github-workspace" || input.capability === "ai") &&
+          (input.capability === "github-workspace" ||
+            input.capability === "ai" ||
+            input.capability === "external-links") &&
           input.enabled &&
           normalizedConfig !== undefined
             ? "configure"
@@ -1062,6 +1087,9 @@ export class AppCapabilitiesService {
     if (capabilities["github-workspace"]) {
       hostTools.push("github_snapshot", "github_pr_detail", "github_issue_detail");
     }
+    if (capabilities.ai && capabilities["web-search"]) {
+      hostTools.push("web_search");
+    }
     const mountedWindows = this.mountedWindowsForTab(tabId);
     const windows = this.liveDrive.listToolsForTab(tabId, mountedWindows);
     return {
@@ -1293,13 +1321,21 @@ export class AppCapabilitiesService {
     if (input.capability === "github-workspace") {
       return this.invokeGitHubWorkspace(input, { started, actor, causeId });
     }
-    return this.invokeWindows(input, {
-      cardId,
-      windowId: registered.windowId,
-      started,
-      actor,
-      causeId,
-    });
+    if (input.capability === "windows") {
+      return this.invokeWindows(input, {
+        cardId,
+        windowId: registered.windowId,
+        started,
+        actor,
+        causeId,
+      });
+    }
+    const error =
+      input.capability === "web-search"
+        ? 'Capability "web-search" is only available via the web_search tool inside ai.run.'
+        : `Unsupported capability invocation: ${String(input.capability)}`;
+    await this.logError(input, { started, actor, causeId }, error);
+    return { ok: false, error };
   }
 
   private async invokeGitHubWorkspace(
@@ -1404,6 +1440,35 @@ export class AppCapabilitiesService {
     }
   }
 
+  private async checkVfsCompatibility(tabId: string, cardId: string): Promise<string | null> {
+    const [card, dataState] = await Promise.all([
+      this.deps.artifacts.canvases.card(tabId, cardId),
+      this.deps.artifacts.appMigrations.readDataState(tabId),
+    ]);
+    if (!card) {
+      return "This app card is no longer available.";
+    }
+    const parts = prototypeParts(card.content);
+    const apiStatus = checkAppApiCompatibility(parts.meta.api);
+    if (apiStatus !== "supported") {
+      return `App VFS access is paused: app targets unsupported Scope API v${parts.meta.api}.`;
+    }
+    if (parts.meta.dataVersion !== dataState.dataVersion) {
+      return `App VFS access is paused: code expects data v${parts.meta.dataVersion}, while live data is at v${dataState.dataVersion}.`;
+    }
+    return null;
+  }
+
+  private async checkVfsCompatibilityForTab(tabId: string): Promise<string | null> {
+    let cardId: string;
+    try {
+      ({ cardId } = await this.requireAppTab(tabId));
+    } catch {
+      return "This app tab is no longer open.";
+    }
+    return this.checkVfsCompatibility(tabId, cardId);
+  }
+
   private async invokeVfs(
     input: InvokeAppCapabilityRequest,
     meta: { cardId: string; started: number; actor: string; causeId: string | null },
@@ -1417,12 +1482,8 @@ export class AppCapabilitiesService {
 
     // Main-process guard: never let an app frame read or write live VFS while its code's
     // API version is unsupported or its dataVersion disagrees with host app_data_state.
-    const [card, dataState] = await Promise.all([
-      this.deps.artifacts.canvases.card(input.tabId, meta.cardId),
-      this.deps.artifacts.appMigrations.readDataState(input.tabId),
-    ]);
-    if (!card) {
-      const error = "This app card is no longer available.";
+    const compatError = await this.checkVfsCompatibility(input.tabId, meta.cardId);
+    if (compatError) {
       await this.recordLog({
         tabId: input.tabId,
         actor: meta.actor,
@@ -1431,42 +1492,10 @@ export class AppCapabilitiesService {
         args: loggedArgs,
         durationMs: Date.now() - meta.started,
         status: "denied",
-        detail: error,
+        detail: compatError,
         causeId: meta.causeId,
       });
-      return { ok: false, denied: true, error };
-    }
-    const parts = prototypeParts(card.content);
-    const apiStatus = checkAppApiCompatibility(parts.meta.api);
-    if (apiStatus !== "supported") {
-      const error = `App VFS access is paused: app targets unsupported Scope API v${parts.meta.api}.`;
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: meta.actor,
-        capability: "vfs",
-        method: input.method,
-        args: loggedArgs,
-        durationMs: Date.now() - meta.started,
-        status: "denied",
-        detail: error,
-        causeId: meta.causeId,
-      });
-      return { ok: false, denied: true, error };
-    }
-    if (parts.meta.dataVersion !== dataState.dataVersion) {
-      const error = `App VFS access is paused: code expects data v${parts.meta.dataVersion}, while live data is at v${dataState.dataVersion}.`;
-      await this.recordLog({
-        tabId: input.tabId,
-        actor: meta.actor,
-        capability: "vfs",
-        method: input.method,
-        args: loggedArgs,
-        durationMs: Date.now() - meta.started,
-        status: "denied",
-        detail: error,
-        causeId: meta.causeId,
-      });
-      return { ok: false, denied: true, error };
+      return { ok: false, denied: true, error: compatError };
     }
 
     try {
@@ -1690,21 +1719,41 @@ export class AppCapabilitiesService {
       return { ok: false, denied: true, error };
     }
 
-    // Option A policy: prompt the person only when an agent turn or cause is active.
-    if (meta.agentTurn || meta.causeId !== null) {
+    const grantsSnapshot = await this.deps.artifacts.appCapabilities.readGrants(input.tabId);
+    const linkConfig = readExternalLinksConfig(grantsSnapshot.grants["external-links"].config);
+    const policyDecision = evaluateExternalLinkPolicy({
+      hostname: parsed.hostname,
+      config: linkConfig,
+      activeRun: meta.agentTurn || meta.causeId !== null,
+    });
+
+    if (policyDecision.requiresConfirmation && policyDecision.reason !== null) {
       this.pruneExpiredConfirmations();
       const token = randomUUID();
+      const confirmation = {
+        token,
+        url: parsed.href,
+        causeId: meta.causeId,
+        reason: policyDecision.reason,
+        policy: policyDecision.policy,
+        outsideAllowlist: policyDecision.outsideAllowlist,
+        host: parsed.host,
+      };
       this.confirmations.set(token, {
         tabId: input.tabId,
         channel: input.channel,
         url: parsed.href,
         causeId: meta.causeId,
+        reason: policyDecision.reason,
+        policy: policyDecision.policy,
+        outsideAllowlist: policyDecision.outsideAllowlist,
+        host: parsed.host,
         createdAt: Date.now(),
       });
       return {
         ok: false,
         needsConfirmation: true,
-        confirmation: { token, url: parsed.href, causeId: meta.causeId },
+        confirmation,
       };
     }
 
@@ -2009,6 +2058,7 @@ export class AppCapabilitiesService {
     }
     for (const id of ids) {
       this.aiRunner.abortForTab(id, `App tab closed or trashed (${INTERRUPTED_DETAIL}).`);
+      this.aiRunner.clearWebSearchCacheForTab(id);
       this.liveDrive.clearTab(id);
       this.openWindows.delete(id);
       this.agentTurns.delete(id);
@@ -2025,6 +2075,7 @@ export class AppCapabilitiesService {
 
   dispose(): void {
     this.aiRunner.abortAll(`Scope is shutting down (${INTERRUPTED_DETAIL}).`, "error");
+    this.aiRunner.clearAllWebSearchCache();
     this.stopSettingsWatch();
     this.liveDrive.dispose();
     this.stopLogWatch();

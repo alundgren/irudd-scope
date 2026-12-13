@@ -790,8 +790,13 @@ rendering and `windowJSON` validation, and the `@scope/app` SDK bundled at
 names, while actual grants live in main-owned `app_capabilities` and are toggled
 only by the person in Edit mode. Default-on capabilities are `external-links`
 (capture-phase `#hash` scrolling and link/`window.open` interception in-frame,
-rate limiting, `will-frame-navigate` backstop blocking all non-`about:srcdoc`
-navigations, and Option A confirmation when an agent turn is active) and `windows`
+hover/focus destination preview reported over the channel nonce and rendered
+outside the iframe by the host, rate limiting, `will-frame-navigate` backstop
+blocking all non-`about:srcdoc` navigations, and host-owned per-app confirmation
+policy: default `"agent-confirm"` prompting during active agent turns, live UI
+drives, or AI runs, optional `"always-confirm"` prompting on every click, and
+optional `allowedDomains` where domains outside the allowlist always prompt with
+parsed origin/path visibility and long/query URL warnings) and `windows`
 (saved app screens only with 64 KiB JSON context, no raw HTML, cap of 8 sandboxed
 windows, tab-scoped broadcast, and cleanup on close or revoke). Opt-in `vfs`
 (`defaultOn: false`) gives each app tab a private Unix-path virtual filesystem
@@ -1260,10 +1265,26 @@ using `capabilities/ai/openrouter.ts` (reusing `voice/openrouter.ts`'s `/generat
 billing lookup when `usage.cost` is omitted). `@scope/app` exposes `ai.run` and
 `ai.complete` over the channel-nonce `postMessage` bridge, streaming text deltas and
 tool-call updates back to the calling frame and supporting caller abort. Tool loops combine
-explicitly requested granted host tools (`vfs_*`, `github_*`) executed in main with live
-page WebMCP tools (`ui_snapshot`, `ui_query`, `ui_act`, `ui_navigate`, `app_<name>`)
-executed via `live-drive.ts` under `data-agent-confirm` and Option A external-link
-confirmation. Unknown or ungranted tool names fail before any OpenRouter request is sent.
+explicitly requested granted host tools (`vfs_*`, `github_*`, and `web_search`) executed in
+main with live page WebMCP tools (`ui_snapshot`, `ui_query`, `ui_act`, `ui_navigate`,
+`app_<name>`) executed via `live-drive.ts` under `data-agent-confirm` and external-link
+confirmation. Unknown or ungranted tool names fail before any OpenRouter request is sent,
+and `vfs_*` tool calls check the app's `api` and `dataVersion` compatibility before touching
+live VFS data.
+
+Opt-in `web-search` (`defaultOn: false`, `requires: ["ai"]`) exposes `web_search` as an
+explicit main-process tool inside `ai.run({ tools: ["web_search", ...] })` rather than
+enabling OpenRouter `:online` across normal turns. New searches run through OpenRouter's
+web plugin (`plugins: [{ id: "web", max_results }]`) on the configured `fast` model role
+using the shared Keychain/DPAPI API key, count toward the exact same per-run, per-app daily,
+and global daily spend caps (`app_ai_spend` plus in-flight spend reservations), and record
+`capability: "web-search"` entries linked by `causeId` in `app_capability_log` without
+dumping raw page bodies. `capabilities/ai/web-search.ts` enforces huge-result guards:
+canonical HTTP(S)-only URL validation (stripping embedded credentials, rejecting non-HTTP(S)
+schemes, deduplicating by canonical URL), bounded per-tab in-memory LRU caching (16 searches
+per tab, 10-minute TTL, cleared on revoke/close/dispose), distilled compact snippets and
+summaries, top-N paging (`cursor`, zero extra spend), single-result detail lookup
+(`resultId`, zero extra spend), and strict per-item and 64 KiB JSON-escaped UTF-8 caps.
 
 Main enforces active-tab-only starts, one live run per app (reserved synchronously before
 any `await` across main and floating frames), step caps (default 8, max 16), a 3

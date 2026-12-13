@@ -6,6 +6,12 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import type { AppCapabilitiesSnapshot } from "../../apps/desktop/src/capabilities/contract.ts";
 import {
   createBurstRateLimiter,
+  evaluateExternalLinkPolicy,
+  inspectExternalLinkUrl,
+  matchesAllowedDomain,
+  parseAllowedDomainsText,
+  parseExternalLinksConfig,
+  readExternalLinksConfig,
   validateExternalUrl,
 } from "../../apps/desktop/src/capabilities/external-links.ts";
 import {
@@ -50,19 +56,21 @@ describe("capability registry and dependency helpers", () => {
     { id: "cycle-b", label: "B", description: "B", defaultOn: false, requires: ["cycle-a"] },
   ];
 
-  test("registers default-on external-links and windows plus opt-in vfs, github-workspace, and ai", () => {
+  test("registers default-on external-links and windows plus opt-in vfs, github-workspace, ai, and web-search", () => {
     expect(CAPABILITIES.map((c) => c.id)).toEqual([
       "external-links",
       "windows",
       "vfs",
       "github-workspace",
       "ai",
+      "web-search",
     ]);
     expect(CAPABILITIES.filter((c) => c.defaultOn).map((c) => c.id)).toEqual([
       "external-links",
       "windows",
     ]);
     expect(resolveTransitiveRequires("github-workspace")).toEqual(["external-links", "vfs"]);
+    expect(resolveTransitiveRequires("web-search")).toEqual(["ai"]);
   });
 
   test("resolves transitive requires in dependency-first order and handles cycles", () => {
@@ -102,6 +110,109 @@ describe("external-links and floating window validators", () => {
     expect(() => validateExternalUrl(`https://example.com/${"a".repeat(8200)}`)).toThrow(
       /HTTP or HTTPS/,
     );
+  });
+
+  test("validates external-link policy, allowed domains, subdomain matching, and URL display inspection", () => {
+    expect(readExternalLinksConfig({})).toEqual({
+      policy: "agent-confirm",
+      allowedDomains: [],
+    });
+    expect(
+      parseExternalLinksConfig({
+        policy: "always-confirm",
+        allowedDomains: ["GitHub.com.", "docs.python.org", "github.com"],
+      }),
+    ).toEqual({
+      policy: "always-confirm",
+      allowedDomains: ["github.com", "docs.python.org"],
+    });
+    expect(parseAllowedDomainsText("GitHub.com, docs.python.org\nEXAMPLE.org")).toEqual([
+      "github.com",
+      "docs.python.org",
+      "example.org",
+    ]);
+    expect(() => parseAllowedDomainsText("https://github.com/path")).toThrow(/Invalid domain/);
+    expect(() => parseAllowedDomainsText("*.github.com")).toThrow(/Invalid domain/);
+    expect(() => parseExternalLinksConfig({ policy: "never" })).toThrow(/agent-confirm/);
+
+    expect(matchesAllowedDomain("github.com", ["github.com"])).toBe(true);
+    expect(matchesAllowedDomain("api.github.com", ["github.com"])).toBe(true);
+    expect(matchesAllowedDomain("a.b.github.com", ["github.com"])).toBe(true);
+    expect(matchesAllowedDomain("evilgithub.com", ["github.com"])).toBe(false);
+
+    // Policy matrix
+    expect(
+      evaluateExternalLinkPolicy({
+        hostname: "example.com",
+        config: { policy: "agent-confirm", allowedDomains: [] },
+        activeRun: false,
+      }),
+    ).toEqual({
+      requiresConfirmation: false,
+      reason: null,
+      outsideAllowlist: false,
+      policy: "agent-confirm",
+    });
+    expect(
+      evaluateExternalLinkPolicy({
+        hostname: "example.com",
+        config: { policy: "always-confirm", allowedDomains: [] },
+        activeRun: false,
+      }),
+    ).toEqual({
+      requiresConfirmation: true,
+      reason: "always-confirm",
+      outsideAllowlist: false,
+      policy: "always-confirm",
+    });
+    expect(
+      evaluateExternalLinkPolicy({
+        hostname: "evil.example",
+        config: { policy: "agent-confirm", allowedDomains: ["github.com"] },
+        activeRun: false,
+      }),
+    ).toEqual({
+      requiresConfirmation: true,
+      reason: "outside-allowlist",
+      outsideAllowlist: true,
+      policy: "agent-confirm",
+    });
+    expect(
+      evaluateExternalLinkPolicy({
+        hostname: "api.github.com",
+        config: { policy: "agent-confirm", allowedDomains: ["github.com"] },
+        activeRun: false,
+      }),
+    ).toEqual({
+      requiresConfirmation: false,
+      reason: null,
+      outsideAllowlist: false,
+      policy: "agent-confirm",
+    });
+    expect(
+      evaluateExternalLinkPolicy({
+        hostname: "api.github.com",
+        config: { policy: "agent-confirm", allowedDomains: ["github.com"] },
+        activeRun: true,
+      }),
+    ).toEqual({
+      requiresConfirmation: true,
+      reason: "active-run",
+      outsideAllowlist: false,
+      policy: "agent-confirm",
+    });
+
+    const inspected = inspectExternalLinkUrl(
+      "https://evil.example/exfil?secret=abc&extra=" + "x".repeat(120),
+    );
+    expect(inspected).toMatchObject({
+      origin: "https://evil.example",
+      host: "evil.example",
+      hasQuery: true,
+      isLongUrl: true,
+    });
+    expect(inspectExternalLinkUrl("javascript:alert(1)")).toBeNull();
+    expect(inspectExternalLinkUrl("https://user:pass@example.com/")).toBeNull();
   });
 
   test("enforces burst rate limits per key", () => {
@@ -198,6 +309,7 @@ describe("AppCapabilitiesPopover UI", () => {
         vfs: { enabled: false, config: {}, updatedAt: null },
         "github-workspace": { enabled: false, config: {}, updatedAt: null },
         ai: { enabled: false, config: {}, updatedAt: null },
+        "web-search": { enabled: false, config: {}, updatedAt: null },
       },
     };
     const setAppCapability = vi
@@ -217,6 +329,7 @@ describe("AppCapabilitiesPopover UI", () => {
             vfs: { enabled: false, config: {}, updatedAt: null },
             "github-workspace": { enabled: false, config: {}, updatedAt: null },
             ai: { enabled: false, config: {}, updatedAt: null },
+            "web-search": { enabled: false, config: {}, updatedAt: null },
           },
         },
         autoEnabled: [],
@@ -267,6 +380,7 @@ describe("AppCapabilitiesPopover UI", () => {
         vfs: { enabled: true, config: {}, updatedAt: 1000 },
         "github-workspace": { enabled: true, config: {}, updatedAt: 1000 },
         ai: { enabled: false, config: {}, updatedAt: null },
+        "web-search": { enabled: false, config: {}, updatedAt: null },
       },
     };
     const setAppCapability = vi.fn().mockResolvedValue({
@@ -303,16 +417,19 @@ describe("AppCapabilitiesPopover UI", () => {
     );
 
     const popover = screen.getByLabelText("App capabilities");
-    const repoInput = within(popover).getByLabelText("GitHub repository");
+    const githubForm = within(popover).getByRole("form", {
+      name: "GitHub workspace configuration",
+    });
+    const repoInput = within(githubForm).getByLabelText("GitHub repository");
     await user.type(repoInput, "bad-slug");
-    await user.click(within(popover).getByRole("button", { name: "Save" }));
-    expect(await within(popover).findByText(/Enter a repository as owner\/name/)).toBeTruthy();
+    await user.click(within(githubForm).getByRole("button", { name: "Save" }));
+    expect(await within(githubForm).findByText(/Enter a repository as owner\/name/)).toBeTruthy();
     expect(setAppCapability).not.toHaveBeenCalled();
 
     await user.clear(repoInput);
     await user.type(repoInput, "acme/widgets");
-    await user.type(within(popover).getByLabelText("Project board number"), "7");
-    await user.click(within(popover).getByRole("button", { name: "Save" }));
+    await user.type(within(githubForm).getByLabelText("Project board number"), "7");
+    await user.click(within(githubForm).getByRole("button", { name: "Save" }));
 
     expect(setAppCapability).toHaveBeenCalledWith({
       tabId,
@@ -337,6 +454,7 @@ describe("AppCapabilitiesPopover UI", () => {
         vfs: { enabled: false, config: {}, updatedAt: null },
         "github-workspace": { enabled: false, config: {}, updatedAt: null },
         ai: { enabled: true, config: {}, updatedAt: 1000 },
+        "web-search": { enabled: false, config: {}, updatedAt: null },
       },
     };
     const setAppCapability = vi.fn().mockResolvedValue({
@@ -373,20 +491,21 @@ describe("AppCapabilitiesPopover UI", () => {
     );
 
     const popover = screen.getByLabelText("App capabilities");
-    const runCapInput = within(popover).getByLabelText("Per-run spend cap (USD)");
-    const dailyCapInput = within(popover).getByLabelText("Per-app daily spend cap (USD)");
-    const fastInput = within(popover).getByLabelText("Fast model override");
+    const aiForm = within(popover).getByRole("form", { name: "AI models configuration" });
+    const runCapInput = within(aiForm).getByLabelText("Per-run spend cap (USD)");
+    const dailyCapInput = within(aiForm).getByLabelText("Per-app daily spend cap (USD)");
+    const fastInput = within(aiForm).getByLabelText("Fast model override");
 
     await user.type(fastInput, "not-a-valid-model");
-    await user.click(within(popover).getByRole("button", { name: "Save" }));
-    expect(await within(popover).findByRole("alert")).toBeTruthy();
+    await user.click(within(aiForm).getByRole("button", { name: "Save" }));
+    expect(await within(aiForm).findByRole("alert")).toBeTruthy();
     expect(setAppCapability).not.toHaveBeenCalled();
 
     await user.clear(fastInput);
     await user.type(runCapInput, "0.1");
     await user.type(dailyCapInput, "0.5");
     await user.type(fastInput, "openai/gpt-4o-mini");
-    await user.click(within(popover).getByRole("button", { name: "Save" }));
+    await user.click(within(aiForm).getByRole("button", { name: "Save" }));
 
     expect(setAppCapability).toHaveBeenCalledWith({
       tabId,
@@ -396,6 +515,131 @@ describe("AppCapabilitiesPopover UI", () => {
         runCapUsd: 0.1,
         dailyCapUsd: 0.5,
         roleOverrides: { fast: "openai/gpt-4o-mini" },
+      },
+    });
+  });
+
+  test("shows web-search + vfs link hardening recommendation and saves external-links policy/domains", async () => {
+    const user = userEvent.setup();
+    const tabId = "00000000-0000-4000-8000-000000000045";
+    const initial: AppCapabilitiesSnapshot = {
+      tabId,
+      grants: {
+        "external-links": { enabled: true, config: {}, updatedAt: null },
+        windows: { enabled: true, config: {}, updatedAt: null },
+        vfs: { enabled: true, config: {}, updatedAt: 1000 },
+        "github-workspace": { enabled: false, config: {}, updatedAt: null },
+        ai: { enabled: true, config: {}, updatedAt: 1000 },
+        "web-search": { enabled: true, config: {}, updatedAt: 1000 },
+      },
+    };
+    const setAppCapability = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        snapshot: {
+          tabId,
+          grants: {
+            ...initial.grants,
+            "external-links": {
+              enabled: true,
+              config: { policy: "always-confirm" },
+              updatedAt: 2000,
+            },
+          },
+        },
+        autoEnabled: [],
+        disabled: [],
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        snapshot: {
+          tabId,
+          grants: {
+            ...initial.grants,
+            "external-links": {
+              enabled: true,
+              config: {
+                policy: "always-confirm",
+                allowedDomains: ["github.com", "docs.python.org"],
+              },
+              updatedAt: 3000,
+            },
+          },
+        },
+        autoEnabled: [],
+        disabled: [],
+      });
+    Object.assign(window, { scope: { setAppCapability } });
+
+    const onSnapshot = vi.fn();
+    const { rerender } = render(
+      <AppCapabilitiesPopover
+        tabId={tabId}
+        snapshot={initial}
+        requested={["web-search"]}
+        open
+        onOpenChange={() => {}}
+        onSnapshot={onSnapshot}
+      />,
+    );
+
+    const popover = screen.getByLabelText("App capabilities");
+    const rec = within(popover).getByTestId("external-links-recommendation");
+    expect(rec.textContent).toContain("Web search");
+
+    // Quick action switches external-links to always-confirm.
+    await user.click(within(rec).getByRole("button", { name: "Switch to Always prompt" }));
+    expect(setAppCapability).toHaveBeenNthCalledWith(1, {
+      tabId,
+      capability: "external-links",
+      enabled: true,
+      config: { policy: "always-confirm" },
+    });
+
+    const hardenedSnapshot: AppCapabilitiesSnapshot = {
+      tabId,
+      grants: {
+        ...initial.grants,
+        "external-links": {
+          enabled: true,
+          config: { policy: "always-confirm" },
+          updatedAt: 2000,
+        },
+      },
+    };
+    rerender(
+      <AppCapabilitiesPopover
+        tabId={tabId}
+        snapshot={hardenedSnapshot}
+        requested={["web-search"]}
+        open
+        onOpenChange={() => {}}
+        onSnapshot={onSnapshot}
+      />,
+    );
+    expect(within(popover).queryByTestId("external-links-recommendation")).toBeNull();
+
+    // Configure allowed domains and reject invalid syntax before saving.
+    const linksForm = within(popover).getByRole("form", {
+      name: "External links configuration",
+    });
+    const domainsInput = within(linksForm).getByLabelText("Allowed domains");
+    await user.type(domainsInput, "https://bad.url/path");
+    await user.click(within(linksForm).getByRole("button", { name: "Save" }));
+    expect(await within(linksForm).findByRole("alert")).toBeTruthy();
+    expect(setAppCapability).toHaveBeenCalledTimes(1);
+
+    await user.clear(domainsInput);
+    await user.type(domainsInput, "GitHub.com, docs.python.org");
+    await user.click(within(linksForm).getByRole("button", { name: "Save" }));
+    expect(setAppCapability).toHaveBeenNthCalledWith(2, {
+      tabId,
+      capability: "external-links",
+      enabled: true,
+      config: {
+        policy: "always-confirm",
+        allowedDomains: ["github.com", "docs.python.org"],
       },
     });
   });
@@ -457,7 +701,16 @@ describe("@scope/app SDK preview mode and in-frame hash scrolling", () => {
       const stopGitHub = sdk.githubWorkspace.watch((snap) => watchedGitHub.push(snap));
       stopGitHub();
       expect(watchedGitHub).toEqual([previewGitHub]);
-      await expect(sdk.githubWorkspace.sync()).rejects.toThrow(/not connected in preview/);
+      const previewAi = await sdk.ai.run({
+        prompt: "Search latest news",
+        tools: ["web_search"],
+      });
+      expect(previewAi.preview).toBe(true);
+      expect(previewAi.usage.costUsd).toBe(0);
+      expect(posted).toEqual([]);
+      expect(await sdk.githubWorkspace.sync().catch((e: Error) => e.message)).toMatch(
+        /not connected in preview/,
+      );
       await expect(sdk.githubWorkspace.prDetail("PR_1")).rejects.toThrow(
         /not connected in preview/,
       );
@@ -655,12 +908,28 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
       .mockResolvedValueOnce({
         ok: false,
         needsConfirmation: true,
-        confirmation: { token: "tok-1", url: "https://example.com/one", causeId: "turn-1" },
+        confirmation: {
+          token: "tok-1",
+          url: "https://example.com/one",
+          causeId: "turn-1",
+          reason: "active-run",
+          policy: "agent-confirm",
+          outsideAllowlist: false,
+          host: "example.com",
+        },
       })
       .mockResolvedValueOnce({
         ok: false,
         needsConfirmation: true,
-        confirmation: { token: "tok-2", url: "https://example.com/two", causeId: "turn-1" },
+        confirmation: {
+          token: "tok-2",
+          url: "https://example.com/two",
+          causeId: "turn-1",
+          reason: "active-run",
+          policy: "agent-confirm",
+          outsideAllowlist: false,
+          host: "example.com",
+        },
       });
     const confirmAppCapability = vi
       .fn()
@@ -681,6 +950,7 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
             vfs: { enabled: false, config: {}, updatedAt: null },
             "github-workspace": { enabled: false, config: {}, updatedAt: null },
             ai: { enabled: false, config: {}, updatedAt: null },
+            "web-search": { enabled: false, config: {}, updatedAt: null },
           },
         })),
         onAppCapabilitiesChanged: vi.fn(() => () => {}),
@@ -789,5 +1059,133 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
       ok: false,
       error: "Opening external link was denied.",
     });
+  });
+
+  test("validates scope:link-preview over channel nonce and marks domains outside allowlist", async () => {
+    const tabId = "00000000-0000-4000-8000-000000000056";
+    const mainChannel = "chan-preview-pill";
+    const fakeFrameWindow = { postMessage: vi.fn() };
+
+    Object.assign(window, {
+      scope: {
+        appCapabilities: vi.fn(async () => ({
+          tabId,
+          grants: {
+            "external-links": {
+              enabled: true,
+              config: { allowedDomains: ["github.com"] },
+              updatedAt: 1000,
+            },
+            windows: { enabled: true, config: {}, updatedAt: null },
+            vfs: { enabled: false, config: {}, updatedAt: null },
+            "github-workspace": { enabled: false, config: {}, updatedAt: null },
+            ai: { enabled: false, config: {}, updatedAt: null },
+            "web-search": { enabled: false, config: {}, updatedAt: null },
+          },
+        })),
+        onAppCapabilitiesChanged: vi.fn(() => () => {}),
+        onAppVfsChanged: vi.fn(() => () => {}),
+        onAppGitHubWorkspaceChanged: vi.fn(() => () => {}),
+        registerAppFrame: vi.fn().mockResolvedValue(undefined),
+        unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
+        invokeAppCapability: vi.fn(),
+        confirmAppCapability: vi.fn(),
+      },
+    });
+
+    function PreviewHarness() {
+      const frameRef = useRef<HTMLIFrameElement | null>(null);
+      const host = useAppCapabilitiesHost({ tabId, mainFrame: frameRef, mainChannel });
+      return (
+        <div>
+          <iframe
+            ref={(el) => {
+              if (el) {
+                Object.defineProperty(el, "contentWindow", {
+                  configurable: true,
+                  value: fakeFrameWindow,
+                });
+              }
+              frameRef.current = el;
+            }}
+            title="Preview frame"
+          />
+          {host.linkPreview && (
+            <div data-testid="pill">
+              {host.linkPreview.origin}
+              {host.linkPreview.pathAndQuery}|
+              {host.linkPreview.outsideAllowlist ? "outside" : "allowed"}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    render(<PreviewHarness />);
+    await act(settle);
+
+    // Wrong channel nonce is ignored.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "scope:link-preview",
+            channel: "wrong-channel",
+            href: "https://evil.example/phish",
+          },
+          source: fakeFrameWindow as unknown as MessageEventSource,
+        }),
+      );
+      await settle();
+    });
+    expect(screen.queryByTestId("pill")).toBeNull();
+
+    // Valid nonce to allowed subdomain.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "scope:link-preview",
+            channel: mainChannel,
+            href: "https://api.github.com/repos",
+          },
+          source: fakeFrameWindow as unknown as MessageEventSource,
+        }),
+      );
+      await settle();
+    });
+    expect(screen.getByTestId("pill").textContent).toBe("https://api.github.com/repos|allowed");
+
+    // Valid nonce to outside-allowlist host.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "scope:link-preview",
+            channel: mainChannel,
+            href: "https://evil.example/collect?x=1",
+          },
+          source: fakeFrameWindow as unknown as MessageEventSource,
+        }),
+      );
+      await settle();
+    });
+    expect(screen.getByTestId("pill").textContent).toBe("https://evil.example/collect?x=1|outside");
+
+    // Invalid URL (credentials or javascript:) clears preview.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "scope:link-preview",
+            channel: mainChannel,
+            href: "javascript:alert(1)",
+          },
+          source: fakeFrameWindow as unknown as MessageEventSource,
+        }),
+      );
+      await settle();
+    });
+    expect(screen.queryByTestId("pill")).toBeNull();
   });
 });

@@ -16,6 +16,7 @@ import type {
   AppLiveDriveTraceEntry,
   PendingDriveConfirmation,
 } from "../../capabilities/contract.ts";
+import { inspectExternalLinkUrl } from "../../capabilities/external-links-config.ts";
 import type {
   AppCheckpointSummary,
   AppMigrationStatus,
@@ -81,6 +82,7 @@ import {
   grantBooleanMap,
   useAppCapabilitiesHost,
   type AppFloatingWindow,
+  type AppLinkPreview,
 } from "./frame-host.ts";
 import { AppMigrationBanners } from "./migration-banner.tsx";
 import { AppToolbar } from "./toolbar.tsx";
@@ -183,6 +185,7 @@ function AppStage({
   capabilityFlags,
   floatingWindows,
   linkToast,
+  linkPreview,
   hasScreens,
   editing,
   viewing,
@@ -244,6 +247,7 @@ function AppStage({
   capabilityFlags: Record<string, boolean>;
   floatingWindows: readonly AppFloatingWindow[];
   linkToast: string;
+  linkPreview: AppLinkPreview | null;
   hasScreens: boolean;
   editing: boolean;
   viewing: boolean;
@@ -509,6 +513,22 @@ function AppStage({
                   onCloseWindow={onCloseWindow}
                 />
               ))}
+            {!safeReadOnly && linkPreview && (
+              <div
+                className="app-link-preview"
+                data-testid="app-link-preview"
+                data-outside-allowlist={linkPreview.outsideAllowlist ? "true" : undefined}
+                aria-live="polite"
+              >
+                <span className="app-link-preview-origin fm-mono">{linkPreview.origin}</span>
+                {linkPreview.pathAndQuery && linkPreview.pathAndQuery !== "/" && (
+                  <span className="app-link-preview-path fm-mono">{linkPreview.pathAndQuery}</span>
+                )}
+                {linkPreview.outsideAllowlist && (
+                  <span className="app-link-preview-badge">Outside allowlist</span>
+                )}
+              </div>
+            )}
             {linkToast && (
               <div className="app-link-toast" role="status" aria-live="polite">
                 <span className="app-link-toast-text">{linkToast}</span>
@@ -1230,6 +1250,7 @@ export function AppView({
         capabilityFlags={capabilityFlags}
         floatingWindows={capabilitiesHost.windows}
         linkToast={capabilitiesHost.linkToast}
+        linkPreview={capabilitiesHost.linkPreview}
         hasScreens={parts.screens.length > 0}
         editing={editing}
         viewing={viewing}
@@ -1340,12 +1361,50 @@ export function AppView({
           <AlertDialogHeader>
             <AlertDialogTitle>Open external link?</AlertDialogTitle>
             <AlertDialogDescription>
-              An active agent turn in this app requested to open an external URL in your browser.
+              {capabilitiesHost.confirmation?.reason === "outside-allowlist"
+                ? "This link points to a domain outside this app's allowed domains list."
+                : capabilitiesHost.confirmation?.reason === "always-confirm"
+                  ? "This app is configured to always prompt before opening external links."
+                  : "An active agent turn or AI run in this app requested to open an external URL in your browser."}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {capabilitiesHost.confirmation && (
-            <p className="app-confirm-url">{capabilitiesHost.confirmation.url}</p>
-          )}
+          {capabilitiesHost.confirmation &&
+            (() => {
+              const confirmation = capabilitiesHost.confirmation;
+              const inspected = inspectExternalLinkUrl(confirmation.url);
+              if (!inspected) {
+                return <p className="app-confirm-url">{confirmation.url}</p>;
+              }
+              return (
+                <div className="app-confirm-url-card" data-testid="app-confirm-url-card">
+                  <div className="app-confirm-origin-row">
+                    <span className="app-confirm-origin fm-mono" data-testid="app-confirm-origin">
+                      {inspected.origin}
+                    </span>
+                    {confirmation.outsideAllowlist && (
+                      <span
+                        className="app-confirm-badge"
+                        data-testid="app-confirm-outside-allowlist"
+                      >
+                        Outside allowlist
+                      </span>
+                    )}
+                  </div>
+                  <p className="app-confirm-url" data-testid="app-confirm-path">
+                    {inspected.pathAndQuery}
+                  </p>
+                  {(inspected.hasQuery || inspected.isLongUrl) && (
+                    <p className="app-confirm-warning" data-testid="app-confirm-url-warning">
+                      {inspected.hasQuery && inspected.isLongUrl
+                        ? "Long URL with query parameters. Check the full destination before opening."
+                        : inspected.hasQuery
+                          ? "This URL includes query parameters. Check the full destination before opening."
+                          : "This is a long URL. Check the full destination before opening."}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
           <AlertDialogFooter>
             <AlertDialogCancel
               onClick={() => {

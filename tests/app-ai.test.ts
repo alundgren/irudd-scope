@@ -2119,8 +2119,9 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
     // Lower per-app daily spend cap below recorded spend (which includes the conservative reload-abort charge) and verify cap blocks next run before HTTP.
     await pane(page).getByRole("button", { name: "Capabilities" }).click();
     const capPopover = page.getByRole("dialog", { name: "Capabilities" });
-    await capPopover.getByLabel("Per-app daily spend cap (USD)").fill("0.10");
-    await capPopover.getByRole("button", { name: "Save", exact: true }).click();
+    const aiForm = capPopover.getByRole("form", { name: "AI models configuration" });
+    await aiForm.getByLabel("Per-app daily spend cap (USD)").fill("0.10");
+    await aiForm.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => capPopover.textContent(), { timeout: 5_000 }).toContain("$0.10/day");
     await page.keyboard.press("Escape");
 
