@@ -117,22 +117,95 @@ function resolveRegistered<T>(
   return undefined;
 }
 
-function findDirectChildWithPrefix(
-  mainFrame: WebFrameMain,
-  frame: WebFrameMain | null | undefined,
+export type DirectChildFrameTracker = {
+  /** Returns the recorded initial name for `frame` or its direct-child ancestor. */
+  resolveName: (frame: WebFrameMain | null | undefined) => string | undefined;
+  /** Finds the unique live direct-child `about:srcdoc` frame whose initial name matches `frameName`. */
+  findSrcdocFrame: (frameName: string) => WebFrameMain | null;
+  prune: () => void;
+  dispose: () => void;
+};
+
+/**
+ * Records direct child frames of `window` whose initial name starts with `prefix`
+ * at `frame-created` time, before any in-frame script can mutate `window.name`.
+ */
+export function createDirectChildFrameTracker(
+  window: BrowserWindow,
   prefix: string,
-): WebFrameMain | undefined {
-  let current = frame;
-  while (current) {
-    if (
-      current.parent?.frameTreeNodeId === mainFrame.frameTreeNodeId &&
-      current.name.startsWith(prefix)
-    ) {
-      return current;
+): DirectChildFrameTracker {
+  const initialNames = new Map<number, string>();
+  const contents = window.webContents;
+
+  const prune = () => {
+    if (window.isDestroyed() || contents.isDestroyed()) {
+      initialNames.clear();
+      return;
     }
-    current = current.parent;
+    const liveIds = new Set(contents.mainFrame.frames.map((frame) => frame.frameTreeNodeId));
+    for (const nodeId of initialNames.keys()) {
+      if (!liveIds.has(nodeId)) initialNames.delete(nodeId);
+    }
+  };
+
+  if (!window.isDestroyed() && !contents.isDestroyed()) {
+    for (const frame of contents.mainFrame.frames) {
+      if (!frame.isDestroyed() && frame.name.startsWith(prefix)) {
+        initialNames.set(frame.frameTreeNodeId, frame.name);
+      }
+    }
   }
-  return undefined;
+
+  const onFrameCreated = (_event: Electron.Event, details: Electron.FrameCreatedDetails) => {
+    if (window.isDestroyed() || contents.isDestroyed()) return;
+    const frame = details.frame;
+    if (!frame || frame.isDestroyed()) return;
+    prune();
+    if (
+      frame.parent?.frameTreeNodeId === contents.mainFrame.frameTreeNodeId &&
+      frame.name.startsWith(prefix)
+    ) {
+      initialNames.set(frame.frameTreeNodeId, frame.name);
+    }
+  };
+
+  const cleanup = () => {
+    if (!contents.isDestroyed()) {
+      contents.removeListener("frame-created", onFrameCreated);
+      contents.removeListener("destroyed", cleanup);
+    }
+    initialNames.clear();
+  };
+
+  if (!window.isDestroyed() && !contents.isDestroyed()) {
+    contents.on("frame-created", onFrameCreated);
+    contents.once("destroyed", cleanup);
+  }
+
+  return {
+    resolveName(frame) {
+      let current = frame;
+      while (current && !current.isDestroyed()) {
+        const recorded = initialNames.get(current.frameTreeNodeId);
+        if (recorded) return recorded;
+        current = current.parent;
+      }
+      return undefined;
+    },
+    findSrcdocFrame(frameName) {
+      if (window.isDestroyed() || contents.isDestroyed()) return null;
+      prune();
+      const candidates = contents.mainFrame.frames.filter(
+        (frame) =>
+          !frame.isDestroyed() &&
+          initialNames.get(frame.frameTreeNodeId) === frameName &&
+          frame.url.startsWith("about:srcdoc"),
+      );
+      return candidates.length === 1 ? candidates[0]! : null;
+    },
+    prune,
+    dispose: cleanup,
+  };
 }
 
 export type FrameNavigationWatcherOptions<T> =
@@ -142,7 +215,7 @@ export type FrameNavigationWatcherOptions<T> =
     }
   | {
       mode: "block-all";
-      frameNamePrefix?: string;
+      trackedFrames?: DirectChildFrameTracker;
       onBlockedNavigation: (registered: T, rawUrl: string) => void;
       onBlockedUnregistered?: (frameName: string, rawUrl: string) => void;
     };
@@ -216,15 +289,14 @@ export function createFrameNavigationWatcher<T>(
         }
         return;
       }
-      if (options.mode === "block-all" && options.frameNamePrefix && !window.isDestroyed()) {
-        const mainFrame = window.webContents.mainFrame;
-        const matched =
-          findDirectChildWithPrefix(mainFrame, event.initiator, options.frameNamePrefix) ??
-          findDirectChildWithPrefix(mainFrame, event.frame, options.frameNamePrefix);
-        if (matched && !event.url.startsWith("about:srcdoc")) {
+      if (options.mode === "block-all" && options.trackedFrames && !window.isDestroyed()) {
+        const matchedName =
+          options.trackedFrames.resolveName(event.initiator) ??
+          options.trackedFrames.resolveName(event.frame);
+        if (matchedName && !event.url.startsWith("about:srcdoc")) {
           event.preventDefault();
           if (contents !== window.webContents) destroyPopup(contents);
-          options.onBlockedUnregistered?.(matched.name, event.url);
+          options.onBlockedUnregistered?.(matchedName, event.url);
         }
       }
     };

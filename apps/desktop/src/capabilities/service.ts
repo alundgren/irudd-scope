@@ -23,17 +23,21 @@ import {
 } from "./contract.ts";
 import {
   createBurstRateLimiter,
+  createDirectChildFrameTracker,
   createFrameNavigationWatcher,
-  findSrcdocFrame,
   validateExternalUrl,
+  type DirectChildFrameTracker,
 } from "./external-links.ts";
+import { CAPABILITIES } from "./registry.ts";
 import { appWindowRequest, MAX_FLOATING_WINDOWS, windowJSON } from "./window-content.ts";
 
 const EXTERNAL_LINK_BURST_MAX = 5;
 const EXTERNAL_LINK_BURST_WINDOW_MS = 10_000;
 const FAILURE_LOG_BURST_MAX = 20;
 const FAILURE_LOG_BURST_WINDOW_MS = 60_000;
-const CONFIRMATION_TTL_MS = 60_000;
+const OK_LOG_BURST_MAX = 30;
+const OK_LOG_BURST_WINDOW_MS = 60_000;
+const CONFIRMATION_TTL_MS = 300_000;
 const APP_FRAME_TAB_RE =
   /^scope-app-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-/i;
 
@@ -84,14 +88,20 @@ export class AppCapabilitiesService {
     maxBurst: FAILURE_LOG_BURST_MAX,
     windowMs: FAILURE_LOG_BURST_WINDOW_MS,
   });
+  private readonly okLogLimiter = createBurstRateLimiter({
+    maxBurst: OK_LOG_BURST_MAX,
+    windowMs: OK_LOG_BURST_WINDOW_MS,
+  });
+  private readonly frameTracker: DirectChildFrameTracker;
   private readonly navWatcher: { dispose: () => void };
   private readonly openUrl: (url: string) => Promise<void>;
 
   constructor(private readonly deps: AppCapabilitiesServiceDeps) {
     this.openUrl = deps.openExternal ?? ((url) => shell.openExternal(url));
+    this.frameTracker = createDirectChildFrameTracker(deps.window, APP_FRAME_PREFIX);
     this.navWatcher = createFrameNavigationWatcher(deps.window, this.frames, {
       mode: "block-all",
-      frameNamePrefix: APP_FRAME_PREFIX,
+      trackedFrames: this.frameTracker,
       onBlockedNavigation: (registered, rawUrl) => {
         this.logBlockedNavigation(registered.tabId, rawUrl);
       },
@@ -128,12 +138,12 @@ export class AppCapabilitiesService {
     detail?: string | null;
     causeId?: string | null;
   }): Promise<void> {
-    if (
-      (entry.status === "denied" || entry.status === "error") &&
-      entry.actor !== "person" &&
-      !this.failureLogLimiter.allow(entry.tabId)
-    ) {
-      return;
+    if (entry.actor !== "person") {
+      if (entry.status === "denied" || entry.status === "error") {
+        if (!this.failureLogLimiter.allow(entry.tabId)) return;
+      } else if (!this.okLogLimiter.allow(`${entry.tabId}:${entry.capability}`)) {
+        return;
+      }
     }
     await this.deps.artifacts.appCapabilities.recordLog(entry);
   }
@@ -224,7 +234,7 @@ export class AppCapabilitiesService {
       }
     }
     const frameName = appFrameName(input.tabId, input.channel);
-    const target = findSrcdocFrame(this.deps.window, frameName);
+    const target = this.frameTracker.findSrcdocFrame(frameName);
     if (!target) {
       throw new Error("The app document frame is not ready.");
     }
@@ -312,7 +322,13 @@ export class AppCapabilitiesService {
     if (input.capability === "external-links") {
       return this.invokeExternalLinks(input, { started, actor, causeId, agentTurn: Boolean(turn) });
     }
-    return this.invokeWindows(input, { cardId, started, actor, causeId });
+    return this.invokeWindows(input, {
+      cardId,
+      windowId: registered.windowId,
+      started,
+      actor,
+      causeId,
+    });
   }
 
   private async invokeExternalLinks(
@@ -472,7 +488,13 @@ export class AppCapabilitiesService {
 
   private async invokeWindows(
     input: InvokeAppCapabilityRequest,
-    meta: { cardId: string; started: number; actor: string; causeId: string | null },
+    meta: {
+      cardId: string;
+      windowId: string;
+      started: number;
+      actor: string;
+      causeId: string | null;
+    },
   ): Promise<InvokeAppCapabilityResult> {
     if (input.method === "open") {
       return this.invokeWindowOpen(input, meta);
@@ -571,31 +593,35 @@ export class AppCapabilitiesService {
 
   private async invokeWindowClose(
     input: InvokeAppCapabilityRequest,
-    meta: { started: number; actor: string; causeId: string | null },
+    meta: { windowId: string; started: number; actor: string; causeId: string | null },
   ): Promise<InvokeAppCapabilityResult> {
-    const id =
+    const rawId =
       input.args && typeof input.args === "object" && "id" in input.args
         ? (input.args as { id?: unknown }).id
         : undefined;
-    if (id !== undefined && typeof id !== "string") {
+    if (rawId !== undefined && typeof rawId !== "string") {
       const error = "Window ID must be a string.";
       await this.logError(input, meta, error);
       return { ok: false, error };
     }
-    if (id && id !== "main") {
-      this.openWindows.get(input.tabId)?.delete(id);
+    const targetId = rawId ?? meta.windowId;
+    const closed =
+      Boolean(targetId) &&
+      targetId !== "main" &&
+      Boolean(this.openWindows.get(input.tabId)?.delete(targetId));
+    if (closed) {
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: meta.actor,
+        capability: "windows",
+        method: "close",
+        args: { id: targetId },
+        durationMs: Date.now() - meta.started,
+        status: "ok",
+        causeId: meta.causeId,
+      });
     }
-    await this.recordLog({
-      tabId: input.tabId,
-      actor: meta.actor,
-      capability: "windows",
-      method: "close",
-      args: { id: id ?? null },
-      durationMs: Date.now() - meta.started,
-      status: "ok",
-      causeId: meta.causeId,
-    });
-    return { ok: true, result: { id: id ?? null } };
+    return { ok: true, result: { id: rawId ?? targetId } };
   }
 
   private async invokeWindowBroadcast(
@@ -655,16 +681,22 @@ export class AppCapabilitiesService {
       this.agentTurns.delete(id);
       this.linkLimiter.clear(id);
       this.failureLogLimiter.clear(id);
+      for (const cap of CAPABILITIES) {
+        this.okLogLimiter.clear(`${id}:${cap.id}`);
+      }
     }
+    this.frameTracker.prune();
   }
 
   dispose(): void {
     this.navWatcher.dispose();
+    this.frameTracker.dispose();
     this.frames.clear();
     this.openWindows.clear();
     this.agentTurns.clear();
     this.confirmations.clear();
     this.linkLimiter.clearAll();
     this.failureLogLimiter.clearAll();
+    this.okLogLimiter.clearAll();
   }
 }
