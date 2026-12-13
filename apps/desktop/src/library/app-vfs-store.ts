@@ -118,7 +118,12 @@ export function createAppVfsTables(sql: SqliteClient.SqliteClient) {
       const existing = yield* sql<{
         name: string;
       }>`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'app_vfs_entries'`;
-      if (user_version >= APP_VFS_SCHEMA_VERSION && existing.length > 0) return;
+      if (user_version >= APP_VFS_SCHEMA_VERSION && existing.length > 0) {
+        yield* sql`CREATE INDEX IF NOT EXISTS app_vfs_entries_content_idx
+          ON app_vfs_entries(tab_id, content_id)
+          WHERE content_id IS NOT NULL`;
+        return;
+      }
 
       yield* sql`CREATE TABLE IF NOT EXISTS app_vfs_state (
         tab_id TEXT PRIMARY KEY REFERENCES live_tabs(id) ON DELETE CASCADE,
@@ -167,6 +172,9 @@ export function createAppVfsTables(sql: SqliteClient.SqliteClient) {
 
       yield* sql`CREATE INDEX IF NOT EXISTS app_vfs_entries_deleted_idx
         ON app_vfs_entries(tab_id, deleted)`;
+      yield* sql`CREATE INDEX IF NOT EXISTS app_vfs_entries_content_idx
+        ON app_vfs_entries(tab_id, content_id)
+        WHERE content_id IS NOT NULL`;
 
       yield* sql`CREATE TABLE IF NOT EXISTS app_vfs_revisions (
         tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE,
@@ -603,12 +611,59 @@ export class AppVfsStore implements AppVfsBackend {
   }
 
   apply(tabId: string, ops: readonly VfsOp[], author: VfsAuthor): Promise<VfsApplyResult> {
-    const task = this.pendingApply.then(() => this.runApply(tabId, ops, author));
+    return this.serialize(() => this.runApply(tabId, ops, author));
+  }
+
+  /** Serializes a VFS-wide transaction (such as migration swap or checkpoint restore) with normal writes. */
+  serialize<T>(taskFn: () => Promise<T>): Promise<T> {
+    const task = this.pendingApply.then(taskFn);
     this.pendingApply = task.then(
       () => {},
       () => {},
     );
     return task;
+  }
+
+  /** Emits a sequence jump notification after a transactional VFS replacement so watchers reload. */
+  notifyExternalReset(tabId: string, seq: number): void {
+    const event: VfsChangeEvent = {
+      seq,
+      change: { kind: "deleted", id: 0, path: "/", folder: true },
+    };
+    const tabListeners = this.changeListeners.get(tabId);
+    if (tabListeners) {
+      for (const listener of tabListeners) {
+        try {
+          listener(event);
+        } catch {
+          // Isolate watcher exceptions.
+        }
+      }
+    }
+    for (const listener of this.globalChangeListeners) {
+      try {
+        listener(tabId, event);
+      } catch {
+        // Isolate watcher exceptions.
+      }
+    }
+    const delListeners = this.deleteListeners.get(tabId);
+    if (delListeners) {
+      for (const listener of delListeners) {
+        try {
+          listener();
+        } catch {
+          // Isolate watcher exceptions.
+        }
+      }
+    }
+    for (const listener of this.globalDeleteListeners) {
+      try {
+        listener(tabId);
+      } catch {
+        // Isolate watcher exceptions.
+      }
+    }
   }
 
   private async runApply(
@@ -673,6 +728,10 @@ export class AppVfsStore implements AppVfsBackend {
                 AND NOT EXISTS (
                   SELECT 1 FROM app_vfs_entries e
                   WHERE e.tab_id = app_vfs_contents.tab_id AND e.content_id = app_vfs_contents.id
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM app_checkpoint_entries ce
+                  WHERE ce.tab_id = app_vfs_contents.tab_id AND ce.content_id = app_vfs_contents.id
                 )`;
 
           const clearEntryRevisionContentLinks = (entryId: number) =>
@@ -751,9 +810,14 @@ export class AppVfsStore implements AppVfsBackend {
                 );
               }
               const [usageRow] = yield* sql<{ total: number }>`
-                SELECT coalesce(sum(size), 0) AS total
-                FROM app_vfs_contents
-                WHERE tab_id = ${tabId}`;
+                SELECT coalesce(sum(c.size), 0) AS total
+                FROM app_vfs_contents c
+                WHERE c.tab_id = ${tabId}
+                  AND c.id IN (
+                    SELECT DISTINCT content_id
+                    FROM app_vfs_entries
+                    WHERE tab_id = ${tabId} AND content_id IS NOT NULL
+                  )`;
               let reclaimable = 0;
               if (replacedContentId !== null) {
                 const [refs] = yield* sql<{ n: number }>`

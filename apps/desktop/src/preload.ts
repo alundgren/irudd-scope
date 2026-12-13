@@ -299,6 +299,22 @@ const bridge: ScopeBridge = {
   appVfsHistory: (input) => ipcRenderer.invoke("scope:app-vfs-history", input),
   appVfsApply: (input) => ipcRenderer.invoke("scope:app-vfs-apply", input),
   appVfsExport: (input) => ipcRenderer.invoke("scope:app-vfs-export", input),
+  appMigrationStatus: (tabId) => ipcRenderer.invoke("scope:app-migration-status", { tabId }),
+  appMigrationRun: (input) => ipcRenderer.invoke("scope:app-migration-run", input),
+  appMigrationRestoreCheckpoint: (input) =>
+    ipcRenderer.invoke("scope:app-migration-restore-checkpoint", input),
+  appMigrationDeleteCheckpoint: (input) =>
+    ipcRenderer.invoke("scope:app-migration-delete-checkpoint", input),
+  appMigrationRevertCode: (tabId) =>
+    ipcRenderer.invoke("scope:app-migration-revert-code", { tabId }),
+  appMigrationStagingStart: (tabId) =>
+    ipcRenderer.invoke("scope:app-migration-staging-start", { tabId }),
+  appMigrationStagingRead: (input) => ipcRenderer.invoke("scope:app-migration-staging-read", input),
+  appMigrationStagingApply: (tabId) =>
+    ipcRenderer.invoke("scope:app-migration-staging-apply", { tabId }),
+  appMigrationStagingDiscard: (tabId) =>
+    ipcRenderer.invoke("scope:app-migration-staging-discard", { tabId }),
+  onAppMigrationChanged: (listener) => subscribe("scope:app-migration-changed", listener),
   reportAppWebMcpTools: (input) => ipcRenderer.invoke("scope:app-webmcp-tools", input),
   sendAppDriveResult: (input) => ipcRenderer.invoke("scope:app-drive-result", input),
   setAppDriveConfirmState: (input) => ipcRenderer.invoke("scope:app-drive-confirm-state", input),
@@ -320,6 +336,7 @@ const bridge: ScopeBridge = {
   saveCanvasChatPanel: (panel) => ipcRenderer.invoke("scope:save-canvas-chat-panel", panel),
   onCanvasChatPanel: (listener) => subscribe("scope:canvas-chat-panel", listener),
   chatLayout: (layout) => ipcRenderer.invoke("scope:chat-layout", layout),
+  chatPrefill: (prefill) => ipcRenderer.invoke("scope:chat-prefill", prefill),
   onCanvasChanged: (listener) => subscribe("scope:canvas-changed", listener),
   onBeforeClose: (listener) => {
     const flush = () => {

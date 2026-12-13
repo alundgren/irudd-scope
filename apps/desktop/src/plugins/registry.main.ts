@@ -31,6 +31,7 @@ export function registerMainPlugins(context: MainPluginContext) {
   const appVfsTools = createAppVfsToolsProvider({
     artifacts: context.artifacts,
     workspace: context.workspace,
+    resolveVfsBackend: (tabId, turnId) => apps.resolveAgentVfsBackend(tabId, turnId),
   });
   const appGitHubTools = createAppGitHubWorkspaceToolsProvider({
     artifacts: context.artifacts,

@@ -125,6 +125,23 @@ function stubScope(snapshot: CanvasSnapshot) {
       onAppCapabilitiesChanged: vi.fn(() => () => {}),
       onAppVfsChanged: vi.fn(() => () => {}),
       onAppGitHubWorkspaceChanged: vi.fn(() => () => {}),
+      appMigrationStatus: vi.fn(async (tabId: string) => ({
+        tabId,
+        apiStatus: "supported",
+        codeApi: 1,
+        minSupportedApi: 1,
+        currentApi: 1,
+        codeDataVersion: 1,
+        hostDataVersion: 1,
+        state: "ready",
+        pendingSteps: [],
+        missingSteps: [],
+        checkpoints: [],
+        matchingCheckpointId: null,
+        canRevertToMatchedCode: true,
+        staging: null,
+      })),
+      onAppMigrationChanged: vi.fn(() => () => {}),
     },
   });
   return { canvasStep, chatLayout };

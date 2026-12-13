@@ -5,20 +5,27 @@ import { OrderKey, type CanvasOp, type CardContent } from "../../contract.ts";
 import { byOrder, keyBetween } from "../../order.ts";
 import type { CardTools, ExtraCardTool } from "../types.ts";
 import { CatalogError, uiSdkCatalog, type BundledReader, type Catalog } from "./catalog.ts";
-import { PROTOTYPE_VIEWPORTS, prototypeCard, type PrototypeRecord } from "./contract.ts";
+import {
+  DEFAULT_DATA_VERSION,
+  PROTOTYPE_VIEWPORTS,
+  missingMigrationSteps,
+  prototypeCard,
+  type PrototypeRecord,
+} from "./contract.ts";
 import { inspectTool, readPrototypePicture } from "./run.ts";
 
-const KINDS = ["meta", "screen", "style", "script", "data"] as const;
+const KINDS = ["meta", "screen", "style", "script", "data", "migration"] as const;
 type Kind = (typeof KINDS)[number];
-type Named = Exclude<Kind, "meta">;
+type Named = Exclude<Kind, "meta" | "migration">;
 /** The text field `patch` edits in each kind of record that has one. */
-const TEXT_FIELD = { screen: "html", style: "css", script: "js" } as const;
+const TEXT_FIELD = { screen: "html", style: "css", script: "js", migration: "js" } as const;
 const META_FIELDS = [
   "defaultScreen",
   "viewport",
   "colorScheme",
   "useDefaultStyles",
   "api",
+  "dataVersion",
   "capabilities",
 ] as const;
 
@@ -26,6 +33,7 @@ const Ref = Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 /** A record ID from read_prototype, or `$name` for a record added earlier in the same call. */
 const RecordId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40));
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
+const TargetVersion = Schema.Int.check(Schema.isGreaterThanOrEqualTo(2));
 const Text = Schema.String;
 /** An ID, a `$ref` or the name of a record of the same kind. */
 const Neighbour = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
@@ -36,6 +44,7 @@ const Fields = {
   css: Schema.optionalKey(Text),
   js: Schema.optionalKey(Text),
   json: Schema.optionalKey(Schema.Json),
+  targetVersion: Schema.optionalKey(TargetVersion),
   order: Schema.optionalKey(OrderKey),
   before: Schema.optionalKey(Neighbour),
   after: Schema.optionalKey(Neighbour),
@@ -44,6 +53,9 @@ const Fields = {
   colorScheme: Schema.optionalKey(Schema.NullOr(Schema.Literals(["system", "light", "dark"]))),
   useDefaultStyles: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   api: Schema.optionalKey(Schema.NullOr(Schema.Literal(1))),
+  dataVersion: Schema.optionalKey(
+    Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  ),
   capabilities: Schema.optionalKey(
     Schema.NullOr(Schema.Array(CapabilityIdSchema).check(Schema.isMaxLength(32))),
   ),
@@ -67,6 +79,7 @@ const Patch = Schema.Struct({
   id: Schema.optionalKey(RecordId),
   kind: Schema.optionalKey(Schema.Literals(KINDS)),
   name: Schema.optionalKey(Name),
+  targetVersion: Schema.optionalKey(TargetVersion),
   field: Schema.optionalKey(Schema.Literals(["html", "css", "js"])),
   find: Schema.String.check(Schema.isMinLength(1)),
   replace: Schema.String,
@@ -76,6 +89,7 @@ const Remove = Schema.Struct({
   id: Schema.optionalKey(RecordId),
   kind: Schema.optionalKey(Schema.Literals(KINDS)),
   name: Schema.optionalKey(Name),
+  targetVersion: Schema.optionalKey(TargetVersion),
 });
 const Change = Schema.Union([Add, Update, Patch, Remove]);
 type Change = typeof Change.Type;
@@ -125,12 +139,18 @@ class ToolError extends Error {}
 
 const META_HAS_NO_NAME =
   'The meta record has no name. Leave "name" out, as in {"action":"upsert","kind":"meta","defaultScreen":"home"}.';
+const MIGRATION_HAS_NO_NAME =
+  'A migration record uses "targetVersion" (an integer >= 2), not "name", as in {"action":"upsert","kind":"migration","targetVersion":2,"js":"export async function migrate(vfs) {}"}.';
 
 type Work = Record<string, PrototypeRecord>;
 type Fields = Record<string, unknown>;
 
 const label = (record: PrototypeRecord) =>
-  record.type === "meta" ? "meta" : `${record.type} ${record.name}`;
+  record.type === "meta"
+    ? "meta"
+    : record.type === "migration"
+      ? `migration v${record.targetVersion}`
+      : `${record.type} ${record.name}`;
 
 /** How many times `find` occurs in `text`, counting at most two. */
 function matches(text: string, find: string) {
@@ -145,6 +165,7 @@ function matches(text: string, find: string) {
 function allowed(kind: Kind): Set<string> {
   if (kind === "meta") return new Set(META_FIELDS);
   if (kind === "data") return new Set(["json"]);
+  if (kind === "migration") return new Set(["js", "targetVersion"]);
   return new Set([
     TEXT_FIELD[kind],
     "order",
@@ -211,6 +232,12 @@ class PrototypeEdit {
     return Object.entries(this.work).find(([, record]) => record.type === "meta");
   }
 
+  byTargetVersion(targetVersion: number) {
+    return Object.entries(this.work).find(
+      ([, record]) => record.type === "migration" && record.targetVersion === targetVersion,
+    );
+  }
+
   byName(kind: Kind, name: string) {
     if (kind === "meta") return this.meta();
     return Object.entries(this.work).find(
@@ -230,13 +257,30 @@ class PrototypeEdit {
     return [key, record];
   }
 
-  /** The record a change names by id, or by kind and name. */
-  target(change: { id?: string; kind?: Kind; name?: string }): [string, PrototypeRecord] {
+  /** The record a change names by id, by kind and targetVersion (migration), or by kind and name. */
+  target(change: {
+    id?: string;
+    kind?: Kind;
+    name?: string;
+    targetVersion?: number;
+  }): [string, PrototypeRecord] {
     if (change.id !== undefined) {
       const found = this.byId(change.id);
       if (change.kind && found[1].type !== change.kind)
         throw new ToolError(`${change.id} is a ${found[1].type}, not a ${change.kind}.`);
       return found;
+    }
+    if (change.kind === "migration") {
+      if (change.name !== undefined) throw new ToolError(MIGRATION_HAS_NO_NAME);
+      if (change.targetVersion === undefined)
+        throw new ToolError(
+          'Name the migration with "id", or with "kind": "migration" and "targetVersion".',
+        );
+      const found = this.byTargetVersion(change.targetVersion);
+      if (found) return found;
+      throw new ToolError(
+        `There is no migration for targetVersion ${change.targetVersion}. Read the prototype again.`,
+      );
     }
     if (!change.kind || (change.kind !== "meta" && change.name === undefined))
       throw new ToolError(`Name the record with "id", or with "kind" and "name".`);
@@ -288,11 +332,16 @@ class PrototypeEdit {
       if (["action", "kind", "ref", "id", "name"].includes(key)) continue;
       if (!permitted.has(key))
         throw new ToolError(
-          `A ${kind} record has no ${key}. It takes ${[...permitted].join(", ")}${kind === "meta" ? "" : " and name"}.`,
+          `A ${kind} record has no ${key}. It takes ${[...permitted].join(", ")}${
+            kind === "meta" || kind === "migration" ? "" : " and name"
+          }.`,
         );
       if (key !== "before" && key !== "after" && key !== "order") fields[key] = value;
     }
-    const order = kind === "meta" || kind === "data" ? undefined : this.placed(kind, change, self);
+    const order =
+      kind === "meta" || kind === "data" || kind === "migration"
+        ? undefined
+        : this.placed(kind, change, self);
     if (order !== undefined) fields.order = order;
     return fields;
   }
@@ -332,6 +381,24 @@ class PrototypeEdit {
   add(change: typeof Add.Type) {
     const { kind } = change;
     if (kind === "meta" && change.name !== undefined) throw new ToolError(META_HAS_NO_NAME);
+    if (kind === "migration") {
+      if (change.name !== undefined) throw new ToolError(MIGRATION_HAS_NO_NAME);
+      if (change.targetVersion === undefined)
+        throw new ToolError('A migration record needs "targetVersion" (an integer >= 2).');
+      const existing = this.byTargetVersion(change.targetVersion);
+      if (!existing) return this.create(change);
+      if (change.action === "add")
+        throw new ToolError(
+          `${label(existing[1])} already exists as ${existing[0]}. Use upsert, update or patch.`,
+        );
+      const fields = this.fieldsOf(kind, change, existing[0]);
+      delete fields.targetVersion;
+      if (change.ref) this.aliases.set(`$${change.ref}`, existing[0]);
+      if (!Object.keys(fields).length) return;
+      this.change(existing[0], existing[1], fields);
+      this.summary.push(`Changed ${label(existing[1])}`);
+      return;
+    }
     if (kind !== "meta" && change.name === undefined)
       throw new ToolError(`A new ${kind} needs a name.`);
     const existing = this.byName(kind, change.name ?? "");
@@ -353,8 +420,14 @@ class PrototypeEdit {
     const record: Record<string, unknown> = { type: kind };
     if (kind === "data" && !("json" in fields))
       throw new ToolError(`The data ${change.name} needs json.`);
-    if (kind !== "meta") record.name = change.name;
-    if (kind !== "meta" && kind !== "data") {
+    if (kind === "migration") {
+      if (fields.targetVersion === undefined)
+        throw new ToolError('A migration record needs "targetVersion" (an integer >= 2).');
+      record.js = "";
+    } else if (kind !== "meta") {
+      record.name = change.name;
+    }
+    if (kind !== "meta" && kind !== "data" && kind !== "migration") {
       record.order = fields.order ?? between(this.siblings(kind).at(-1)?.order, undefined);
       record[TEXT_FIELD[kind]] = "";
     }
@@ -369,9 +442,18 @@ class PrototypeEdit {
   update(change: typeof Update.Type) {
     const [id, record] = this.target(change);
     const fields = this.fieldsOf(record.type, change, id);
+    // When targeting a migration by kind + targetVersion, targetVersion identified it rather than changing it.
+    if (
+      record.type === "migration" &&
+      change.id === undefined &&
+      fields.targetVersion === record.targetVersion
+    ) {
+      delete fields.targetVersion;
+    }
     // With an id the name is a field to change; otherwise it said which record to change.
     if (change.id !== undefined && change.name !== undefined) {
       if (record.type === "meta") throw new ToolError(META_HAS_NO_NAME);
+      if (record.type === "migration") throw new ToolError(MIGRATION_HAS_NO_NAME);
       if (change.name !== record.name) fields.name = change.name;
     }
     if (!Object.keys(fields).length) throw new ToolError(`The change to ${id} changes nothing.`);
@@ -385,7 +467,7 @@ class PrototypeEdit {
     const [id, record] = this.target(change);
     if (record.type === "meta" || record.type === "data")
       throw new ToolError(
-        `patch changes the html of a screen, the css of a style or the js of a script; use update for ${label(record)}.`,
+        `patch changes the html of a screen, the css of a style or the js of a script or migration; use update for ${label(record)}.`,
       );
     const field = TEXT_FIELD[record.type];
     if (change.field && change.field !== field)
@@ -414,14 +496,34 @@ class PrototypeEdit {
   }
 }
 
+function readDataVersion(content: CardContent): number {
+  const meta = Object.values(content as Work).find((record) => record.type === "meta");
+  if (meta?.type === "meta" && typeof meta.dataVersion === "number") return meta.dataVersion;
+  return DEFAULT_DATA_VERSION;
+}
+
 /**
  * Turns an agent's list of changes into ops against the card. Any refused change refuses the
  * whole list, so the card never shows half of an edit.
  */
 export function planPrototypeEdit(content: CardContent, input: unknown) {
   const changes = decodeChanges(input);
+  const beforeDataVersion = readDataVersion(content);
   const edit = new PrototypeEdit(content);
   for (const change of changes) edit.apply(change);
+  const afterDataVersion = readDataVersion(edit.work as CardContent);
+  if (afterDataVersion > beforeDataVersion) {
+    const missing = missingMigrationSteps(
+      edit.work as CardContent,
+      beforeDataVersion,
+      afterDataVersion,
+    );
+    if (missing.length > 0) {
+      throw new ToolError(
+        `Bumping meta.dataVersion from ${beforeDataVersion} to ${afterDataVersion} requires migration record(s) for targetVersion ${missing.join(", ")} in the same atomic edit.`,
+      );
+    }
+  }
   const problems = prototypeCard.check(edit.work as CardContent);
   const meta = edit.meta()?.[1];
   if (meta?.type === "meta" && meta.defaultScreen && !edit.byName("screen", meta.defaultScreen))
@@ -435,7 +537,7 @@ export function planPrototypeEdit(content: CardContent, input: unknown) {
 /** What read_prototype returns: every record in order, with the fields an agent changes. */
 export function describePrototype(content: CardContent) {
   const entries = Object.entries(content as Work);
-  const of = <K extends Named>(kind: K) =>
+  const of = <K extends Named | "migration">(kind: K) =>
     entries.flatMap(([id, record]) =>
       record.type === kind ? [{ id, ...(record as Extract<PrototypeRecord, { type: K }>) }] : [],
     );
@@ -450,6 +552,9 @@ export function describePrototype(content: CardContent) {
     scripts: ordered(of("script")).map(strip),
     data: of("data")
       .toSorted((a, b) => byOrder(a.name, b.name))
+      .map(strip),
+    migrations: of("migration")
+      .toSorted((a, b) => a.targetVersion - b.targetVersion)
       .map(strip),
   };
 }
@@ -484,6 +589,7 @@ const GUIDE = [
   'How a prototype runs: one page. Each screen\'s html sits in <div data-prototype-screen="name">, and one screen shows at a time. Styles become <style> tags in order, data records <script type="application/json">, and scripts are ES modules that run in order after every <ui-*> element is registered.',
   'Scripts import from "@scope/prototype": navigate(screen), getData(name), createStore(initial) giving get/set/subscribe, and on(root, event, selector, handler). From "@scope/app": openExternal(url), windows ({ open({ screen, title, context }), close(id?), broadcast(value), watch(fn), window }), vfs ({ stat, list, walk, readText, readBytes, readRange, writeText, writeBytes, mkdir, rename, move, copy, remove, apply, history, snapshot, watch, toBlobUrl }), githubWorkspace ({ snapshot(), watch(fn), sync(), prDetail(nodeId, captured?), loadPrDetails(nodeIds), issueDetail(nodeId) }), FileError, isPreview, and capabilities ({ has(id), list(), watch(fn) }). From "@ui-sdk/core": definePrimitive, createReorder, createTransfer. From "@ui-sdk/web": createParts, toast. Never import scope:// URLs. The sandboxed frame has no network access (CSP blocks remote scripts, stylesheets, Google Fonts and external images); use system fonts, CSS, and inline SVG or data URLs.',
   'App capabilities: meta may request api: 1 and capabilities (such as ["external-links", "windows", "vfs", "github-workspace"]) as declarations only; actual grants live in Scope and are toggled by the person in Edit mode\'s Capabilities menu. Enable "vfs" in meta.capabilities when an app stores persistent files (Unix paths starting with "/"; use vfs.toBlobUrl(path, mediaType) for media/images instead of scope:// URLs). Request "github-workspace" (requires "external-links" and "vfs") to read live repository milestones, issues, pullRequests, board, transitions, and on-demand details via githubWorkspace; the person configures the repository and optional Project v2 board in Capabilities, and app-owned notes/snoozes/tags belong in vfs. In Canvas preview and offscreen inspection, isPreview is true, @scope/app runs an ephemeral in-memory VFS (optionally seeded from a data record named "vfs"), and githubWorkspace returns a deterministic preview fixture (optionally seeded from a data record named "githubWorkspace") without calling gh. Floating windows open saved app screens by name with JSON context (no raw HTML).',
+  'Data versioning and migrations: prefer additive, backwards-compatible VFS reads (default missing JSON fields, handle older layouts in app scripts) so routine UI edits require no migration. Never store data version numbers inside VFS files; Scope owns the live data_version marker outside VFS. Only when a breaking VFS layout change is necessary, bump meta.dataVersion (integer >= 1, default 1) and include a migration record for every step M+1..N in the same atomic edit_prototype call: {"action":"upsert","kind":"migration","targetVersion":2,"js":"export async function migrate(vfs) { ... }"}. Migration scripts run against a cloned VFS inside a VFS-only sandbox (no network, links, windows, or GitHub access) and must handle empty/missing files cleanly.',
   "Core components: button, input, textarea, field, checkbox, switch, radio, segmented-control, select, combobox, dialog, alert-dialog, drawer, popover, menu, tabs, accordion, toast, slider, progress. read_ui_sdk_docs gives exact markup for these and the rest of the catalog; read a component's page before using it.",
   'Wrap native elements: <ui-button><button>Save</button></ui-button>, <ui-input><input aria-label="Email" /></ui-input>. Composite components use their parts, such as <ui-dialog-trigger> and <ui-dialog-content>.',
   'Events are lowercase and do not bubble: valuechange, checkedchange, openchange. Listen on the element itself, on an ancestor with { capture: true }, or with on(document, "checkedchange", "ui-switch", handler). event.detail.value is the new value.',
@@ -507,7 +613,7 @@ export const prototypeTools: CardTools = {
     label: "Read prototype",
     run: readPrototypePicture,
     description: [
-      "Read the open card: a UI prototype that Scope runs live in a sandboxed frame. Returns its title, version, meta (defaultScreen, viewport fit, desktop or mobile, colorScheme system, light or dark, useDefaultStyles, api, capabilities) and its records in order: screens (id, name, title, order, html), styles (id, name, order, css), scripts (id, name, order, js) and data (id, name, json).",
+      "Read the open card: a UI prototype that Scope runs live in a sandboxed frame. Returns its title, version, meta (defaultScreen, viewport fit, desktop or mobile, colorScheme system, light or dark, useDefaultStyles, api, dataVersion, capabilities) and its records in order: screens (id, name, title, order, html), styles (id, name, order, css), scripts (id, name, order, js), data (id, name, json) and migrations (id, targetVersion, js).",
       "When it has a screen, the read also runs the saved prototype offscreen and returns a PNG picture of its default screen at its viewport (desktop for fit), with `picture` naming the screen and size, and the uncaught `errors` its scripts threw while starting.",
       "edit_prototype explains how a prototype runs and how to change it. inspect_prototype runs it on any screen and viewport, takes steps in it and shows a picture.",
     ].join("\n"),
@@ -518,12 +624,12 @@ export const prototypeTools: CardTools = {
     description: [
       "Change the open card. Each call is saved at once and the person's editor runs the new prototype; the person can undo your whole turn. A call applies all its changes or none.",
       "`changes` is a list applied in order:",
-      '- {"action":"add","kind":"screen","name":"home","title":"Home","html":"<h1>Home</h1>","ref":"home"} adds a record. Kinds: screen (html, title), style (css), script (js) and data (json), each with a name of letters, digits, - and _. A screen, style or script goes last unless you give "before" or "after" with the id, $ref or name of one of the same kind, or an "order" key.',
-      '- The meta record holds defaultScreen, viewport, colorScheme, useDefaultStyles, api (1) and capabilities (requested capability names such as ["external-links", "windows", "vfs"]). A card has at most one, and it has no name: {"action":"upsert","kind":"meta","defaultScreen":"home","colorScheme":"dark"}. defaultScreen must name a screen that exists once the whole call has run, so add that screen in the same call.',
-      '- {"action":"upsert",...} takes the same fields: it adds the record, or changes the given fields of the one with that kind and name.',
-      '- {"action":"update","id":"<id>","css":"..."} sets fields of a record named by id, or by "kind" and "name". With an id, "name" renames it. null removes a title or a meta field; before and after move it.',
-      '- {"action":"patch","id":"<id>","find":"exact old text","replace":"new text"} replaces text in a screen\'s html, a style\'s css or a script\'s js. Name the record by "id", or by "kind" and "name" (leaving "id" out). find must occur exactly once, or the call changes nothing and says why. Prefer patch for small edits to long records.',
-      '- {"action":"remove","id":"<id>"} removes a record named by "id", or by "kind" and "name".',
+      '- {"action":"add","kind":"screen","name":"home","title":"Home","html":"<h1>Home</h1>","ref":"home"} adds a record. Kinds: screen (html, title), style (css), script (js), data (json), each with a name of letters, digits, - and _, and migration (targetVersion >= 2, js; no name). A screen, style or script goes last unless you give "before" or "after" with the id, $ref or name of one of the same kind, or an "order" key.',
+      '- The meta record holds defaultScreen, viewport, colorScheme, useDefaultStyles, api (1), dataVersion (integer >= 1, default 1) and capabilities (requested capability names such as ["external-links", "windows", "vfs"]). A card has at most one, and it has no name: {"action":"upsert","kind":"meta","defaultScreen":"home","colorScheme":"dark"}. defaultScreen must name a screen that exists once the whole call has run, so add that screen in the same call. Bumping dataVersion from M to N requires migration records for every targetVersion in M+1..N in the same call.',
+      '- {"action":"upsert",...} takes the same fields: it adds the record, or changes the given fields of the one with that kind and name (or targetVersion for migrations).',
+      '- {"action":"update","id":"<id>","css":"..."} sets fields of a record named by id, by "kind" and "name", or by "kind": "migration" and "targetVersion". With an id, "name" renames it. null removes a title or a meta field; before and after move it.',
+      '- {"action":"patch","id":"<id>","find":"exact old text","replace":"new text"} replaces text in a screen\'s html, a style\'s css or a script\'s or migration\'s js. Name the record by "id", by "kind" and "name", or by "kind": "migration" and "targetVersion" (leaving "id" out). find must occur exactly once, or the call changes nothing and says why. Prefer patch for small edits to long records.',
+      '- {"action":"remove","id":"<id>"} removes a record named by "id", by "kind" and "name", or by "kind": "migration" and "targetVersion".',
       "Use ids from read_prototype. A ref names a record you add, so later changes in the same call can use it as $ref; the result maps each ref to its new id.",
       "Pass `version` from your last read_prototype. If the person changed the same things since, the call is refused with the current value and nothing changes; read again and decide.",
       "Pass a new `requestId` with each call. Sending the same requestId with the same changes again returns the first result without changing anything twice.",

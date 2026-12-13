@@ -4,6 +4,7 @@ import type { SqliteClient } from "@effect/sql-sqlite-node";
 import { decode } from "@irudd-scope/protocol";
 import { APP_TAB_TYPE, BoardCard, type CardContent } from "../canvas-records/contract.ts";
 import type { ChatItem } from "../card-chat/contract.ts";
+import { prototypeParts } from "../prototype/assemble.ts";
 import { PROTOTYPE_CARD_TYPE } from "../prototype/contract.ts";
 import { Tab } from "../workspace/contract.ts";
 import { findCardType } from "../plugins/canvas/cards/registry.ts";
@@ -69,9 +70,13 @@ function insertAppTab(
       title,
       state: appTabState(cardId, mode),
     };
+    const serializedContent = JSON.stringify(copiedContent);
     yield* sql`UPDATE live_tabs SET document = ${JSON.stringify(tab)} WHERE id = ${tabId}`;
     yield* sql`INSERT INTO canvas_boards(tab_id, version, document) VALUES (${tabId}, 0, ${JSON.stringify({ [cardId]: appBoardCard(title) })})`;
-    yield* sql`INSERT INTO canvas_cards(tab_id, card_id, type, type_version, version, content) VALUES (${tabId}, ${cardId}, ${PROTOTYPE_CARD_TYPE}, ${typeVersion}, 0, ${JSON.stringify(copiedContent)})`;
+    yield* sql`INSERT INTO canvas_cards(tab_id, card_id, type, type_version, version, content) VALUES (${tabId}, ${cardId}, ${PROTOTYPE_CARD_TYPE}, ${typeVersion}, 0, ${serializedContent})`;
+    const initialDataVersion = prototypeParts(copiedContent).meta.dataVersion;
+    yield* sql`INSERT INTO app_data_state(tab_id, data_version, last_matched_code_version, last_matched_code_content, updated_at)
+      VALUES (${tabId}, ${initialDataVersion}, 0, ${serializedContent}, ${now})`;
     if (chat) {
       yield* sql`INSERT INTO canvas_chat(tab_id, card_id, harness, harness_session, running, items, turn, updated_at)
         VALUES (${tabId}, ${cardId}, ${chat.harness}, NULL, 0, ${chat.items}, NULL, ${now})`;

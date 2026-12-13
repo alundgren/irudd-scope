@@ -198,7 +198,7 @@ token. The library and preferences remain intact.
 
 ## Supported data imports
 
-Scope reads artifact schema version 23, desktop schema version 7, and hub schema
+Scope reads artifact schema version 24, desktop schema version 7, and hub schema
 version 4. It rejects
 newer schema versions. Back up the complete data directories before an upgrade
 when you need the option to return to an older desktop.
@@ -526,6 +526,34 @@ retaining the revision audit trail. Soft deletes keep the 10 newest delete
 revisions per tab; pruning deletes expired entry rows and reclaims unreferenced
 content and chunks while retaining revision audit rows with `content_id` and
 `replaced_id` cleared. Older builds reject schema 23; restore a complete
+pre-upgrade backup to downgrade.
+
+## App migrations and paired checkpoints
+
+Artifact schema 24 adds `app_data_state` (host-owned per-tab `data_version`, last matched
+code snapshot, and timestamp; never writable by app scripts), `app_checkpoints` (paired
+code revision and VFS summary snapshots with bounded retention of the 5 newest checkpoints
+per tab), and `app_checkpoint_entries` (entry metadata pointing at immutable
+`app_vfs_contents` rows so checkpoints share binary blobs without duplicating chunks). All
+three tables reference `live_tabs(id) ON DELETE CASCADE`. VFS content garbage collection
+retains any `app_vfs_contents` row still referenced by `app_vfs_entries` or
+`app_checkpoint_entries`, reclaiming chunks automatically when older checkpoints prune,
+when a person manually deletes a checkpoint, or when a trashed app tab is permanently
+deleted. Checkpoint-only `app_vfs_contents` rows do not count toward the app's 128 MiB
+live VFS quota; only content referenced by `app_vfs_entries` counts toward that quota.
+Deterministic migrations and AI-assisted staging-copy applications capture both
+`app_data_state.data_version` and `app_vfs_state.seq` when cloning live files, verify
+neither moved before committing the paired checkpoint, live VFS swap, and `data_version`
+update in one SQLite transaction, and fail on conflict rather than overwriting newer live
+writes. Checkpoint rollback restores both the checkpointed VFS entries and a new
+`canvas_cards` revision restoring the checkpointed code content in one transaction;
+reverting to the last matched code snapshot restores only the saved `canvas_cards` content
+matching live `data_version` without mutating VFS data. Both atomic migration swaps and
+checkpoint restores replace the tab's `app_vfs_entries`: any soft-deleted entries in
+Recently Deleted are cleared, prior `app_vfs_revisions` rows have their `content_id` and
+`replaced_id` links cleared (keeping the revision audit trail while allowing unreferenced
+blobs to be reclaimed), and migrated or restored files receive new numeric entry IDs
+rather than preserving pre-swap IDs. Older builds reject schema 24; restore a complete
 pre-upgrade backup to downgrade.
 
 ## Retained external publication records

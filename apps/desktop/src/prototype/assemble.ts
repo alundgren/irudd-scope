@@ -2,25 +2,37 @@ import type { CapabilityId } from "../capabilities/registry.ts";
 import type { WindowContext } from "../capabilities/window-content.ts";
 import type { CardContent } from "../canvas-records/contract.ts";
 import { byOrder } from "../canvas-records/order.ts";
-import type {
-  DataRecord,
-  MetaRecord,
-  PrototypeRecord,
-  ScreenRecord,
-  ScriptRecord,
-  StyleRecord,
+import {
+  DEFAULT_API,
+  DEFAULT_DATA_VERSION,
+  SUPPORTED_API_MODULES,
+  resolveAppApiModule,
+  type DataRecord,
+  type MetaRecord,
+  type MigrationRecord,
+  type PrototypeRecord,
+  type ScreenRecord,
+  type ScriptRecord,
+  type StyleRecord,
 } from "./contract.ts";
 
 export type PrototypeParts = {
-  meta: Required<Omit<MetaRecord, "type" | "defaultScreen" | "api" | "capabilities">> & {
+  meta: Required<
+    Omit<MetaRecord, "type" | "defaultScreen" | "api" | "dataVersion" | "capabilities">
+  > & {
     defaultScreen?: string;
-    api?: 1;
+    /** Effective API major version (defaults to 1 when omitted). May be outside supported range for legacy/future cards. */
+    api: number;
+    /** Explicitly declared `meta.api`, if present on the record. */
+    apiDeclared?: number;
+    dataVersion: number;
     capabilities: readonly CapabilityId[];
   };
   screens: ScreenRecord[];
   styles: StyleRecord[];
   scripts: ScriptRecord[];
   data: DataRecord[];
+  migrations: MigrationRecord[];
 };
 
 const ordered = <T extends { order: string }>(records: T[]) =>
@@ -34,19 +46,29 @@ export function prototypeParts(content: CardContent): PrototypeParts {
       (record): record is Extract<PrototypeRecord, { type: K }> => record.type === type,
     );
   const meta = of("meta")[0];
+  const rawApi = (meta as { api?: unknown } | undefined)?.api;
+  const apiDeclared = typeof rawApi === "number" && Number.isInteger(rawApi) ? rawApi : undefined;
+  const rawDataVersion = (meta as { dataVersion?: unknown } | undefined)?.dataVersion;
+  const dataVersion =
+    typeof rawDataVersion === "number" && Number.isInteger(rawDataVersion) && rawDataVersion >= 1
+      ? rawDataVersion
+      : DEFAULT_DATA_VERSION;
   return {
     meta: {
       defaultScreen: meta?.defaultScreen,
       viewport: meta?.viewport ?? "fit",
       colorScheme: meta?.colorScheme ?? "system",
       useDefaultStyles: meta?.useDefaultStyles ?? true,
-      api: meta?.api,
+      api: apiDeclared ?? DEFAULT_API,
+      ...(apiDeclared !== undefined ? { apiDeclared } : {}),
+      dataVersion,
       capabilities: meta?.capabilities ? [...new Set(meta.capabilities)] : [],
     },
     screens: ordered(of("screen")),
     styles: ordered(of("style")),
     scripts: ordered(of("script")),
     data: of("data").toSorted((a, b) => byOrder(a.name, b.name)),
+    migrations: of("migration").toSorted((a, b) => a.targetVersion - b.targetVersion),
   };
 }
 
@@ -95,11 +117,12 @@ export function assemblePrototypeHtml(
 ): string {
   const parts = prototypeParts(content);
   const shown = startScreen(parts, activeScreen);
+  const appModule = resolveAppApiModule(parts.meta.api) ?? SUPPORTED_API_MODULES[DEFAULT_API]!;
   const imports = {
     "@ui-sdk/core": `${assetBaseUrl}core.js`,
     "@ui-sdk/web": `${assetBaseUrl}core.js`,
     "@scope/prototype": `${assetBaseUrl}runtime.js`,
-    "@scope/app": `${assetBaseUrl}app.js`,
+    "@scope/app": `${assetBaseUrl}${appModule}`,
   };
   const head = [
     '<meta charset="utf-8" />',
@@ -119,7 +142,7 @@ export function assemblePrototypeHtml(
     ),
     `<script type="module" src="${attribute(`${assetBaseUrl}web.js`)}"></script>`,
     `<script type="module" src="${attribute(`${assetBaseUrl}runtime.js`)}"></script>`,
-    `<script type="module" src="${attribute(`${assetBaseUrl}app.js`)}"></script>`,
+    `<script type="module" src="${attribute(`${assetBaseUrl}${appModule}`)}"></script>`,
   ];
   const body = [
     ...parts.screens.map(

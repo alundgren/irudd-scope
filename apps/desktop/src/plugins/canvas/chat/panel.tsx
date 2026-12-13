@@ -25,10 +25,17 @@ type Run = (action: Promise<unknown>) => void;
 export function ChatPanel() {
   const [state, setState] = useState<ChatState>();
   const [error, setError] = useState<string>();
+  const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null);
   useEffect(() => {
-    const stop = window.scopeChat.onState(setState);
+    const stopState = window.scopeChat.onState(setState);
+    const stopDraft = window.scopeChat.onDraft((text) =>
+      setPrefill((prev) => ({ text, nonce: (prev?.nonce ?? 0) + 1 })),
+    );
     void window.scopeChat.state().then(setState, () => {});
-    return stop;
+    return () => {
+      stopState();
+      stopDraft();
+    };
   }, []);
   const targetKey = state?.target ? `${state.target.tabId}/${state.target.cardId}` : "";
   useEffect(() => setError(undefined), [targetKey]);
@@ -51,7 +58,13 @@ export function ChatPanel() {
           <CircleAlert aria-hidden /> {alert}
         </p>
       )}
-      <ChatComposer key={`composer-${targetKey}`} state={state} run={run} />
+      <ChatComposer
+        key={`composer-${targetKey}`}
+        state={state}
+        run={run}
+        prefill={prefill}
+        onConsumedPrefill={() => setPrefill(null)}
+      />
     </div>
   );
 }
@@ -117,8 +130,37 @@ function ChatItems({ state, run }: { state: ChatState; run: Run }) {
   );
 }
 
-function ChatComposer({ state, run }: { state: ChatState; run: Run }) {
+function ChatComposer({
+  state,
+  run,
+  prefill,
+  onConsumedPrefill,
+}: {
+  state: ChatState;
+  run: Run;
+  prefill: { text: string; nonce: number } | null;
+  onConsumedPrefill: () => void;
+}) {
   const [draft, setDraft] = useState("");
+  useEffect(() => {
+    if (!prefill) return;
+    setDraft((current) => {
+      const incoming = prefill.text.trim();
+      if (!incoming) return current;
+      const existing = current.trim();
+      if (!existing) {
+        return prefill.text.length > MAX_MESSAGE
+          ? `${prefill.text.slice(0, MAX_MESSAGE - 1)}…`
+          : prefill.text;
+      }
+      if (existing === incoming || current.includes(incoming)) {
+        return current;
+      }
+      const combined = `${current.trimEnd()}\n\n${prefill.text}`;
+      return combined.length > MAX_MESSAGE ? `${combined.slice(0, MAX_MESSAGE - 1)}…` : combined;
+    });
+    onConsumedPrefill();
+  }, [prefill, onConsumedPrefill]);
   const ready = Boolean(state.target && state.harness && !state.blocked);
   const submit = (event: FormEvent) => {
     event.preventDefault();

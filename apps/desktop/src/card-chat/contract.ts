@@ -141,6 +141,11 @@ export type ChatLayout = typeof ChatLayout.Type;
 export const ChatSend = Schema.Struct({
   text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_MESSAGE)),
 });
+export const ChatPrefill = Schema.Struct({
+  target: ChatTarget,
+  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_MESSAGE)),
+});
+export type ChatPrefill = typeof ChatPrefill.Type;
 export const ChatApprove = Schema.Struct({
   id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
   allow: Schema.Boolean,
@@ -202,4 +207,5 @@ export type ScopeChatBridge = {
   undoTurn: (input: typeof ChatUndoTurn.Type) => Promise<void>;
   hide: () => Promise<void>;
   onState: (listener: (state: ChatState) => void) => () => void;
+  onDraft: (listener: (text: string) => void) => () => void;
 };

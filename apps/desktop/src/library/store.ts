@@ -53,6 +53,7 @@ import {
 import { createAppTab, promotePrototypeToApp } from "./app-tab-store.ts";
 import { APP_CAPABILITIES_SCHEMA_VERSION, AppCapabilityStore } from "./app-capability-store.ts";
 import { APP_VFS_SCHEMA_VERSION, AppVfsStore } from "./app-vfs-store.ts";
+import { APP_MIGRATIONS_SCHEMA_VERSION, AppMigrationStore } from "./app-migration-store.ts";
 import { FolderIdentity } from "@irudd-scope/protocol/folder";
 import type { FolderSelection } from "../plugins/folder/contract.ts";
 
@@ -97,6 +98,7 @@ export class ArtifactStore {
   chats!: CardChatStore;
   appCapabilities!: AppCapabilityStore;
   appVfs!: AppVfsStore;
+  appMigrations!: AppMigrationStore;
   onChanged: (event: LiveEvent) => void = () => {};
   private readonly listeners = new Set<(event?: LiveEvent) => void>();
   subscribe(listener: (event?: LiveEvent) => void): () => void {
@@ -179,6 +181,11 @@ export class ArtifactStore {
       await store.appCapabilities.initialize();
       store.appVfs = new AppVfsStore({ sql, run: (effect) => store.run(effect) });
       await store.appVfs.initialize();
+      store.appMigrations = new AppMigrationStore(
+        { sql, run: (effect) => store.run(effect) },
+        store.appVfs,
+      );
+      await store.appMigrations.initialize();
       store.maintenance = new DatabaseMaintenance(filename, "scope.db", () => store.reclaim());
       return store;
     } catch (error) {
@@ -268,6 +275,7 @@ export class ArtifactStore {
         GITHUB_WORKSPACE_SCHEMA_VERSION,
         APP_CAPABILITIES_SCHEMA_VERSION,
         APP_VFS_SCHEMA_VERSION,
+        APP_MIGRATIONS_SCHEMA_VERSION,
       )
     )
       throw new Error("The artifact database requires a newer Scope version.");
