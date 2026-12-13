@@ -66,7 +66,7 @@ export const MemoryTabState = Schema.Union([
 export type MemoryTabState = typeof MemoryTabState.Type;
 export const memoryTabContract = {
   type: "memory",
-  singleton: true as const,
+  category: "builtin" as const,
   version: 3,
   state: MemoryTabState,
 };

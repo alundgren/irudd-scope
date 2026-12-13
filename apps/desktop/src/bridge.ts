@@ -16,7 +16,7 @@ import type {
   ChatProgramModels,
   ChatProgramsRequest,
 } from "./card-chat/contract.ts";
-import type { RetainedTab, TrashEntry, TrashSummary } from "./workspace/retention.ts";
+import type { RetentionSnapshot, TrashEntry } from "./workspace/retention.ts";
 import type { Tab, Workspace } from "./workspace/contract.ts";
 import type { SketchpadDraft } from "./plugins/sketchpad/contract.ts";
 import type { CreateAppRequest, PromotePrototypeRequest } from "./plugins/app/contract.ts";
@@ -325,13 +325,12 @@ export type ScopeBridge = {
    */
   cardChatPrograms: (input?: ChatProgramsRequest) => Promise<ChatProgramModels[]>;
   openTab: (tab: Tab, artifactRevision?: number) => Promise<Tab | null>;
-  retainedTabs: () => Promise<RetainedTab[]>;
-  onRetentionChanged: (listener: (tabs: RetainedTab[]) => void) => () => void;
+  tabRetention: () => Promise<RetentionSnapshot>;
+  onRetentionChanged: (listener: (snapshot: RetentionSnapshot) => void) => () => void;
   setTabPermanent: (id: string, permanent: boolean) => Promise<void>;
   /** Closes an open tab to the drawer, or reopens it, without saving the whole workspace. */
   setTabHidden: (id: string, hidden: boolean) => Promise<void>;
   restoreTab: (id: string) => Promise<Tab>;
-  trashSummary: (entries: readonly TrashEntry[]) => Promise<TrashSummary>;
   emptyTrash: (entries: readonly TrashEntry[]) => Promise<void>;
   reportVisibleTabs: (ids: readonly string[]) => Promise<void>;
   checkTabRetention: (ids: readonly string[]) => Promise<void>;

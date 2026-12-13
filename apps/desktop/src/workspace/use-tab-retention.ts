@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { RetainedTab } from "./retention.ts";
+import { EMPTY_TRASH_SUMMARY, type RetentionSnapshot } from "./retention.ts";
 import { flushWorkspace } from "./persistence.ts";
 
 export function useTabRetention(enabled: boolean, onError: (message: string) => void) {
-  const [tabs, setTabs] = useState<RetainedTab[]>([]);
+  const [retention, setRetention] = useState<RetentionSnapshot>({
+    tabs: [],
+    trashSummary: EMPTY_TRASH_SUMMARY,
+  });
   const [ready, setReady] = useState(false);
   const [visible, setVisible] = useState<string[]>([]);
   const visibleIds = useRef(visible);
@@ -17,13 +20,13 @@ export function useTabRetention(enabled: boolean, onError: (message: string) => 
     let received = false;
     const unsubscribe = window.scope.onRetentionChanged((next) => {
       received = true;
-      if (active) setTabs(next);
+      if (active) setRetention(next);
     });
     void window.scope
-      .retainedTabs()
+      .tabRetention()
       .then((next) => {
         if (active) {
-          if (!received) setTabs(next);
+          if (!received) setRetention(next);
           setReady(true);
         }
       })
@@ -79,5 +82,11 @@ export function useTabRetention(enabled: boolean, onError: (message: string) => 
       onError("Could not change tab retention. Try again.");
     }
   }
-  return { tabs, ready, reportVisible, setPermanent };
+  return {
+    tabs: retention.tabs,
+    trashSummary: retention.trashSummary,
+    ready,
+    reportVisible,
+    setPermanent,
+  };
 }

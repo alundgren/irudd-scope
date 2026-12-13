@@ -180,7 +180,7 @@ test(
         .poll(() => page.evaluate(async () => (await window.scope.artifactLibrary()).connection))
         .toBe("connected");
 
-      // Singleton Prompts tab: Cmd+K offers Close tab (not Move to Trashcan) and Delete hides it.
+      // Built-in Prompts tab: Cmd+K offers Close tab (not Move to Trashcan) and Delete hides it.
       await page.keyboard.press("ControlOrMeta+k");
       await page.getByRole("option", { name: /^Close tab/ }).waitFor();
       expect(await page.getByRole("option", { name: /Move to Trashcan/ }).count()).toBe(0);
@@ -223,8 +223,9 @@ test(
 
       const originalPrTabId = await page.evaluate(
         async () =>
-          (await window.scope.retainedTabs()).find((entry) => entry.tab.type === "pull-requests")
-            ?.tab.id,
+          (await window.scope.tabRetention()).tabs.find(
+            (entry) => entry.tab.type === "pull-requests",
+          )?.tab.id,
       );
       expect(originalPrTabId).toBeTruthy();
 
@@ -319,7 +320,7 @@ test(
       await page.getByRole("tab", { name: "Scope PRs", exact: true }).waitFor();
       const restoredPrTabId = await page.evaluate(
         async () =>
-          (await window.scope.retainedTabs()).find(
+          (await window.scope.tabRetention()).tabs.find(
             (entry) => entry.tab.type === "pull-requests" && entry.trashedAt === null,
           )?.tab.id,
       );

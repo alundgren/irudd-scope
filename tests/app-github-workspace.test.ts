@@ -1797,7 +1797,7 @@ test("Electron app tab enforces github-workspace dependencies, configures repo/b
 
     // Empty Trashcan and verify ON DELETE CASCADE clears every github_workspace_* table.
     await page.evaluate(async () => {
-      const retained = await window.scope.retainedTabs();
+      const { tabs: retained } = await window.scope.tabRetention();
       const trashed = retained
         .filter((entry) => entry.trashedAt !== null)
         .map((entry) => ({ id: entry.tab.id, trashedAt: entry.trashedAt! }));

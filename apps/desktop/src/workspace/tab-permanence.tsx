@@ -1,6 +1,6 @@
 import { Bolt, LockKeyhole } from "lucide-react";
 import { Button } from "../renderer/components/ui/button.tsx";
-import { isAlwaysPermanentTab, isSingletonTab } from "../plugins/registry.ts";
+import { isAlwaysPermanentTab, isBuiltinTab } from "../plugins/registry.ts";
 import type { Tab } from "./contract.ts";
 
 /** A permanent tab's bolt: the filled head. The outline bolt offers it on a temporary tab. */
@@ -24,13 +24,13 @@ export function TabPermanence({
   onPermanent: (id: string, permanent: boolean) => Promise<void>;
 }) {
   if (isAlwaysPermanentTab(tab)) {
-    const singleton = isSingletonTab(tab);
+    const builtin = isBuiltinTab(tab);
     return (
       <span
         className="tab-permanent is-permanent"
         role="img"
-        aria-label={singleton ? `Built-in tab: ${title}` : `Always permanent: ${title}`}
-        title={singleton ? "Built-in · Always permanent" : "Always permanent"}
+        aria-label={builtin ? `Built-in tab: ${title}` : `Always permanent: ${title}`}
+        title={builtin ? "Built-in · Always permanent" : "Always permanent"}
         data-tab-drag-ignore
       >
         <LockKeyhole aria-hidden="true" />

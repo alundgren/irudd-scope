@@ -985,45 +985,50 @@ update from matching an artifact recreated under the same ID.
 
 Closing a permanent tab marks its saved document hidden, reorders it to the
 end of the workspace, and selects another visible tab when available. Hidden
-tabs remain mounted and appear in the drawer, except singleton workspace-control
+tabs remain mounted and appear in the drawer, except built-in workspace-control
 tabs (`memory`, `prompts`, `sketchpad`, `harnesses`, `sessions`) that search's
 Workspace controls open; reopening clears their hidden state with the same UUID
-and order. Plugin contract flags in `plugins/registry.ts` distinguish singleton
-tabs (`singleton: true`, always permanent, fixed type, excluded from the drawer,
-and never trashable), always-permanent multi-instance tabs (`alwaysPermanent: true`,
-`fixedType: true`, `permanentOnCreate: true` for `pull-requests`,
-`github-workspace`, and `app`, which stay permanent with no temporary toggle, hide on normal
-close, and can enter Trashcan through explicit trash actions), and tabs that start
-permanent (`permanentOnCreate: true` for `canvas`, which can still toggle
-permanence). An artifact tab becomes fixed-type only when its artifact kind matches
-that fixed type, and artifacts of a fixed type open only in that tab type.
-Fixed-type tabs never change type. Singleton tabs without an artifact reopen their
-existing tab per type. Closing a temporary tab or explicitly moving any trashable
-tab to Trashcan sets its trash timestamp while retaining its content references,
-metadata, name, and draft, and cancels active background work such as GitHub/PR
-sync or running card chats. The desktop lifecycle coordinates retention changes
-and notifies the renderer, which removes trashed tabs from its workspace.
-The renderer reports visible strip tabs, or the selected fullscreen tab, and
-flushes pending writes before requesting cleanup. Main validates each request
-and uses its own clock. Temporary tabs outside the strip for 24 hours enter
-Trashcan; permanent and always-permanent tabs skip that step. Seven days in
-Trashcan or explicit emptying deletes the records. Restore retains the UUID and
-permanence, clears any saved hidden state, resets visibility time, appends the
-tab to the strip, and resumes background sync when applicable.
+and order. Plugin contracts in `plugins/registry.ts` use a three-way `category`
+to distinguish built-in tabs (`category: "builtin"`, single-instance per type,
+always permanent, type-locked, excluded from the drawer, and never trashable),
+app tabs (`category: "app"` for `pull-requests`, `github-workspace`, and `app`,
+multi-instance, always permanent with no temporary toggle, type-locked, hide on
+normal close, and trashable through explicit trash actions), and default
+document/artifact tabs (`file`, `folder`, `plan`, `retro`, `canvas`, with
+`permanentOnCreate: true` on `canvas` so it starts permanent while still
+allowing permanence toggles). A document tab becomes an app tab only when its
+artifact kind matches that app type, and built-in or app artifacts open only in
+their own tab type. Built-in and app tabs never change type. Built-in tabs
+without an artifact reopen their existing tab per type. Closing a temporary tab
+or explicitly moving any trashable tab to Trashcan sets its trash timestamp and
+clears any active `github_workspace_state` syncing state atomically in SQLite
+while retaining its content references, metadata, name, and draft, and cancels
+active background work such as GitHub/PR sync or running card chats. The desktop
+lifecycle coordinates retention changes and notifies the renderer with a
+retention snapshot containing both retained tabs and a precomputed
+`TrashSummary` (skipped when Trashcan is empty), and the renderer removes
+trashed tabs from its workspace. The renderer reports visible strip tabs, or the
+selected fullscreen tab, and flushes pending writes before requesting cleanup.
+Main validates each request and uses its own clock. Temporary tabs outside the
+strip for 24 hours enter Trashcan; permanent and always-permanent tabs skip that
+step. Seven days in Trashcan or explicit emptying deletes the records. Restore
+retains the UUID and permanence, clears any saved hidden state and stale
+syncing state, resets visibility time, appends the tab to the strip, and resumes
+background sync when applicable.
 
 Permanent deletion cascades through metadata, content references, drafts, and
 plugin-owned tables (`pull_requests_*`, `github_workspace_*`, `canvas_*`,
 `retro_*`). Shared bytes survive until their last tab reference disappears. The
 CLI/API delete command retains this immediate deletion behavior. Empty-trash
-confirmations query local-only data counts (local notes, snoozes, apps, canvases, and
-cards) for the matched trashed entries before confirmation, and empty-trash
-requests include tab IDs and trash timestamps so an old confirmation cannot
-delete a restored tab. Trashed names remain reserved and publications reject
-writes to trashed tabs. Publication list and read APIs still include retained artifacts;
-the renderer excludes trash from arrivals and ordinary search. Queued uploads
-expire after fifteen minutes without publication. Successful publications open
-automatically without a fixed tab count limit. Startup and maintenance reclaim
-expired staging references.
+confirmations display the local-only data counts (local notes, snoozes, apps,
+VFS files, canvases, and cards) carried on the retention snapshot synchronously,
+and empty-trash requests include tab IDs and trash timestamps so an old
+confirmation cannot delete a restored tab. Trashed names remain reserved and
+publications reject writes to trashed tabs. Publication list and read APIs still
+include retained artifacts; the renderer excludes trash from arrivals and
+ordinary search. Queued uploads expire after fifteen minutes without
+publication. Successful publications open automatically without a fixed tab
+count limit. Startup and maintenance reclaim expired staging references.
 
 The store serializes publication and deletion commits with their SSE notifications,
 so a delayed close response cannot announce a deletion after explicit recreation.
@@ -1263,7 +1268,7 @@ each app's host-owned `app_capabilities.config` sets optional per-run and per-ap
 spend caps and optional role overrides (never writable by app scripts or VFS).
 
 `capabilities/ai/runner.ts` runs the streaming completion and tool loop in Electron main
-using `capabilities/ai/openrouter.ts` (reusing `openrouter.ts`'s `/generation?id=`
+using `capabilities/ai/openrouter.ts` (reusing `apps/desktop/src/openrouter.ts`'s `/generation?id=`
 billing lookup when `usage.cost` is omitted). `@scope/app` exposes `ai.run` and
 `ai.complete` over the channel-nonce `postMessage` bridge, streaming text deltas and
 tool-call updates back to the calling frame and supporting caller abort. Tool loops combine

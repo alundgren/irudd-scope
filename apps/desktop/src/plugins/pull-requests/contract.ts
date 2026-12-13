@@ -18,9 +18,7 @@ export const PullRequestsTabState = Schema.Struct({
 });
 export const pullRequestsTabContract = {
   type: "pull-requests",
-  permanentOnCreate: true as const,
-  fixedType: true as const,
-  alwaysPermanent: true as const,
+  category: "app" as const,
   version: 1,
   state: PullRequestsTabState,
 };

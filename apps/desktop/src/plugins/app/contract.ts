@@ -20,11 +20,9 @@ export type AppTabState = typeof AppTabState.Type;
 
 export const appTabContract = {
   type: APP_TAB_TYPE,
+  category: "app" as const,
   version: 1,
   state: AppTabState,
-  permanentOnCreate: true as const,
-  fixedType: true as const,
-  alwaysPermanent: true as const,
 };
 
 export const appTabState = (cardId: string, mode: AppMode = "edit"): AppTabState => ({

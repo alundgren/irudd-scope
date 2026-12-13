@@ -145,6 +145,19 @@ export function initializeGitHubWorkspaceTab(
     ON CONFLICT(tab_id) DO NOTHING`;
 }
 
+export function clearGitHubWorkspaceSyncing(
+  sql: SqliteClient.SqliteClient,
+  tabIds: readonly string[],
+  updatedAt = new Date().toISOString(),
+) {
+  if (!tabIds.length) return Effect.void;
+  return sql`UPDATE github_workspace_state
+    SET sync = json_set(sync, '$.state', 'idle', '$.updatedAt', ${updatedAt}, '$.error', json('null')),
+        generation = generation + 1
+    WHERE ${sql.in("tab_id", tabIds)}
+      AND json_extract(sync, '$.state') = 'syncing'`;
+}
+
 function receiptHash(command: WorkspaceCommand): string {
   return createHash("sha256").update(JSON.stringify(command)).digest("hex");
 }
@@ -299,43 +312,6 @@ export class GitHubWorkspaceStore {
         }),
       ),
       (snapshots) => snapshots.flatMap((snapshot) => this.event(snapshot)),
-    );
-  }
-
-  async cancelSync(tabId: string): Promise<void> {
-    const { sql, mutate } = this.database;
-    const owner = this.owner.bind(this);
-    const readTab = this.readTab.bind(this);
-    const updatedAt = new Date().toISOString();
-    await mutate(
-      sql.withTransaction(
-        Effect.gen(function* () {
-          const [row] = yield* sql<{
-            sync: string;
-            trashed_at: number | null;
-          }>`SELECT state.sync, live_tabs.trashed_at
-             FROM github_workspace_state AS state
-             JOIN live_tabs ON live_tabs.id = state.tab_id
-             LEFT JOIN artifacts ON artifacts.tab_id = state.tab_id
-             WHERE state.tab_id = ${tabId}
-               AND (
-                 (artifacts.tab_id IS NOT NULL AND json_extract(artifacts.document, '$.kind') = 'github-workspace')
-                 OR json_extract(live_tabs.document, '$.type') = 'app'
-               )`;
-          if (!row) return null;
-          const current = decode(WorkspaceSyncStatus, JSON.parse(row.sync));
-          if (current.state !== "syncing") return null;
-          const sync: WorkspaceSyncStatus = {
-            ...current,
-            state: "idle",
-            updatedAt,
-            error: null,
-          };
-          yield* sql`UPDATE github_workspace_state SET sync = ${JSON.stringify(sync)}, generation = generation + 1 WHERE tab_id = ${tabId}`;
-          return row.trashed_at === null ? yield* readTab(yield* owner(tabId, true)) : null;
-        }),
-      ),
-      (snapshot) => (snapshot ? this.event(snapshot) : []),
     );
   }
 

@@ -832,7 +832,7 @@ test("SQLite schema upgrades cleanly from v22 to v23 and trashSummary counts VFS
     );
     const trashedAt = Date.now();
     await store.trashTab(appTab.id, trashedAt);
-    const summary = await store.trashSummary([{ id: appTab.id, trashedAt }]);
+    const { trashSummary: summary } = await store.retentionSnapshot();
     expect(summary).toEqual({
       tabs: 1,
       notes: 0,
@@ -1298,7 +1298,7 @@ test(
       await page.getByText(/Includes 1 app \(2 files\)\./).waitFor({ timeout: 10_000 });
 
       await page.evaluate(async () => {
-        const retained = await window.scope.retainedTabs();
+        const { tabs: retained } = await window.scope.tabRetention();
         const trashed = retained
           .filter((entry) => entry.trashedAt !== null)
           .map((entry) => ({ id: entry.tab.id, trashedAt: entry.trashedAt! }));

@@ -1,4 +1,4 @@
-import type { RetainedTab, TrashEntry, TrashSummary } from "./workspace/retention.ts";
+import type { RetentionSnapshot, TrashEntry } from "./workspace/retention.ts";
 import type { ShrinkReceipt } from "@irudd-scope/protocol/maintenance";
 import { decode, type DeleteReceipt } from "@irudd-scope/protocol";
 import { Tab, decodeWorkspace, emptyWorkspace, type Workspace } from "./workspace/contract.ts";
@@ -12,7 +12,7 @@ import type { FolderSelection, FolderTabOpened } from "./plugins/folder/contract
 export class DesktopLifecycle {
   private pending = Promise.resolve();
   onRemoved: (ids: string[]) => void = () => {};
-  onRetentionChanged: (tabs: RetainedTab[]) => void = () => {};
+  onRetentionChanged: (snapshot: RetentionSnapshot) => void = () => {};
   private visibleIds: readonly string[] = [];
   onClosed: (ids: string[]) => void = () => {};
   /** Tabs closed to the drawer. Their views stay mounted. */
@@ -131,7 +131,7 @@ export class DesktopLifecycle {
   }
 
   private async notifyRetention(): Promise<void> {
-    this.onRetentionChanged(await this.artifacts.retainedTabs());
+    this.onRetentionChanged(await this.artifacts.retentionSnapshot());
   }
 
   setTabPermanent(id: string, permanent: boolean): Promise<void> {
@@ -221,10 +221,6 @@ export class DesktopLifecycle {
       await this.notifyRetention();
       return tab;
     });
-  }
-
-  trashSummary(entries: readonly TrashEntry[]): Promise<TrashSummary> {
-    return this.enqueue(() => this.artifacts.trashSummary(entries));
   }
 
   emptyTrash(entries: readonly TrashEntry[]): Promise<void> {
