@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
 import type {
   AppCheckpointSummary,
@@ -39,6 +39,8 @@ type BackfillCandidateRow = {
   id: string;
   document: string;
   data_version: number | null;
+  last_matched_code_version: number | null;
+  last_matched_code_content: string | null;
 };
 
 function parseSavedAppCardId(documentJson: string): string | null {
@@ -184,8 +186,8 @@ export class AppMigrationStore {
   }
 
   /**
-   * Idempotent one-time startup backfill for pre-existing or upgraded databases whose app tabs
-   * lack `last_matched_code_content` while their live card's `dataVersion` matches `data_version`.
+   * Idempotent startup backfill for pre-existing or upgraded databases (including trashed tabs
+   * and stale pre-refactor rows) whose live card's `dataVersion` matches `data_version`.
    */
   ensureBackfilled(): Promise<void> {
     const { sql, run } = this.database;
@@ -195,22 +197,34 @@ export class AppMigrationStore {
       sql.withTransaction(
         Effect.gen(function* () {
           const candidates = yield* sql<BackfillCandidateRow>`
-            SELECT lt.id, lt.document, ads.data_version
+            SELECT lt.id, lt.document, ads.data_version, ads.last_matched_code_version, ads.last_matched_code_content
             FROM live_tabs lt
             LEFT JOIN app_data_state ads ON ads.tab_id = lt.id
-            WHERE lt.trashed_at IS NULL
-              AND lt.document IS NOT NULL
-              AND json_extract(lt.document, '$.type') = ${APP_TAB_TYPE}
-              AND (ads.tab_id IS NULL OR ads.last_matched_code_content IS NULL)`;
+            WHERE lt.document IS NOT NULL
+              AND json_extract(lt.document, '$.type') = ${APP_TAB_TYPE}`;
           for (const row of candidates) {
             const cardId = parseSavedAppCardId(row.document);
             if (!cardId) continue;
-            const card = yield* canvases.readCardInTx(sql, row.id, cardId);
+            const cardExit = yield* Effect.exit(canvases.readCardInTx(sql, row.id, cardId));
+            if (Exit.isFailure(cardExit)) continue;
+            const card = cardExit.value;
             if (!card || card.type !== PROTOTYPE_CARD_TYPE) continue;
-            const parts = prototypeParts(card.content);
+            let parts: ReturnType<typeof prototypeParts>;
+            try {
+              parts = prototypeParts(card.content);
+            } catch {
+              continue;
+            }
             if (checkAppApiCompatibility(parts.meta.api) !== "supported") continue;
             const hostDataVersion = row.data_version ?? DEFAULT_DATA_VERSION;
             if (parts.meta.dataVersion !== hostDataVersion) continue;
+            if (
+              row.data_version !== null &&
+              row.last_matched_code_content === card.serializedContent &&
+              row.last_matched_code_version === card.version
+            ) {
+              continue;
+            }
             yield* sql`INSERT INTO app_data_state(tab_id, data_version, last_matched_code_version, last_matched_code_content, updated_at)
               VALUES (${row.id}, ${hostDataVersion}, ${card.version}, ${card.serializedContent}, ${now})
               ON CONFLICT(tab_id) DO UPDATE SET

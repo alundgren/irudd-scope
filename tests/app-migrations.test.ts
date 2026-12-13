@@ -1922,8 +1922,78 @@ test("getStatus is strictly read-only, code commits record matched code atomical
       mismatchTab.id,
     );
 
-    // 4. Reopen ArtifactStore: startup backfill populates missing matched code on matching v1 app,
-    //    leaves mismatched v2/v1 app untouched, and is idempotent on a subsequent reopen.
+    // 3b. Also create a trashed app tab with NULL matched code, a stale non-NULL matched code tab,
+    //     and a tab with corrupt card JSON so startup backfill handles all three safely.
+    const trashedTab = await store.createAppTab({ groupId: GROUP_ID, title: "Trashed Legacy App" });
+    const trashedCardId = String((trashedTab.state.data as { cardId?: string }).cardId ?? "");
+    const trashedSeed = await store.canvases.change(
+      {
+        tabId: trashedTab.id,
+        requestId: "trashed-seed-v1",
+        target: { card: trashedCardId },
+        base: 0,
+        label: "Seed trashed v1",
+        ops: [
+          { op: "put", id: "$mt", value: { type: "meta", api: 1, dataVersion: 1 } },
+          {
+            op: "put",
+            id: "$st",
+            value: { type: "screen", name: "home", order: "a", html: "<h1>trashed-v1</h1>" },
+          },
+        ],
+      },
+      "person",
+    );
+    expect(trashedSeed.ok).toBe(true);
+    await store.trashTab(trashedTab.id);
+    execDbFile(
+      dbPath,
+      "UPDATE app_data_state SET last_matched_code_content = NULL, last_matched_code_version = NULL WHERE tab_id = ?",
+      trashedTab.id,
+    );
+
+    const staleTab = await store.createAppTab({ groupId: GROUP_ID, title: "Stale Legacy App" });
+    const staleCardId = String((staleTab.state.data as { cardId?: string }).cardId ?? "");
+    const staleSeed = await store.canvases.change(
+      {
+        tabId: staleTab.id,
+        requestId: "stale-seed-v1",
+        target: { card: staleCardId },
+        base: 0,
+        label: "Seed stale v1",
+        ops: [
+          { op: "put", id: "$ms", value: { type: "meta", api: 1, dataVersion: 1 } },
+          {
+            op: "put",
+            id: "$ss",
+            value: { type: "screen", name: "home", order: "a", html: "<h1>fresh-v1</h1>" },
+          },
+        ],
+      },
+      "person",
+    );
+    expect(staleSeed.ok).toBe(true);
+    execDbFile(
+      dbPath,
+      "UPDATE app_data_state SET last_matched_code_content = ?, last_matched_code_version = 0 WHERE tab_id = ?",
+      JSON.stringify({
+        old: { type: "screen", name: "home", order: "a", html: "<h1>stale-A</h1>" },
+      }),
+      staleTab.id,
+    );
+
+    const corruptTab = await store.createAppTab({ groupId: GROUP_ID, title: "Corrupt Card App" });
+    const corruptCardId = String((corruptTab.state.data as { cardId?: string }).cardId ?? "");
+    execDbFile(
+      dbPath,
+      "UPDATE canvas_cards SET content = 'null' WHERE tab_id = ? AND card_id = ?",
+      corruptTab.id,
+      corruptCardId,
+    );
+
+    // 4. Reopen ArtifactStore: startup backfill populates missing matched code on matching v1 app
+    //    (including trashed tabs), refreshes stale non-NULL rows, skips corrupt cards without crashing
+    //    startup, leaves mismatched v2/v1 app untouched, and is idempotent on a subsequent reopen.
     migrations.dispose();
     capabilities.dispose();
     migrations = undefined;
@@ -1942,6 +2012,28 @@ test("getStatus is strictly read-only, code commits record matched code atomical
     );
     expect(afterBackfill?.last_matched_code_version).toBe(1);
     expect(afterBackfill?.last_matched_code_content).toContain("atomic-v1");
+
+    const [trashedAfterBackfill] = queryDbFile<{
+      last_matched_code_version: number | null;
+      last_matched_code_content: string | null;
+    }>(
+      dbPath,
+      "SELECT last_matched_code_version, last_matched_code_content FROM app_data_state WHERE tab_id = ?",
+      trashedTab.id,
+    );
+    expect(trashedAfterBackfill?.last_matched_code_version).toBe(1);
+    expect(trashedAfterBackfill?.last_matched_code_content).toContain("trashed-v1");
+
+    const [staleAfterBackfill] = queryDbFile<{
+      last_matched_code_version: number | null;
+      last_matched_code_content: string | null;
+    }>(
+      dbPath,
+      "SELECT last_matched_code_version, last_matched_code_content FROM app_data_state WHERE tab_id = ?",
+      staleTab.id,
+    );
+    expect(staleAfterBackfill?.last_matched_code_version).toBe(1);
+    expect(staleAfterBackfill?.last_matched_code_content).toContain("fresh-v1");
 
     const [mismatchAfterBackfill] = queryDbFile<{ last_matched_code_content: string | null }>(
       dbPath,
