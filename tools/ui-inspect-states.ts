@@ -288,7 +288,7 @@ export function scopeStates(): Record<string, StateStep> {
       if (box) {
         await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
         await page.locator(".boxes-editor").waitFor({ state: "visible", timeout: 10_000 });
-        const zoomIn = page.locator(".boxes-editor button[aria-label='Zoom in']").first();
+        const zoomIn = page.locator(".canvas-card-area button[aria-label='Zoom in']").first();
         if (await zoomIn.isEnabled().catch(() => false)) {
           await zoomIn.click();
           await page.waitForTimeout(120);

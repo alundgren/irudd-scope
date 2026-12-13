@@ -14,11 +14,11 @@ import { Effect, ManagedRuntime, Schema } from "effect";
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import { decode } from "@irudd-scope/protocol";
 import { ChatPanelState, ChatProgramChoice } from "./plugins/canvas/chat/contract.ts";
+import { CanvasToolbarState } from "./plugins/canvas/contract.ts";
 import { memoryCredentials, type CredentialStore, type CredentialFactory } from "./credentials.ts";
 
 import { decodeSettingsUpdate, type SettingsUpdate, type SettingsView } from "./settings.ts";
 import {
-  OverlayPosition,
   Uuid,
   TabGroup,
   importWorkspace,
@@ -431,27 +431,27 @@ export class DesktopStore {
     return row ? decode(MemoryPreferences, JSON.parse(row.document)) : emptyMemoryPreferences();
   }
 
-  /** Where the card editor's floating toolbar sits, shared by every canvas card. */
-  async canvasToolbarPosition(): Promise<OverlayPosition | null> {
+  /** Whether the unified canvas toolbar is stowed, shared across every board and card. */
+  async canvasToolbar(): Promise<CanvasToolbarState | null> {
     await this.pending;
     const [row] = await this.run(
       this.sql!<{
         document: string;
-      }>`SELECT document FROM preferences WHERE name = 'canvas-card-toolbar'`,
+      }>`SELECT document FROM preferences WHERE name = 'canvas-toolbar'`,
     );
     try {
-      return row ? decode(OverlayPosition, JSON.parse(row.document)) : null;
+      return row ? decode(CanvasToolbarState, JSON.parse(row.document)) : null;
     } catch {
       return null;
     }
   }
 
-  saveCanvasToolbarPosition(position: OverlayPosition | null): Promise<void> {
+  saveCanvasToolbar(toolbar: CanvasToolbarState | null): Promise<void> {
     return this.enqueue(async () => {
       await this.run(
-        position
-          ? this.sql!`INSERT INTO preferences(name, document) VALUES ('canvas-card-toolbar', ${JSON.stringify(position)}) ON CONFLICT(name) DO UPDATE SET document = excluded.document`
-          : this.sql!`DELETE FROM preferences WHERE name = 'canvas-card-toolbar'`,
+        toolbar
+          ? this.sql!`INSERT INTO preferences(name, document) VALUES ('canvas-toolbar', ${JSON.stringify(toolbar)}) ON CONFLICT(name) DO UPDATE SET document = excluded.document`
+          : this.sql!`DELETE FROM preferences WHERE name = 'canvas-toolbar'`,
       );
     });
   }

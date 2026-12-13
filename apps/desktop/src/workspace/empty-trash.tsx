@@ -67,18 +67,22 @@ export function EmptyTrash({ entries }: { entries: readonly TrashEntry[] }) {
     if (expanded) slider.focus();
     else trigger.current?.focus();
   }, [expanded, slider]);
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
   useEffect(() => {
     if (!expanded) {
       setSummary(null);
       setSummaryError(false);
       return;
     }
-    if (typeof window.scope.trashSummary !== "function") return;
     let active = true;
     void window.scope
-      .trashSummary(entries)
+      .trashSummary(entriesRef.current)
       .then((result) => {
-        if (active) setSummary(result);
+        if (active) {
+          setSummary(result);
+          setSummaryError(false);
+        }
       })
       .catch(() => {
         if (active) setSummaryError(true);
@@ -86,7 +90,7 @@ export function EmptyTrash({ entries }: { entries: readonly TrashEntry[] }) {
     return () => {
       active = false;
     };
-  }, [expanded, entries]);
+  }, [expanded]);
   async function empty() {
     setPending(true);
     setError("");

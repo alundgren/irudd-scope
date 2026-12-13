@@ -16,7 +16,7 @@ import type {
   ChatProgramsRequest,
 } from "./plugins/canvas/chat/contract.ts";
 import type { RetainedTab, TrashEntry, TrashSummary } from "./workspace/retention.ts";
-import type { OverlayPosition, Tab, Workspace } from "./workspace/contract.ts";
+import type { Tab, Workspace } from "./workspace/contract.ts";
 import type { SketchpadDraft } from "./plugins/sketchpad/contract.ts";
 import type {
   CanvasChange,
@@ -25,6 +25,7 @@ import type {
   CanvasStep,
   CanvasThumbnail,
   CanvasThumbnailRequest,
+  CanvasToolbarState,
   CanvasWriteResult,
 } from "./plugins/canvas/contract.ts";
 import type { AgentToolStatus, SigningCertificate, UpdateStatus } from "./installation-contract.ts";
@@ -297,9 +298,9 @@ export type ScopeBridge = {
    * null when its type has none or it shows nothing.
    */
   canvasThumbnail: (input: CanvasThumbnailRequest) => Promise<CanvasThumbnail | null>;
-  /** Where the card editor's floating toolbar was left, or null for its default place. */
-  canvasToolbarPosition: () => Promise<OverlayPosition | null>;
-  saveCanvasToolbarPosition: (position: OverlayPosition | null) => Promise<void>;
+  /** Whether the unified canvas toolbar is stowed, or null for the default (expanded). */
+  canvasToolbar: () => Promise<CanvasToolbarState | null>;
+  saveCanvasToolbar: (toolbar: CanvasToolbarState | null) => Promise<void>;
   /** Saved width and visibility of the card editor's chat sidebar, or null for defaults. */
   canvasChatPanel: () => Promise<ChatPanelState | null>;
   saveCanvasChatPanel: (panel: ChatPanelState | null) => Promise<void>;

@@ -176,10 +176,12 @@ export class GitHubWorkspaceSync {
       this.interests.delete(tabId);
       this.store.cancelReads(tabId);
       for (const [key, group] of this.groups) {
-        group.tabs.delete(tabId);
+        if (!group.tabs.delete(tabId)) continue;
         if (!group.tabs.size) {
           group.controller.abort();
           this.groups.delete(key);
+        } else {
+          void this.store.cancelSync(tabId).catch(() => {});
         }
       }
     }
