@@ -7,6 +7,7 @@ import {
   WorkspaceNodeId,
 } from "@irudd-scope/protocol/github-workspace";
 import type { ArtifactStore } from "../../library/store.ts";
+import { sendAppEvent } from "../app-events.ts";
 import type { InvokeAppCapabilityRequest, InvokeAppCapabilityResult } from "../contract.ts";
 import { createBurstRateLimiter } from "../external-links.ts";
 import {
@@ -82,7 +83,8 @@ export function createGitHubWorkspaceProvider(
           if (!enabled || deps.window.isDestroyed() || !deps.hasRegisteredTabFrame(tabId)) {
             return;
           }
-          deps.window.webContents.send("scope:app-github-workspace-changed", {
+          sendAppEvent(deps.window, {
+            type: "github-workspace-changed",
             tabId,
             snapshot: toAppGitHubWorkspaceSnapshot(tabSnapshot),
           });

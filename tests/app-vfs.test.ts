@@ -1142,7 +1142,7 @@ test(
         const prefix = `scope-app-${currentTabId}-`;
         const channel = iframe?.name.startsWith(prefix) ? iframe.name.slice(prefix.length) : "";
         const chunk = new Uint8Array(12 * 1024 * 1024);
-        return window.scope.invokeAppCapability({
+        return window.scope.app.invokeCapability({
           tabId: currentTabId,
           channel,
           capability: "vfs",

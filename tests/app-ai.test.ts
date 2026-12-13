@@ -390,7 +390,8 @@ test("ai.complete streaming, default max_tokens, role overrides, active-tab-only
     const aiEvents = h.fakeWin.sent
       .filter(
         (m) =>
-          m.channel === "scope:app-ai-event" &&
+          m.channel === "scope:app-event" &&
+          (m.payload as { type?: string }).type === "ai-stream" &&
           (m.payload as AppAiEventEnvelope).runId === "r-smart",
       )
       .map((m) => (m.payload as AppAiEventEnvelope).event);
@@ -1085,10 +1086,19 @@ test("multi-step tool loop links grouped app_capability_log entry and child tool
 
     // Respond to the WebMCP `app_echo` live-drive command in fake window.
     await expect
-      .poll(() => h.fakeWin.sent.find((m) => m.channel === "scope:app-drive-command"))
+      .poll(() =>
+        h.fakeWin.sent.find(
+          (m) =>
+            m.channel === "scope:app-event" &&
+            (m.payload as { type?: string }).type === "drive-command",
+        ),
+      )
       .toBeDefined();
-    const driveCmd = h.fakeWin.sent.find((m) => m.channel === "scope:app-drive-command")!
-      .payload as AppDriveCommandEvent;
+    const driveCmd = h.fakeWin.sent.find(
+      (m) =>
+        m.channel === "scope:app-event" &&
+        (m.payload as { type?: string }).type === "drive-command",
+    )!.payload as AppDriveCommandEvent;
     expect(driveCmd.tool).toBe("echo");
     h.service.receiveDriveResult({
       tabId: h.tabA.id,
@@ -1186,7 +1196,8 @@ test("aborted, errored, and overflowing steps record spend and trip the daily sp
       .poll(() =>
         h.fakeWin.sent.some(
           (m) =>
-            m.channel === "scope:app-ai-event" &&
+            m.channel === "scope:app-event" &&
+            (m.payload as { type?: string }).type === "ai-stream" &&
             (m.payload as AppAiEventEnvelope).runId === "r-abort-lookup" &&
             (m.payload as AppAiEventEnvelope).event.type === "delta",
         ),

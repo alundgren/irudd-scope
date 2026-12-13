@@ -24,9 +24,11 @@ import {
 } from "../../apps/desktop/src/capabilities/webmcp.ts";
 import {
   ReportAppWebMcpToolsRequest,
+  type AppCommand,
   type AppDriveAbortEvent,
   type AppDriveCommandEvent,
   type AppDriveStateEvent,
+  type AppEvent,
   type AppLiveDriveTraceEntry,
 } from "../../apps/desktop/src/capabilities/contract.ts";
 import { ConsoleUiTab } from "../../apps/desktop/src/plugins/app/console-ui-tab.tsx";
@@ -487,46 +489,58 @@ describe("useAppCapabilitiesHost drive confirmation gating and payload bounds", 
     const tabId = "00000000-0000-4000-8000-000000000077";
     const mainChannel = "chan-drive-confirm";
     const fakeFrameWindow = { postMessage: vi.fn() };
-    let emitDriveState: ((event: AppDriveStateEvent) => void) | undefined;
+    let emitAppEvent: ((event: AppEvent) => void) | undefined;
+    const emitDriveState = (event: AppDriveStateEvent) =>
+      emitAppEvent?.({ type: "drive-state", ...event });
     const confirmStateCalls: unknown[] = [];
     const reportToolsCalls: Array<{ uiTools: unknown[]; appTools: unknown[] }> = [];
     const driveResultCalls: Array<{ ok: boolean; result?: unknown; error?: string }> = [];
 
     Object.assign(window, {
       scope: {
-        appCapabilities: vi.fn(async () => ({
-          tabId,
-          grants: {
-            "external-links": { enabled: true, config: {}, updatedAt: null },
-            windows: { enabled: true, config: {}, updatedAt: null },
-            vfs: { enabled: false, config: {}, updatedAt: null },
-            "github-workspace": { enabled: false, config: {}, updatedAt: null },
-          },
-        })),
-        onAppCapabilitiesChanged: vi.fn(() => () => {}),
-        onAppVfsChanged: vi.fn(() => () => {}),
-        onAppGitHubWorkspaceChanged: vi.fn(() => () => {}),
-        onAppDriveState: vi.fn((cb: (event: AppDriveStateEvent) => void) => {
-          emitDriveState = cb;
-          return () => {};
-        }),
-        onAppDriveCommand: vi.fn(() => () => {}),
-        onAppDriveAbort: vi.fn(() => () => {}),
-        onAppDriveTrace: vi.fn(() => () => {}),
-        appDriveTrace: vi.fn(async () => []),
-        registerAppFrame: vi.fn().mockResolvedValue(undefined),
-        unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
-        reportAppWebMcpTools: vi.fn(async (input: { uiTools: unknown[]; appTools: unknown[] }) => {
-          reportToolsCalls.push(input);
-        }),
-        sendAppDriveResult: vi.fn(
-          async (input: { ok: boolean; result?: unknown; error?: string }) => {
-            driveResultCalls.push(input);
-          },
-        ),
-        setAppDriveConfirmState: vi.fn(async (input: unknown) => {
-          confirmStateCalls.push(input);
-        }),
+        app: {
+          command: vi.fn(async (cmd: AppCommand) => {
+            switch (cmd.action) {
+              case "capabilities-read":
+                return {
+                  tabId,
+                  grants: {
+                    "external-links": { enabled: true, config: {}, updatedAt: null },
+                    windows: { enabled: true, config: {}, updatedAt: null },
+                    vfs: { enabled: false, config: {}, updatedAt: null },
+                    "github-workspace": { enabled: false, config: {}, updatedAt: null },
+                  },
+                };
+              case "drive-trace-read":
+                return [];
+              case "webmcp-tools":
+                reportToolsCalls.push({
+                  uiTools: [...cmd.uiTools],
+                  appTools: [...cmd.appTools],
+                });
+                return undefined;
+              case "drive-result":
+                driveResultCalls.push({
+                  ok: cmd.ok,
+                  ...(cmd.result !== undefined ? { result: cmd.result } : {}),
+                  ...(cmd.error !== undefined ? { error: cmd.error } : {}),
+                });
+                return undefined;
+              case "drive-confirm-state": {
+                const { action: _action, ...rest } = cmd;
+                confirmStateCalls.push(rest);
+                return undefined;
+              }
+              default:
+                return undefined;
+            }
+          }),
+          onEvent: vi.fn((cb: (event: AppEvent) => void) => {
+            emitAppEvent = cb;
+            return () => {};
+          }),
+          invokeCapability: vi.fn(),
+        },
       },
     });
 

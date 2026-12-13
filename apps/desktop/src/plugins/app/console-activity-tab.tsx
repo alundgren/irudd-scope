@@ -31,6 +31,7 @@ import {
   type ActivityActorFilter,
   type ActivityKindFilter,
 } from "./debug-console-model.ts";
+import { appIpc } from "./ipc-client.ts";
 
 function statusLabel(status: AppCapabilityLogEntry["status"]): string {
   if (status === "denied") return "Denied";
@@ -67,7 +68,7 @@ export function ConsoleActivityTab({ tabId }: { tabId: string }) {
   const loadLog = useCallback(async () => {
     setError("");
     try {
-      const initial = await window.scope.appCapabilityLog({ tabId, limit: 500 });
+      const initial = await appIpc.readCapabilityLog({ tabId, limit: 500 });
       setEntries((prev) => mergeLogEntries(prev, initial));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not load capability activity.");
@@ -84,13 +85,13 @@ export function ConsoleActivityTab({ tabId }: { tabId: string }) {
     setExpandedKeys(new Set());
 
     // Subscribe before reading so entries written during initial load are never missed.
-    const unsubscribe = window.scope.onAppCapabilityLogEntry((entry) => {
+    const unsubscribe = appIpc.onEvent("capability-log-entry", ({ entry }) => {
       if (!active || entry.tabId !== tabId) return;
       setEntries((prev) => mergeLogEntries(prev, [entry]));
     });
 
-    void window.scope
-      .appCapabilityLog({ tabId, limit: 500 })
+    void appIpc
+      .readCapabilityLog({ tabId, limit: 500 })
       .then((initial) => {
         if (!active) return;
         setEntries((prev) => mergeLogEntries(prev, initial));

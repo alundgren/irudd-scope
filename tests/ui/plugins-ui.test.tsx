@@ -105,6 +105,7 @@ function makeTabContext(
     rename: () => {},
     close: () => {},
     onEscape: () => () => {},
+    setTabCommands: () => {},
   };
 }
 

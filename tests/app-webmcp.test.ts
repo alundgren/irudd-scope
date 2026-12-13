@@ -682,9 +682,19 @@ test("AppCapabilitiesService evicts stale frame registrations, requires verified
       action: "snapshot",
     });
     await expect
-      .poll(() => sent.find((m) => m.channel === "scope:app-drive-command"))
+      .poll(() =>
+        sent.find(
+          (m) =>
+            m.channel === "scope:app-event" &&
+            (m.payload as { type?: string }).type === "drive-command",
+        ),
+      )
       .toBeDefined();
-    const cmd = sent.find((m) => m.channel === "scope:app-drive-command")!.payload as {
+    const cmd = sent.find(
+      (m) =>
+        m.channel === "scope:app-event" &&
+        (m.payload as { type?: string }).type === "drive-command",
+    )!.payload as {
       driveId: string;
       channel: string;
       causeId: string;

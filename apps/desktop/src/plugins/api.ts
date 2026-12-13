@@ -10,6 +10,16 @@ import type {
 } from "../workspace/contract.ts";
 import type { TabEvents } from "./events.ts";
 
+export type TabCommand = {
+  readonly id: string;
+  readonly title: string;
+  readonly keywords: string;
+  readonly icon: LucideIcon;
+  readonly onSelect: () => void;
+  readonly pressed?: boolean;
+  readonly shortcut?: string;
+};
+
 export type TabContext = {
   tabId: string;
   groupId: string;
@@ -26,6 +36,11 @@ export type TabContext = {
    * fullscreen ends. The handler returns true when it used the key, such as closing a card editor.
    */
   onEscape: (handler: () => boolean) => () => void;
+  /**
+   * Registers commands shown in the Current tab section of the Cmd+K palette while this tab is
+   * active. Calling it replaces the tab's previous commands; the host clears them on unmount.
+   */
+  setTabCommands: (commands: readonly TabCommand[]) => void;
 };
 /** How the strip, tooltip, and drawer describe a tab that is not a publication. */
 export type TabLabel = {

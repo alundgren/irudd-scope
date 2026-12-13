@@ -6,6 +6,7 @@ import { sanitizeUrlForLog } from "../library/app-capability-store.ts";
 import type { ArtifactStore } from "../library/store.ts";
 import { prototypeParts } from "../prototype/assemble.ts";
 import type { Workspace } from "../workspace/contract.ts";
+import { sendAppEvent } from "./app-events.ts";
 import { AppAgentTurnTracker, checkAppVfsPauseReason, requireAppTab } from "./app-state.ts";
 import type { OpenRouterAiClient } from "./ai/openrouter.ts";
 import { AppsCommandController } from "./apps-command.ts";
@@ -137,14 +138,14 @@ export class AppCapabilitiesService {
       },
     });
     this.stopLogWatch = deps.artifacts.appCapabilities.onLog((entry) => {
-      this.sendToRenderer("scope:app-capability-log-entry", entry);
+      sendAppEvent(this.deps.window, { type: "capability-log-entry", entry });
     });
     this.liveDrive = new LiveDriveCoordinator({
       findFrame: (tabId, windowId) => this.findRegisteredFrameByWindow(tabId, windowId),
-      sendCommand: (event) => this.sendToRenderer("scope:app-drive-command", event),
-      sendAbort: (event) => this.sendToRenderer("scope:app-drive-abort", event),
-      sendState: (event) => this.sendToRenderer("scope:app-drive-state", event),
-      sendTrace: (entry) => this.sendToRenderer("scope:app-drive-trace", entry),
+      sendCommand: (event) => sendAppEvent(this.deps.window, { type: "drive-command", ...event }),
+      sendAbort: (event) => sendAppEvent(this.deps.window, { type: "drive-abort", ...event }),
+      sendState: (event) => sendAppEvent(this.deps.window, { type: "drive-state", ...event }),
+      sendTrace: (entry) => sendAppEvent(this.deps.window, { type: "drive-trace", entry }),
       onStopCause: (tabId, causeId) => {
         for (const provider of this.providers.values()) {
           provider.onStopCause?.(tabId, causeId);
@@ -213,12 +214,6 @@ export class AppCapabilitiesService {
           provider.onSettingsChanged?.(nextSettings);
         }
       }) ?? (() => {});
-  }
-
-  private sendToRenderer(channel: string, payload: unknown): void {
-    if (!this.deps.window.isDestroyed()) {
-      this.deps.window.webContents.send(channel, payload);
-    }
   }
 
   private findRegisteredFrame(tabId: string, channel: string): RegisteredAppFrame | undefined {
@@ -368,7 +363,8 @@ export class AppCapabilitiesService {
             ? `Disabled dependents: ${result.disabled.join(", ")}`
             : null,
       });
-      this.sendToRenderer("scope:app-capabilities-changed", {
+      sendAppEvent(this.deps.window, {
+        type: "capabilities-changed",
         tabId: input.tabId,
         snapshot: result.snapshot,
       });

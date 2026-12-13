@@ -41,6 +41,7 @@ import {
 } from "../../renderer/components/ui/segmented-control.tsx";
 import { Switch } from "../../renderer/components/ui/switch.tsx";
 import { SettingsContext } from "../../renderer/settings-context.tsx";
+import { appIpc } from "./ipc-client.ts";
 
 type PendingDisable = {
   readonly capability: CapabilityId;
@@ -518,7 +519,7 @@ export function AppCapabilitiesPopover({
     setNotice("");
     setPendingDisable(null);
     try {
-      const result = await window.scope.setAppCapability({
+      const result = await appIpc.setCapability({
         tabId,
         capability,
         enabled,

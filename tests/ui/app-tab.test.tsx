@@ -15,7 +15,8 @@ import { prototypeThumbnail } from "../../apps/desktop/src/prototype/run.ts";
 import { saveCanvasToolbarState } from "../../apps/desktop/src/plugins/canvas/toolbar-state.ts";
 import { SettingsContext } from "../../apps/desktop/src/renderer/settings-context.tsx";
 import type { Tab, TabState } from "../../apps/desktop/src/workspace/contract.ts";
-import type { TabContext } from "../../apps/desktop/src/plugins/api.ts";
+import type { AppCommand } from "../../apps/desktop/src/capabilities/contract.ts";
+import type { TabCommand, TabContext } from "../../apps/desktop/src/plugins/api.ts";
 
 function frameChannel(frame: HTMLIFrameElement): string {
   const match = /<meta name="scope-channel" content="([^"]+)"/.exec(frame.srcdoc);
@@ -78,70 +79,79 @@ function stubScope(snapshot: CanvasSnapshot) {
       onCanvasChatPanel: vi.fn(() => () => {}),
       onCanvasChanged: vi.fn(() => () => {}),
       chatLayout,
-      appCapabilities: vi.fn(async (tabId: string) => ({
-        tabId,
-        grants: {
-          "external-links": { enabled: true, config: {}, updatedAt: null },
-          windows: { enabled: true, config: {}, updatedAt: null },
-          vfs: { enabled: false, config: {}, updatedAt: null },
-          "github-workspace": { enabled: false, config: {}, updatedAt: null },
-        },
-      })),
-      setAppCapability: vi.fn(async ({ tabId, capability, enabled }) => ({
-        ok: true,
-        snapshot: {
-          tabId,
-          grants: {
-            "external-links": {
-              enabled: capability === "external-links" ? enabled : true,
-              config: {},
-              updatedAt: Date.now(),
-            },
-            windows: {
-              enabled: capability === "windows" ? enabled : true,
-              config: {},
-              updatedAt: Date.now(),
-            },
-            vfs: {
-              enabled: capability === "vfs" ? enabled : false,
-              config: {},
-              updatedAt: Date.now(),
-            },
-            "github-workspace": {
-              enabled: capability === "github-workspace" ? enabled : false,
-              config: {},
-              updatedAt: Date.now(),
-            },
-          },
-        },
-        autoEnabled: [],
-        disabled: enabled ? [] : [capability],
-      })),
-      appCapabilityLog: vi.fn().mockResolvedValue([]),
-      registerAppFrame: vi.fn().mockResolvedValue(undefined),
-      unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
-      invokeAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
-      confirmAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
-      onAppCapabilitiesChanged: vi.fn(() => () => {}),
-      onAppVfsChanged: vi.fn(() => () => {}),
-      onAppGitHubWorkspaceChanged: vi.fn(() => () => {}),
-      appMigrationStatus: vi.fn(async (tabId: string) => ({
-        tabId,
-        apiStatus: "supported",
-        codeApi: 1,
-        minSupportedApi: 1,
-        currentApi: 1,
-        codeDataVersion: 1,
-        hostDataVersion: 1,
-        state: "ready",
-        pendingSteps: [],
-        missingSteps: [],
-        checkpoints: [],
-        matchingCheckpointId: null,
-        canRevertToMatchedCode: true,
-        staging: null,
-      })),
-      onAppMigrationChanged: vi.fn(() => () => {}),
+      app: {
+        command: vi.fn(async (cmd: AppCommand) => {
+          switch (cmd.action) {
+            case "capabilities-read":
+              return {
+                tabId: cmd.tabId,
+                grants: {
+                  "external-links": { enabled: true, config: {}, updatedAt: null },
+                  windows: { enabled: true, config: {}, updatedAt: null },
+                  vfs: { enabled: false, config: {}, updatedAt: null },
+                  "github-workspace": { enabled: false, config: {}, updatedAt: null },
+                },
+              };
+            case "capabilities-set":
+              return {
+                ok: true,
+                snapshot: {
+                  tabId: cmd.tabId,
+                  grants: {
+                    "external-links": {
+                      enabled: cmd.capability === "external-links" ? cmd.enabled : true,
+                      config: {},
+                      updatedAt: Date.now(),
+                    },
+                    windows: {
+                      enabled: cmd.capability === "windows" ? cmd.enabled : true,
+                      config: {},
+                      updatedAt: Date.now(),
+                    },
+                    vfs: {
+                      enabled: cmd.capability === "vfs" ? cmd.enabled : false,
+                      config: {},
+                      updatedAt: Date.now(),
+                    },
+                    "github-workspace": {
+                      enabled: cmd.capability === "github-workspace" ? cmd.enabled : false,
+                      config: {},
+                      updatedAt: Date.now(),
+                    },
+                  },
+                },
+                autoEnabled: [],
+                disabled: cmd.enabled ? [] : [cmd.capability],
+              };
+            case "capability-log":
+            case "drive-trace-read":
+              return [];
+            case "capability-confirm":
+              return { ok: true, result: null };
+            case "migration-status":
+              return {
+                tabId: cmd.tabId,
+                apiStatus: "supported",
+                codeApi: 1,
+                minSupportedApi: 1,
+                currentApi: 1,
+                codeDataVersion: 1,
+                hostDataVersion: 1,
+                state: "ready",
+                pendingSteps: [],
+                missingSteps: [],
+                checkpoints: [],
+                matchingCheckpointId: null,
+                canRevertToMatchedCode: true,
+                staging: null,
+              };
+            default:
+              return undefined;
+          }
+        }),
+        onEvent: vi.fn(() => () => {}),
+        invokeCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
+      },
     },
   });
   return { canvasStep, chatLayout };
@@ -151,6 +161,7 @@ function makeTabContext(
   tabId: string,
   setState: (state: TabState) => void,
   onRename: (title: string) => void,
+  onTabCommands: (commands: readonly TabCommand[]) => void = () => {},
 ): TabContext {
   return {
     tabId,
@@ -162,6 +173,7 @@ function makeTabContext(
     rename: onRename,
     close: () => {},
     onEscape: () => () => {},
+    setTabCommands: onTabCommands,
   };
 }
 

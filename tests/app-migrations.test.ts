@@ -387,7 +387,12 @@ test(
       } = await openNewApp(page, "API v1 Fixture");
       await page.evaluate(
         async ({ tabId, cardId }) => {
-          await window.scope.setAppCapability({ tabId, capability: "vfs", enabled: true });
+          await window.scope.app.command({
+            action: "capabilities-set",
+            tabId,
+            capability: "vfs",
+            enabled: true,
+          });
           await window.scope.canvasChange({
             tabId,
             requestId: "seed-api-v1-fixture",
@@ -533,7 +538,12 @@ test(
       // Enable VFS and seed v1 app + v1 data files.
       await page.evaluate(
         async ({ tabId: id, cardId: cid }) => {
-          await window.scope.setAppCapability({ tabId: id, capability: "vfs", enabled: true });
+          await window.scope.app.command({
+            action: "capabilities-set",
+            tabId: id,
+            capability: "vfs",
+            enabled: true,
+          });
           await window.scope.canvasChange({
             tabId: id,
             requestId: "seed-v1-app",
@@ -573,7 +583,8 @@ test(
               },
             ],
           });
-          await window.scope.appVfsApply({
+          await window.scope.app.command({
+            action: "vfs-apply",
             tabId: id,
             ops: [
               {
@@ -777,7 +788,10 @@ test(
       await errorBox.waitFor({ state: "visible", timeout: 15_000 });
       expect(await errorBox.textContent()).toContain("corrupt v1 payload");
 
-      const liveAfterFail = await page.evaluate((id) => window.scope.appVfsSnapshot(id), tabId);
+      const liveAfterFail = await page.evaluate(
+        (id) => window.scope.app.command({ action: "vfs-snapshot", tabId: id }),
+        tabId,
+      );
       expect(liveAfterFail.ok).toBe(true);
       if (liveAfterFail.ok) {
         expect(liveAfterFail.result.entries.map((e) => e.path)).toEqual([
@@ -787,7 +801,7 @@ test(
         ]);
       }
       const statusAfterFail = await page.evaluate(
-        (id) => window.scope.appMigrationStatus(id),
+        (id) => window.scope.app.command({ action: "migration-status", tabId: id }),
         tabId,
       );
       expect(statusAfterFail.hostDataVersion).toBe(1);
@@ -800,7 +814,7 @@ test(
       ] as const) {
         await chatTurn(chat, prompt);
         const runResult = await page.evaluate(
-          (id) => window.scope.appMigrationRun({ tabId: id, dryRun: true }),
+          (id) => window.scope.app.command({ action: "migration-run", tabId: id, dryRun: true }),
           tabId,
         );
         expect(runResult.ok).toBe(false);
@@ -820,7 +834,7 @@ test(
         })
         .toContain("v2 startup crash");
       const statusAfterSmokeFail = await page.evaluate(
-        (id) => window.scope.appMigrationStatus(id),
+        (id) => window.scope.app.command({ action: "migration-status", tabId: id }),
         tabId,
       );
       expect(statusAfterSmokeFail.hostDataVersion).toBe(1);
@@ -843,7 +857,7 @@ test(
 
       // Live VFS is STILL untouched at v1 after dry run!
       const statusAfterDryRun = await page.evaluate(
-        (id) => window.scope.appMigrationStatus(id),
+        (id) => window.scope.app.command({ action: "migration-status", tabId: id }),
         tabId,
       );
       expect(statusAfterDryRun.hostDataVersion).toBe(1);
@@ -855,7 +869,10 @@ test(
         .poll(() => frame.locator("#view").textContent(), { timeout: 15_000 })
         .toBe("v2:ALPHA|BETA");
 
-      const statusV2 = await page.evaluate((id) => window.scope.appMigrationStatus(id), tabId);
+      const statusV2 = await page.evaluate(
+        (id) => window.scope.app.command({ action: "migration-status", tabId: id }),
+        tabId,
+      );
       expect(statusV2.state).toBe("ready");
       expect(statusV2.hostDataVersion).toBe(2);
       expect(statusV2.codeDataVersion).toBe(2);
@@ -864,7 +881,8 @@ test(
 
       // Write a newer v2 file to verify rollback replaces newer writes too.
       await page.evaluate(async (id) => {
-        await window.scope.appVfsApply({
+        await window.scope.app.command({
+          action: "vfs-apply",
           tabId: id,
           ops: [
             {
@@ -917,7 +935,10 @@ test(
         .poll(() => frame.locator("#view").textContent(), { timeout: 15_000 })
         .toBe("v1:alpha,beta");
 
-      const vfsAfterRollback = await page.evaluate((id) => window.scope.appVfsSnapshot(id), tabId);
+      const vfsAfterRollback = await page.evaluate(
+        (id) => window.scope.app.command({ action: "vfs-snapshot", tabId: id }),
+        tabId,
+      );
       expect(vfsAfterRollback.ok).toBe(true);
       if (vfsAfterRollback.ok) {
         expect(vfsAfterRollback.result.entries.map((e) => e.path)).toEqual([
@@ -927,7 +948,7 @@ test(
         ]);
       }
       const statusAfterRollback = await page.evaluate(
-        (id) => window.scope.appMigrationStatus(id),
+        (id) => window.scope.app.command({ action: "migration-status", tabId: id }),
         tabId,
       );
       expect(statusAfterRollback.hostDataVersion).toBe(1);
@@ -967,7 +988,12 @@ test(
 
       await page.evaluate(
         async ({ tabId: id, cardId: cid }) => {
-          await window.scope.setAppCapability({ tabId: id, capability: "vfs", enabled: true });
+          await window.scope.app.command({
+            action: "capabilities-set",
+            tabId: id,
+            capability: "vfs",
+            enabled: true,
+          });
           await window.scope.canvasChange({
             tabId: id,
             requestId: "seed-staging-app",
@@ -987,7 +1013,8 @@ test(
               },
             ],
           });
-          await window.scope.appVfsApply({
+          await window.scope.app.command({
+            action: "vfs-apply",
             tabId: id,
             ops: [
               {
@@ -1040,7 +1067,10 @@ test(
       );
 
       // Live VFS in SQLite is COMPLETELY UNTOUCHED!
-      const liveWhileStaging = await page.evaluate((id) => window.scope.appVfsSnapshot(id), tabId);
+      const liveWhileStaging = await page.evaluate(
+        (id) => window.scope.app.command({ action: "vfs-snapshot", tabId: id }),
+        tabId,
+      );
       expect(liveWhileStaging.ok).toBe(true);
       if (liveWhileStaging.ok) {
         expect(liveWhileStaging.result.entries.map((e) => e.path)).toEqual(["/freeform.md"]);
@@ -1056,7 +1086,10 @@ test(
           timeout: 10_000,
         })
         .toBe(0);
-      const liveAfterDiscard = await page.evaluate((id) => window.scope.appVfsSnapshot(id), tabId);
+      const liveAfterDiscard = await page.evaluate(
+        (id) => window.scope.app.command({ action: "vfs-snapshot", tabId: id }),
+        tabId,
+      );
       expect(liveAfterDiscard.ok).toBe(true);
       if (liveAfterDiscard.ok) {
         expect(liveAfterDiscard.result.entries.map((e) => e.path)).toEqual(["/freeform.md"]);
@@ -1085,7 +1118,10 @@ test(
         .toBe(0);
 
       // Live VFS now has the migrated files AND a paired rollback checkpoint was saved!
-      const liveAfterApply = await page.evaluate((id) => window.scope.appVfsSnapshot(id), tabId);
+      const liveAfterApply = await page.evaluate(
+        (id) => window.scope.app.command({ action: "vfs-snapshot", tabId: id }),
+        tabId,
+      );
       expect(liveAfterApply.ok).toBe(true);
       if (liveAfterApply.ok) {
         expect(liveAfterApply.result.entries.map((e) => e.path)).toEqual([
@@ -1094,14 +1130,22 @@ test(
         ]);
       }
       const readStructured = await page.evaluate(
-        (id) => window.scope.appVfsRead({ tabId: id, ref: "/structured/notes.json" }),
+        (id) =>
+          window.scope.app.command({
+            action: "vfs-read",
+            tabId: id,
+            ref: "/structured/notes.json",
+          }),
         tabId,
       );
       expect(readStructured.ok).toBe(true);
       if (readStructured.ok) {
         expect(decoder.decode(readStructured.result.bytes)).toBe('{"items":["item one"]}');
       }
-      const finalStatus = await page.evaluate((id) => window.scope.appMigrationStatus(id), tabId);
+      const finalStatus = await page.evaluate(
+        (id) => window.scope.app.command({ action: "migration-status", tabId: id }),
+        tabId,
+      );
       expect(finalStatus.checkpoints).toHaveLength(1);
       expect(finalStatus.checkpoints[0]!.label).toContain("agent copy migration");
     } finally {
@@ -1646,8 +1690,14 @@ test(
       const { tabId, cardId } = await openNewApp(page, "Hung Smoke Boot");
       await page.evaluate(
         async ({ tabId: id, cardId: cid }) => {
-          await window.scope.setAppCapability({ tabId: id, capability: "vfs", enabled: true });
-          await window.scope.appVfsApply({
+          await window.scope.app.command({
+            action: "capabilities-set",
+            tabId: id,
+            capability: "vfs",
+            enabled: true,
+          });
+          await window.scope.app.command({
+            action: "vfs-apply",
             tabId: id,
             ops: [
               {
@@ -1705,7 +1755,7 @@ test(
       );
 
       const result = await page.evaluate(
-        (id) => window.scope.appMigrationRun({ tabId: id, dryRun: false }),
+        (id) => window.scope.app.command({ action: "migration-run", tabId: id, dryRun: false }),
         tabId,
       );
       expect(result.ok).toBe(false);
@@ -1716,14 +1766,17 @@ test(
 
       // Live VFS and host data_version MUST remain untouched at v1.
       const liveRead = await page.evaluate(
-        (id) => window.scope.appVfsRead({ tabId: id, ref: "/state.txt" }),
+        (id) => window.scope.app.command({ action: "vfs-read", tabId: id, ref: "/state.txt" }),
         tabId,
       );
       expect(liveRead.ok).toBe(true);
       if (liveRead.ok) {
         expect(decoder.decode(liveRead.result.bytes)).toBe("v1-live-safe");
       }
-      const status = await page.evaluate((id) => window.scope.appMigrationStatus(id), tabId);
+      const status = await page.evaluate(
+        (id) => window.scope.app.command({ action: "migration-status", tabId: id }),
+        tabId,
+      );
       expect(status.hostDataVersion).toBe(1);
       expect(status.state).toBe("migration-needed");
     } finally {

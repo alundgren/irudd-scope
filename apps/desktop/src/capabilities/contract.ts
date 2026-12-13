@@ -6,12 +6,33 @@ import type {
   ExternalLinkPolicy,
 } from "./external-links-config.ts";
 import type { AppGitHubWorkspaceChangedEvent } from "./github-workspace/types.ts";
+import type {
+  AppMigrationChangedEvent,
+  AppMigrationStatus,
+  DeleteCheckpointResult,
+  MigrationApplyResult,
+  MigrationDryRunResult,
+  RestoreCheckpointResult,
+  RevertMatchedCodeResult,
+  StagingActionResult,
+} from "./migrations/contract.ts";
 import { CapabilityIdSchema, type CapabilityId } from "./registry.ts";
 import { MAX_FILE_BYTES } from "./vfs/paths.ts";
-import type { VfsChangeEvent } from "./vfs/types.ts";
+import type {
+  VfsApplyResult,
+  VfsChangeEvent,
+  VfsDeletedEntry,
+  VfsReadResult,
+  VfsRevision,
+  VfsSnapshot,
+} from "./vfs/types.ts";
 import { MAX_WEBMCP_REPORTED_TOOLS } from "./webmcp-contract.ts";
 
 export type { AppGitHubWorkspaceChangedEvent, ExternalLinkConfirmationReason, ExternalLinkPolicy };
+
+export const APP_COMMAND_CHANNEL = "scope:app-command";
+export const APP_EVENT_CHANNEL = "scope:app-event";
+export const APP_CAPABILITY_INVOKE_CHANNEL = "scope:app-capability-invoke";
 
 export const APP_FRAME_PREFIX = "scope-app-";
 
@@ -412,3 +433,207 @@ export type AppAiEventEnvelope = {
   readonly runId: string;
   readonly event: AppAiStreamEvent;
 };
+
+const CheckpointId = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
+export const AppCommand = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("capabilities-read"),
+    tabId: Uuid,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("capabilities-set"),
+    tabId: Uuid,
+    capability: CapabilityIdSchema,
+    enabled: Schema.Boolean,
+    config: Schema.optionalKey(AppCapabilityConfig),
+    cascade: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("capability-log"),
+    tabId: Uuid,
+    limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("capability-confirm"),
+    tabId: Uuid,
+    token: ChannelNonce,
+    allow: Schema.Boolean,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("register-frame"),
+    tabId: Uuid,
+    channel: ChannelNonce,
+    windowId: WindowId,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("unregister-frame"),
+    tabId: Uuid,
+    channel: ChannelNonce,
+    windowId: Schema.optionalKey(WindowId),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("set-active-tab"),
+    tabId: Uuid,
+    active: Schema.Boolean,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("vfs-snapshot"),
+    tabId: Uuid,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("vfs-recent-deletes"),
+    tabId: Uuid,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("vfs-read"),
+    tabId: Uuid,
+    ref: Schema.Unknown,
+    limit: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_FILE_BYTES })),
+    ),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("vfs-history"),
+    tabId: Uuid,
+    ref: Schema.Unknown,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("vfs-apply"),
+    tabId: Uuid,
+    ops: Schema.Array(Schema.Unknown),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("vfs-export"),
+    tabId: Uuid,
+    ref: Schema.Unknown,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("migration-status"),
+    tabId: Uuid,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("migration-run"),
+    tabId: Uuid,
+    dryRun: Schema.Boolean,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("migration-restore-checkpoint"),
+    tabId: Uuid,
+    checkpointId: CheckpointId,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("migration-delete-checkpoint"),
+    tabId: Uuid,
+    checkpointId: CheckpointId,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("migration-revert-code"),
+    tabId: Uuid,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("migration-staging-start"),
+    tabId: Uuid,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("migration-staging-read"),
+    tabId: Uuid,
+    ref: Schema.Unknown,
+    limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("migration-staging-apply"),
+    tabId: Uuid,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("migration-staging-discard"),
+    tabId: Uuid,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("webmcp-tools"),
+    tabId: Uuid,
+    channel: ChannelNonce,
+    uiTools: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(MAX_WEBMCP_REPORTED_TOOLS)),
+    appTools: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(MAX_WEBMCP_REPORTED_TOOLS)),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("drive-result"),
+    tabId: Uuid,
+    driveId: ChannelNonce,
+    channel: ChannelNonce,
+    ok: Schema.Boolean,
+    result: Schema.optionalKey(Schema.Unknown),
+    error: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("drive-confirm-state"),
+    tabId: Uuid,
+    driveId: ChannelNonce,
+    channel: ChannelNonce,
+    pending: Schema.Boolean,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("drive-stop"),
+    tabId: Uuid,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("drive-trace-read"),
+    tabId: Uuid,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("drive-trace-clear"),
+    tabId: Uuid,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("ai-abort"),
+    tabId: Uuid,
+    channel: ChannelNonce,
+    runId: ChannelNonce,
+  }),
+]);
+export type AppCommand = typeof AppCommand.Type;
+
+export type AppCommandResultMap = {
+  readonly "capabilities-read": AppCapabilitiesSnapshot;
+  readonly "capabilities-set": SetAppCapabilityResult;
+  readonly "capability-log": AppCapabilityLogEntry[];
+  readonly "capability-confirm": InvokeAppCapabilityResult;
+  readonly "register-frame": void;
+  readonly "unregister-frame": void;
+  readonly "set-active-tab": void;
+  readonly "vfs-snapshot": AppVfsPersonResult<VfsSnapshot>;
+  readonly "vfs-recent-deletes": AppVfsPersonResult<VfsDeletedEntry[]>;
+  readonly "vfs-read": AppVfsPersonResult<VfsReadResult>;
+  readonly "vfs-history": AppVfsPersonResult<VfsRevision[]>;
+  readonly "vfs-apply": AppVfsPersonResult<VfsApplyResult>;
+  readonly "vfs-export": AppVfsExportResult;
+  readonly "migration-status": AppMigrationStatus;
+  readonly "migration-run": MigrationDryRunResult | MigrationApplyResult;
+  readonly "migration-restore-checkpoint": RestoreCheckpointResult;
+  readonly "migration-delete-checkpoint": DeleteCheckpointResult;
+  readonly "migration-revert-code": RevertMatchedCodeResult;
+  readonly "migration-staging-start": StagingActionResult;
+  readonly "migration-staging-read": AppVfsPersonResult<VfsReadResult>;
+  readonly "migration-staging-apply": StagingActionResult;
+  readonly "migration-staging-discard": StagingActionResult;
+  readonly "webmcp-tools": void;
+  readonly "drive-result": void;
+  readonly "drive-confirm-state": void;
+  readonly "drive-stop": boolean;
+  readonly "drive-trace-read": AppLiveDriveTraceEntry[];
+  readonly "drive-trace-clear": void;
+  readonly "ai-abort": boolean;
+};
+
+export type AppEvent =
+  | ({ readonly type: "capabilities-changed" } & AppCapabilityChangedEvent)
+  | { readonly type: "capability-log-entry"; readonly entry: AppCapabilityLogEntry }
+  | ({ readonly type: "vfs-changed" } & AppVfsChangedEvent)
+  | ({ readonly type: "vfs-deleted-changed" } & AppVfsDeletedChangedEvent)
+  | ({ readonly type: "github-workspace-changed" } & AppGitHubWorkspaceChangedEvent)
+  | ({ readonly type: "migration-changed" } & AppMigrationChangedEvent)
+  | ({ readonly type: "drive-command" } & AppDriveCommandEvent)
+  | ({ readonly type: "drive-abort" } & AppDriveAbortEvent)
+  | ({ readonly type: "drive-state" } & AppDriveStateEvent)
+  | { readonly type: "drive-trace"; readonly entry: AppLiveDriveTraceEntry }
+  | ({ readonly type: "ai-stream" } & AppAiEventEnvelope);

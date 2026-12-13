@@ -21,58 +21,12 @@ import type { Tab, Workspace } from "./workspace/contract.ts";
 import type { SketchpadDraft } from "./plugins/sketchpad/contract.ts";
 import type { CreateAppRequest, PromotePrototypeRequest } from "./plugins/app/contract.ts";
 import type {
-  AbortAppAiRunRequest,
-  AppAiEventEnvelope,
-  AppCapabilitiesSnapshot,
-  AppCapabilityChangedEvent,
-  AppCapabilityLogEntry,
-  AppDriveAbortEvent,
-  AppDriveCommandEvent,
-  AppDriveStateEvent,
-  AppGitHubWorkspaceChangedEvent,
-  AppLiveDriveConfirmStateRequest,
-  AppLiveDriveResultRequest,
-  AppLiveDriveTraceEntry,
-  AppVfsApplyRequest,
-  AppVfsChangedEvent,
-  AppVfsDeletedChangedEvent,
-  AppVfsExportRequest,
-  AppVfsExportResult,
-  AppVfsHistoryRequest,
-  AppVfsPersonResult,
-  AppVfsReadRequest,
-  ConfirmAppCapabilityRequest,
+  AppCommand,
+  AppCommandResultMap,
+  AppEvent,
   InvokeAppCapabilityRequest,
   InvokeAppCapabilityResult,
-  ReadAppCapabilityLogRequest,
-  RegisterAppFrameRequest,
-  ReportAppWebMcpToolsRequest,
-  SetAppCapabilityRequest,
-  SetAppCapabilityResult,
-  SetAppTabActiveRequest,
-  UnregisterAppFrameRequest,
 } from "./capabilities/contract.ts";
-import type {
-  AppDeleteCheckpointRequest,
-  AppMigrationChangedEvent,
-  AppMigrationRunRequest,
-  AppMigrationStatus,
-  AppRestoreCheckpointRequest,
-  AppStagingReadRequest,
-  DeleteCheckpointResult,
-  MigrationApplyResult,
-  MigrationDryRunResult,
-  RestoreCheckpointResult,
-  RevertMatchedCodeResult,
-  StagingActionResult,
-} from "./capabilities/migrations/contract.ts";
-import type {
-  VfsApplyResult,
-  VfsDeletedEntry,
-  VfsReadResult,
-  VfsRevision,
-  VfsSnapshot,
-} from "./capabilities/vfs/types.ts";
 import type {
   CanvasChange,
   CanvasChanged,
@@ -345,57 +299,11 @@ export type ScopeBridge = {
   createApp: (input: CreateAppRequest) => Promise<Tab>;
   /** Atomically copies a Canvas prototype card and its visible chat history into a new app tab. */
   promotePrototypeToApp: (input: PromotePrototypeRequest) => Promise<Tab>;
-  appCapabilities: (tabId: string) => Promise<AppCapabilitiesSnapshot>;
-  setAppCapability: (input: SetAppCapabilityRequest) => Promise<SetAppCapabilityResult>;
-  appCapabilityLog: (input: ReadAppCapabilityLogRequest) => Promise<AppCapabilityLogEntry[]>;
-  registerAppFrame: (input: RegisterAppFrameRequest) => Promise<void>;
-  unregisterAppFrame: (input: UnregisterAppFrameRequest) => Promise<void>;
-  invokeAppCapability: (input: InvokeAppCapabilityRequest) => Promise<InvokeAppCapabilityResult>;
-  confirmAppCapability: (input: ConfirmAppCapabilityRequest) => Promise<InvokeAppCapabilityResult>;
-  onAppCapabilitiesChanged: (listener: (event: AppCapabilityChangedEvent) => void) => () => void;
-  onAppCapabilityLogEntry: (listener: (entry: AppCapabilityLogEntry) => void) => () => void;
-  onAppVfsChanged: (listener: (event: AppVfsChangedEvent) => void) => () => void;
-  onAppVfsDeletedChanged: (listener: (event: AppVfsDeletedChangedEvent) => void) => () => void;
-  onAppGitHubWorkspaceChanged: (
-    listener: (event: AppGitHubWorkspaceChangedEvent) => void,
-  ) => () => void;
-  appVfsSnapshot: (tabId: string) => Promise<AppVfsPersonResult<VfsSnapshot>>;
-  appVfsRecentDeletes: (tabId: string) => Promise<AppVfsPersonResult<VfsDeletedEntry[]>>;
-  appVfsRead: (input: AppVfsReadRequest) => Promise<AppVfsPersonResult<VfsReadResult>>;
-  appVfsHistory: (input: AppVfsHistoryRequest) => Promise<AppVfsPersonResult<VfsRevision[]>>;
-  appVfsApply: (input: AppVfsApplyRequest) => Promise<AppVfsPersonResult<VfsApplyResult>>;
-  appVfsExport: (input: AppVfsExportRequest) => Promise<AppVfsExportResult>;
-  appMigrationStatus: (tabId: string) => Promise<AppMigrationStatus>;
-  appMigrationRun: (
-    input: AppMigrationRunRequest,
-  ) => Promise<MigrationDryRunResult | MigrationApplyResult>;
-  appMigrationRestoreCheckpoint: (
-    input: AppRestoreCheckpointRequest,
-  ) => Promise<RestoreCheckpointResult>;
-  appMigrationDeleteCheckpoint: (
-    input: AppDeleteCheckpointRequest,
-  ) => Promise<DeleteCheckpointResult>;
-  appMigrationRevertCode: (tabId: string) => Promise<RevertMatchedCodeResult>;
-  appMigrationStagingStart: (tabId: string) => Promise<StagingActionResult>;
-  appMigrationStagingRead: (
-    input: AppStagingReadRequest,
-  ) => Promise<AppVfsPersonResult<VfsReadResult>>;
-  appMigrationStagingApply: (tabId: string) => Promise<StagingActionResult>;
-  appMigrationStagingDiscard: (tabId: string) => Promise<StagingActionResult>;
-  onAppMigrationChanged: (listener: (event: AppMigrationChangedEvent) => void) => () => void;
-  reportAppWebMcpTools: (input: ReportAppWebMcpToolsRequest) => Promise<void>;
-  sendAppDriveResult: (input: AppLiveDriveResultRequest) => Promise<void>;
-  setAppDriveConfirmState: (input: AppLiveDriveConfirmStateRequest) => Promise<void>;
-  stopAppDrive: (tabId: string) => Promise<boolean>;
-  appDriveTrace: (tabId: string) => Promise<AppLiveDriveTraceEntry[]>;
-  clearAppDriveTrace: (tabId: string) => Promise<void>;
-  onAppDriveCommand: (listener: (event: AppDriveCommandEvent) => void) => () => void;
-  onAppDriveAbort: (listener: (event: AppDriveAbortEvent) => void) => () => void;
-  onAppDriveState: (listener: (event: AppDriveStateEvent) => void) => () => void;
-  onAppDriveTrace: (listener: (entry: AppLiveDriveTraceEntry) => void) => () => void;
-  abortAppAiRun: (input: AbortAppAiRunRequest) => Promise<boolean>;
-  setAppTabActive: (input: SetAppTabActiveRequest) => Promise<void>;
-  onAppAiEvent: (listener: (envelope: AppAiEventEnvelope) => void) => () => void;
+  app: {
+    command: <C extends AppCommand>(input: C) => Promise<AppCommandResultMap[C["action"]]>;
+    onEvent: (listener: (event: AppEvent) => void) => () => void;
+    invokeCapability: (input: InvokeAppCapabilityRequest) => Promise<InvokeAppCapabilityResult>;
+  };
   canvasRead: (tabId: string) => Promise<CanvasSnapshot | null>;
   canvasChange: (change: CanvasChange) => Promise<CanvasWriteResult>;
   /** Undoes or redoes the person's own latest step on the board or in one card. */

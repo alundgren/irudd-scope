@@ -6,6 +6,7 @@ import { assemblePrototypeHtml, prototypeParts } from "../../prototype/assemble.
 import { CURRENT_API, MIN_SUPPORTED_API, missingMigrationSteps } from "../../prototype/contract.ts";
 import { PROTOTYPE_ASSETS } from "../../prototype/frame.ts";
 import type { Workspace } from "../../workspace/contract.ts";
+import { sendAppEvent } from "../app-events.ts";
 import {
   AppAgentTurnTracker,
   evaluateAppCompatibility,
@@ -144,10 +145,7 @@ export class AppMigrationService {
 
   private emitChanged(tabId: string): void {
     this.deps.onChanged?.(tabId);
-    const win = this.deps.window;
-    if (win && !win.isDestroyed()) {
-      win.webContents.send("scope:app-migration-changed", { tabId });
-    }
+    sendAppEvent(this.deps.window, { type: "migration-changed", tabId });
   }
 
   private emitCanvasChanged(tabId: string, cardId: string, version: number): void {

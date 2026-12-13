@@ -2,19 +2,13 @@ import { promptsTabState } from "../plugins/prompts/contract.ts";
 import { memoryTabState } from "../plugins/memory/contract.ts";
 import { sketchpadTabState } from "../plugins/sketchpad/contract.ts";
 import { CANVAS_TAB_TYPE, canvasTabState } from "../plugins/canvas/contract.ts";
-import { APP_TAB_TYPE, AppTabState } from "../plugins/app/contract.ts";
 import { harnessesTabState } from "../plugins/harnesses/contract.ts";
 import { sessionsTabState } from "../plugins/sessions/contract.ts";
-import { Schema } from "effect";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AppWindow,
   BookOpen,
-  Pencil,
   PencilLine,
-  Play,
-  Shield,
-  Terminal,
   Download,
   Maximize2,
   Minimize2,
@@ -64,80 +58,11 @@ import { WorkspaceNavigationContext } from "./navigation-context.ts";
 import { flushWorkspace } from "./persistence.ts";
 import { PresentationPointer } from "./presentation-pointer.tsx";
 import { observeFrameKeyboard } from "./frame-documents.ts";
+import type { TabCommand } from "../plugins/api.ts";
 import { canTrashTab, isAlwaysPermanentTab } from "../plugins/registry.ts";
 import { pluginForArtifact, tabArtifactId } from "../plugins/registry.renderer.ts";
 
 type FullscreenMode = "edit" | "view" | "present";
-
-function appModeAction(
-  tab: Tab | undefined,
-  consoleOpen: boolean,
-  viewing: boolean,
-  onSwitch: (id: string, state: AppTabState) => void,
-  onCloseSearch: () => void,
-) {
-  if (tab?.type !== APP_TAB_TYPE) return [];
-  try {
-    const state = Schema.decodeUnknownSync(AppTabState)(tab.state);
-    const editing = state.data.mode === "edit";
-    return [
-      {
-        id: "app-mode",
-        title: editing ? "Use app" : "Edit app",
-        keywords: "app mode edit use build preview chat",
-        icon: editing ? Play : Pencil,
-        onSelect: () => {
-          onCloseSearch();
-          onSwitch(tab.id, {
-            version: 1,
-            data: { ...state.data, mode: editing ? "use" : "edit" },
-          });
-        },
-      },
-      {
-        id: "app-capabilities",
-        title: "App capabilities",
-        keywords: "app capabilities permissions external links windows grants",
-        icon: Shield,
-        onSelect: () => {
-          onCloseSearch();
-          if (!editing) {
-            onSwitch(tab.id, {
-              version: 1,
-              data: { ...state.data, mode: "edit" },
-            });
-          }
-          requestAnimationFrame(() => {
-            window.dispatchEvent(
-              new CustomEvent("scope:app-open-capabilities", { detail: { tabId: tab.id } }),
-            );
-          });
-        },
-      },
-      ...(!viewing
-        ? [
-            {
-              id: "app-console",
-              title: consoleOpen ? "Close Console" : "Open Console",
-              keywords: "app debug console activity ledger logs vfs files errors inspector ui",
-              icon: Terminal,
-              pressed: consoleOpen,
-              onSelect: () => {
-                onCloseSearch();
-                window.dispatchEvent(
-                  new CustomEvent("scope:app-toggle-console", {
-                    detail: { tabId: tab.id, open: !consoleOpen },
-                  }),
-                );
-              },
-            },
-          ]
-        : []),
-    ];
-  } catch {
-    return [];
-  }
-}
 
 export function App({ initialSettings }: { initialSettings: SettingsView | undefined }) {
   const [preferences, setPreferences] = useState(initialSettings);
@@ -150,23 +75,22 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   const [fullscreenMode, setFullscreenMode] = useState<FullscreenMode>("edit");
   const [details, setDetails] = useState(false);
   const [error, setError] = useState("");
-  const [openAppConsoles, setOpenAppConsoles] = useState<ReadonlySet<string>>(() => new Set());
-  useEffect(() => {
-    const onConsoleState = (event: Event) => {
-      const detail = (event as CustomEvent<{ tabId?: string; open?: boolean }>).detail;
-      if (!detail?.tabId || typeof detail.open !== "boolean") return;
-      const { tabId, open } = detail;
-      setOpenAppConsoles((prev) => {
-        const has = prev.has(tabId);
-        if (open === has) return prev;
-        const next = new Set(prev);
-        if (open) next.add(tabId);
-        else next.delete(tabId);
+  const [tabCommands, setTabCommands] = useState<ReadonlyMap<string, readonly TabCommand[]>>(
+    () => new Map(),
+  );
+  const updateTabCommands = useCallback((id: string, commands: readonly TabCommand[]) => {
+    setTabCommands((prev) => {
+      if (commands.length === 0) {
+        if (!prev.has(id)) return prev;
+        const next = new Map(prev);
+        next.delete(id);
         return next;
-      });
-    };
-    window.addEventListener("scope:app-console-state", onConsoleState);
-    return () => window.removeEventListener("scope:app-console-state", onConsoleState);
+      }
+      if (prev.get(id) === commands) return prev;
+      const next = new Map(prev);
+      next.set(id, commands);
+      return next;
+    });
   }, []);
   useEffect(
     () =>
@@ -675,6 +599,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                   updateTitle={(id, title) => updateTab(id, { title })}
                   escapes={escapes.current}
                   updateOverlayPosition={updateOverlayPosition}
+                  updateTabCommands={updateTabCommands}
                   onClose={(id) => void close(id)}
                   focus={focus && id === workspace.selected}
                   viewing={viewing && id === workspace.selected}
@@ -830,13 +755,13 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                         },
                       ]
                     : []),
-                  ...appModeAction(
-                    active,
-                    openAppConsoles.has(active.id),
-                    viewing,
-                    (id, nextState) => updateState(id, nextState),
-                    () => setSearch(false),
-                  ),
+                  ...(tabCommands.get(active.id) ?? []).map((command) => ({
+                    ...command,
+                    onSelect: () => {
+                      setSearch(false);
+                      command.onSelect();
+                    },
+                  })),
                   ...(!activeAlwaysPermanent
                     ? [
                         {

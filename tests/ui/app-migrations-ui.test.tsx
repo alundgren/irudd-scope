@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { settle } from "@ui-sdk/core/testing";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import type { AppCommand } from "../../apps/desktop/src/capabilities/contract.ts";
 import type { AppMigrationStatus } from "../../apps/desktop/src/capabilities/migrations/contract.ts";
 import type {
   CanvasChanged,
@@ -86,6 +87,7 @@ function makeTabContext(): TabContext {
     rename: () => {},
     close: () => {},
     onEscape: () => () => {},
+    setTabCommands: () => {},
   };
 }
 
@@ -157,27 +159,31 @@ describe("AppView migration safety gates, revert, checkpoint delete, and prefill
         }),
         chatLayout: vi.fn().mockResolvedValue(undefined),
         chatPrefill: vi.fn().mockResolvedValue(undefined),
-        appCapabilities: vi.fn().mockResolvedValue({
-          tabId: TAB_ID,
-          grants: {
-            "external-links": { enabled: true, config: {}, updatedAt: null },
-            windows: { enabled: true, config: {}, updatedAt: null },
-            vfs: { enabled: true, config: {}, updatedAt: null },
-            "github-workspace": { enabled: false, config: {}, updatedAt: null },
-          },
-        }),
-        setAppCapability: vi.fn(),
-        appCapabilityLog: vi.fn().mockResolvedValue([]),
-        onAppCapabilityLogEntry: vi.fn(() => () => {}),
-        registerAppFrame: vi.fn().mockResolvedValue(undefined),
-        unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
-        invokeAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
-        confirmAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
-        onAppCapabilitiesChanged: vi.fn(() => () => {}),
-        onAppVfsChanged: vi.fn(() => () => {}),
-        onAppVfsDeletedChanged: vi.fn(() => () => {}),
-        appMigrationStatus,
-        onAppMigrationChanged: vi.fn(() => () => {}),
+        app: {
+          command: vi.fn((cmd: AppCommand) => {
+            switch (cmd.action) {
+              case "capabilities-read":
+                return Promise.resolve({
+                  tabId: TAB_ID,
+                  grants: {
+                    "external-links": { enabled: true, config: {}, updatedAt: null },
+                    windows: { enabled: true, config: {}, updatedAt: null },
+                    vfs: { enabled: true, config: {}, updatedAt: null },
+                    "github-workspace": { enabled: false, config: {}, updatedAt: null },
+                  },
+                });
+              case "capability-log":
+              case "drive-trace-read":
+                return Promise.resolve([]);
+              case "migration-status":
+                return appMigrationStatus();
+              default:
+                return Promise.resolve(undefined);
+            }
+          }),
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
+        },
       },
     });
 
@@ -306,41 +312,57 @@ describe("AppView migration safety gates, revert, checkpoint delete, and prefill
         onCanvasChanged: vi.fn(() => () => {}),
         chatLayout: vi.fn().mockResolvedValue(undefined),
         chatPrefill,
-        appCapabilities: vi.fn().mockResolvedValue({
-          tabId: TAB_ID,
-          grants: {
-            "external-links": { enabled: true, config: {}, updatedAt: null },
-            windows: { enabled: true, config: {}, updatedAt: null },
-            vfs: { enabled: true, config: {}, updatedAt: null },
-            "github-workspace": { enabled: false, config: {}, updatedAt: null },
-          },
-        }),
-        setAppCapability: vi.fn(),
-        appCapabilityLog: vi.fn().mockResolvedValue([]),
-        onAppCapabilityLogEntry: vi.fn(() => () => {}),
-        registerAppFrame: vi.fn().mockResolvedValue(undefined),
-        unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
-        invokeAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
-        confirmAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
-        onAppCapabilitiesChanged: vi.fn(() => () => {}),
-        onAppVfsChanged: vi.fn(() => () => {}),
-        onAppVfsDeletedChanged: vi.fn(() => () => {}),
-        appVfsSnapshot: vi.fn().mockResolvedValue({ ok: true, result: { seq: 0, entries: [] } }),
-        appVfsRecentDeletes: vi.fn().mockResolvedValue({ ok: true, result: [] }),
-        appMigrationStatus: vi.fn(async () => currentStatus),
-        appMigrationRun: vi.fn().mockResolvedValue({
-          ok: false,
-          fromVersion: 1,
-          toVersion: 2,
-          phase: "migrate",
-          failedStep: 2,
-          error: hugeError,
-          durationMs: 10,
-        }),
-        appMigrationRevertCode,
-        appMigrationRestoreCheckpoint,
-        appMigrationDeleteCheckpoint,
-        onAppMigrationChanged: vi.fn(() => () => {}),
+        app: {
+          command: vi.fn(async (cmd: AppCommand) => {
+            switch (cmd.action) {
+              case "capabilities-read":
+                return {
+                  tabId: TAB_ID,
+                  grants: {
+                    "external-links": { enabled: true, config: {}, updatedAt: null },
+                    windows: { enabled: true, config: {}, updatedAt: null },
+                    vfs: { enabled: true, config: {}, updatedAt: null },
+                    "github-workspace": { enabled: false, config: {}, updatedAt: null },
+                  },
+                };
+              case "capability-log":
+              case "drive-trace-read":
+                return [];
+              case "vfs-snapshot":
+                return { ok: true, result: { seq: 0, entries: [] } };
+              case "vfs-recent-deletes":
+                return { ok: true, result: [] };
+              case "migration-status":
+                return currentStatus;
+              case "migration-run":
+                return {
+                  ok: false,
+                  fromVersion: 1,
+                  toVersion: 2,
+                  phase: "migrate",
+                  failedStep: 2,
+                  error: hugeError,
+                  durationMs: 10,
+                };
+              case "migration-revert-code":
+                return appMigrationRevertCode(cmd.tabId);
+              case "migration-restore-checkpoint":
+                return appMigrationRestoreCheckpoint({
+                  tabId: cmd.tabId,
+                  checkpointId: cmd.checkpointId,
+                });
+              case "migration-delete-checkpoint":
+                return appMigrationDeleteCheckpoint({
+                  tabId: cmd.tabId,
+                  checkpointId: cmd.checkpointId,
+                });
+              default:
+                return undefined;
+            }
+          }),
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
+        },
       },
     });
 
