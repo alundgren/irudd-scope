@@ -17,6 +17,8 @@ export const MAX_SPEND_CAP_USD = 1000;
 
 export const DEFAULT_AI_MAX_STEPS = 8;
 export const MAX_AI_STEPS = 16;
+export const DEFAULT_AI_MAX_TOKENS = 4096;
+export const MAX_AI_TOOL_CALLS_PER_STEP = 16;
 export const AI_TOOL_TIMEOUT_MS = 30_000;
 export const MAX_AI_TOOLS = 48;
 export const MAX_AI_MESSAGES = 64;

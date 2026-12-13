@@ -168,10 +168,12 @@ export function useAppCapabilitiesHost({
   tabId,
   mainFrame,
   mainChannel,
+  mainFrameMounted = true,
 }: {
   tabId: string;
   mainFrame: RefObject<HTMLIFrameElement | null>;
   mainChannel: string;
+  mainFrameMounted?: boolean;
 }) {
   const [snapshot, setSnapshot] = useState<AppCapabilitiesSnapshot | null>(null);
   const [windows, setWindows] = useState<AppFloatingWindow[]>([]);
@@ -488,6 +490,10 @@ export function useAppCapabilitiesHost({
   }, [tabId, applySnapshot]);
 
   useEffect(() => {
+    if (!mainFrameMounted) {
+      closeAllWindows();
+      return;
+    }
     const entry: FrameEntry = {
       windowId: "main",
       channel: mainChannel,
@@ -504,7 +510,7 @@ export function useAppCapabilitiesHost({
       pendingSnapshotsRef.current.clear();
       void window.scope.unregisterAppFrame({ tabId, channel: mainChannel }).catch(() => {});
     };
-  }, [tabId, mainChannel, mainFrame]);
+  }, [tabId, mainChannel, mainFrame, mainFrameMounted, closeAllWindows]);
 
   useEffect(() => {
     return () => {

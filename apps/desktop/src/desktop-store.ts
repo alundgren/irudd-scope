@@ -291,6 +291,10 @@ export class DesktopStore {
             ) STRICT`;
             yield* sql`CREATE INDEX IF NOT EXISTS app_ai_spend_day_tab_idx
               ON app_ai_spend(day_utc, tab_id)`;
+            const spendCutoffDayUtc = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
+              .toISOString()
+              .slice(0, 10);
+            yield* sql`DELETE FROM app_ai_spend WHERE day_utc < ${spendCutoffDayUtc}`;
             // Tabs shared by another desktop, their unsent input and the pairing
             // records were removed with guest sharing.
             yield* sql`DROP TABLE IF EXISTS guest_tabs`;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
+  Copy,
   Download,
   File,
   FilePlus,
@@ -17,6 +18,11 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
+import type {
+  AppCheckpointSummary,
+  AppMigrationStatus,
+  MigrationDryRunResult,
+} from "../../capabilities/migrations/contract.ts";
 import { joinPath, parentPath } from "../../capabilities/vfs/paths.ts";
 import type {
   VfsDeletedEntry,
@@ -38,6 +44,7 @@ import {
   vfsPreviewKind,
   vfsPreviewReadLimit,
 } from "./debug-console-model.ts";
+import { DiffPathList, formatDiffSummary } from "./migration-banner.tsx";
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -62,11 +69,39 @@ type FilePreviewState =
 
 type CreateMode = "file" | "folder" | null;
 
-export function ConsoleFilesTab({ tabId }: { tabId: string }) {
+export function ConsoleFilesTab({
+  tabId,
+  migrationStatus = null,
+  dryRunResult = null,
+  migrationBusy = false,
+  onStartStaging,
+  onApplyStaging,
+  onDiscardStaging,
+  onRequestRestoreCheckpoint,
+  onRequestDeleteCheckpoint,
+}: {
+  tabId: string;
+  migrationStatus?: AppMigrationStatus | null;
+  dryRunResult?: Extract<MigrationDryRunResult, { ok: true }> | null;
+  migrationBusy?: boolean;
+  onStartStaging?: () => void;
+  onApplyStaging?: () => void;
+  onDiscardStaging?: () => void;
+  onRequestRestoreCheckpoint?: (checkpoint: AppCheckpointSummary) => void;
+  onRequestDeleteCheckpoint?: (checkpoint: AppCheckpointSummary) => void;
+}) {
   const [snapshot, setSnapshot] = useState<VfsSnapshot>({ seq: 0, entries: [] });
   const [recentDeletes, setRecentDeletes] = useState<VfsDeletedEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [treeError, setTreeError] = useState("");
+  const [viewingStaging, setViewingStaging] = useState(false);
+  const staging = migrationStatus?.staging ?? null;
+  const showingStaging = Boolean(staging?.active && viewingStaging);
+
+  useEffect(() => {
+    if (staging?.active) setViewingStaging(true);
+    else setViewingStaging(false);
+  }, [staging?.active]);
   const [actionNotice, setActionNotice] = useState<{
     readonly kind: "failure" | "warning" | "info";
     readonly text: string;
@@ -99,9 +134,13 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
   const [historyItems, setHistoryItems] = useState<VfsRevision[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
+  const activeEntries = useMemo(
+    () => (showingStaging && staging ? staging.entries : snapshot.entries),
+    [showingStaging, staging, snapshot.entries],
+  );
   const selectedEntry = useMemo(
-    () => snapshot.entries.find((entry) => entry.id === selectedId) ?? null,
-    [snapshot.entries, selectedId],
+    () => activeEntries.find((entry) => entry.id === selectedId) ?? null,
+    [activeEntries, selectedId],
   );
   const snapshotRef = useRef<VfsSnapshot>({ seq: 0, entries: [] });
   const activeTabIdRef = useRef(tabId);
@@ -163,7 +202,9 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
         return;
       }
       setPreview({ status: "loading" });
-      const result = await window.scope.appVfsRead({ tabId, ref: { id: entry.id }, limit });
+      const result = showingStaging
+        ? await window.scope.appMigrationStagingRead({ tabId, ref: { id: entry.id }, limit })
+        : await window.scope.appVfsRead({ tabId, ref: { id: entry.id }, limit });
       if (gen !== loadGenRef.current || activeTabIdRef.current !== tabId) return;
       if (!result.ok) {
         if (result.code === "FileTooLarge") {
@@ -190,7 +231,7 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
         },
       });
     },
-    [tabId],
+    [tabId, showingStaging],
   );
 
   const loadHistory = useCallback(
@@ -343,21 +384,21 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
   }, [historyOpen, selectedEntry?.id, loadHistory]);
 
   const visibleRows = useMemo(
-    () => buildVisibleVfsRows(snapshot.entries, collapsed),
-    [snapshot.entries, collapsed],
+    () => buildVisibleVfsRows(activeEntries, collapsed),
+    [activeEntries, collapsed],
   );
 
   const stats = useMemo(() => {
     let files = 0;
     let bytes = 0;
-    for (const entry of snapshot.entries) {
+    for (const entry of activeEntries) {
       if (!entry.folder) {
         files += 1;
         bytes += entry.size;
       }
     }
     return { files, bytes };
-  }, [snapshot.entries]);
+  }, [activeEntries]);
 
   const baseDirForCreate = useMemo(() => {
     if (!selectedEntry) return "/";
@@ -641,7 +682,7 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
           <Button
             size="xs"
             variant="ghost"
-            disabled={busy}
+            disabled={busy || showingStaging}
             onClick={() => {
               setCreateMode("file");
               setCreateName("");
@@ -653,7 +694,7 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
           <Button
             size="xs"
             variant="ghost"
-            disabled={busy}
+            disabled={busy || showingStaging}
             onClick={() => {
               setCreateMode("folder");
               setCreateName("");
@@ -662,6 +703,18 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
           >
             <FolderPlus aria-hidden="true" /> New folder
           </Button>
+          {staging?.active && (
+            <Button
+              size="xs"
+              variant={showingStaging ? "secondary" : "outline"}
+              onClick={() => {
+                setSelectedId(null);
+                setViewingStaging((prev) => !prev);
+              }}
+            >
+              {showingStaging ? "Staging copy" : "Live files"}
+            </Button>
+          )}
           <span className="app-console-vfs-usage fm-mono">
             {stats.files} {stats.files === 1 ? "file" : "files"} · {formatByteSize(stats.bytes)}
           </span>
@@ -768,6 +821,72 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
           )}
         </div>
 
+        <section className="app-console-vfs-checkpoints" aria-label="Migration checkpoints">
+          <header className="app-console-section-head">
+            <span className="app-console-section-title">
+              Checkpoints ({migrationStatus?.checkpoints.length ?? 0})
+            </span>
+            {!staging?.active && onStartStaging && (
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={busy || migrationBusy}
+                onClick={onStartStaging}
+              >
+                <Copy aria-hidden="true" /> Copy for agent
+              </Button>
+            )}
+          </header>
+          {!migrationStatus || migrationStatus.checkpoints.length === 0 ? (
+            <p className="app-console-deleted-empty">
+              No checkpoints saved yet. Data migrations save paired snapshots automatically.
+            </p>
+          ) : (
+            <ul className="app-console-deleted-list" data-testid="console-checkpoints-list">
+              {migrationStatus.checkpoints.map((cp) => (
+                <li key={cp.id} className="app-console-deleted-row">
+                  <div className="app-console-deleted-meta">
+                    <span className="app-console-deleted-path" title={cp.label}>
+                      {cp.label}
+                    </span>
+                    <span className="app-console-deleted-sub fm-mono">
+                      data v{cp.dataVersion} · {cp.fileCount}{" "}
+                      {cp.fileCount === 1 ? "file" : "files"} · {formatTimestamp(cp.createdAt)}
+                    </span>
+                  </div>
+                  {(onRequestRestoreCheckpoint || onRequestDeleteCheckpoint) && (
+                    <div className="app-console-checkpoint-actions">
+                      {onRequestRestoreCheckpoint && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={busy || migrationBusy}
+                          aria-label={`Restore checkpoint ${cp.label}`}
+                          onClick={() => onRequestRestoreCheckpoint(cp)}
+                        >
+                          <RotateCcw aria-hidden="true" /> Restore
+                        </Button>
+                      )}
+                      {onRequestDeleteCheckpoint && (
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          disabled={busy || migrationBusy}
+                          aria-label={`Delete checkpoint ${cp.label}`}
+                          title="Delete checkpoint"
+                          onClick={() => onRequestDeleteCheckpoint(cp)}
+                        >
+                          <Trash2 aria-hidden="true" />
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
         <section className="app-console-vfs-deleted" aria-label="Recently deleted files">
           <header className="app-console-section-head">
             <span className="app-console-section-title">
@@ -806,6 +925,54 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
       </div>
 
       <div className="app-console-vfs-detail">
+        {staging?.active && (
+          <div className="app-console-staging-panel" data-testid="console-staging-diff">
+            <div className="app-console-staging-head">
+              <span className="app-console-staging-badge">Staging migration copy</span>
+              <span className="app-console-staging-summary fm-mono">
+                {formatDiffSummary(staging.diff)}
+              </span>
+              <div className="app-console-staging-actions">
+                {onApplyStaging && (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    disabled={busy || migrationBusy}
+                    onClick={onApplyStaging}
+                  >
+                    Apply migration copy
+                  </Button>
+                )}
+                {onDiscardStaging && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busy || migrationBusy}
+                    onClick={onDiscardStaging}
+                  >
+                    Discard copy
+                  </Button>
+                )}
+              </div>
+            </div>
+            <DiffPathList diff={staging.diff} maxItems={10} />
+          </div>
+        )}
+
+        {dryRunResult && !staging?.active && (
+          <div className="app-console-staging-panel" data-testid="console-dry-run-diff">
+            <div className="app-console-staging-head">
+              <span className="app-console-staging-badge">
+                Dry run (v{dryRunResult.fromVersion} → v{dryRunResult.toVersion})
+              </span>
+              <span className="app-console-staging-summary fm-mono">
+                Smoke-boot OK · {formatDiffSummary(dryRunResult.diff)}
+              </span>
+            </div>
+            <DiffPathList diff={dryRunResult.diff} maxItems={10} />
+          </div>
+        )}
+
         {actionNotice && (
           <div
             className={`fm-notice ${
@@ -880,7 +1047,8 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
                 )}
               </div>
               <div className="app-console-vfs-toolbar">
-                {!selectedEntry.folder &&
+                {!showingStaging &&
+                  !selectedEntry.folder &&
                   !editing &&
                   preview.status === "loaded" &&
                   preview.editable && (
@@ -888,7 +1056,7 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
                       <Pencil aria-hidden="true" /> Edit
                     </Button>
                   )}
-                {editing && (
+                {!showingStaging && editing && (
                   <>
                     <Button size="xs" disabled={busy} onClick={() => void handleSaveEdit()}>
                       <Save aria-hidden="true" /> Save
@@ -908,18 +1076,20 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
                     </Button>
                   </>
                 )}
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => {
-                    setRenaming(true);
-                    setRenameValue(selectedEntry.name);
-                  }}
-                >
-                  Rename
-                </Button>
-                {!selectedEntry.folder && (
+                {!showingStaging && (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      setRenaming(true);
+                      setRenameValue(selectedEntry.name);
+                    }}
+                  >
+                    Rename
+                  </Button>
+                )}
+                {!showingStaging && !selectedEntry.folder && (
                   <Button
                     size="xs"
                     variant="ghost"
@@ -929,27 +1099,31 @@ export function ConsoleFilesTab({ tabId }: { tabId: string }) {
                     <Download aria-hidden="true" /> Export
                   </Button>
                 )}
-                <Button
-                  size="xs"
-                  variant={historyOpen ? "default" : "ghost"}
-                  aria-pressed={historyOpen}
-                  onClick={() => {
-                    const next = !historyOpen;
-                    setHistoryOpen(next);
-                    if (next) void loadHistory(selectedEntry.id);
-                  }}
-                >
-                  <History aria-hidden="true" /> History
-                </Button>
-                <Button
-                  size="xs"
-                  variant="destructive"
-                  disabled={busy}
-                  aria-label={`Delete ${selectedEntry.path}`}
-                  onClick={() => void handleDeleteSelected()}
-                >
-                  <Trash2 aria-hidden="true" /> Delete
-                </Button>
+                {!showingStaging && (
+                  <Button
+                    size="xs"
+                    variant={historyOpen ? "default" : "ghost"}
+                    aria-pressed={historyOpen}
+                    onClick={() => {
+                      const next = !historyOpen;
+                      setHistoryOpen(next);
+                      if (next) void loadHistory(selectedEntry.id);
+                    }}
+                  >
+                    <History aria-hidden="true" /> History
+                  </Button>
+                )}
+                {!showingStaging && (
+                  <Button
+                    size="xs"
+                    variant="destructive"
+                    disabled={busy}
+                    aria-label={`Delete ${selectedEntry.path}`}
+                    onClick={() => void handleDeleteSelected()}
+                  >
+                    <Trash2 aria-hidden="true" /> Delete
+                  </Button>
+                )}
               </div>
             </header>
 

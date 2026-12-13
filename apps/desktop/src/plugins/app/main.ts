@@ -21,6 +21,15 @@ import {
   UnregisterAppFrameRequest,
 } from "../../capabilities/contract.ts";
 import type { GitHubWorkspaceSync } from "../../capabilities/github-workspace/sync.ts";
+import {
+  AppDeleteCheckpointRequest,
+  AppMigrationRunRequest,
+  AppMigrationTabRequest,
+  AppRestoreCheckpointRequest,
+  AppStagingReadRequest,
+} from "../../capabilities/migrations/contract.ts";
+import { createElectronMigrationExecutor } from "../../capabilities/migrations/runner.ts";
+import { AppMigrationService } from "../../capabilities/migrations/service.ts";
 import { AppCapabilitiesService } from "../../capabilities/service.ts";
 import type { MainPluginContext } from "../main-api.ts";
 import { CreateAppRequest, PromotePrototypeRequest } from "./contract.ts";
@@ -35,6 +44,12 @@ export function registerAppIpc(
     store,
     workspace,
     githubWorkspaceSync: options?.githubWorkspaceSync,
+  });
+  const migrations = new AppMigrationService({
+    window,
+    artifacts,
+    workspace,
+    executor: createElectronMigrationExecutor(),
   });
 
   handle("scope:create-app", (input) => lifecycle.createAppTab(decode(CreateAppRequest, input)));
@@ -81,6 +96,37 @@ export function registerAppIpc(
   handle("scope:app-vfs-export", (input) =>
     capabilities.personVfsExport(decode(AppVfsExportRequest, input)),
   );
+  handle("scope:app-migration-status", (input) =>
+    migrations.getStatus(decode(AppMigrationTabRequest, input).tabId),
+  );
+  handle("scope:app-migration-run", (input) => {
+    const parsed = decode(AppMigrationRunRequest, input);
+    return migrations.runMigration(parsed.tabId, { dryRun: parsed.dryRun });
+  });
+  handle("scope:app-migration-restore-checkpoint", (input) => {
+    const parsed = decode(AppRestoreCheckpointRequest, input);
+    return migrations.restoreCheckpoint(parsed.tabId, parsed.checkpointId);
+  });
+  handle("scope:app-migration-delete-checkpoint", (input) => {
+    const parsed = decode(AppDeleteCheckpointRequest, input);
+    return migrations.deleteCheckpoint(parsed.tabId, parsed.checkpointId);
+  });
+  handle("scope:app-migration-revert-code", (input) =>
+    migrations.revertToMatchedCode(decode(AppMigrationTabRequest, input).tabId),
+  );
+  handle("scope:app-migration-staging-start", (input) =>
+    migrations.startStagingCopy(decode(AppMigrationTabRequest, input).tabId),
+  );
+  handle("scope:app-migration-staging-read", (input) => {
+    const parsed = decode(AppStagingReadRequest, input);
+    return migrations.stagingRead(parsed.tabId, parsed.ref, parsed.limit);
+  });
+  handle("scope:app-migration-staging-apply", (input) =>
+    migrations.applyStagingCopy(decode(AppMigrationTabRequest, input).tabId),
+  );
+  handle("scope:app-migration-staging-discard", (input) =>
+    migrations.discardStagingCopy(decode(AppMigrationTabRequest, input).tabId),
+  );
   handle("scope:app-webmcp-tools", (input) => {
     capabilities.reportWebMcpTools(decode(ReportAppWebMcpToolsRequest, input));
   });
@@ -109,14 +155,25 @@ export function registerAppIpc(
 
   return {
     capabilities,
-    setAgentTurn: (input: AppAgentTurnUpdate) => capabilities.setAgentTurn(input),
+    setAgentTurn: (input: AppAgentTurnUpdate) => {
+      capabilities.setAgentTurn(input);
+      migrations.setAgentTurn(input);
+    },
     checkCodeEditAllowed: (tabId: string) => capabilities.checkCodeEditAllowed(tabId),
     appsCommand: (
       command: Parameters<AppCapabilitiesService["handleAppsCommand"]>[0],
       signal?: AbortSignal,
     ) => capabilities.handleAppsCommand(command, signal),
     hiddenTabs: (ids: string[]) => capabilities.hiddenTabs(ids),
-    cancelTabs: (ids: string[]) => capabilities.cancelTabs(ids),
-    dispose: () => capabilities.dispose(),
+    resolveAgentVfsBackend: (tabId: string, turnId?: string | null) =>
+      migrations.resolveAgentVfsBackend(tabId, turnId),
+    cancelTabs: (ids: string[]) => {
+      migrations.cancelTabs(ids);
+      capabilities.cancelTabs(ids);
+    },
+    dispose: () => {
+      migrations.dispose();
+      capabilities.dispose();
+    },
   };
 }

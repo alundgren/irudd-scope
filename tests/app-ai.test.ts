@@ -5,6 +5,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ElectronApplication, Page } from "@playwright/test";
+import {
+  DEFAULT_AI_MAX_TOKENS,
+  MAX_AI_TOOL_CALLS_PER_STEP,
+  utcDayKey,
+} from "../apps/desktop/src/capabilities/ai/config.ts";
 import { createOpenRouterAiClient } from "../apps/desktop/src/capabilities/ai/openrouter.ts";
 import {
   capToolResultText,
@@ -31,6 +36,7 @@ type FakeChatBody = {
   messages: Array<Record<string, unknown>>;
   tools?: Array<{ type: string; function: { name: string } }>;
   stream?: boolean;
+  max_tokens?: number;
 };
 
 type FakeOpenRouterHandler = (
@@ -238,7 +244,10 @@ async function createServiceHarness(options?: { aiToolTimeoutMs?: number; now?: 
       selected: tabA.id,
     }),
     openExternal: async () => {},
-    openRouter: createOpenRouterAiClient({ baseUrl: fake.baseUrl }),
+    openRouter: createOpenRouterAiClient({
+      baseUrl: fake.baseUrl,
+      generationRetryDelayMs: 10,
+    }),
     now: options?.now,
     aiToolTimeoutMs: options?.aiToolTimeoutMs,
   });
@@ -267,10 +276,10 @@ async function createServiceHarness(options?: { aiToolTimeoutMs?: number; now?: 
   };
 }
 
-test("ai.complete streaming, role overrides, active-tab-only, and unknown/ungranted tool rejection", async () => {
+test("ai.complete streaming, default max_tokens, role overrides, active-tab-only, and unknown/ungranted tool rejection", async () => {
   const h = await createServiceHarness();
   try {
-    // 1. Denied until `ai` capability is granted on the app tab.
+    // Denied until `ai` capability is granted on the app tab.
     const denied = await h.service.invoke({
       tabId: h.tabA.id,
       channel: "chan-a-main",
@@ -295,7 +304,7 @@ test("ai.complete streaming, role overrides, active-tab-only, and unknown/ungran
     });
     expect(granted.ok).toBe(true);
 
-    // 2. Active-tab-only rule: Tab B is inactive even if granted `ai`.
+    // Active-tab-only rule: Tab B is inactive even if granted `ai`.
     await h.service.setGrant({ tabId: h.tabB.id, capability: "ai", enabled: true });
     const inactive = await h.service.invoke({
       tabId: h.tabB.id,
@@ -308,7 +317,7 @@ test("ai.complete streaming, role overrides, active-tab-only, and unknown/ungran
     if (!inactive.ok && "code" in inactive) expect(inactive.code).toBe("inactive-tab");
     expect(h.fake.chatRequests).toHaveLength(0);
 
-    // 3. Unknown tool or ungranted host tool MUST fail BEFORE any OpenRouter HTTP request.
+    // Unknown tool or ungranted host tool fails before any OpenRouter HTTP request.
     const unknownTool = await h.service.invoke({
       tabId: h.tabA.id,
       channel: "chan-a-main",
@@ -341,7 +350,7 @@ test("ai.complete streaming, role overrides, active-tab-only, and unknown/ungran
     if (!ungrantedVfs.ok && "code" in ungrantedVfs) expect(ungrantedVfs.code).toBe("tool-denied");
     expect(h.fake.chatRequests).toHaveLength(0);
 
-    // 4. Streaming `ai.complete` delivers start -> delta -> delta -> done and uses per-app role override.
+    // Streaming `ai.complete` delivers start -> delta -> delta -> done, applies default max_tokens, and uses role override.
     h.fakeWin.sent.length = 0;
     const completed = await h.service.invoke({
       tabId: h.tabA.id,
@@ -365,9 +374,25 @@ test("ai.complete streaming, role overrides, active-tab-only, and unknown/ungran
     }
     expect(h.fake.chatRequests).toHaveLength(1);
     expect(h.fake.chatRequests[0]!.model).toBe("google/gemini-2.5-pro");
+    expect(h.fake.chatRequests[0]!.max_tokens).toBe(DEFAULT_AI_MAX_TOKENS);
+
+    // Caller-supplied maxTokens overrides the default.
+    const customTokens = await h.service.invoke({
+      tabId: h.tabA.id,
+      channel: "chan-a-main",
+      capability: "ai",
+      method: "complete",
+      args: { runId: "r-custom-tokens", role: "fast", prompt: "Short", maxTokens: 512 },
+    });
+    expect(customTokens.ok).toBe(true);
+    expect(h.fake.chatRequests[1]!.max_tokens).toBe(512);
 
     const aiEvents = h.fakeWin.sent
-      .filter((m) => m.channel === "scope:app-ai-event")
+      .filter(
+        (m) =>
+          m.channel === "scope:app-ai-event" &&
+          (m.payload as AppAiEventEnvelope).runId === "r-smart",
+      )
       .map((m) => (m.payload as AppAiEventEnvelope).event);
     expect(aiEvents.map((e) => e.type)).toEqual(["start", "delta", "delta", "done"]);
   } finally {
@@ -452,7 +477,7 @@ test("loop stoppers: step cap (8), 3 consecutive identical tool calls breaker, t
     await h.service.setGrant({ tabId: h.tabA.id, capability: "ai", enabled: true });
     await h.service.setGrant({ tabId: h.tabA.id, capability: "vfs", enabled: true });
 
-    // 1. 3 consecutive identical tool calls breaker (args keys in different orders).
+    // 3 consecutive identical tool calls breaker.
     let stepCall = 0;
     h.fake.setChatHandler((_body, _req, res, idx) => {
       stepCall++;
@@ -502,7 +527,7 @@ test("loop stoppers: step cap (8), 3 consecutive identical tool calls breaker, t
       expect(loopRes.error).toContain("3 consecutive identical tool calls");
     }
 
-    // Also test canonical key ordering (e.g. { b: 1, a: 2 } vs { a: 2, b: 1 }) via vfs_write!
+    // Canonical key ordering (e.g. { b: 1, a: 2 } vs { a: 2, b: 1 }) via vfs_write.
     h.fake.resetCounts();
     let canonIdx = 0;
     h.fake.setChatHandler((_body, _req, res, idx) => {
@@ -551,7 +576,7 @@ test("loop stoppers: step cap (8), 3 consecutive identical tool calls breaker, t
     expect(canonLoopRes.ok).toBe(false);
     if (!canonLoopRes.ok && "code" in canonLoopRes) expect(canonLoopRes.code).toBe("loop-detected");
 
-    // 2. Default step cap (8) when every tool call has distinct arguments.
+    // Default step cap (8) when every tool call has distinct arguments.
     h.fake.resetCounts();
     h.fake.setChatHandler((_body, _req, res, idx) => {
       res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -601,7 +626,7 @@ test("loop stoppers: step cap (8), 3 consecutive identical tool calls breaker, t
     }
     expect(h.fake.chatRequests).toHaveLength(8);
 
-    // 3. Tool timeout: slow VFS read times out cleanly and returns tool timeout error to model.
+    // Tool timeout: slow VFS read times out cleanly and returns tool timeout error to model.
     h.fake.resetCounts();
     const readSpy = vi.spyOn(h.artifacts.appVfs, "read").mockImplementationOnce(
       () =>
@@ -697,16 +722,17 @@ test("loop stoppers: step cap (8), 3 consecutive identical tool calls breaker, t
   }
 });
 
-test("spend caps (per-run, per-app daily, global daily), /generation?id= fallback, missing-cost halt, and persistence across reload", async () => {
-  const fixedNow = Date.UTC(2026, 5, 15, 12, 0, 0);
+test("spend caps (per-run, per-app daily, global daily), /generation?id= fallback with retry, missing-cost conservative charge, and persistence across reload", async () => {
+  const fixedNow = Date.now();
+  const todayUtc = utcDayKey(fixedNow);
   const h = await createServiceHarness({ now: () => fixedNow });
   try {
-    await h.store.saveSettings({ appModelsDailyCapUsd: 0.05 });
+    await h.store.saveSettings({ appModelsDailyCapUsd: 0.08 });
     await h.service.setGrant({
       tabId: h.tabA.id,
       capability: "ai",
       enabled: true,
-      config: { runCapUsd: 0.02, dailyCapUsd: 0.03 },
+      config: { runCapUsd: 0.02, dailyCapUsd: 0.06 },
     });
     await h.service.setGrant({ tabId: h.tabA.id, capability: "vfs", enabled: true });
     await h.service.setGrant({
@@ -716,8 +742,15 @@ test("spend caps (per-run, per-app daily, global daily), /generation?id= fallbac
       config: { runCapUsd: 0.05, dailyCapUsd: 0.05 },
     });
 
-    // 1. `/generation?id=` fallback when `usage.cost` is absent, then per-run cap halts before step 2.
+    // `/generation?id=` fallback retries once when first lookup returns 404, then per-run cap halts before step 2.
+    let genAttempts = 0;
     h.fake.setGenerationHandler((id, _req, res) => {
+      genAttempts++;
+      if (genAttempts === 1) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "not indexed yet" }));
+        return;
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -769,10 +802,10 @@ test("spend caps (per-run, per-app daily, global daily), /generation?id= fallbac
       expect(runCapHit.code).toBe("spend-cap");
       expect(runCapHit.error).toContain("Per-run spend cap");
     }
-    expect(h.fake.generationRequests).toEqual(["gen-fallback-1"]);
+    expect(h.fake.generationRequests).toEqual(["gen-fallback-1", "gen-fallback-1"]);
     expect(h.fake.chatRequests).toHaveLength(1);
 
-    // 2. Missing-cost halt: neither usage.cost nor /generation?id= returns cost -> stop immediately!
+    // Missing-cost halt records conservative remaining per-run budget ($0.02) in app_ai_spend.
     h.fake.resetCounts();
     h.fake.setGenerationHandler((_id, _req, res) => {
       res.writeHead(404, { "Content-Type": "application/json" });
@@ -793,8 +826,10 @@ test("spend caps (per-run, per-app daily, global daily), /generation?id= fallbac
     expect(missingCost.ok).toBe(false);
     if (!missingCost.ok && "code" in missingCost) expect(missingCost.code).toBe("cost-unknown");
     expect(h.fake.chatRequests).toHaveLength(1);
+    const spendAfterMissing = await h.store.readAppAiDailySpend(h.tabA.id, todayUtc);
+    expect(spendAfterMissing.appUsd).toBeCloseTo(0.041, 5);
 
-    // 3. Per-app daily cap: App A already spent $0.021; next $0.01 brings it to $0.031 > $0.03 cap.
+    // Per-app daily cap: App A spent $0.041; next $0.02 brings it to $0.061 > $0.06 cap.
     h.fake.resetCounts();
     h.fake.setChatHandler((_body, _req, res, idx) => {
       res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -802,7 +837,7 @@ test("spend caps (per-run, per-app daily, global daily), /generation?id= fallbac
         sseChunk({
           id: `gen-appcap-${idx}`,
           choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }],
-          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.01 },
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.02 },
         }),
       );
       res.end("data: [DONE]\n\n");
@@ -829,7 +864,7 @@ test("spend caps (per-run, per-app daily, global daily), /generation?id= fallbac
       expect(appDailyHit.error).toContain("Per-app daily spend cap");
     }
 
-    // 4. Global daily cap ($0.05) across App A ($0.031) + App B ($0.02) = $0.051 -> blocks App B!
+    // Global daily cap ($0.08) across App A ($0.061) + App B ($0.02) = $0.081 blocks App B.
     h.service.setTabActive(h.tabB.id, true);
     h.fake.setChatHandler((_body, _req, res, idx) => {
       res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -851,15 +886,28 @@ test("spend caps (per-run, per-app daily, global daily), /generation?id= fallbac
     });
     expect(bOk.ok).toBe(true);
 
-    // 5. Close and reopen DesktopStore to prove daily spend persists in SQLite across restart!
+    const globalDailyHit = await h.service.invoke({
+      tabId: h.tabB.id,
+      channel: "chan-b-main",
+      capability: "ai",
+      method: "complete",
+      args: { runId: "r-b-blocked", role: "fast", prompt: "blocked global" },
+    });
+    expect(globalDailyHit.ok).toBe(false);
+    if (!globalDailyHit.ok && "code" in globalDailyHit) {
+      expect(globalDailyHit.code).toBe("spend-cap");
+      expect(globalDailyHit.error).toContain("Global daily spend cap");
+    }
+
+    // Close and reopen DesktopStore to verify daily spend persists in SQLite across restart.
     await h.store.close();
     const reopenedStore = new DesktopStore(join(h.dir, "desktop"), memoryCredentials());
     await reopenedStore.load();
     try {
-      const persisted = await reopenedStore.readAppAiDailySpend(h.tabB.id, "2026-06-15");
+      const persisted = await reopenedStore.readAppAiDailySpend(h.tabB.id, todayUtc);
       expect(persisted.appUsd).toBeCloseTo(0.02, 5);
-      expect(persisted.globalUsd).toBeCloseTo(0.051, 5);
-      expect(reopenedStore.settings().appModelsDailyCapUsd).toBe(0.05);
+      expect(persisted.globalUsd).toBeCloseTo(0.081, 5);
+      expect(reopenedStore.settings().appModelsDailyCapUsd).toBe(0.08);
     } finally {
       await reopenedStore.close();
     }
@@ -920,7 +968,7 @@ test("frame reload (channel-nonce change), grant revoke, and global switch off a
       expect(reloadResult.error).toContain(INTERRUPTED_DETAIL);
     }
     await expect.poll(() => serverAborted).toBe(true);
-    expect(h.fake.chatRequests).toHaveLength(1); // Zero automatic retry!
+    expect(h.fake.chatRequests).toHaveLength(1);
 
     const logAfterReload = await h.service.readLog(h.tabA.id, 10);
     const interruptedLog = logAfterReload.find(
@@ -1080,6 +1128,403 @@ test("multi-step tool loop links grouped app_capability_log entry and child tool
   }
 });
 
+test("aborted, errored, and overflowing steps record spend and trip the daily spend cap", async () => {
+  const fixedNow = Date.now();
+  const todayUtc = utcDayKey(fixedNow);
+  const h = await createServiceHarness({ now: () => fixedNow });
+  try {
+    await h.store.saveSettings({ appModelsDailyCapUsd: 1.0 });
+    await h.service.setGrant({
+      tabId: h.tabA.id,
+      capability: "ai",
+      enabled: true,
+      config: { runCapUsd: 0.02, dailyCapUsd: 0.05 },
+    });
+
+    // Aborted step with a generation ID performs a fresh-signal /generation?id= lookup (with retry) and records actual cost.
+    let genLookupCalls = 0;
+    h.fake.setGenerationHandler((id, _req, res) => {
+      genLookupCalls++;
+      if (id === "gen-abort-lookup" && genLookupCalls === 2) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            data: { id, model: "openai/gpt-4o-mini", total_cost: 0.012 },
+          }),
+        );
+        return;
+      }
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "not found" }));
+    });
+
+    let arrived!: () => void;
+    let arrivedPromise = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    h.fake.setChatHandler((_body, _req, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(
+        sseChunk({
+          id: "gen-abort-lookup",
+          choices: [{ index: 0, delta: { content: "partial" }, finish_reason: null }],
+        }),
+      );
+      arrived();
+    });
+
+    h.fakeWin.sent.length = 0;
+    const firstAbortRun = h.service.invoke({
+      tabId: h.tabA.id,
+      channel: "chan-a-main",
+      capability: "ai",
+      method: "complete",
+      args: { runId: "r-abort-lookup", role: "fast", prompt: "Abort with lookup" },
+    });
+    await arrivedPromise;
+    await expect
+      .poll(() =>
+        h.fakeWin.sent.some(
+          (m) =>
+            m.channel === "scope:app-ai-event" &&
+            (m.payload as AppAiEventEnvelope).runId === "r-abort-lookup" &&
+            (m.payload as AppAiEventEnvelope).event.type === "delta",
+        ),
+      )
+      .toBe(true);
+    h.service.abortAiRun({ tabId: h.tabA.id, channel: "chan-a-main", runId: "r-abort-lookup" });
+    const firstAbortRes = await firstAbortRun;
+    expect(firstAbortRes.ok).toBe(false);
+    expect(genLookupCalls).toBe(2);
+    expect((await h.store.readAppAiDailySpend(h.tabA.id, todayUtc)).appUsd).toBeCloseTo(0.012, 5);
+
+    // Abort-in-a-loop without generation billing data records conservative remaining per-run budget ($0.02 each) and trips the $0.05 daily cap.
+    h.fake.setGenerationHandler((_id, _req, res) => {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "not found" }));
+    });
+    h.fake.setChatHandler((_body, _req, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(
+        sseChunk({
+          choices: [{ index: 0, delta: { content: "streaming" }, finish_reason: null }],
+        }),
+      );
+      arrived();
+    });
+
+    for (let i = 0; i < 2; i++) {
+      arrivedPromise = new Promise<void>((resolve) => {
+        arrived = resolve;
+      });
+      const runId = `r-abort-loop-${i}`;
+      const runPromise = h.service.invoke({
+        tabId: h.tabA.id,
+        channel: "chan-a-main",
+        capability: "ai",
+        method: "complete",
+        args: { runId, role: "fast", prompt: `Abort loop ${i}` },
+      });
+      await arrivedPromise;
+      h.service.abortAiRun({ tabId: h.tabA.id, channel: "chan-a-main", runId });
+      const res = await runPromise;
+      expect(res.ok).toBe(false);
+    }
+
+    // Total spend is now $0.012 + $0.02 + $0.02 = $0.052 >= $0.05 daily cap; next run is blocked before HTTP.
+    expect((await h.store.readAppAiDailySpend(h.tabA.id, todayUtc)).appUsd).toBeCloseTo(0.052, 5);
+    const reqsBeforeCap = h.fake.chatRequests.length;
+    const capBlocked = await h.service.invoke({
+      tabId: h.tabA.id,
+      channel: "chan-a-main",
+      capability: "ai",
+      method: "complete",
+      args: { runId: "r-abort-loop-blocked", role: "fast", prompt: "Should hit cap" },
+    });
+    expect(capBlocked.ok).toBe(false);
+    if (!capBlocked.ok && "code" in capBlocked) {
+      expect(capBlocked.code).toBe("spend-cap");
+      expect(capBlocked.error).toContain("Per-app daily spend cap");
+    }
+    expect(h.fake.chatRequests).toHaveLength(reqsBeforeCap);
+
+    // Stream error and 4 MiB overflow on Tab B also record conservative remaining per-run cap.
+    h.service.setTabActive(h.tabB.id, true);
+    await h.service.setGrant({
+      tabId: h.tabB.id,
+      capability: "ai",
+      enabled: true,
+      config: { runCapUsd: 0.03, dailyCapUsd: 0.1 },
+    });
+
+    h.fake.setChatHandler((_body, _req, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(sseChunk({ error: { message: "upstream stream failed" } }));
+      res.end();
+    });
+    const streamErrRes = await h.service.invoke({
+      tabId: h.tabB.id,
+      channel: "chan-b-main",
+      capability: "ai",
+      method: "complete",
+      args: { runId: "r-stream-err", role: "fast", prompt: "Stream error" },
+    });
+    expect(streamErrRes.ok).toBe(false);
+    expect((await h.store.readAppAiDailySpend(h.tabB.id, todayUtc)).appUsd).toBeCloseTo(0.03, 5);
+
+    // 4 MiB stream overflow.
+    h.fake.setChatHandler((_body, _req, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      const bigChunk = sseChunk({
+        choices: [{ index: 0, delta: { content: "x".repeat(512 * 1024) }, finish_reason: null }],
+      });
+      for (let i = 0; i < 10; i++) res.write(bigChunk);
+      res.end("data: [DONE]\n\n");
+    });
+    const overflowRes = await h.service.invoke({
+      tabId: h.tabB.id,
+      channel: "chan-b-main",
+      capability: "ai",
+      method: "complete",
+      args: { runId: "r-overflow", role: "fast", prompt: "Overflow" },
+    });
+    expect(overflowRes.ok).toBe(false);
+    expect((await h.store.readAppAiDailySpend(h.tabB.id, todayUtc)).appUsd).toBeCloseTo(0.06, 5);
+  } finally {
+    await h.close();
+  }
+});
+
+test("immediate abort-and-reuse avoids busy error and early abort before invoke stops with zero HTTP calls", async () => {
+  const h = await createServiceHarness();
+  try {
+    await h.service.setGrant({ tabId: h.tabA.id, capability: "ai", enabled: true });
+
+    // Early abort arriving before frame registration or invoke stops the run with zero HTTP calls.
+    const earlyChan = "chan-a-early";
+    h.service.abortAiRun({ tabId: h.tabA.id, channel: earlyChan, runId: "r-early-1" });
+    const earlyFrameName = appFrameName(h.tabA.id, earlyChan);
+    h.registeredNames.push(earlyFrameName);
+    h.fakeWin.emitFrameCreated(earlyFrameName, 100 + h.registeredNames.length - 1);
+    await h.service.registerFrame({ tabId: h.tabA.id, channel: earlyChan, windowId: "main" });
+
+    const earlyRes = await h.service.invoke({
+      tabId: h.tabA.id,
+      channel: earlyChan,
+      capability: "ai",
+      method: "complete",
+      args: { runId: "r-early-1", role: "fast", prompt: "Must not call OpenRouter" },
+    });
+    expect(earlyRes.ok).toBe(false);
+    if (!earlyRes.ok && "code" in earlyRes) expect(earlyRes.code).toBe("aborted");
+    expect(h.fake.chatRequests).toHaveLength(0);
+
+    // Immediate abort followed synchronously by a new run succeeds without "busy".
+    let firstArrived!: () => void;
+    const firstArrivedPromise = new Promise<void>((resolve) => {
+      firstArrived = resolve;
+    });
+    h.fake.setChatHandler((body, _req, res, idx) => {
+      const rawContent = body.messages.find((m) => m.role === "user")?.content;
+      const userPrompt = typeof rawContent === "string" ? rawContent : "";
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (userPrompt === "first-held") {
+        res.write(
+          sseChunk({
+            id: `gen-first-${idx}`,
+            choices: [{ index: 0, delta: { content: "holding" }, finish_reason: null }],
+          }),
+        );
+        firstArrived();
+        return;
+      }
+      res.write(
+        sseChunk({
+          id: `gen-second-${idx}`,
+          choices: [{ index: 0, delta: { content: "second-ok" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8, cost: 0.001 },
+        }),
+      );
+      res.end("data: [DONE]\n\n");
+    });
+
+    const firstPromise = h.service.invoke({
+      tabId: h.tabA.id,
+      channel: earlyChan,
+      capability: "ai",
+      method: "complete",
+      args: { runId: "r-first-held", role: "fast", prompt: "first-held" },
+    });
+    await firstArrivedPromise;
+
+    // Abort and immediately start the next run without awaiting the first run's teardown.
+    h.service.abortAiRun({ tabId: h.tabA.id, channel: earlyChan, runId: "r-first-held" });
+    const secondPromise = h.service.invoke({
+      tabId: h.tabA.id,
+      channel: earlyChan,
+      capability: "ai",
+      method: "complete",
+      args: { runId: "r-second-immediate", role: "fast", prompt: "second-now" },
+    });
+
+    const [firstResult, secondResult] = await Promise.all([firstPromise, secondPromise]);
+    expect(firstResult.ok).toBe(false);
+    if (!firstResult.ok && "code" in firstResult) expect(firstResult.code).toBe("aborted");
+    expect(secondResult.ok).toBe(true);
+    if (secondResult.ok) {
+      expect((secondResult.result as AppAiRunResult).text).toBe("second-ok");
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("per-step tool-call cap, rate-limited pre-request AI failure logs, and 90-day app_ai_spend pruning", async () => {
+  const h = await createServiceHarness();
+  try {
+    await h.service.setGrant({ tabId: h.tabA.id, capability: "ai", enabled: true });
+    await h.service.setGrant({ tabId: h.tabA.id, capability: "vfs", enabled: true });
+
+    // A step requesting more than MAX_AI_TOOL_CALLS_PER_STEP fails cleanly without executing any tools.
+    const overLimitCount = MAX_AI_TOOL_CALLS_PER_STEP + 5;
+    h.fake.setChatHandler((_body, _req, res, idx) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(
+        sseChunk({
+          id: `gen-many-tools-${idx}`,
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: Array.from({ length: overLimitCount }, (_, i) => ({
+                  index: i,
+                  id: `call-many-${i}`,
+                  type: "function",
+                  function: {
+                    name: "vfs_write",
+                    arguments: JSON.stringify({ path: `/m${i}.txt`, content: `v${i}` }),
+                  },
+                })),
+              },
+              finish_reason: "tool_calls",
+            },
+          ],
+          usage: { prompt_tokens: 15, completion_tokens: 30, total_tokens: 45, cost: 0.002 },
+        }),
+      );
+      res.end("data: [DONE]\n\n");
+    });
+
+    const manyToolsRes = await h.service.invoke({
+      tabId: h.tabA.id,
+      channel: "chan-a-main",
+      capability: "ai",
+      method: "run",
+      args: {
+        runId: "r-many-tools",
+        role: "fast",
+        messages: [{ role: "user", content: "call too many tools" }],
+        tools: ["vfs_write"],
+      },
+    });
+    expect(manyToolsRes.ok).toBe(false);
+    if (!manyToolsRes.ok && "code" in manyToolsRes) {
+      expect(manyToolsRes.code).toBe("too-many-tool-calls");
+    }
+    expect(await h.artifacts.appVfs.list(h.tabA.id, "/")).toEqual([]);
+
+    // Tight loop of bad pre-request AI calls is rate-limited so it cannot flood out real history.
+    for (let i = 0; i < 35; i++) {
+      const bad = await h.service.invoke({
+        tabId: h.tabA.id,
+        channel: "chan-a-main",
+        capability: "ai",
+        method: "complete",
+        args: {},
+      });
+      expect(bad.ok).toBe(false);
+    }
+    const logAfterSpam = await h.service.readLog(h.tabA.id, 100);
+    const invalidAiLogs = logAfterSpam.filter(
+      (entry) =>
+        entry.capability === "ai" &&
+        entry.status === "error" &&
+        entry.detail?.includes("requires at least one message or prompt"),
+    );
+    expect(invalidAiLogs.length).toBeLessThanOrEqual(20);
+
+    // A real dispatched run after validation spam is still recorded in the activity log.
+    h.fake.setChatHandler((_body, _req, res, idx) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(
+        sseChunk({
+          id: `gen-after-spam-${idx}`,
+          choices: [{ index: 0, delta: { content: "real-run-ok" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7, cost: 0.001 },
+        }),
+      );
+      res.end("data: [DONE]\n\n");
+    });
+    const realRun = await h.service.invoke({
+      tabId: h.tabA.id,
+      channel: "chan-a-main",
+      capability: "ai",
+      method: "complete",
+      args: { runId: "r-after-spam", role: "fast", prompt: "Real run" },
+    });
+    expect(realRun.ok).toBe(true);
+    const logAfterReal = await h.service.readLog(h.tabA.id, 100);
+    expect(
+      logAfterReal.some(
+        (entry) =>
+          entry.capability === "ai" && entry.method === "complete" && entry.status === "ok",
+      ),
+    ).toBe(true);
+
+    // DesktopStore.load() prunes app_ai_spend rows older than 90 UTC days while retaining recent rows.
+    const oldMs = Date.now() - 95 * 24 * 60 * 60 * 1000;
+    const recentMs = Date.now() - 5 * 24 * 60 * 60 * 1000;
+    const oldDay = utcDayKey(oldMs);
+    const recentDay = utcDayKey(recentMs);
+    await h.store.recordAppAiSpend({
+      dayUtc: oldDay,
+      tabId: h.tabA.id,
+      runId: "r-old",
+      model: "openai/gpt-4o-mini",
+      generationId: "gen-old",
+      costUsd: 0.12,
+      promptTokens: 10,
+      completionTokens: 5,
+      createdAt: oldMs,
+    });
+    await h.store.recordAppAiSpend({
+      dayUtc: recentDay,
+      tabId: h.tabA.id,
+      runId: "r-recent",
+      model: "openai/gpt-4o-mini",
+      generationId: "gen-recent",
+      costUsd: 0.04,
+      promptTokens: 10,
+      completionTokens: 5,
+      createdAt: recentMs,
+    });
+    await h.store.close();
+    const reopened = new DesktopStore(join(h.dir, "desktop"), memoryCredentials());
+    await reopened.load();
+    try {
+      expect((await reopened.readAppAiDailySpend(h.tabA.id, oldDay)).globalUsd).toBe(0);
+      expect((await reopened.readAppAiDailySpend(h.tabA.id, recentDay)).appUsd).toBeCloseTo(
+        0.04,
+        5,
+      );
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    await h.close();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Full real Electron E2E test with fake local HTTP OpenRouter endpoint
 // ---------------------------------------------------------------------------
@@ -1093,6 +1538,9 @@ const e2eHomeHtml = `
   <ui-button><button id="complete-btn" type="button">Run Complete</button></ui-button>
   <ui-button><button id="loop-btn" type="button">Run Tool Loop</button></ui-button>
   <ui-button><button id="link-loop-btn" type="button">Run Link Loop</button></ui-button>
+  <ui-button><button id="abort-reuse-btn" type="button">Run Abort Reuse</button></ui-button>
+  <ui-button><button id="step-cap-btn" type="button">Run Step Cap</button></ui-button>
+  <ui-button><button id="delayed-inactive-btn" type="button">Run Delayed</button></ui-button>
   <ui-button><button id="hold-btn" type="button">Run Held</button></ui-button>
   <ui-button><button id="open-doc-btn" type="button">Open external doc</button></ui-button>
   <ui-button><button id="open-win-btn" type="button">Open worker window</button></ui-button>
@@ -1194,6 +1642,50 @@ const e2eScript = `
       }
     });
 
+    document.getElementById("abort-reuse-btn")?.addEventListener("click", async () => {
+      try {
+        let reusePromise = null;
+        const firstHandle = ai.run({
+          role: "fast",
+          prompt: "hold-then-reuse",
+          onDelta: () => {
+            if (reusePromise) return;
+            firstHandle.abort();
+            reusePromise = ai.complete({ role: "fast", prompt: "after-abort-reuse" });
+          },
+        });
+        const firstSettled = firstHandle.catch((err) => "aborted:" + (err instanceof Error ? err.message : String(err)));
+        await firstSettled;
+        const secondRes = await reusePromise;
+        setText("ai-status", "reuse:" + secondRes.text);
+      } catch (error) {
+        setText("ai-status", "reuse-err:" + (error instanceof Error ? error.message : String(error)));
+      }
+    });
+
+    document.getElementById("step-cap-btn")?.addEventListener("click", async () => {
+      try {
+        await ai.run({
+          role: "fast",
+          maxSteps: 2,
+          messages: [{ role: "user", content: "hit-step-cap" }],
+          tools: ["vfs_write"],
+        });
+        setText("ai-status", "step-cap-unexpected-ok");
+      } catch (error) {
+        setText("ai-status", "step-cap-err:" + (error instanceof Error ? error.message : String(error)));
+      }
+    });
+
+    document.getElementById("delayed-inactive-btn")?.addEventListener("click", async () => {
+      try {
+        const res = await ai.complete({ role: "fast", prompt: "should-not-run-inactive" });
+        setText("ai-status", "inactive-unexpected-ok:" + res.text);
+      } catch (error) {
+        setText("ai-status", "inactive-err:" + (error instanceof Error ? error.message : String(error)));
+      }
+    });
+
     document.getElementById("hold-btn")?.addEventListener("click", async () => {
       setText("ai-status", "holding");
       try {
@@ -1241,12 +1733,26 @@ async function enableCardChatAndAppModels(page: Page) {
   await page.getByLabel("Search settings").waitFor({ state: "detached" });
 }
 
-test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A external link, floating window concurrency, reload abort, preview lock, and Debug Console", async () => {
+test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A external link, abort reuse, step cap, active-tab-only, spend cap, concurrency, reload abort, preview lock, and Debug Console", async () => {
   const fake = await startFakeOpenRouter();
   let holdAborted = false;
   let holdStarted!: () => void;
-  let holdStartedPromise = new Promise<void>((resolve) => {
+  const holdStartedPromise = new Promise<void>((resolve) => {
     holdStarted = resolve;
+  });
+
+  fake.setGenerationHandler((id, _req, res) => {
+    if (id.startsWith("gen-reuse-hold-")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          data: { id, model: "google/gemini-2.5-flash", total_cost: 0.001 },
+        }),
+      );
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "not found" }));
   });
 
   fake.setChatHandler((body, _req, res, idx) => {
@@ -1269,7 +1775,63 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
       return;
     }
 
+    if (userPrompt === "hold-then-reuse") {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(
+        sseChunk({
+          id: `gen-reuse-hold-${idx}`,
+          choices: [{ index: 0, delta: { content: "abort-me" }, finish_reason: null }],
+        }),
+      );
+      return;
+    }
+
     res.writeHead(200, { "Content-Type": "text/event-stream" });
+
+    if (userPrompt === "after-abort-reuse") {
+      res.write(
+        sseChunk({
+          id: `gen-reuse-ok-${idx}`,
+          choices: [{ index: 0, delta: { content: "reused-cleanly" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 8, completion_tokens: 4, total_tokens: 12, cost: 0.001 },
+        }),
+      );
+      res.end("data: [DONE]\n\n");
+      return;
+    }
+
+    if (userPrompt === "hit-step-cap") {
+      res.write(
+        sseChunk({
+          id: `gen-stepcap-${idx}`,
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: `call-step-${idx}`,
+                    type: "function",
+                    function: {
+                      name: "vfs_write",
+                      arguments: JSON.stringify({
+                        path: `/step-${idx}.txt`,
+                        content: `step-${idx}`,
+                      }),
+                    },
+                  },
+                ],
+              },
+              finish_reason: "tool_calls",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.001 },
+        }),
+      );
+      res.end("data: [DONE]\n\n");
+      return;
+    }
 
     if (userPrompt === "say-hello") {
       res.write(
@@ -1418,7 +1980,7 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
     await nameInput.fill("AI E2E App");
     await nameInput.press("Enter");
 
-    // Populate the app screens & script via scripted chat, plus run `inspect_prototype` to verify preview lock!
+    // Populate the app screens and script via scripted chat, plus run `inspect_prototype` to verify preview lock.
     expect(await showing(application, page)).toEqual({ frame: true, chat: true });
     const chat = application.windows().find((w) => w.url() === "scope://app/chat.html")!;
     const buildPrompt = "Build the AI E2E app";
@@ -1448,7 +2010,7 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
     await scriptChat(application, { [buildPrompt]: buildSteps });
     await chatTurn(chat, buildPrompt);
 
-    // Preview-mode lock: `inspect_prototype` ran `ai.complete` in offscreen preview with ZERO OpenRouter HTTP calls!
+    // Preview-mode lock: `inspect_prototype` ran `ai.complete` in offscreen preview with zero OpenRouter HTTP calls.
     expect(fake.chatRequests).toHaveLength(0);
 
     // Grant `vfs` and `ai` in Capabilities popover.
@@ -1467,21 +2029,21 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
     const mainFrame = pane(page).frameLocator("iframe.prototype-frame").first();
     await mainFrame.getByRole("heading", { name: "AI App E2E" }).waitFor({ timeout: 10_000 });
 
-    // 1. Streaming `ai.complete` from inside the sandboxed frame.
+    // Streaming `ai.complete` from inside the sandboxed frame.
     await mainFrame.locator("#complete-btn").click();
     await expect
       .poll(() => mainFrame.locator("#ai-status").textContent(), { timeout: 10_000 })
       .toBe("complete:Hi there!:0.0015");
     expect(await mainFrame.locator("#ai-deltas").textContent()).toBe("Hi |there!");
 
-    // 2. Multi-step `ai.run` combining host `vfs_write` and WebMCP `app_append_note`.
+    // Multi-step `ai.run` combining host `vfs_write` and WebMCP `app_append_note`.
     await mainFrame.locator("#loop-btn").click();
     await expect
       .poll(() => mainFrame.locator("#ai-status").textContent(), { timeout: 10_000 })
       .toBe("loop:Saved and updated:vfs=from-ai:steps=2");
     expect(await mainFrame.locator("#note-box").textContent()).toBe("Note Updated By AI");
 
-    // 3. External-link Option A confirmation triggered during an active model tool call!
+    // External-link Option A confirmation triggered during an active model tool call.
     await mainFrame.locator("#link-loop-btn").click();
     await page.getByRole("heading", { name: "Open external link?" }).waitFor({ timeout: 10_000 });
     await page.getByRole("button", { name: "Allow", exact: true }).click();
@@ -1492,7 +2054,40 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
       "opened:https://example.com/ai-triggered-doc",
     );
 
-    // 4. Start a held run in main frame, open a floating window, verify floating window concurrent run fails immediately, then Reload main frame to trigger abort!
+    // Immediate `h.abort(); ai.complete(...)` reuse from inside the sandboxed frame succeeds without busy error.
+    await mainFrame.locator("#abort-reuse-btn").click();
+    await expect
+      .poll(() => mainFrame.locator("#ai-status").textContent(), { timeout: 10_000 })
+      .toBe("reuse:reused-cleanly");
+
+    // Step cap enforcement end-to-end (`maxSteps: 2`).
+    await mainFrame.locator("#step-cap-btn").click();
+    await expect
+      .poll(() => mainFrame.locator("#ai-status").textContent(), { timeout: 10_000 })
+      .toContain("step-cap-err:AI run reached the step limit (2).");
+
+    // Active-tab-only enforcement end-to-end: switch to a second tab so AI E2E App is inactive, trigger an AI start inside the hidden frame, and verify zero HTTP calls.
+    await page.getByRole("tab", { name: "AI E2E App" }).focus();
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByLabel("Search artifacts", { exact: true }).fill("New app");
+    await page.getByRole("option", { name: "New app", exact: true }).click();
+    await page.getByRole("tab", { name: "Untitled app", selected: true }).waitFor();
+
+    const reqsBeforeInactive = fake.chatRequests.length;
+    const hiddenMainFrame = page
+      .locator('[role="tabpanel"][hidden] iframe.prototype-frame')
+      .first()
+      .contentFrame();
+    await hiddenMainFrame.locator("#delayed-inactive-btn").dispatchEvent("click");
+    await expect
+      .poll(() => hiddenMainFrame.locator("#ai-status").textContent(), { timeout: 10_000 })
+      .toContain("inactive-err:AI runs can only start while this app tab is active.");
+    expect(fake.chatRequests).toHaveLength(reqsBeforeInactive);
+
+    await page.getByRole("tab", { name: "AI E2E App" }).click();
+    await page.getByRole("tab", { name: "AI E2E App", selected: true }).waitFor();
+
+    // Start a held run in main frame, open a floating window, verify concurrent run fails, then reload main frame to abort.
     await mainFrame.locator("#hold-btn").click();
     await holdStartedPromise;
 
@@ -1510,12 +2105,37 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
       .toContain("already in progress");
     expect(fake.chatRequests).toHaveLength(requestsBeforeConcurrent);
 
-    // Reload main frame -> new channel nonce -> aborts in-flight OpenRouter request immediately!
+    // Reload main frame to issue a new channel nonce and abort the in-flight OpenRouter request immediately.
     await pane(page).getByRole("button", { name: "Reload app" }).click();
     await expect.poll(() => holdAborted, { timeout: 5_000 }).toBe(true);
     expect(fake.chatRequests).toHaveLength(requestsBeforeConcurrent);
 
-    // 5. Open Debug Console Activity tab and verify grouped `ai.run` entry and interrupted entry!
+    // Close the floating Worker window so the reloaded main frame is unobstructed.
+    await pane(page)
+      .getByRole("dialog", { name: "Worker" })
+      .getByRole("button", { name: /Close/i })
+      .click();
+
+    // Lower per-app daily spend cap below recorded spend (which includes the conservative reload-abort charge) and verify cap blocks next run before HTTP.
+    await pane(page).getByRole("button", { name: "Capabilities" }).click();
+    const capPopover = page.getByRole("dialog", { name: "Capabilities" });
+    await capPopover.getByLabel("Per-app daily spend cap (USD)").fill("0.10");
+    await capPopover.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => capPopover.textContent(), { timeout: 5_000 }).toContain("$0.10/day");
+    await page.keyboard.press("Escape");
+
+    const reloadedMainFrame = pane(page).frameLocator("iframe.prototype-frame").first();
+    await reloadedMainFrame
+      .getByRole("heading", { name: "AI App E2E" })
+      .waitFor({ timeout: 10_000 });
+    const reqsBeforeSpendCap = fake.chatRequests.length;
+    await reloadedMainFrame.locator("#complete-btn").click();
+    await expect
+      .poll(() => reloadedMainFrame.locator("#ai-status").textContent(), { timeout: 10_000 })
+      .toContain("Per-app daily spend cap ($0.10) reached.");
+    expect(fake.chatRequests).toHaveLength(reqsBeforeSpendCap);
+
+    // Open Debug Console Activity tab and verify grouped `ai.run` entry and interrupted entry.
     await pane(page).getByRole("button", { name: "Console" }).click();
     const activityTab = page.getByTestId("console-activity-tab");
     await activityTab.waitFor();
@@ -1524,7 +2144,7 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
       .poll(() => activityTab.textContent(), { timeout: 5_000 })
       .toContain(INTERRUPTED_DETAIL);
 
-    // Confirm API key never appeared in renderer or stderr!
+    // Confirm API key never appeared in renderer.
     const bodyText = await page.locator("body").textContent();
     expect(bodyText ?? "").not.toContain("sk-e2e-synthetic-secret-key");
   } finally {
@@ -1532,4 +2152,4 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
     rmSync(fixture.directory, { recursive: true, force: true });
     await fake.close();
   }
-}, 60_000);
+}, 90_000);

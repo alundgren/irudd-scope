@@ -48,6 +48,7 @@ function StatusGlyph({ status }: { status: AppCapabilityLogEntry["status"] }) {
 
 function capabilityFilterLabel(id: string): string {
   if (id === "all") return "All capabilities";
+  if (id === "migration") return "Migration (migration)";
   if (id === "ui") return "Live UI & WebMCP (ui)";
   const known = CAPABILITY_MAP.get(id as CapabilityId);
   return known ? `${known.label} (${id})` : id;

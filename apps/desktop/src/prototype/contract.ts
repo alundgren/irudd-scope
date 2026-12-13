@@ -9,6 +9,36 @@ import {
 
 export const PROTOTYPE_CARD_TYPE = "prototype";
 
+/** Supported `@scope/app` platform SDK major version range and adapter modules. */
+export const MIN_SUPPORTED_API = 1;
+export const CURRENT_API = 1;
+export const DEFAULT_API = 1;
+export const DEFAULT_DATA_VERSION = 1;
+
+/**
+ * Lookup table mapping each supported `meta.api` major to its `@scope/app` bundle file under
+ * `scope://ui-sdk/`. When a future `api: 2` lands, `1` can point at a thin compatibility adapter
+ * for one prior major without altering app records.
+ */
+export const SUPPORTED_API_MODULES: Readonly<Record<number, string>> = {
+  1: "app.js",
+};
+
+export type AppApiCompatibility = "supported" | "too-old" | "too-new";
+
+export function checkAppApiCompatibility(api?: number): AppApiCompatibility {
+  const effective = api ?? DEFAULT_API;
+  if (effective < MIN_SUPPORTED_API) return "too-old";
+  if (effective > CURRENT_API || !(effective in SUPPORTED_API_MODULES)) return "too-new";
+  return "supported";
+}
+
+export function resolveAppApiModule(api?: number): string | null {
+  const effective = api ?? DEFAULT_API;
+  if (checkAppApiCompatibility(effective) !== "supported") return null;
+  return SUPPORTED_API_MODULES[effective] ?? null;
+}
+
 /** Screen, style, script and data names; screens use theirs in `navigate(name)`. */
 export const PrototypeName = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/),
@@ -27,6 +57,7 @@ const MetaRecord = Schema.Struct({
   colorScheme: Schema.optionalKey(Schema.Literals(["system", "light", "dark"])),
   useDefaultStyles: Schema.optionalKey(Schema.Boolean),
   api: Schema.optionalKey(Schema.Literal(1)),
+  dataVersion: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   capabilities: Schema.optionalKey(Schema.Array(CapabilityIdSchema).check(Schema.isMaxLength(32))),
 });
 /** One screen's markup. Only one screen shows at a time. */
@@ -56,12 +87,19 @@ const DataRecord = Schema.Struct({
   name: PrototypeName,
   json: Schema.Json,
 });
+/** A deterministic VFS migration module (`export async function migrate(vfs)`) for one integer step. */
+const MigrationRecord = Schema.Struct({
+  type: Schema.Literal("migration"),
+  targetVersion: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)),
+  js: Source,
+});
 const PrototypeRecord = Schema.Union([
   MetaRecord,
   ScreenRecord,
   StyleRecord,
   ScriptRecord,
   DataRecord,
+  MigrationRecord,
 ]);
 
 export type MetaRecord = typeof MetaRecord.Type;
@@ -69,6 +107,7 @@ export type ScreenRecord = typeof ScreenRecord.Type;
 export type StyleRecord = typeof StyleRecord.Type;
 export type ScriptRecord = typeof ScriptRecord.Type;
 export type DataRecord = typeof DataRecord.Type;
+export type MigrationRecord = typeof MigrationRecord.Type;
 export type PrototypeRecord = typeof PrototypeRecord.Type;
 
 const decodeRecord = Schema.decodeUnknownSync(PrototypeRecord, { onExcessProperty: "error" });
@@ -79,6 +118,24 @@ export function validatePrototypeRecord(record: Record<string, unknown>): void {
 
 /** Record kinds whose names must be unique within a card. */
 const NAMED = ["screen", "style", "script", "data"] as const;
+
+/** Returns integer migration versions in `(fromVersion, toVersion]` missing from `content`. */
+export function missingMigrationSteps(
+  content: CardContent,
+  fromVersion: number,
+  toVersion: number,
+): number[] {
+  if (toVersion <= fromVersion) return [];
+  const present = new Set<number>();
+  for (const record of Object.values(content) as PrototypeRecord[]) {
+    if (record.type === "migration") present.add(record.targetVersion);
+  }
+  const missing: number[] = [];
+  for (let step = fromVersion + 1; step <= toVersion; step++) {
+    if (!present.has(step)) missing.push(step);
+  }
+  return missing;
+}
 
 export function checkPrototypeContent(content: CardContent): string[] {
   const problems: string[] = [];
@@ -93,6 +150,14 @@ export function checkPrototypeContent(content: CardContent): string[] {
       seen.add(record.name);
     }
   }
+  const seenMigrations = new Set<number>();
+  for (const record of records) {
+    if (record.type !== "migration") continue;
+    if (seenMigrations.has(record.targetVersion)) {
+      problems.push(`Two migration records target version ${record.targetVersion}.`);
+    }
+    seenMigrations.add(record.targetVersion);
+  }
   const screens = new Set(
     records.flatMap((record) => (record.type === "screen" ? [record.name] : [])),
   );
@@ -101,6 +166,15 @@ export function checkPrototypeContent(content: CardContent): string[] {
       problems.push(`The default screen ${meta.defaultScreen} is not a screen.`);
     if (meta.capabilities && new Set(meta.capabilities).size !== meta.capabilities.length)
       problems.push("The meta capabilities list must not repeat a capability.");
+    const dataVersion = meta.dataVersion ?? DEFAULT_DATA_VERSION;
+    if (dataVersion > DEFAULT_DATA_VERSION) {
+      const missing = missingMigrationSteps(content, DEFAULT_DATA_VERSION, dataVersion);
+      if (missing.length > 0) {
+        problems.push(
+          `meta.dataVersion ${dataVersion} requires migration record(s) for targetVersion ${missing.join(", ")}.`,
+        );
+      }
+    }
   }
   return problems;
 }

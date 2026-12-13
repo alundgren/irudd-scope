@@ -226,6 +226,12 @@ const WRITE_METHODS: ReadonlySet<string> = new Set([
   "vfs_mkdir",
   "vfs_move",
   "vfs_delete",
+  "migrate",
+  "dry_run",
+  "rollback",
+  "staging_start",
+  "staging_apply",
+  "staging_discard",
 ]);
 
 /** Routine read calls are hidden by default unless they failed or were denied. */

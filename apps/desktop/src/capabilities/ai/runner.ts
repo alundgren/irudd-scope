@@ -31,6 +31,7 @@ import {
   MAX_AI_MESSAGES,
   MAX_AI_STEPS,
   MAX_AI_SYSTEM_BYTES,
+  MAX_AI_TOOL_CALLS_PER_STEP,
   MAX_AI_TOOL_RESULT_BYTES,
   MAX_AI_TOOLS,
   MAX_CONSECUTIVE_IDENTICAL_TOOL_CALLS,
@@ -42,12 +43,24 @@ import {
 } from "./config.ts";
 import {
   createOpenRouterAiClient,
+  OpenRouterHttpError,
   type OpenRouterAiClient,
   type OpenRouterMessage,
   type OpenRouterToolDefinition,
 } from "./openrouter.ts";
 
 export const INTERRUPTED_DETAIL = "interrupted, charge uncertain, no retry";
+
+const EARLY_ABORT_TTL_MS = 60_000;
+const MAX_EARLY_ABORTS = 256;
+
+function earlyAbortKey(tabId: string, channel: string, runId: string): string {
+  return `${tabId}\0${channel}\0${runId}`;
+}
+
+function roundUsd(amount: number): number {
+  return Math.max(0, Math.round(amount * 1_000_000) / 1_000_000);
+}
 
 const textEncoder = new TextEncoder();
 
@@ -399,6 +412,11 @@ type ResolvedToolExecutor = {
 
 export class AppAiRunner {
   private readonly activeRuns = new Map<string, ActiveAiRunSlot>();
+  private readonly earlyAborts = new Map<string, number>();
+  private readonly pendingSpend = new Map<
+    symbol,
+    { readonly tabId: string; readonly dayUtc: string; readonly amountUsd: number }
+  >();
   private readonly openRouter: OpenRouterAiClient;
   private readonly now: () => number;
   private readonly toolTimeoutMs: number;
@@ -407,6 +425,28 @@ export class AppAiRunner {
     this.openRouter = deps.openRouter ?? createOpenRouterAiClient();
     this.now = deps.now ?? (() => Date.now());
     this.toolTimeoutMs = deps.toolTimeoutMs ?? AI_TOOL_TIMEOUT_MS;
+  }
+
+  private pruneEarlyAborts(nowMs: number): void {
+    for (const [key, expiresAt] of this.earlyAborts) {
+      if (expiresAt <= nowMs) this.earlyAborts.delete(key);
+    }
+    while (this.earlyAborts.size >= MAX_EARLY_ABORTS) {
+      const oldest = this.earlyAborts.keys().next().value;
+      if (oldest === undefined) break;
+      this.earlyAborts.delete(oldest);
+    }
+  }
+
+  private reservedSpendFor(tabId: string, dayUtc: string): { globalUsd: number; appUsd: number } {
+    let globalUsd = 0;
+    let appUsd = 0;
+    for (const entry of this.pendingSpend.values()) {
+      if (entry.dayUtc !== dayUtc) continue;
+      globalUsd += entry.amountUsd;
+      if (entry.tabId === tabId) appUsd += entry.amountUsd;
+    }
+    return { globalUsd, appUsd };
   }
 
   activeForTab(tabId: string): ActiveAiRunInfo | null {
@@ -432,6 +472,29 @@ export class AppAiRunner {
     windowId: string,
     runId: string,
   ): { ok: true; slot: ActiveAiRunSlot } | { ok: false; error: string } {
+    const nowMs = this.now();
+    const key = earlyAbortKey(tabId, channel, runId);
+    const earlyExpiresAt = this.earlyAborts.get(key);
+    if (earlyExpiresAt !== undefined) {
+      this.earlyAborts.delete(key);
+      if (earlyExpiresAt > nowMs) {
+        const abortController = new AbortController();
+        abortController.abort();
+        const slot: ActiveAiRunSlot = {
+          token: Symbol("ai-run-early-abort"),
+          tabId,
+          channel,
+          windowId,
+          runId,
+          causeId: `ai-${randomUUID().slice(0, 12)}`,
+          actor: "app",
+          abortController,
+          abortReason: `Cancelled by caller (${INTERRUPTED_DETAIL}).`,
+          abortStatus: "error",
+        };
+        return { ok: true, slot };
+      }
+    }
     if (this.activeRuns.has(tabId)) {
       return {
         ok: false,
@@ -464,21 +527,34 @@ export class AppAiRunner {
 
   abortRun(tabId: string, channel: string, runId: string): boolean {
     const slot = this.activeRuns.get(tabId);
-    if (!slot || slot.channel !== channel || slot.runId !== runId) return false;
-    if (!slot.abortController.signal.aborted) {
-      slot.abortReason = `Cancelled by caller (${INTERRUPTED_DETAIL}).`;
-      slot.abortStatus = "error";
-      slot.abortController.abort();
+    if (slot && slot.channel === channel && slot.runId === runId) {
+      this.activeRuns.delete(tabId);
+      if (!slot.abortController.signal.aborted) {
+        slot.abortReason = `Cancelled by caller (${INTERRUPTED_DETAIL}).`;
+        slot.abortStatus = "error";
+        slot.abortController.abort();
+      }
+      return true;
     }
+    const nowMs = this.now();
+    const key = earlyAbortKey(tabId, channel, runId);
+    this.earlyAborts.delete(key);
+    this.pruneEarlyAborts(nowMs);
+    this.earlyAborts.set(key, nowMs + EARLY_ABORT_TTL_MS);
     return true;
   }
 
   abortForFrame(tabId: string, channel: string, windowId?: string): boolean {
+    const prefix = `${tabId}\0${channel}\0`;
+    for (const key of this.earlyAborts.keys()) {
+      if (key.startsWith(prefix)) this.earlyAborts.delete(key);
+    }
     const slot = this.activeRuns.get(tabId);
     if (!slot) return false;
     if (slot.channel !== channel && (windowId === undefined || slot.windowId !== windowId)) {
       return false;
     }
+    this.activeRuns.delete(tabId);
     if (!slot.abortController.signal.aborted) {
       slot.abortReason = `Frame reloaded or closed (${INTERRUPTED_DETAIL}).`;
       slot.abortStatus = "error";
@@ -492,8 +568,13 @@ export class AppAiRunner {
     reason = `App closed or capability revoked (${INTERRUPTED_DETAIL}).`,
     status: CapabilityLogStatus = "error",
   ): boolean {
+    const prefix = `${tabId}\0`;
+    for (const key of this.earlyAborts.keys()) {
+      if (key.startsWith(prefix)) this.earlyAborts.delete(key);
+    }
     const slot = this.activeRuns.get(tabId);
     if (!slot) return false;
+    this.activeRuns.delete(tabId);
     if (!slot.abortController.signal.aborted) {
       slot.abortReason = reason;
       slot.abortStatus = status;
@@ -506,7 +587,9 @@ export class AppAiRunner {
     reason = `App AI models turned off (${INTERRUPTED_DETAIL}).`,
     status: CapabilityLogStatus = "denied",
   ): void {
-    for (const slot of this.activeRuns.values()) {
+    const slots = [...this.activeRuns.values()];
+    this.activeRuns.clear();
+    for (const slot of slots) {
       if (!slot.abortController.signal.aborted) {
         slot.abortReason = reason;
         slot.abortStatus = status;
@@ -597,14 +680,23 @@ export class AppAiRunner {
       };
     };
 
-    // 1. Validate method & input bounds before any external call.
+    if (slot.abortController.signal.aborted) {
+      return failRun({
+        error: slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
+        code: "aborted",
+        status: slot.abortStatus,
+        method: input.method === "complete" ? "complete" : "run",
+      });
+    }
+
+    // Validate method and input bounds before any external call.
     const parsedInput = parseAiRunInput(input.method, input.rawArgs, slot.runId);
     if (!parsedInput.ok) {
       return failRun({ error: parsedInput.error, code: "invalid" });
     }
     const req = parsedInput.value;
 
-    // 2. Enforce active-tab-only rule (prevents background or restored tabs from spending).
+    // Enforce active-tab-only rule so background or restored tabs cannot spend.
     if (input.tabHidden || !this.deps.isActiveTab(tabId)) {
       return failRun({
         error: "AI runs can only start while this app tab is active.",
@@ -615,7 +707,7 @@ export class AppAiRunner {
       });
     }
 
-    // 3. Enforce global setting and per-app `ai` capability grant.
+    // Enforce global setting and per-app `ai` capability grant.
     const settings = this.deps.readSettings();
     if (!settings.appModelsEnabled) {
       return failRun({
@@ -628,6 +720,15 @@ export class AppAiRunner {
     }
 
     const grantsSnapshot = await this.deps.artifacts.appCapabilities.readGrants(tabId);
+    if (slot.abortController.signal.aborted) {
+      return failRun({
+        error: slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
+        code: "aborted",
+        status: slot.abortStatus,
+        role: req.role,
+        method: req.method,
+      });
+    }
     if (!grantsSnapshot.grants.ai.enabled) {
       return failRun({
         error: 'Capability "ai" is turned off for this app.',
@@ -642,7 +743,7 @@ export class AppAiRunner {
     const model = resolveModelForRole(req.role, settings.appModelRoles, appAiConfig);
     slot.actor = toModelActor(model);
 
-    // 4. Validate and assemble requested tools BEFORE checking/sending any OpenRouter request.
+    // Validate and assemble requested tools before checking or sending any OpenRouter request.
     const vfsTools = buildAppVfsAgentTools({
       artifacts: this.deps.artifacts,
       tabId,
@@ -822,8 +923,18 @@ export class AppAiRunner {
       });
     }
 
-    // 5. Retrieve shared OpenRouter API key in main (never leaves main process).
+    // Retrieve shared OpenRouter API key in main so it never leaves the main process.
     const apiKey = await this.deps.getApiKey();
+    if (slot.abortController.signal.aborted) {
+      return failRun({
+        error: slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
+        code: "aborted",
+        status: slot.abortStatus,
+        role: req.role,
+        model,
+        method: req.method,
+      });
+    }
     if (!apiKey) {
       return failRun({
         error: "No OpenRouter API key is saved in Scope Settings.",
@@ -848,6 +959,53 @@ export class AppAiRunner {
     const toolCalls: AppAiToolCallSummary[] = [];
     let lastCallSignature: string | null = null;
     let consecutiveIdentical = 0;
+
+    let activeStep: {
+      readonly spendToken: symbol;
+      readonly dayUtc: string;
+      readonly runCapUsd: number;
+      generationId: string | null;
+      promptTokens: number;
+      completionTokens: number;
+      settled: boolean;
+    } | null = null;
+
+    const settleActiveStep = async (alreadyLookedUp: boolean): Promise<void> => {
+      const stepState = activeStep;
+      if (!stepState || stepState.settled) return;
+      stepState.settled = true;
+      try {
+        let settledCost: number | null = null;
+        if (!alreadyLookedUp && stepState.generationId) {
+          settledCost = await this.openRouter
+            .lookupGenerationCost({
+              apiKey,
+              generationId: stepState.generationId,
+            })
+            .catch(() => null);
+        }
+        if (settledCost === null) {
+          settledCost = roundUsd(stepState.runCapUsd - runSpentUsd);
+        }
+        runSpentUsd = roundUsd(runSpentUsd + settledCost);
+        await this.deps
+          .recordSpend({
+            dayUtc: stepState.dayUtc,
+            tabId,
+            runId: slot.runId,
+            model,
+            generationId: stepState.generationId,
+            costUsd: settledCost,
+            promptTokens: stepState.promptTokens,
+            completionTokens: stepState.completionTokens,
+            createdAt: this.now(),
+          })
+          .catch(() => {});
+      } finally {
+        this.pendingSpend.delete(stepState.spendToken);
+        if (activeStep === stepState) activeStep = null;
+      }
+    };
 
     emit({ type: "start", runId: slot.runId, causeId, model, role: req.role });
 
@@ -911,7 +1069,12 @@ export class AppAiRunner {
           currentSettings.appModelsDailyCapUsd,
           readAppAiCapabilityConfig(currentGrant.config),
         );
-        const daily = await this.deps.readDailySpend(tabId, dayUtc);
+        const dailyPersisted = await this.deps.readDailySpend(tabId, dayUtc);
+        const pending = this.reservedSpendFor(tabId, dayUtc);
+        const daily = {
+          globalUsd: dailyPersisted.globalUsd + pending.globalUsd,
+          appUsd: dailyPersisted.appUsd + pending.appUsd,
+        };
         const epsilon = 1e-12;
         if (caps.runCapUsd - runSpentUsd <= epsilon) {
           return failRun({
@@ -959,6 +1122,39 @@ export class AppAiRunner {
           });
         }
 
+        if (slot.abortController.signal.aborted) {
+          return failRun({
+            error: slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
+            code: "aborted",
+            status: slot.abortStatus,
+            role: req.role,
+            model,
+            steps: stepsRun,
+            promptTokens: totalPromptTokens,
+            completionTokens: totalCompletionTokens,
+            costUsd: runSpentUsd,
+            toolCalls,
+            method: req.method,
+          });
+        }
+
+        const remainingRunBudget = roundUsd(caps.runCapUsd - runSpentUsd);
+        const spendToken = Symbol("ai-step-spend");
+        this.pendingSpend.set(spendToken, {
+          tabId,
+          dayUtc,
+          amountUsd: remainingRunBudget,
+        });
+        activeStep = {
+          spendToken,
+          dayUtc,
+          runCapUsd: caps.runCapUsd,
+          generationId: null,
+          promptTokens: 0,
+          completionTokens: 0,
+          settled: false,
+        };
+
         stepsRun = step;
         const stepResponse = await this.openRouter.streamStep({
           apiKey,
@@ -968,6 +1164,9 @@ export class AppAiRunner {
           ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
           ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens } : {}),
           signal: slot.abortController.signal,
+          onGenerationId: (generationId) => {
+            if (activeStep) activeStep.generationId = generationId;
+          },
           onDelta: (delta) => {
             emit({ type: "delta", runId: slot.runId, step, text: delta });
           },
@@ -975,8 +1174,14 @@ export class AppAiRunner {
 
         totalPromptTokens += stepResponse.promptTokens;
         totalCompletionTokens += stepResponse.completionTokens;
+        if (activeStep) {
+          activeStep.generationId = stepResponse.generationId ?? activeStep.generationId;
+          activeStep.promptTokens = stepResponse.promptTokens;
+          activeStep.completionTokens = stepResponse.completionTokens;
+        }
 
         if (stepResponse.costUsd === null) {
+          await settleActiveStep(Boolean(stepResponse.generationId));
           return failRun({
             error:
               "Could not determine OpenRouter cost for this step; run stopped to protect spend caps.",
@@ -992,18 +1197,27 @@ export class AppAiRunner {
           });
         }
 
-        runSpentUsd += stepResponse.costUsd;
-        await this.deps.recordSpend({
-          dayUtc,
-          tabId,
-          runId: slot.runId,
-          model,
-          generationId: stepResponse.generationId,
-          costUsd: stepResponse.costUsd,
-          promptTokens: stepResponse.promptTokens,
-          completionTokens: stepResponse.completionTokens,
-          createdAt: this.now(),
-        });
+        const stepState = activeStep;
+        if (stepState) stepState.settled = true;
+        runSpentUsd = roundUsd(runSpentUsd + stepResponse.costUsd);
+        try {
+          await this.deps.recordSpend({
+            dayUtc,
+            tabId,
+            runId: slot.runId,
+            model,
+            generationId: stepResponse.generationId,
+            costUsd: stepResponse.costUsd,
+            promptTokens: stepResponse.promptTokens,
+            completionTokens: stepResponse.completionTokens,
+            createdAt: this.now(),
+          });
+        } finally {
+          if (stepState) {
+            this.pendingSpend.delete(stepState.spendToken);
+            if (activeStep === stepState) activeStep = null;
+          }
+        }
 
         if (stepResponse.text.length > 0) {
           finalText = stepResponse.text;
@@ -1021,7 +1235,7 @@ export class AppAiRunner {
               promptTokens: totalPromptTokens,
               completionTokens: totalCompletionTokens,
               totalTokens: totalPromptTokens + totalCompletionTokens,
-              costUsd: Math.round(runSpentUsd * 1_000_000) / 1_000_000,
+              costUsd: roundUsd(runSpentUsd),
             },
             toolCalls,
           };
@@ -1054,6 +1268,21 @@ export class AppAiRunner {
             })
             .catch(() => {});
           return { ok: true, result };
+        }
+
+        if (stepResponse.toolCalls.length > MAX_AI_TOOL_CALLS_PER_STEP) {
+          return failRun({
+            error: `Model requested ${stepResponse.toolCalls.length} tool calls in one step (max ${MAX_AI_TOOL_CALLS_PER_STEP}).`,
+            code: "too-many-tool-calls",
+            role: req.role,
+            model,
+            steps: stepsRun,
+            promptTokens: totalPromptTokens,
+            completionTokens: totalCompletionTokens,
+            costUsd: runSpentUsd,
+            toolCalls,
+            method: req.method,
+          });
         }
 
         if (step >= req.maxSteps) {
@@ -1226,6 +1455,21 @@ export class AppAiRunner {
         method: req.method,
       });
     } catch (failure) {
+      if (activeStep && !activeStep.settled) {
+        if (
+          failure instanceof OpenRouterHttpError &&
+          failure.status >= 400 &&
+          failure.status < 500 &&
+          !failure.generationId &&
+          !activeStep.generationId
+        ) {
+          activeStep.settled = true;
+          this.pendingSpend.delete(activeStep.spendToken);
+          activeStep = null;
+        } else {
+          await settleActiveStep(false);
+        }
+      }
       if (slot.abortController.signal.aborted) {
         return failRun({
           error: slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,
@@ -1254,6 +1498,11 @@ export class AppAiRunner {
         toolCalls,
         method: req.method,
       });
+    } finally {
+      if (activeStep) {
+        this.pendingSpend.delete(activeStep.spendToken);
+        activeStep = null;
+      }
     }
   }
 }

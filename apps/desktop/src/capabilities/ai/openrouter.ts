@@ -1,8 +1,23 @@
 import { app } from "electron";
 import { fetchOpenRouterGeneration, OPENROUTER_DEFAULT_BASE_URL } from "../../voice/openrouter.ts";
+import { DEFAULT_AI_MAX_TOKENS } from "./config.ts";
 
 const MAX_STREAM_BYTES = 4 * 1024 * 1024;
 const MAX_ERROR_BYTES = 4096;
+const DEFAULT_GENERATION_TIMEOUT_MS = 3_000;
+const DEFAULT_GENERATION_RETRY_DELAY_MS = 250;
+
+export class OpenRouterHttpError extends Error {
+  readonly status: number;
+  readonly generationId: string | null;
+
+  constructor(message: string, status: number, generationId: string | null) {
+    super(message);
+    this.name = "OpenRouterHttpError";
+    this.status = status;
+    this.generationId = generationId;
+  }
+}
 
 export type OpenRouterToolDefinition = {
   readonly type: "function";
@@ -41,6 +56,7 @@ export type OpenRouterStepRequest = {
   readonly maxTokens?: number;
   readonly signal: AbortSignal;
   readonly onDelta?: (text: string) => void;
+  readonly onGenerationId?: (generationId: string) => void;
 };
 
 export type OpenRouterStepResponse = {
@@ -57,6 +73,8 @@ export type OpenRouterStepResponse = {
 export type OpenRouterAiClientOptions = {
   readonly baseUrl?: string;
   readonly fetcher?: typeof fetch;
+  readonly generationTimeoutMs?: number;
+  readonly generationRetryDelayMs?: number;
 };
 
 /**
@@ -194,10 +212,65 @@ function parseJsonCompletion(
   };
 }
 
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  if (signal?.aborted) return Promise.reject(new Error("Aborted"));
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("Aborted"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export function createOpenRouterAiClient(options: OpenRouterAiClientOptions = {}) {
   const fetcher = options.fetcher ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const generationTimeoutMs = options.generationTimeoutMs ?? DEFAULT_GENERATION_TIMEOUT_MS;
+  const generationRetryDelayMs =
+    options.generationRetryDelayMs ?? DEFAULT_GENERATION_RETRY_DELAY_MS;
+
+  const lookupGenerationCost = async (input: {
+    readonly apiKey: string;
+    readonly generationId: string;
+    readonly signal?: AbortSignal;
+  }): Promise<number | null> => {
+    const baseUrl = resolveOpenRouterBaseUrl(options.baseUrl);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (input.signal?.aborted) return null;
+      if (attempt > 0) {
+        try {
+          await sleep(generationRetryDelayMs, input.signal);
+        } catch {
+          return null;
+        }
+      }
+      const timeoutSignal = AbortSignal.timeout(generationTimeoutMs);
+      const attemptSignal = input.signal
+        ? AbortSignal.any([input.signal, timeoutSignal])
+        : timeoutSignal;
+      try {
+        const generation = await fetchOpenRouterGeneration(
+          input.apiKey,
+          input.generationId,
+          attemptSignal,
+          { baseUrl, fetcher },
+        );
+        const cost = finiteNonNegative(generation?.total_cost);
+        if (cost !== null) return cost;
+      } catch {
+        if (input.signal?.aborted) return null;
+      }
+    }
+    return null;
+  };
 
   return {
+    lookupGenerationCost,
     async streamStep(request: OpenRouterStepRequest): Promise<OpenRouterStepResponse> {
       const baseUrl = resolveOpenRouterBaseUrl(options.baseUrl);
       const body: Record<string, unknown> = {
@@ -206,15 +279,13 @@ export function createOpenRouterAiClient(options: OpenRouterAiClientOptions = {}
         stream: true,
         stream_options: { include_usage: true },
         usage: { include: true },
+        max_tokens: request.maxTokens ?? DEFAULT_AI_MAX_TOKENS,
       };
       if (request.tools && request.tools.length > 0) {
         body.tools = request.tools;
       }
       if (request.temperature !== undefined) {
         body.temperature = request.temperature;
-      }
-      if (request.maxTokens !== undefined) {
-        body.max_tokens = request.maxTokens;
       }
 
       const response = await fetcher(`${baseUrl}/chat/completions`, {
@@ -232,10 +303,22 @@ export function createOpenRouterAiClient(options: OpenRouterAiClientOptions = {}
       const headerGenIdRaw = response.headers.get("x-generation-id");
       const headerGenId =
         headerGenIdRaw && headerGenIdRaw.trim().length > 0 ? headerGenIdRaw.trim() : null;
+      let reportedGenId: string | null = null;
+      const reportGenId = (id: string | null) => {
+        if (id && id !== reportedGenId) {
+          reportedGenId = id;
+          request.onGenerationId?.(id);
+        }
+      };
+      reportGenId(headerGenId);
 
       if (!response.ok) {
         const errorBody = await readBoundedText(response, MAX_ERROR_BYTES);
-        throw new Error(extractApiErrorMessage(response.status, errorBody));
+        throw new OpenRouterHttpError(
+          extractApiErrorMessage(response.status, errorBody),
+          response.status,
+          headerGenId,
+        );
       }
 
       const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
@@ -245,6 +328,7 @@ export function createOpenRouterAiClient(options: OpenRouterAiClientOptions = {}
         const rawText = await readBoundedText(response, MAX_STREAM_BYTES);
         const json = JSON.parse(rawText) as Record<string, unknown>;
         parsed = parseJsonCompletion(json, headerGenId, request.onDelta);
+        reportGenId(parsed.generationId);
       } else {
         const reader = response.body?.getReader();
         if (!reader) {
@@ -281,6 +365,7 @@ export function createOpenRouterAiClient(options: OpenRouterAiClientOptions = {}
           }
           if (typeof chunk.id === "string" && chunk.id.trim().length > 0) {
             generationId = chunk.id.trim();
+            reportGenId(generationId);
           }
           if (chunk.usage && typeof chunk.usage === "object") {
             const usage = chunk.usage as Record<string, unknown>;
@@ -376,13 +461,14 @@ export function createOpenRouterAiClient(options: OpenRouterAiClientOptions = {}
 
       let costUsd: number | null = parsed.rawCost;
       if (costUsd === null && parsed.generationId) {
-        const generation = await fetchOpenRouterGeneration(
-          request.apiKey,
-          parsed.generationId,
-          request.signal,
-          { baseUrl, fetcher },
-        );
-        costUsd = finiteNonNegative(generation?.total_cost);
+        costUsd = await lookupGenerationCost({
+          apiKey: request.apiKey,
+          generationId: parsed.generationId,
+          signal: request.signal,
+        });
+        if (costUsd === null && request.signal.aborted) {
+          throw new Error("Aborted");
+        }
       }
 
       return {

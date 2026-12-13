@@ -12,6 +12,7 @@ import type { SettingsUpdate, SettingsView } from "./settings.ts";
 import type {
   ChatLayout,
   ChatPanelState,
+  ChatPrefill,
   ChatProgramModels,
   ChatProgramsRequest,
 } from "./plugins/canvas/chat/contract.ts";
@@ -51,6 +52,20 @@ import type {
   SetAppTabActiveRequest,
   UnregisterAppFrameRequest,
 } from "./capabilities/contract.ts";
+import type {
+  AppDeleteCheckpointRequest,
+  AppMigrationChangedEvent,
+  AppMigrationRunRequest,
+  AppMigrationStatus,
+  AppRestoreCheckpointRequest,
+  AppStagingReadRequest,
+  DeleteCheckpointResult,
+  MigrationApplyResult,
+  MigrationDryRunResult,
+  RestoreCheckpointResult,
+  RevertMatchedCodeResult,
+  StagingActionResult,
+} from "./capabilities/migrations/contract.ts";
 import type {
   VfsApplyResult,
   VfsDeletedEntry,
@@ -351,6 +366,24 @@ export type ScopeBridge = {
   appVfsHistory: (input: AppVfsHistoryRequest) => Promise<AppVfsPersonResult<VfsRevision[]>>;
   appVfsApply: (input: AppVfsApplyRequest) => Promise<AppVfsPersonResult<VfsApplyResult>>;
   appVfsExport: (input: AppVfsExportRequest) => Promise<AppVfsExportResult>;
+  appMigrationStatus: (tabId: string) => Promise<AppMigrationStatus>;
+  appMigrationRun: (
+    input: AppMigrationRunRequest,
+  ) => Promise<MigrationDryRunResult | MigrationApplyResult>;
+  appMigrationRestoreCheckpoint: (
+    input: AppRestoreCheckpointRequest,
+  ) => Promise<RestoreCheckpointResult>;
+  appMigrationDeleteCheckpoint: (
+    input: AppDeleteCheckpointRequest,
+  ) => Promise<DeleteCheckpointResult>;
+  appMigrationRevertCode: (tabId: string) => Promise<RevertMatchedCodeResult>;
+  appMigrationStagingStart: (tabId: string) => Promise<StagingActionResult>;
+  appMigrationStagingRead: (
+    input: AppStagingReadRequest,
+  ) => Promise<AppVfsPersonResult<VfsReadResult>>;
+  appMigrationStagingApply: (tabId: string) => Promise<StagingActionResult>;
+  appMigrationStagingDiscard: (tabId: string) => Promise<StagingActionResult>;
+  onAppMigrationChanged: (listener: (event: AppMigrationChangedEvent) => void) => () => void;
   reportAppWebMcpTools: (input: ReportAppWebMcpToolsRequest) => Promise<void>;
   sendAppDriveResult: (input: AppLiveDriveResultRequest) => Promise<void>;
   setAppDriveConfirmState: (input: AppLiveDriveConfirmStateRequest) => Promise<void>;
@@ -384,6 +417,8 @@ export type ScopeBridge = {
   onCanvasChatPanel: (listener: (panel: ChatPanelState) => void) => () => void;
   /** Tells main where the open card editor keeps room for the chat panel, or that it has none. */
   chatLayout: (layout: ChatLayout) => Promise<void>;
+  /** Pre-fills the chat composer draft for a card without sending a message automatically. */
+  chatPrefill: (prefill: ChatPrefill) => Promise<void>;
   onCanvasChanged: (listener: (event: CanvasChanged) => void) => () => void;
   onBeforeClose: (listener: () => Promise<void>) => () => void;
   artifactLibrary: () => Promise<ArtifactLibrarySnapshot>;
