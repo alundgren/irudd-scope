@@ -192,4 +192,70 @@ describe("canvas_blobs SQLite lifecycle and undo-safe GC", () => {
       await store.close().catch(() => {});
     }
   });
+
+  test("validates AVIF brands and rejects non-AVIF mif1 containers", async () => {
+    const box = (type: string, payload: Buffer): Buffer => {
+      const header = Buffer.alloc(8);
+      header.writeUInt32BE(payload.length + 8, 0);
+      header.write(type, 4, "ascii");
+      return Buffer.concat([header, payload]);
+    };
+    const minimalHeif = (
+      majorBrand: string,
+      compatibleBrands: string[],
+      width: number,
+      height: number,
+    ): Buffer => {
+      const ftyp = box(
+        "ftyp",
+        Buffer.concat([
+          Buffer.from(majorBrand, "ascii"),
+          Buffer.alloc(4),
+          ...compatibleBrands.map((brand) => Buffer.from(brand, "ascii")),
+        ]),
+      );
+      const ispePayload = Buffer.alloc(12);
+      ispePayload.writeUInt32BE(width, 4);
+      ispePayload.writeUInt32BE(height, 8);
+      const meta = box(
+        "meta",
+        Buffer.concat([Buffer.alloc(4), box("iprp", box("ipco", box("ispe", ispePayload)))]),
+      );
+      return Buffer.concat([ftyp, meta]);
+    };
+
+    const { store, tabId, cardId } = await openTempStore();
+    try {
+      const t0 = 1_700_000_000_000;
+      const directAvif = await store.canvases.storeBlob(
+        tabId,
+        cardId,
+        minimalHeif("avif", ["mif1", "avif"], 16, 9),
+        "image/avif",
+        t0,
+      );
+      expect(directAvif).toMatchObject({ mime: "image/avif", w: 16, h: 9 });
+
+      const mif1Avif = await store.canvases.storeBlob(
+        tabId,
+        cardId,
+        minimalHeif("mif1", ["miaf", "avif"], 32, 24),
+        "image/avif",
+        t0,
+      );
+      expect(mif1Avif).toMatchObject({ mime: "image/avif", w: 32, h: 24 });
+
+      await expect(
+        store.canvases.storeBlob(
+          tabId,
+          cardId,
+          minimalHeif("mif1", ["heic"], 32, 24),
+          "image/avif",
+          t0,
+        ),
+      ).rejects.toThrow(/media type/i);
+    } finally {
+      await store.close().catch(() => {});
+    }
+  });
 });

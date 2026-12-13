@@ -1214,9 +1214,10 @@ references and mutation receipts in `scope.db`. It uses ArtifactStore's existing
 serialized mutations and post-commit events. Item revisions protect curation;
 a separate workspace revision protects copied text. Deleting a selected item
 detaches its reference while retaining copied text in the same transaction.
-`library/image-validation.ts` validates PNG containers for Prompts;
-`library/prompt-image.ts` validates PNG/JPEG/WebP example metadata with
-`image-size`, without changing original image bytes.
+`library/image-validation.ts` validates image media types, dimensions (with
+`image-size`), and strict PNG/JPEG/WebP containers; `library/prompt-image.ts`
+validates base64 PNG/JPEG/WebP example metadata without changing original image
+bytes.
 
 `library/prompt-http.ts` serves narrow authenticated commands, currently owned
 item images, and a library-only ZIP created with `fflate` from one SQL snapshot.

@@ -1,6 +1,5 @@
 import { createHash, randomInt } from "node:crypto";
 import { Effect } from "effect";
-import { imageSize } from "image-size";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
 import { decode, type LiveEvent } from "@irudd-scope/protocol";
 import {
@@ -38,6 +37,7 @@ import {
   type HistoryRow,
 } from "../plugins/canvas/changes.ts";
 import { findCardType } from "../plugins/canvas/cards/registry.ts";
+import { validateImageBytes } from "./image-validation.ts";
 
 type Database = {
   sql: SqliteClient.SqliteClient;
@@ -87,80 +87,16 @@ const ID_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
 const refused = (code: Extract<CanvasWriteResult, { ok: false }>["code"], message: string) =>
   ({ ok: false, code, message }) as const;
 
-function detectImageMime(bytes: Uint8Array): CanvasImageMime | undefined {
-  if (
-    bytes.length >= 8 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  )
-    return "image/png";
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
-    return "image/jpeg";
-  if (
-    bytes.length >= 12 &&
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  )
-    return "image/webp";
-  if (
-    bytes.length >= 6 &&
-    bytes[0] === 0x47 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x38 &&
-    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
-    bytes[5] === 0x61
-  )
-    return "image/gif";
-  if (
-    bytes.length >= 12 &&
-    bytes[4] === 0x66 &&
-    bytes[5] === 0x74 &&
-    bytes[6] === 0x79 &&
-    bytes[7] === 0x70
-  ) {
-    const brand = Buffer.from(bytes.subarray(8, 12)).toString("ascii");
-    if (brand === "avif" || brand === "avis" || brand === "mif1") return "image/avif";
-  }
-  return undefined;
-}
-
 function validateCanvasImage(bytes: Uint8Array, mime: CanvasImageMime): { w: number; h: number } {
-  if (bytes.byteLength === 0) throw new ChangeError("Image is empty.");
-  if (bytes.byteLength > MAX_CANVAS_BLOB_BYTES)
-    throw new ChangeError("Image exceeds the 16 MiB limit.");
-  const detected = detectImageMime(bytes);
-  if (!detected || detected !== mime)
-    throw new ChangeError("Image bytes do not match its media type.");
-  let dimensions: { width?: number; height?: number };
   try {
-    dimensions = imageSize(bytes);
-  } catch {
-    throw new ChangeError("Image header is not valid.");
+    const { width, height } = validateImageBytes(bytes, mime, {
+      maxBytes: MAX_CANVAS_BLOB_BYTES,
+      maxDimension: MAX_IMAGE_DIMENSION,
+    });
+    return { w: width, h: height };
+  } catch (error) {
+    throw new ChangeError(error instanceof Error ? error.message : "Image is not valid.");
   }
-  const { width, height } = dimensions;
-  if (
-    !Number.isInteger(width) ||
-    !Number.isInteger(height) ||
-    width! < 1 ||
-    height! < 1 ||
-    width! > MAX_IMAGE_DIMENSION ||
-    height! > MAX_IMAGE_DIMENSION
-  )
-    throw new ChangeError(`Image dimensions must be between 1 and ${MAX_IMAGE_DIMENSION} pixels.`);
-  return { w: width!, h: height! };
 }
 
 function stableHash(value: unknown): string {
