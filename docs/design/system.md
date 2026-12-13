@@ -95,11 +95,13 @@ alone.
 | Kind of artifact   | The kind's enamel          | The kind's   | An enamel tile leading a drawer row, and the kind's name under the title in a cut of the same colour                                                                 |
 | Remote machine     | None: black tape           | None         | Label tape, `.fm-dymo`: after a tab's title, on a drawer row's second line, in a Folder tab's toolbar and beside a remote in Settings                                |
 | Grip               | Brass                      | None         | A brass part that is dragged or thrown: lever knob, slider knob, scroll thumb, divider, resize grip                                                                  |
+| Search match       | Brass                      | None         | In a notebook's tree view only: a found page's border, the connector trail to it, a collapsed branch's hit badge and the line under matching words                   |
 
 Yellow is the primary action and nothing else, apart from the presentation pointer, which lies
 over borrowed content of any colour. Blue is unread and nothing else. Red covers loss, told
-apart by form: a failure that happened, or an action that deletes. A kind enamel appears only
-on a kind tile and the kind's name, never as a state.
+apart by form: a failure that happened, or an action that deletes. Brass is a grip everywhere
+but a notebook's tree view, where it also marks what a search found. A kind enamel appears
+only on a kind tile and the kind's name, never as a state.
 
 Only a field a person types into shows a focus ring. Buttons, tabs, toggles, checks and keys
 show keyboard focus as light on their own surface.
