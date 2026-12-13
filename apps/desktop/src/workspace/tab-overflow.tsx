@@ -162,7 +162,14 @@ export function TabOverflow({
             : "none"
         }
       >
-        <TabDrawer {...drawer} filter={filter} onFilter={setFilter} input={input} chosen={chosen} />
+        <TabDrawer
+          {...drawer}
+          open={open}
+          filter={filter}
+          onFilter={setFilter}
+          input={input}
+          chosen={chosen}
+        />
       </PopoverContent>
     </Popover>
   );
@@ -184,7 +191,9 @@ function TabDrawer({
   onFilter,
   input,
   chosen,
+  open,
 }: DrawerTabs & {
+  open: boolean;
   filter: RetentionFilter;
   onFilter: (filter: RetentionFilter) => void;
   input: RefObject<HTMLInputElement | null>;
@@ -198,6 +207,16 @@ function TabDrawer({
     return () => clearInterval(timer);
   }, []);
   const [section, setSection] = useState<"active" | "trash">("active");
+  // The drawer can stay mounted while closed, so each opening starts on the active tabs
+  // with an empty search instead of where the last visit ended.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setSection("active");
+      setQuery("");
+    }
+  }
   const [pending, setPending] = useState<string | null>(null);
   const results = useRef<HTMLDivElement>(null);
   const needle = query.trim().toLowerCase();
