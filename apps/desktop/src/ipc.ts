@@ -216,6 +216,9 @@ export function registerDesktopIpc({
     return lifecycle.setTabHidden(id, hidden);
   });
   handle("scope:restore-tab", (input) => lifecycle.restoreTab(decode(Uuid, input)));
+  handle("scope:trash-summary", (input) =>
+    lifecycle.trashSummary(decode(Schema.Array(TrashEntry), input)),
+  );
   handle("scope:empty-trash", (input) =>
     lifecycle.emptyTrash(decode(Schema.Array(TrashEntry), input)),
   );

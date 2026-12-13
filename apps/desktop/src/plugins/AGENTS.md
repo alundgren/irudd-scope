@@ -20,10 +20,12 @@ them; plugins pass bytes, a kind, a media type, and a title.
   through desktop persistence, with validation and a migration when it changes.
 - Reuse `../renderer/components/ui/` and `../renderer/tokens.css`.
   Preserve mounted views during navigation, and flush edits before quitting.
-  Closing permanent or built-in tabs saves their drafts and hides them while
-  keeping their views mounted. Temporary close and explicit ordinary-tab trash
-  flush edits before removing the view. Removal cancels pending work; hiding
-  retains it unless the plugin requires saving before leaving.
+  Closing permanent or singleton tabs saves their drafts and hides them while
+  keeping their views mounted. Temporary close and explicit trash actions on
+  trashable tabs (including always-permanent multi-instance tabs such as PR
+  inboxes and GitHub workspaces) flush edits before removing the view. Removal
+  cancels pending work; hiding retains it unless the plugin requires saving
+  before leaving.
 
 Test a plugin through real Electron with synthetic content. Shared lifecycle,
 group isolation, and storage behavior also have focused tests in `tests/`.

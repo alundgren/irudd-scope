@@ -260,6 +260,7 @@ const bridge: ScopeBridge = {
     ipcRenderer.invoke("scope:set-tab-permanent", { id, permanent }),
   setTabHidden: (id, hidden) => ipcRenderer.invoke("scope:set-tab-hidden", { id, hidden }),
   restoreTab: (id) => ipcRenderer.invoke("scope:restore-tab", id),
+  trashSummary: (entries) => ipcRenderer.invoke("scope:trash-summary", entries),
   emptyTrash: (entries) => ipcRenderer.invoke("scope:empty-trash", entries),
   reportVisibleTabs: (ids) => ipcRenderer.invoke("scope:visible-tabs", ids),
   checkTabRetention: (ids) => ipcRenderer.invoke("scope:check-tab-retention", ids),

@@ -13,7 +13,7 @@ import { TabDock, TabDockStrip, TabDockTab } from "../renderer/primitives/tab-do
 import { primaryShortcut } from "../renderer/shortcuts.ts";
 import { tabArtifactId, tabLabel } from "../plugins/registry.renderer.ts";
 import type { TabLabelContext } from "../plugins/api.ts";
-import { isBuiltinTab } from "../plugins/registry.ts";
+import { canTrashTab, isAlwaysPermanentTab, isSingletonTab } from "../plugins/registry.ts";
 import type { Tab } from "./contract.ts";
 import type { RetainedTab } from "./retention.ts";
 import { TabPermanence } from "./tab-permanence.tsx";
@@ -183,9 +183,11 @@ export function TabBar({
               const artifact = artifacts.get(artifactId ?? "");
               const label = tabLabel(tab, labels);
               const title = artifact?.title ?? tab.title;
-              const builtin = isBuiltinTab(tab);
+              const alwaysPermanent = isAlwaysPermanentTab(tab);
+              const trashable = canTrashTab(tab);
               const permanent =
-                builtin || (retainedTabs.find((entry) => entry.tab.id === id)?.permanent ?? false);
+                alwaysPermanent ||
+                (retainedTabs.find((entry) => entry.tab.id === id)?.permanent ?? false);
               const isSelected = id === selectedId;
               return (
                 <TabDockTab
@@ -207,9 +209,9 @@ export function TabBar({
                     title={label?.tooltip ?? title}
                     aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Delete"
                     aria-description={
-                      builtin
-                        ? "Drag or Alt and arrow keys to reorder. Delete closes this built-in tab."
-                        : "Drag to reorder. Hold over Tabs and Trashcan to open the drawer and drop onto Trashcan. Alt and arrow keys reorder; Delete moves to Trashcan."
+                      trashable
+                        ? "Drag to reorder. Hold over Tabs and Trashcan to open the drawer and drop onto Trashcan. Alt and arrow keys reorder; Delete moves to Trashcan."
+                        : "Drag or Alt and arrow keys to reorder. Delete closes this built-in tab."
                     }
                     onClick={() => onSelect(id)}
                   >
@@ -236,7 +238,13 @@ export function TabBar({
                     className="tab-close"
                     data-tab-drag-ignore
                     aria-label={`Close ${title}`}
-                    title={permanent ? "Close tab · Reopen from drawer" : "Move to Trashcan"}
+                    title={
+                      isSingletonTab(tab)
+                        ? "Close tab"
+                        : permanent
+                          ? "Close tab · Reopen from drawer"
+                          : "Move to Trashcan"
+                    }
                     onClick={() => onClose(id)}
                   >
                     <X />

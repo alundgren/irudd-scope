@@ -13,7 +13,7 @@ export const HarnessesTabState = Schema.Struct({
 });
 export const harnessesTabContract = {
   type: "harnesses",
-  category: "builtin" as const,
+  singleton: true as const,
   version: 1,
   state: HarnessesTabState,
 };

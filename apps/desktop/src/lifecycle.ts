@@ -1,4 +1,4 @@
-import type { RetainedTab, TrashEntry } from "./workspace/retention.ts";
+import type { RetainedTab, TrashEntry, TrashSummary } from "./workspace/retention.ts";
 import type { ShrinkReceipt } from "@irudd-scope/protocol/maintenance";
 import { decode, type DeleteReceipt } from "@irudd-scope/protocol";
 import { Tab, decodeWorkspace, emptyWorkspace, type Workspace } from "./workspace/contract.ts";
@@ -203,6 +203,10 @@ export class DesktopLifecycle {
       await this.notifyRetention();
       return tab;
     });
+  }
+
+  trashSummary(entries: readonly TrashEntry[]): Promise<TrashSummary> {
+    return this.enqueue(() => this.artifacts.trashSummary(entries));
   }
 
   emptyTrash(entries: readonly TrashEntry[]): Promise<void> {

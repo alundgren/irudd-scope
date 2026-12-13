@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { desktopFixture } from "./desktop-fixture.ts";
 
 test(
@@ -159,6 +160,212 @@ test(
       await popup.waitFor({ state: "detached" });
     } finally {
       await application.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "pull-requests and github-workspace tabs hide on close, move to Trashcan via explicit actions, survive restart, restore, and show local data counts on Empty Trashcan",
+  { timeout: 90_000 },
+  async () => {
+    const { directory, settingsDirectory, launch, connect } = await desktopFixture({
+      hideInitialPrompts: false,
+    });
+    let application = await launch();
+    try {
+      let page = await application.firstWindow();
+      await page.getByRole("tab", { name: "Prompts", exact: true }).waitFor();
+      await expect
+        .poll(() => page.evaluate(async () => (await window.scope.artifactLibrary()).connection))
+        .toBe("connected");
+
+      // Singleton Prompts tab: Cmd+K offers Close tab (not Move to Trashcan) and Delete hides it.
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByRole("option", { name: /^Close tab/ }).waitFor();
+      expect(await page.getByRole("option", { name: /Move to Trashcan/ }).count()).toBe(0);
+      await page.keyboard.press("Escape");
+      await page.getByRole("tab", { name: "Prompts", exact: true }).focus();
+      await page.keyboard.press("Delete");
+      await page.getByRole("tab", { name: "Prompts", exact: true }).waitFor({ state: "hidden" });
+
+      // Publish a pull-requests inbox and a github-workspace tab.
+      const client = await connect();
+      await client.publish(
+        "pr-inbox-e2e",
+        {
+          name: "pr-inbox-e2e",
+          title: "Scope PRs",
+          kind: "pull-requests",
+          mediaType: "text/html",
+          fileName: "inbox.html",
+          expectedRevision: 0,
+        },
+        Buffer.from("<!doctype html><html><body><h1>Inbox</h1></body></html>"),
+      );
+      await client.publish(
+        "gh-ws-e2e",
+        {
+          name: "gh-ws-e2e",
+          title: "Scope Board",
+          kind: "github-workspace",
+          mediaType: "text/html",
+          fileName: "workspace.html",
+          expectedRevision: 0,
+        },
+        Buffer.from("<!doctype html><html><body><h1>Workspace</h1></body></html>"),
+      );
+
+      await page.getByRole("tab", { name: "Scope PRs", exact: true }).waitFor();
+      await page.getByRole("tab", { name: "Scope Board", exact: true }).waitFor();
+      await page.getByRole("img", { name: "Always permanent: Scope PRs" }).waitFor();
+      await page.getByRole("img", { name: "Always permanent: Scope Board" }).waitFor();
+
+      const originalPrTabId = await page.evaluate(
+        async () =>
+          (await window.scope.retainedTabs()).find((entry) => entry.tab.type === "pull-requests")
+            ?.tab.id,
+      );
+      expect(originalPrTabId).toBeTruthy();
+
+      // Seed one local note and one snooze on the PR inbox so Empty Trashcan reports them.
+      const dbPath = join(settingsDirectory, "artifacts", "scope.db");
+      const seedDb = new DatabaseSync(dbPath);
+      try {
+        const stamp = "2026-10-02T00:00:00.000Z";
+        const headOid = "a".repeat(40);
+        const baseOid = "b".repeat(40);
+        seedDb
+          .prepare(
+            "INSERT INTO pull_requests_current(tab_id, node_id, facts, local, agent) VALUES (?, ?, ?, ?, ?)",
+          )
+          .run(
+            originalPrTabId!,
+            "PR_1",
+            JSON.stringify({
+              nodeId: "PR_1",
+              number: 1,
+              title: "PR 1",
+              author: "alice",
+              labels: [],
+              headOid,
+              headRefName: "feat",
+              baseOid,
+              draft: false,
+              additions: 1,
+              deletions: 0,
+              changedFiles: 1,
+              url: "https://github.com/example/project/pull/1",
+              merge: { status: "clear", headOid, baseOid, observedAt: stamp },
+              checks: { status: "passing", headOid, observedAt: stamp },
+              hasUnresolvedConversations: false,
+              createdAt: stamp,
+              requestedReviewers: [],
+              updatedAt: stamp,
+            }),
+            JSON.stringify({
+              note: "Keep this review note",
+              noteVersion: 1,
+              snooze: { until: "2026-10-03T00:00:00.000Z", wakeOnNewCommit: false, headOid },
+              snoozeVersion: 1,
+              inspected: null,
+              reviewed: null,
+              reviewVersion: 0,
+            }),
+            JSON.stringify({ version: 0, assessment: null, customFields: [] }),
+          );
+      } finally {
+        seedDb.close();
+      }
+
+      // Normal close (Cmd+W) hides Scope PRs to the drawer instead of trashing it.
+      await page.getByRole("tab", { name: "Scope PRs", exact: true }).click();
+      await page.keyboard.press("ControlOrMeta+w");
+      await page.getByRole("tab", { name: "Scope PRs", exact: true }).waitFor({ state: "hidden" });
+      await page.locator(".tab-overflow-trigger").click();
+      const drawer = page.getByRole("dialog", { name: "Active tabs" });
+      await drawer.getByRole("button", { name: /^Scope PRs/ }).click();
+      await page.getByRole("tab", { name: "Scope PRs", exact: true }).waitFor();
+
+      // Explicit Move to Trashcan via Cmd+K moves Scope PRs to Trashcan (no Make temporary toggle).
+      await page.keyboard.press("ControlOrMeta+k");
+      expect(await page.getByRole("option", { name: /Make temporary/ }).count()).toBe(0);
+      await page.getByRole("option", { name: "Move to Trashcan", exact: true }).click();
+      await page.getByRole("tab", { name: "Scope PRs", exact: true }).waitFor({ state: "hidden" });
+
+      // Drawer Delete key moves Scope Board to Trashcan.
+      await page.locator(".tab-overflow-trigger").click();
+      const wsRow = page.getByRole("dialog", { name: "Active tabs" }).getByRole("button", {
+        name: /^Scope Board/,
+      });
+      await wsRow.focus();
+      await page.keyboard.press("Delete");
+      await wsRow.waitFor({ state: "hidden" });
+      await page.keyboard.press("Escape");
+
+      // Both trashed tabs stay in Trashcan across restart.
+      await application.close();
+      application = await launch();
+      page = await application.firstWindow();
+      await page.getByRole("heading", { name: "Things your agents leave for you" }).waitFor();
+
+      await page.locator(".tab-overflow-trigger").click();
+      await page.getByRole("button", { name: "Trashcan", exact: true }).click();
+      await page.getByRole("button", { name: /Scope PRs/ }).waitFor();
+      await page.getByRole("button", { name: /Scope Board/ }).waitFor();
+
+      // Restoring Scope PRs returns it to the strip with its original UUID.
+      await page.getByRole("button", { name: /Scope PRs/ }).click();
+      await page.getByRole("tab", { name: "Scope PRs", exact: true }).waitFor();
+      const restoredPrTabId = await page.evaluate(
+        async () =>
+          (await window.scope.retainedTabs()).find(
+            (entry) => entry.tab.type === "pull-requests" && entry.trashedAt === null,
+          )?.tab.id,
+      );
+      expect(restoredPrTabId).toBe(originalPrTabId);
+
+      // Move Scope PRs back to Trashcan, then verify Empty Trashcan shows concrete local data counts.
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByRole("option", { name: "Move to Trashcan", exact: true }).click();
+      await page.getByRole("tab", { name: "Scope PRs", exact: true }).waitFor({ state: "hidden" });
+
+      await page.locator(".tab-overflow-trigger").click();
+      await page.getByRole("button", { name: "Trashcan", exact: true }).click();
+      await page.getByRole("button", { name: /Empty Trashcan…/ }).click();
+      await page
+        .getByText(
+          "Empty Trashcan and permanently delete 2 tabs. Includes 1 local note and 1 snooze. Content and drafts cannot be recovered.",
+          { exact: true },
+        )
+        .waitFor();
+
+      // Slide the interlock to 100 and confirm permanent deletion.
+      const slider = page.getByRole("slider", { name: "Slide to enable emptying Trashcan" });
+      await slider.focus();
+      await page.keyboard.press("End");
+      await page.getByRole("button", { name: "Empty Trashcan", exact: true }).click();
+      await page.getByText("Trashcan is empty.", { exact: true }).waitFor();
+
+      await application.close();
+      const verifyDb = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        expect(verifyDb.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+        for (const table of [
+          "artifacts",
+          "pull_requests_state",
+          "pull_requests_current",
+          "github_workspace_state",
+        ])
+          expect(
+            verifyDb.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count,
+            table,
+          ).toBe(0);
+      } finally {
+        verifyDb.close();
+      }
+    } finally {
+      await application.close().catch(() => {});
       await rm(directory, { recursive: true, force: true });
     }
   },

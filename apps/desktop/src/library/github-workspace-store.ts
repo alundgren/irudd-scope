@@ -258,18 +258,54 @@ export class GitHubWorkspaceStore {
     await mutate(
       sql.withTransaction(
         Effect.gen(function* () {
-          const changed = yield* sql<{ tab_id: string }>`
+          const changed = yield* sql<{ tab_id: string; trashed_at: number | null }>`
             UPDATE github_workspace_state
             SET sync = json_set(sync, '$.state', 'error', '$.updatedAt', ${updatedAt}, '$.error', 'GitHub refresh was interrupted. Try Sync again.'),
                 generation = generation + 1
             WHERE json_extract(sync, '$.state') = 'syncing'
-            RETURNING tab_id`;
+            RETURNING tab_id, (SELECT trashed_at FROM live_tabs WHERE live_tabs.id = github_workspace_state.tab_id) AS trashed_at`;
           const snapshots: WorkspaceSnapshot[] = [];
-          for (const row of changed) snapshots.push(yield* read(yield* owner(row.tab_id, true)));
+          for (const row of changed)
+            if (row.trashed_at === null)
+              snapshots.push(yield* read(yield* owner(row.tab_id, true)));
           return snapshots;
         }),
       ),
       (snapshots) => snapshots.flatMap((snapshot) => this.event(snapshot)),
+    );
+  }
+
+  async cancelSync(tabId: string): Promise<void> {
+    const { sql, mutate } = this.database;
+    const owner = this.owner.bind(this);
+    const read = this.read.bind(this);
+    const updatedAt = new Date().toISOString();
+    await mutate(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const [row] = yield* sql<{
+            sync: string;
+            trashed_at: number | null;
+          }>`SELECT state.sync, live_tabs.trashed_at
+             FROM github_workspace_state AS state
+             JOIN live_tabs ON live_tabs.id = state.tab_id
+             JOIN artifacts ON artifacts.tab_id = state.tab_id
+             WHERE state.tab_id = ${tabId}
+               AND json_extract(artifacts.document, '$.kind') = 'github-workspace'`;
+          if (!row) return null;
+          const current = decode(WorkspaceSyncStatus, JSON.parse(row.sync));
+          if (current.state !== "syncing") return null;
+          const sync: WorkspaceSyncStatus = {
+            ...current,
+            state: "idle",
+            updatedAt,
+            error: null,
+          };
+          yield* sql`UPDATE github_workspace_state SET sync = ${JSON.stringify(sync)}, generation = generation + 1 WHERE tab_id = ${tabId}`;
+          return row.trashed_at === null ? yield* read(yield* owner(tabId, true)) : null;
+        }),
+      ),
+      (snapshot) => (snapshot ? this.event(snapshot) : []),
     );
   }
 

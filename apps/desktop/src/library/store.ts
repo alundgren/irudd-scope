@@ -28,13 +28,20 @@ import {
   decode,
   validateArtifactContent,
 } from "@irudd-scope/protocol";
-import { createsPermanentTab, isBuiltinTab } from "../plugins/registry.ts";
+import {
+  canTrashTab,
+  createsPermanentTab,
+  isAlwaysPermanentTab,
+  isFixedTypeTab,
+  isSingletonTab,
+} from "../plugins/registry.ts";
 import { Tab, Uuid, tabArtifactId } from "../workspace/contract.ts";
 import {
   TEMPORARY_RETENTION_MS,
   TRASH_RETENTION_MS,
   type RetainedTab,
   type TrashEntry,
+  type TrashSummary,
 } from "../workspace/retention.ts";
 import { SketchpadDraft } from "../plugins/sketchpad/contract.ts";
 import {
@@ -46,11 +53,11 @@ import {
 import { FolderIdentity } from "@irudd-scope/protocol/folder";
 import type { FolderSelection } from "../plugins/folder/contract.ts";
 
-// An artifact tab may become built-in when its artifact kind does, such as HTML
-// republished as a pull request inbox. Built-in tabs never change type again.
-function assertBuiltinType(saved: Tab, next: Tab, artifactKind?: string): void {
+// An artifact tab may become fixed-type when its artifact kind does, such as HTML
+// republished as a pull request inbox. Fixed-type tabs never change type again.
+function assertFixedTabType(saved: Tab, next: Tab, artifactKind?: string): void {
   if (saved.type === next.type) return;
-  if (isBuiltinTab(saved) || (isBuiltinTab(next) && next.type !== artifactKind))
+  if (isFixedTypeTab(saved) || (isFixedTypeTab(next) && next.type !== artifactKind))
     throw new Error("The type of a built-in tab cannot change.");
 }
 
@@ -446,8 +453,8 @@ export class ArtifactStore {
     );
   }
 
-  // Pull request inboxes used to be ordinary tabs that could enter Trashcan.
-  // Built-in tabs cannot, so trashed inboxes return as closed tabs in the drawer.
+  // Historical schema 13 migration: normalize legacy pull-requests rows to
+  // permanent pull-requests tabs. Databases at schema 13+ skip this.
   private async initializeBuiltinPullRequests(): Promise<void> {
     const sql = this.sql;
     const [{ user_version }] = await this.run(sql<{ user_version: number }>`PRAGMA user_version`);
@@ -459,18 +466,14 @@ export class ArtifactStore {
             id: string;
             artifact_id: string;
             document: string | null;
-            trashed_at: number | null;
-          }>`SELECT live_tabs.id, live_tabs.artifact_id, live_tabs.document, live_tabs.trashed_at FROM live_tabs JOIN artifacts ON artifacts.id = live_tabs.artifact_id WHERE json_extract(artifacts.document, '$.kind') = 'pull-requests' ORDER BY live_tabs.position`;
+          }>`SELECT live_tabs.id, live_tabs.artifact_id, live_tabs.document FROM live_tabs JOIN artifacts ON artifacts.id = live_tabs.artifact_id WHERE json_extract(artifacts.document, '$.kind') = 'pull-requests' ORDER BY live_tabs.position`;
           for (const row of rows) {
             const document = row.document && {
               ...decode(Tab, JSON.parse(row.document)),
               type: "pull-requests",
               state: { version: 1, data: { artifactId: row.artifact_id } },
-              ...(row.trashed_at === null ? {} : { hidden: true }),
             };
-            yield* sql`UPDATE live_tabs SET permanent = 1, trashed_at = NULL, document = ${document ? JSON.stringify(document) : null} WHERE id = ${row.id}`;
-            if (row.trashed_at !== null)
-              yield* sql`UPDATE live_tabs SET position = (SELECT max(position) + 1 FROM live_tabs) WHERE id = ${row.id}`;
+            yield* sql`UPDATE live_tabs SET permanent = 1, document = ${document ? JSON.stringify(document) : null} WHERE id = ${row.id}`;
           }
           yield* sql`PRAGMA user_version = 13`;
         }),
@@ -502,7 +505,7 @@ export class ArtifactStore {
       return [
         {
           tab,
-          permanent: isBuiltinTab(tab) || Boolean(row.permanent),
+          permanent: isAlwaysPermanentTab(tab) || Boolean(row.permanent),
           lastVisibleAt: row.last_visible_at,
           trashedAt: row.trashed_at,
         },
@@ -526,8 +529,12 @@ export class ArtifactStore {
             document: string | null;
           }>`SELECT document FROM live_tabs WHERE id = ${id} AND trashed_at IS NULL`;
           if (!row) return yield* Effect.fail(new Error("This tab is no longer active."));
-          if (!permanent && row.document && isBuiltinTab(decode(Tab, JSON.parse(row.document))))
-            return yield* Effect.fail(new Error("Built-in tabs are always permanent."));
+          if (
+            !permanent &&
+            row.document &&
+            isAlwaysPermanentTab(decode(Tab, JSON.parse(row.document)))
+          )
+            return yield* Effect.fail(new Error("This tab is always permanent."));
           yield* sql`UPDATE live_tabs SET permanent = ${Number(permanent)}, last_visible_at = ${now} WHERE id = ${id} AND trashed_at IS NULL`;
         }),
       ),
@@ -571,7 +578,7 @@ export class ArtifactStore {
           const [row] = yield* sql<{
             document: string | null;
           }>`SELECT document FROM live_tabs WHERE id = ${id} AND opened = 1 AND trashed_at IS NULL`;
-          if (row?.document && isBuiltinTab(decode(Tab, JSON.parse(row.document))))
+          if (row?.document && !canTrashTab(decode(Tab, JSON.parse(row.document))))
             return yield* Effect.fail(
               new Error("Built-in tabs can be closed, but cannot move to Trashcan."),
             );
@@ -586,14 +593,24 @@ export class ArtifactStore {
   }
 
   async restoreTab(id: string, now = Date.now()): Promise<Tab> {
-    const rows = await this.run(
-      this.sql<{
-        document: string;
-      }>`UPDATE live_tabs SET trashed_at = NULL, last_visible_at = ${now}, position = (SELECT coalesce(max(position), -1) + 1 FROM live_tabs) WHERE id = ${id} AND trashed_at IS NOT NULL AND document IS NOT NULL RETURNING document`,
+    const sql = this.sql;
+    const restored = await this.run(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const [row] = yield* sql<{
+            document: string | null;
+          }>`SELECT document FROM live_tabs WHERE id = ${id} AND trashed_at IS NOT NULL AND document IS NOT NULL`;
+          if (!row?.document)
+            return yield* Effect.fail(new Error("This tab is no longer in Trashcan."));
+          const tab = decode(Tab, JSON.parse(row.document));
+          const visible = tab.hidden ? { ...tab, hidden: false } : tab;
+          yield* sql`UPDATE live_tabs SET trashed_at = NULL, document = ${JSON.stringify(visible)}, last_visible_at = ${now}, position = (SELECT coalesce(max(position), -1) + 1 FROM live_tabs) WHERE id = ${id} AND trashed_at IS NOT NULL`;
+          return visible;
+        }),
+      ),
     );
-    if (!rows.length) throw new Error("This tab is no longer in Trashcan.");
     for (const listener of this.listeners) listener();
-    return decode(Tab, JSON.parse(rows[0].document));
+    return restored;
   }
 
   async expireTemporaryTabs(now = Date.now()): Promise<string[]> {
@@ -606,7 +623,10 @@ export class ArtifactStore {
             document: string | null;
           }>`SELECT id, document FROM live_tabs WHERE opened = 1 AND permanent = 0 AND trashed_at IS NULL AND last_visible_at <= ${now - TEMPORARY_RETENTION_MS}`;
           const ids = candidates
-            .filter((row) => !row.document || !isBuiltinTab(decode(Tab, JSON.parse(row.document))))
+            .filter(
+              (row) =>
+                !row.document || !isAlwaysPermanentTab(decode(Tab, JSON.parse(row.document))),
+            )
             .map((row) => row.id);
           if (!ids.length) return [];
           const rows = yield* sql<{
@@ -626,6 +646,50 @@ export class ArtifactStore {
     );
   }
 
+  async trashSummary(entries: readonly TrashEntry[]): Promise<TrashSummary> {
+    if (!entries.length) return { tabs: 0, notes: 0, snoozes: 0, canvases: 0, cards: 0 };
+    const sql = this.sql;
+    return this.run(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const matched: string[] = [];
+          let canvases = 0;
+          for (const entry of entries) {
+            const [saved] = yield* sql<{
+              document: string | null;
+            }>`SELECT document FROM live_tabs WHERE id = ${entry.id} AND trashed_at = ${entry.trashedAt}`;
+            if (!saved) continue;
+            const tab = saved.document ? decode(Tab, JSON.parse(saved.document)) : undefined;
+            if (tab && !canTrashTab(tab)) continue;
+            matched.push(entry.id);
+            if (tab?.type === "canvas") canvases++;
+          }
+          if (!matched.length) return { tabs: 0, notes: 0, snoozes: 0, canvases: 0, cards: 0 };
+          const [localCounts] = yield* sql<{ notes: number; snoozes: number }>`
+            SELECT
+              coalesce(sum(CASE WHEN length(trim(coalesce(json_extract(local, '$.note'), ''))) > 0 THEN 1 ELSE 0 END), 0) AS notes,
+              coalesce(sum(CASE WHEN json_extract(local, '$.snooze') IS NOT NULL THEN 1 ELSE 0 END), 0) AS snoozes
+            FROM (
+              SELECT local FROM pull_requests_current WHERE ${sql.in("tab_id", matched)}
+              UNION ALL
+              SELECT local FROM github_workspace_issues WHERE ${sql.in("tab_id", matched)}
+              UNION ALL
+              SELECT local FROM github_workspace_prs WHERE ${sql.in("tab_id", matched)}
+            )`;
+          const [cardCounts] = yield* sql<{ cards: number }>`
+            SELECT count(*) AS cards FROM canvas_cards WHERE ${sql.in("tab_id", matched)} AND deleted_at IS NULL`;
+          return {
+            tabs: matched.length,
+            notes: Number(localCounts.notes),
+            snoozes: Number(localCounts.snoozes),
+            canvases,
+            cards: Number(cardCounts.cards),
+          };
+        }),
+      ),
+    );
+  }
+
   async emptyTrash(entries: readonly TrashEntry[]): Promise<string[]> {
     const sql = this.sql;
     const removed = await this.mutate(
@@ -636,7 +700,7 @@ export class ArtifactStore {
             const [saved] = yield* sql<{
               document: string | null;
             }>`SELECT document FROM live_tabs WHERE id = ${entry.id}`;
-            if (saved?.document && isBuiltinTab(decode(Tab, JSON.parse(saved.document)))) continue;
+            if (saved?.document && !canTrashTab(decode(Tab, JSON.parse(saved.document)))) continue;
             const rows = yield* sql<{
               id: string;
               artifact_id: string | null;
@@ -746,13 +810,13 @@ export class ArtifactStore {
             document: string | null;
           }>`SELECT document FROM live_tabs WHERE id = ${id}`;
           const kind = yield* artifactKind(sql, artifactId);
-          if (kind && isBuiltinTab({ type: kind }) && tab.type !== kind)
+          if (kind && isFixedTypeTab({ type: kind }) && tab.type !== kind)
             return yield* Effect.fail(
               new Error("Built-in artifacts open only in their own tab type."),
             );
           if (requested?.document)
-            assertBuiltinType(decode(Tab, JSON.parse(requested.document)), tab, kind);
-          if (isBuiltinTab(tab) && !artifactId) {
+            assertFixedTabType(decode(Tab, JSON.parse(requested.document)), tab, kind);
+          if (isSingletonTab(tab) && !artifactId) {
             const candidates = yield* sql<{
               document: string;
             }>`SELECT document FROM live_tabs WHERE opened = 1 AND document IS NOT NULL AND artifact_id IS NULL`;
@@ -786,11 +850,11 @@ export class ArtifactStore {
             document: string | null;
           }>`SELECT document FROM live_tabs WHERE id = ${id}`;
           const previous = saved?.document ? decode(Tab, JSON.parse(saved.document)) : undefined;
-          if (previous) assertBuiltinType(previous, tab, kind);
+          if (previous) assertFixedTabType(previous, tab, kind);
           const opened = previous && staleFolderTab(previous, tab) ? previous : { ...tab, id };
           const rows =
             yield* sql`UPDATE live_tabs SET opened = 1, document = ${JSON.stringify(opened)},
-          permanent = CASE WHEN ${Number(isBuiltinTab(opened))} OR (opened = 0 AND ${Number(createsPermanentTab(opened))}) THEN 1 ELSE permanent END,
+          permanent = CASE WHEN ${Number(isAlwaysPermanentTab(opened))} OR (opened = 0 AND ${Number(createsPermanentTab(opened))}) THEN 1 ELSE permanent END,
           last_visible_at = CASE WHEN opened = 0 THEN ${Date.now()} ELSE last_visible_at END,
           position = CASE WHEN opened = 0 THEN (SELECT coalesce(max(position), -1) + 1 FROM live_tabs WHERE opened = 1) ELSE position END
           WHERE id = ${id} AND trashed_at IS NULL AND artifact_id IS ${artifactId ?? null} RETURNING id`;
@@ -813,7 +877,7 @@ export class ArtifactStore {
             }>`SELECT document FROM live_tabs WHERE id = ${tab.id}`;
             const previous = saved?.document ? decode(Tab, JSON.parse(saved.document)) : undefined;
             if (previous)
-              assertBuiltinType(previous, tab, yield* artifactKind(sql, tabArtifactId(tab)));
+              assertFixedTabType(previous, tab, yield* artifactKind(sql, tabArtifactId(tab)));
             // Desktop main changed this Folder tab after the renderer read it.
             if (previous && staleFolderTab(previous, tab)) continue;
             yield* sql`UPDATE live_tabs SET document = ${JSON.stringify(tab)}, position = ${position} WHERE id = ${tab.id} AND opened = 1 AND trashed_at IS NULL AND artifact_id IS ${tabArtifactId(tab) ?? null}`;

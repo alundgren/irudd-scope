@@ -175,7 +175,15 @@ export class GitHubWorkspaceSync {
     for (const tabId of tabIds) {
       this.interests.delete(tabId);
       this.store.cancelReads(tabId);
+      for (const [key, group] of this.groups) {
+        group.tabs.delete(tabId);
+        if (!group.tabs.size) {
+          group.controller.abort();
+          this.groups.delete(key);
+        }
+      }
     }
+    this.arm();
     void this.reconcile().catch(() => {});
   }
 
@@ -379,6 +387,7 @@ export class GitHubWorkspaceSync {
 
   private async executeSync(group: GroupState, manual: boolean): Promise<void> {
     const signal = group.controller.signal;
+    const startedTabs = [...group.tabs];
     let totalCost = 0;
     let settledStatus = false;
     try {
@@ -580,21 +589,9 @@ export class GitHubWorkspaceSync {
       await this.setGroupStatus(group, "error", msg);
       settledStatus = true;
     } finally {
-      if (!settledStatus && signal.aborted && !this.paused) {
-        const stamp = new Date(this.now()).toISOString();
-        for (const tabId of [...group.tabs]) {
-          try {
-            const snapshot = await this.store.snapshotByTab(tabId);
-            if (snapshot.sync.state === "syncing") {
-              await this.store.setSyncStatus(tabId, {
-                ...snapshot.sync,
-                state: "idle",
-                updatedAt: stamp,
-              });
-            }
-          } catch {
-            // Tab may have been removed or database closed.
-          }
+      if (!settledStatus && signal.aborted) {
+        for (const tabId of startedTabs) {
+          await this.store.cancelSync(tabId).catch(() => {});
         }
       }
     }

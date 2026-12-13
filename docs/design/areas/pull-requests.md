@@ -13,9 +13,9 @@ notes and snoozes.
 
 ## Decisions
 
-- **Each inbox is a permanent named HTML app for one GitHub repository,** created by an agent.
-  It is a built-in tab with the lock. Agents can replace its HTML and script while Scope keeps
-  PR data, notes, snoozes and review decisions.
+- **Each inbox is an always-permanent named HTML app for one GitHub repository,** created by an
+  agent. It shows a lock and no permanence toggle. Agents can replace its HTML and script while
+  Scope keeps PR data, notes, snoozes and review decisions.
 - **The app is a borrowed surface; the status line and content window frames are Scope's.**
   Windows are iron plates with compact tool controls.
 - **Open PRs refresh automatically, drafts included.** Visible inboxes aim for 30 seconds,
@@ -42,8 +42,10 @@ notes and snoozes.
 - **Preloading is explicit:** up to twenty selected rows. It never marks a PR inspected.
 - **Pending edits flush before closing or replacing the HTML;** a failed flush keeps the app or
   window open.
-- **Deleting the inbox artifact through the CLI deletes its review data;** closing or trashing
-  only hides the tab.
+- **Normal closing hides the tab to the drawer; explicit Trashcan actions move it to the
+  7-day Trashcan,** stop syncing while trashed, restore it cleanly with its review data intact,
+  and delete its review data when Trashcan is emptied or expires. Deleting the inbox artifact
+  through the CLI removes it immediately.
 
 ## Left out
 

@@ -7,7 +7,7 @@ export const SessionsTabState = Schema.Struct({
 });
 export const sessionsTabContract = {
   type: "sessions",
-  category: "builtin" as const,
+  singleton: true as const,
   version: 1,
   state: SessionsTabState,
 };
