@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
-import type { ChatHarnessId, ChatItem } from "../plugins/canvas/chat/contract.ts";
+import type { ChatHarnessId, ChatItem } from "../card-chat/contract.ts";
 
 type Database = {
   sql: SqliteClient.SqliteClient;

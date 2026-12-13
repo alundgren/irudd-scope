@@ -70,7 +70,7 @@ beforeEach(() => {
       platform: "win32",
       trashSummary: vi
         .fn()
-        .mockResolvedValue({ tabs: 1, notes: 0, snoozes: 0, canvases: 0, cards: 0 }),
+        .mockResolvedValue({ tabs: 1, notes: 0, snoozes: 0, canvases: 0, cards: 0, apps: 0 }),
       emptyTrash: vi.fn().mockResolvedValue(undefined),
     },
   });
@@ -82,7 +82,7 @@ describe("EmptyTrash", () => {
     const emptyTrash = vi.fn().mockResolvedValue(undefined);
     const trashSummary = vi
       .fn()
-      .mockResolvedValue({ tabs: 1, notes: 0, snoozes: 0, canvases: 0, cards: 0 });
+      .mockResolvedValue({ tabs: 1, notes: 0, snoozes: 0, canvases: 0, cards: 0, apps: 0 });
     Object.assign(window, { scope: { platform: "win32", emptyTrash, trashSummary } });
 
     render(<EmptyTrash entries={[{ id: "tab-1", trashedAt: Date.now() - 1000 }]} />);
@@ -131,7 +131,7 @@ describe("EmptyTrash", () => {
     const user = userEvent.setup();
     const trashSummary = vi
       .fn()
-      .mockResolvedValue({ tabs: 3, notes: 2, snoozes: 1, canvases: 1, cards: 4 });
+      .mockResolvedValue({ tabs: 4, notes: 2, snoozes: 1, canvases: 1, cards: 4, apps: 1 });
     Object.assign(window, {
       scope: {
         platform: "win32",
@@ -143,6 +143,7 @@ describe("EmptyTrash", () => {
       { id: "tab-1", trashedAt: 100 },
       { id: "tab-2", trashedAt: 200 },
       { id: "tab-3", trashedAt: 300 },
+      { id: "tab-4", trashedAt: 400 },
     ];
     render(<EmptyTrash entries={entries} />);
 
@@ -150,7 +151,7 @@ describe("EmptyTrash", () => {
     expect(trashSummary).toHaveBeenCalledWith(entries);
     expect(
       await screen.findByText(
-        /Empty Trashcan and permanently delete 3 tabs\. Includes 1 canvas \(4 cards\), 2 local notes, and 1 snooze\. Content and drafts cannot be recovered\./,
+        /Empty Trashcan and permanently delete 4 tabs\. Includes 1 app, 1 canvas \(4 cards\), 2 local notes, and 1 snooze\. Content and drafts cannot be recovered\./,
       ),
     ).toBeTruthy();
   });

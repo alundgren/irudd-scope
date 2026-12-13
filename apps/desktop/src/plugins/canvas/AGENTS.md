@@ -33,15 +33,21 @@ and stacking order; a card's editor changes only that card's content.
   `dist/ui-sdk-docs/`, which `cards/prototype/catalog.ts` reads for the
   `read_ui_sdk_docs` card tool.
 - A `prototype` card stores named screen, style, script and data records and
-  at most one meta record. `cards/prototype/assemble.ts` turns them into one
-  HTML document without React or Electron, so the editor, offscreen capture
-  and export share it. Its import map points `@ui-sdk/core`, `@ui-sdk/web`
-  and `@scope/prototype` at the bundle, so saved scripts never name a
-  `scope://` URL.
+  at most one meta record. Shared prototype contracts, HTML assembly, frame
+  constants, and frame reporting live in `../../prototype/`, shared record
+  contracts and change helpers in `../../canvas-records/`, and the shared chat
+  slot and panel state in `../../card-chat/`, so `plugins/canvas/` and
+  `plugins/app/` share them without importing each other. `assemble.ts` turns
+  records into one HTML document without React or Electron, so the editor,
+  standalone apps, offscreen capture and export share it. Its import map points
+  `@ui-sdk/core`, `@ui-sdk/web` and `@scope/prototype` at the bundle, so saved
+  scripts never name a `scope://` URL. Every mounted prototype or app frame
+  passes a per-mount `channel` nonce validated on `postMessage` in both
+  directions.
 - A prototype frame gets `sandbox="allow-scripts allow-forms"` and a `csp`
   attribute whose sources name `scope://ui-sdk` and never `scope://app`;
-  both come from `cards/prototype/frame.ts`, which the editor and the
-  offscreen runs in `cards/prototype/run.ts` share. The
+  both come from `../../prototype/frame.ts`, which the editor, standalone apps,
+  and the offscreen runs in `cards/prototype/run.ts` share. The
   `scope` scheme cannot tell which frame asked for a file, so that policy is
   what keeps a prototype from reading the application's renderer files.
 - The tab type is `canvas`. Never use `diagram`: startup deletes old diagram

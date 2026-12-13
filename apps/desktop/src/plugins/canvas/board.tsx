@@ -18,6 +18,7 @@ import {
   viewportToCamera,
   type Bounds,
 } from "../../renderer/primitives/canvas-surface-react.tsx";
+import { PROTOTYPE_CARD_TYPE } from "../../prototype/contract.ts";
 import { boardActions } from "./board-actions.ts";
 import { CanvasViewControls } from "./board-bar.tsx";
 import { BoardToolbar } from "./board-toolbar.tsx";
@@ -185,6 +186,8 @@ export function Board({
   active,
   onCamera,
   onOpen,
+  promoting = false,
+  onPromote,
   write,
   step,
 }: {
@@ -197,6 +200,8 @@ export function Board({
   active: boolean;
   onCamera: (camera: CanvasCamera) => void;
   onOpen: (id: string) => void;
+  promoting?: boolean;
+  onPromote?: (id: string) => void;
   write: CanvasWrite;
   step: (direction: "undo" | "redo") => void;
 }) {
@@ -247,6 +252,10 @@ export function Board({
 
   const boardHistory = snapshot.history[""];
   const { toolbar, loaded: toolbarLoaded, save: saveToolbar } = useToolbarState();
+  const singleSelectedId = activeSelected.length === 1 ? activeSelected[0] : undefined;
+  const canPromoteSelected =
+    Boolean(onPromote) &&
+    Boolean(singleSelectedId && cards[singleSelectedId]?.type === PROTOTYPE_CARD_TYPE);
 
   return (
     <div className="canvas-board-view">
@@ -377,6 +386,12 @@ export function Board({
             onAdd={actions.addCard}
             onStep={step}
             onOpen={() => onOpen(activeSelected[0])}
+            promoting={promoting}
+            onPromote={
+              canPromoteSelected && singleSelectedId && onPromote
+                ? () => onPromote(singleSelectedId)
+                : undefined
+            }
             onRestack={actions.restack}
             onDelete={actions.remove}
           />

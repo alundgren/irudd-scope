@@ -13,6 +13,7 @@ import { folderTabContract } from "./folder/contract.ts";
 import { harnessesTabContract } from "./harnesses/contract.ts";
 import { sessionsTabContract } from "./sessions/contract.ts";
 import { canvasTabContract } from "./canvas/contract.ts";
+import { appTabContract } from "./app/contract.ts";
 
 const contracts = [
   promptsTabContract,
@@ -27,6 +28,7 @@ const contracts = [
   harnessesTabContract,
   sessionsTabContract,
   canvasTabContract,
+  appTabContract,
 ];
 export function validateTabState(tab: Tab, preserveFuture = false): void {
   const contract = contracts.find((entry) => entry.type === tab.type);

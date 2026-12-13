@@ -19,6 +19,7 @@ function formatList(items: readonly string[]): string {
 
 function localDataDetails(summary: TrashSummary): string[] {
   const parts: string[] = [];
+  if (summary.apps > 0) parts.push(`${summary.apps} ${summary.apps === 1 ? "app" : "apps"}`);
   if (summary.canvases > 0) {
     const label = `${summary.canvases} ${summary.canvases === 1 ? "canvas" : "canvases"}`;
     parts.push(
@@ -45,7 +46,7 @@ function confirmationCopy(
     `Empty Trashcan and permanently delete ${tabCount} ${tabCount === 1 ? "tab" : "tabs"}.`,
   ];
   if (details.length > 0) parts.push(`Includes ${formatList(details)}.`);
-  if (summaryError) parts.push("Could not count local notes and canvases.");
+  if (summaryError) parts.push("Could not count local notes, apps, and canvases.");
   parts.push("Content and drafts cannot be recovered.");
   return parts.join(" ");
 }

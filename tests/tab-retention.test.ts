@@ -637,6 +637,7 @@ test("always-permanent pull-requests and github-workspace tabs trash, cancel syn
     snoozes: 2,
     canvases: 1,
     cards: 2,
+    apps: 0,
   });
 
   // Emptying Trashcan cascades cleanly through all backing SQLite tables.

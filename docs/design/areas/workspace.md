@@ -53,9 +53,9 @@ keep, trash and recover tabs.
 - **Always-permanent tabs show a lock and no bolt.** Singleton workspace-control tabs
   (Librarian, Prompts, Sketchpad, Harnesses, Agent sessions) are always permanent and excluded
   from the drawer; Close, Delete and dropping on Trashcan hide them, and they never enter
-  Trashcan. Multi-instance always-permanent tabs (PR inboxes and GitHub workspaces) also show
+  Trashcan. Multi-instance always-permanent tabs (PR inboxes, GitHub workspaces and apps) also show
   a lock and no bolt: Close hides them to the drawer, while Delete, dropping on Trashcan and
-  Move to Trashcan move them to the 7-day Trashcan and stop background sync while trashed.
+  Move to Trashcan move them to the 7-day Trashcan and stop background sync or chat while trashed.
 - **Drag reorders in strip and drawer through one saved order.** An ink insertion line marks
   the drop. Holding a dragged tab over the drawer
   button opens the drawer; dropping on Trashcan trashes it. A focused title takes Alt+arrows to
@@ -79,7 +79,7 @@ keep, trash and recover tabs.
   Restore returns the same tab to the right end, selects it, keeps its permanence and restarts
   the one-day allowance.
 - **Empty Trashcan is an interlock.** It expands inline with a hazard edge and says how many tabs
-  it deletes, along with counts of any local-only data (canvases, local notes and snoozes) in
+  it deletes, along with counts of any local-only data (apps, canvases, local notes and snoozes) in
   those trashed tabs. Sliding the brass knob to the end enables a separate red Empty Trashcan button. It covers the whole
   Trashcan even when search hides entries, focuses the slider on opening, and resets on Cancel,
   close, or any change to the contents. _Why:_ two deliberate movements for the one bulk
@@ -110,9 +110,9 @@ keep, trash and recover tabs.
 ### Search dialog
 
 - **Search (Ctrl+K, Command-K) opens a light dialog over the work.** It opens with the
-  workspace controls (Librarian, Prompts, New canvas, Sketchpad, Harnesses, Agent sessions,
+  workspace controls (Librarian, Prompts, New canvas, New app, Sketchpad, Harnesses, Agent sessions,
   Settings and Fullscreen) and a separate current-tab area holding the title, Download,
-  Artifact details, the permanence action (omitted for always-permanent tabs) and Move to
+  Artifact details, app mode switching (Edit app or Use app), the permanence action (omitted for always-permanent tabs) and Move to
   Trashcan, or Close tab for a singleton workspace tab. Unavailable actions are omitted.
 - **Results appear only after typing:** artifacts, tools and specific settings. Plans and PR
   inboxes have no manual creation controls; agents create them.

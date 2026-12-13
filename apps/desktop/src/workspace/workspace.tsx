@@ -2,12 +2,17 @@ import { promptsTabState } from "../plugins/prompts/contract.ts";
 import { memoryTabState } from "../plugins/memory/contract.ts";
 import { sketchpadTabState } from "../plugins/sketchpad/contract.ts";
 import { CANVAS_TAB_TYPE, canvasTabState } from "../plugins/canvas/contract.ts";
+import { APP_TAB_TYPE, AppTabState } from "../plugins/app/contract.ts";
 import { harnessesTabState } from "../plugins/harnesses/contract.ts";
 import { sessionsTabState } from "../plugins/sessions/contract.ts";
+import { Schema } from "effect";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  AppWindow,
   BookOpen,
+  Pencil,
   PencilLine,
+  Play,
   Download,
   Maximize2,
   Minimize2,
@@ -61,6 +66,29 @@ import { canTrashTab, isAlwaysPermanentTab } from "../plugins/registry.ts";
 import { pluginForArtifact, tabArtifactId } from "../plugins/registry.renderer.ts";
 
 type FullscreenMode = "edit" | "view" | "present";
+
+function appModeAction(tab: Tab | undefined, onSwitch: (id: string, state: AppTabState) => void) {
+  if (tab?.type !== APP_TAB_TYPE) return [];
+  try {
+    const state = Schema.decodeUnknownSync(AppTabState)(tab.state);
+    const editing = state.data.mode === "edit";
+    return [
+      {
+        id: "app-mode",
+        title: editing ? "Use app" : "Edit app",
+        keywords: "app mode edit use build preview chat",
+        icon: editing ? Play : Pencil,
+        onSelect: () =>
+          onSwitch(tab.id, {
+            version: 1,
+            data: { ...state.data, mode: editing ? "use" : "edit" },
+          }),
+      },
+    ];
+  } catch {
+    return [];
+  }
+}
 
 export function App({ initialSettings }: { initialSettings: SettingsView | undefined }) {
   const [preferences, setPreferences] = useState(initialSettings);
@@ -639,6 +667,18 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
               }).then((opened) => opened && setSettings(false)),
           },
           {
+            id: "new-app",
+            title: "New app",
+            keywords: "app application prototype build tool interactive",
+            icon: AppWindow,
+            onSelect: () =>
+              void window.scope
+                .createApp({ groupId: workspace.groups[0].id })
+                .then((tab) => activate(tab))
+                .then((opened) => opened && setSettings(false))
+                .catch(() => setError("Could not create a new app.")),
+          },
+          {
             id: "sketchpad",
             title: "Sketchpad",
             keywords: "draw drawing sketch whiteboard scratchpad canvas excalidraw ideas",
@@ -712,6 +752,10 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                         },
                       ]
                     : []),
+                  ...appModeAction(active, (id, nextState) => {
+                    setSearch(false);
+                    updateState(id, nextState);
+                  }),
                   ...(!activeAlwaysPermanent
                     ? [
                         {
@@ -794,6 +838,10 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             const tab = saved.trashedAt === null ? saved.tab : await window.scope.restoreTab(id);
             if (!(await activate(tab)))
               throw new Error("Could not open this saved report. Retry after saving your edits.");
+            setSettings(false);
+          },
+          openCreatedTab: async (tab) => {
+            if (!(await activate(tab))) throw new Error("Could not open the new tab.");
             setSettings(false);
           },
         }}

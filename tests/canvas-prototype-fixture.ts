@@ -11,24 +11,35 @@ const BRIEF = { timeout: 1_000 };
 export type Reply = { ok: boolean; result?: unknown; error?: string };
 
 /** Sends a bridge command to the open prototype's frame, the way the host drives it. */
-export function command(page: Page, type: string, input?: unknown) {
+export function command(
+  page: Page,
+  type: string,
+  input?: unknown,
+  options?: { channel?: string | null },
+) {
   return page.evaluate(
-    ({ type, input }) => {
+    ({ type, input, override }) => {
       const frame = document.querySelector<HTMLIFrameElement>(
         '[role="tabpanel"]:not([hidden]) iframe.prototype-frame',
       )!;
+      const detected = /<meta name="scope-channel" content="([^"]+)"/.exec(frame.srcdoc)?.[1];
+      const channel = override === undefined ? detected : override;
       const id = crypto.randomUUID();
       return new Promise<Reply>((resolve) => {
         const listener = (event: MessageEvent) => {
           if (event.source !== frame.contentWindow || event.data?.id !== id) return;
+          if (detected && event.data?.channel !== detected) return;
           window.removeEventListener("message", listener);
           resolve(event.data);
         };
         window.addEventListener("message", listener);
-        frame.contentWindow!.postMessage({ type, id, input }, "*");
+        frame.contentWindow!.postMessage(
+          channel ? { type, id, input, channel } : { type, id, input },
+          "*",
+        );
       });
     },
-    { type, input },
+    { type, input, override: options?.channel },
   );
 }
 
@@ -74,9 +85,7 @@ async function frameProblem(page: Page): Promise<string | null> {
   if (showing.length !== 1) return `${showing.length} screens showing`;
   if (showing[0].width < 1 || showing[0].height < 1) return `screen ${showing[0].name} has no box`;
   // The host's menu and the frame are separate processes that must agree on the screen.
-  const menu = pane(page)
-    .getByRole("toolbar", { name: "Card" })
-    .getByLabel("Screen", { exact: true });
+  const menu = pane(page).getByLabel("Screen", { exact: true });
   if (await menu.count()) {
     const selected = await menu.getAttribute("data-value", BRIEF);
     if (selected !== showing[0].name)

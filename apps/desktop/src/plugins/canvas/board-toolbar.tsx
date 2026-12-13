@@ -1,5 +1,6 @@
 import {
   ArrowDownToLine,
+  ArrowUpRight,
   ArrowUpToLine,
   Plus,
   Redo2,
@@ -101,6 +102,8 @@ export function BoardToolbar({
   onAdd,
   onStep,
   onOpen,
+  promoting = false,
+  onPromote,
   onRestack,
   onDelete,
 }: {
@@ -112,6 +115,8 @@ export function BoardToolbar({
   onAdd: (type: string, label: string) => void;
   onStep: (direction: "undo" | "redo") => void;
   onOpen: () => void;
+  promoting?: boolean;
+  onPromote?: () => void;
   onRestack: (front: boolean) => void;
   onDelete: () => void;
 }) {
@@ -123,6 +128,17 @@ export function BoardToolbar({
       {selected === 1 && (
         <Button size="xs" variant="ghost" title="Open · Enter" onClick={onOpen}>
           <SquarePen /> Open card
+        </Button>
+      )}
+      {selected === 1 && onPromote && (
+        <Button
+          size="xs"
+          variant="ghost"
+          title="Promote to standalone app tab"
+          disabled={promoting}
+          onClick={onPromote}
+        >
+          <ArrowUpRight /> Promote to App
         </Button>
       )}
       {selected > 0 && (

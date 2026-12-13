@@ -10,12 +10,15 @@ import { createAgent } from "@ui-sdk/web/agent";
 
 const errorLimit = 50;
 const errors: string[] = [];
+const channel =
+  document.querySelector<HTMLMetaElement>('meta[name="scope-channel"]')?.content || undefined;
 
 // Created on import so it also hears elements upgraded before the page renders.
 export const agent = createAgent();
 
 function post(message: Record<string, unknown>) {
-  if (window.parent !== window) window.parent.postMessage(message, "*");
+  if (window.parent !== window)
+    window.parent.postMessage(channel ? { ...message, channel } : message, "*");
 }
 
 function report(message: string) {
@@ -137,11 +140,18 @@ const commands = new Map<string, (input: unknown) => unknown>([
 
 window.addEventListener("message", async (event) => {
   if (event.source !== window.parent || window.parent === window) return;
-  const { type, id, input } = (event.data ?? {}) as {
+  const {
+    type,
+    id,
+    input,
+    channel: incoming,
+  } = (event.data ?? {}) as {
     type?: unknown;
     id?: unknown;
     input?: unknown;
+    channel?: unknown;
   };
+  if (channel && incoming !== channel) return;
   const command = typeof type === "string" ? commands.get(type) : undefined;
   if (!command) return;
   try {

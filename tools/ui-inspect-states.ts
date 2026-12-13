@@ -300,6 +300,12 @@ export function scopeStates(): Record<string, StateStep> {
       await page.getByRole("tab", { name: "App", exact: true }).click();
       await page.locator(".folder-tree").waitFor({ state: "visible", timeout: 10_000 });
     },
+    app: async ({ page }) => {
+      await closeOverlays(page);
+      await page.getByRole("button", { name: "Search and controls" }).click();
+      await clickSearchAction(page, "New app");
+      await page.locator(".app-toolbar").waitFor({ state: "visible", timeout: 10_000 });
+    },
   };
 }
 

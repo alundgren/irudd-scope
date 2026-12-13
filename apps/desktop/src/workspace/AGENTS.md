@@ -21,7 +21,7 @@ selects another visible tab when available. Hidden tabs stay mounted and reopen
 from the drawer with their saved UUID and position. Singleton workspace-control tabs (`memory`, `prompts`, `sketchpad`,
 `harnesses`, `sessions`) are always permanent, excluded from the drawer, and
 close by hiding; they cannot enter Trashcan. Always-permanent multi-instance
-tabs (`pull-requests`, `github-workspace`) close by hiding to the drawer and
+tabs (`pull-requests`, `github-workspace`, `app`) close by hiding to the drawer and
 can move to Trashcan through explicit trash actions. Explicit trash actions
 flush saves for all trashable temporary and permanent tabs. Failed saves or
 trash writes keep the tab visible for retry. `retention.ts` owns desktop

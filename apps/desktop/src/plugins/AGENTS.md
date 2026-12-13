@@ -23,7 +23,7 @@ them; plugins pass bytes, a kind, a media type, and a title.
   Closing permanent or singleton tabs saves their drafts and hides them while
   keeping their views mounted. Temporary close and explicit trash actions on
   trashable tabs (including always-permanent multi-instance tabs such as PR
-  inboxes and GitHub workspaces) flush edits before removing the view. Removal
+  inboxes, GitHub workspaces, and apps) flush edits before removing the view. Removal
   cancels pending work; hiding retains it unless the plugin requires saving
   before leaving.
 

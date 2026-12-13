@@ -107,10 +107,16 @@ function makePrototypeContent(viewport: "fit" | "desktop" | "mobile" = "fit"): C
   };
 }
 
+function frameChannel(frame: HTMLIFrameElement): string | undefined {
+  return /<meta name="scope-channel" content="([^"]+)"/.exec(frame.srcdoc)?.[1];
+}
+
 function dispatchFrameMessage(frame: HTMLIFrameElement, data: Record<string, unknown>) {
+  const channel = frameChannel(frame);
+  const payload = "channel" in data || !channel ? data : { ...data, channel };
   window.dispatchEvent(
     new MessageEvent("message", {
-      data,
+      data: payload,
       source: frame.contentWindow,
     }),
   );
