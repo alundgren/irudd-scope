@@ -70,7 +70,9 @@
   page hides the bottom-right dock, displays a full-width 40 px brushed-aluminium header (Tree,
   collapsible Pages toggle via Ctrl/Command+\, centered 1.8 px formatting controls, Undo and Redo,
   and quiet `Esc · Tree`), and shifts the top-right Card chat latch below the header. A collapsible
-  putty Pages cabinet supports adding subpages, dragging within the list to reorder or reparent,
+  putty Pages cabinet supports adding top-level pages and subpages, deleting the open page together
+  with its subpages (a notice offers Undo for six seconds, and the last page cannot be deleted),
+  dragging within the list to reorder or reparent,
   and dragging a page onto the document sheet to drop an atomic clickable page-link chip at the
   insertion caret. Pasting an image with Ctrl/Command+V inserts it directly inline at the caret.
 - **Escape goes back one step at a time:** typing or a drag, then View or Present to Edit, then

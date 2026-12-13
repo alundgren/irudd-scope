@@ -595,6 +595,16 @@
   padding: 0 var(--fm-space-2) 0 var(--fm-space-3);
   border-bottom: 1px solid var(--fm-putty-line);
 }
+.nb-sidebar-actions {
+  display: flex;
+  gap: var(--fm-space-1);
+}
+.nb-sidebar-foot {
+  display: flex;
+  flex: none;
+  padding: var(--fm-space-2);
+  border-top: 1px solid var(--fm-putty-line);
+}
 .nb-sidebar-title {
   color: var(--fm-ink);
   font-size: var(--fm-text-detail);
@@ -700,7 +710,7 @@
     0 10px 18px rgb(0 0 0 / 0.35);
   color: var(--fm-ink);
 }
-.nb-paste-error {
+.nb-sheet-notice {
   margin-bottom: var(--fm-space-3);
 }
 .nb-page-title-input {

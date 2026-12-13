@@ -1,5 +1,5 @@
 import { useMemo, useState, type DragEvent } from "react";
-import { Image as ImageIcon, Plus } from "lucide-react";
+import { Image as ImageIcon, Plus, Trash2 } from "lucide-react";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
 import type { CardContent } from "../../contract.ts";
 import { descendantsOf } from "./contract.ts";
@@ -20,7 +20,8 @@ export function NotebookSidebar({
   editable,
   draggingPageId,
   onSelectPage,
-  onAddSubpage,
+  onAddPage,
+  onDeletePage,
   onMovePage,
   onStartDragPage,
   onEndDragPage,
@@ -30,7 +31,10 @@ export function NotebookSidebar({
   editable: boolean;
   draggingPageId: string | null;
   onSelectPage: (pageId: string) => void;
-  onAddSubpage: (parentId: string) => void;
+  /** Adds a page under `parentId`, or at the top level without one. */
+  onAddPage: (parentId?: string) => void;
+  /** Deletes the page and every page under it. */
+  onDeletePage: (pageId: string) => void;
   onMovePage: (pageId: string, targetId: string, position: SidebarDropPosition) => void;
   onStartDragPage: (pageId: string) => void;
   onEndDragPage: () => void;
@@ -48,6 +52,13 @@ export function NotebookSidebar({
     }
     return map;
   }, [rows]);
+
+  const subpageCount = useMemo(
+    () => descendantsOf(content, openPageId).size,
+    [content, openPageId],
+  );
+  // A notebook always keeps one page, so the last one cannot be deleted.
+  const isOnlyPage = rows.length <= subpageCount + 1;
 
   const canDropOn = (sourceId: string, targetId: string): boolean => {
     if (!sourceId || sourceId === targetId) return false;
@@ -67,9 +78,14 @@ export function NotebookSidebar({
       <div className="nb-sidebar-head">
         <span className="nb-sidebar-title">Pages</span>
         {editable && (
-          <Button size="xs" variant="ghost" onClick={() => onAddSubpage(openPageId)}>
-            <Plus aria-hidden="true" /> Subpage
-          </Button>
+          <div className="nb-sidebar-actions">
+            <Button size="xs" variant="ghost" onClick={() => onAddPage()}>
+              <Plus aria-hidden="true" /> Page
+            </Button>
+            <Button size="xs" variant="ghost" onClick={() => onAddPage(openPageId)}>
+              <Plus aria-hidden="true" /> Subpage
+            </Button>
+          </div>
         )}
       </div>
 
@@ -144,6 +160,22 @@ export function NotebookSidebar({
           );
         })}
       </nav>
+
+      {editable && (
+        <div className="nb-sidebar-foot">
+          <Button
+            size="xs"
+            variant="destructive"
+            disabled={isOnlyPage}
+            onClick={() => onDeletePage(openPageId)}
+          >
+            <Trash2 aria-hidden="true" />
+            {subpageCount === 0
+              ? "Delete page"
+              : `Delete page and ${subpageCount} ${subpageCount === 1 ? "subpage" : "subpages"}`}
+          </Button>
+        </div>
+      )}
     </aside>
   );
 }

@@ -9,9 +9,17 @@ import {
   type CardContent,
 } from "../../contract.ts";
 import { keyBetween } from "../../order.ts";
-import { childrenOf, MAX_PAGE_TITLE, type ImageRecord, type PageRecord } from "./contract.ts";
+import {
+  childrenOf,
+  descendantsOf,
+  MAX_PAGE_TITLE,
+  pagesOf,
+  type ImageRecord,
+  type PageRecord,
+} from "./contract.ts";
 import { extractImageIds, parseMarkdown, serializeMarkdown, type Doc } from "./doc.ts";
 import type { ActiveFormatState } from "./editor/commands.ts";
+import { flattenedTree } from "./layout.ts";
 import { NotebookEditorSurface, type NotebookEditorHandle } from "./editor/surface.tsx";
 import type { BlobUrlRegistry } from "./blob-cache.ts";
 import type { LightboxImage } from "./lightbox.tsx";
@@ -19,6 +27,7 @@ import { NotebookPageHeader } from "./page-header.tsx";
 import { NotebookSidebar, type SidebarDropPosition } from "./sidebar.tsx";
 
 const COMMIT_DEBOUNCE_MS = 600;
+const DELETE_NOTICE_MS = 6000;
 
 const DEFAULT_FORMAT: ActiveFormatState = {
   bold: false,
@@ -28,6 +37,19 @@ const DEFAULT_FORMAT: ActiveFormatState = {
   blockType: "paragraph",
   headingLevel: null,
 };
+
+/** The rows the sidebar shows at the top level, which include a page whose parent is gone. */
+function topLevelPages(content: CardContent) {
+  return flattenedTree(content).filter((row) => row.depth === 0);
+}
+
+/** Deletes for the image records that none of these page bodies use. */
+function unusedImageOps(content: CardContent, bodies: readonly string[]): CanvasOp[] {
+  const used = new Set(bodies.flatMap((body) => extractImageIds(parseMarkdown(body))));
+  return Object.entries(content)
+    .filter(([id, record]) => record.type === "image" && !used.has(id))
+    .map(([id]) => ({ op: "del", id }));
+}
 
 /**
  * Always-editable Open Page view: 40 px aluminium header, collapsible putty Pages sidebar,
@@ -87,6 +109,12 @@ export function NotebookPageView({
   const [format, setFormat] = useState<ActiveFormatState>(DEFAULT_FORMAT);
   const [draggingPageId, setDraggingPageId] = useState<string | null>(null);
   const [pasteError, setPasteError] = useState<string | null>(null);
+  const [deleteNotice, setDeleteNotice] = useState<{ label: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!deleteNotice) return;
+    const timer = setTimeout(() => setDeleteNotice(null), DELETE_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [deleteNotice]);
 
   // Track last committed values so external changes (undo/redo/agent edits) resync cleanly.
   const committedRef = useRef({ pageId, title: page.title, body: page.body });
@@ -106,18 +134,11 @@ export function NotebookPageView({
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const orphanedImageOps = useCallback((updatedPageId: string, updatedBody: string): CanvasOp[] => {
-    const currentContent = contentRef.current;
-    const used = new Set<string>();
-    for (const [id, rec] of Object.entries(currentContent)) {
-      if (rec.type !== "page") continue;
-      const body = id === updatedPageId ? updatedBody : (rec as PageRecord).body;
-      for (const imageId of extractImageIds(parseMarkdown(body))) used.add(imageId);
-    }
-    const dels: CanvasOp[] = [];
-    for (const [id, rec] of Object.entries(currentContent)) {
-      if (rec.type === "image" && !used.has(id)) dels.push({ op: "del", id });
-    }
-    return dels;
+    const current = contentRef.current;
+    return unusedImageOps(
+      current,
+      pagesOf(current).map(([id, record]) => (id === updatedPageId ? updatedBody : record.body)),
+    );
   }, []);
 
   const flushDraft = useCallback(() => {
@@ -195,6 +216,7 @@ export function NotebookPageView({
 
   const scheduleCommit = useCallback(
     (nextTitle: string, nextBody: string, immediate: boolean, label: string) => {
+      setDeleteNotice(null);
       pendingRef.current = {
         pageId,
         title: nextTitle,
@@ -315,25 +337,70 @@ export function NotebookPageView({
     [blobs, cardId, editable, newId, page.title, pageId, tabId, write],
   );
 
-  const handleAddSubpage = useCallback(
-    (parentId: string) => {
+  const handleAddPage = useCallback(
+    (parentId?: string) => {
       if (!editable) return;
       flushDraft();
-      const siblings = childrenOf(content, parentId);
-      const lastOrder = siblings.at(-1)?.[1].order;
+      // A new top-level page goes after the last row the sidebar shows at the top level.
+      const lastOrder =
+        parentId === undefined
+          ? topLevelPages(content).at(-1)?.page.order
+          : childrenOf(content, parentId).at(-1)?.[1].order;
       const id = newId();
       const record: PageRecord = {
         type: "page",
-        parentId,
+        ...(parentId === undefined ? {} : { parentId }),
         order: keyBetween(lastOrder, undefined),
         title: "Untitled page",
         body: "",
       };
-      write("Add subpage", [{ op: "put", id, value: record }]);
+      write(parentId === undefined ? "Add page" : "Add subpage", [
+        { op: "put", id, value: record },
+      ]);
       shouldFocusTitleRef.current = true;
       onSelectPage(id);
     },
     [content, editable, flushDraft, newId, onSelectPage, write],
+  );
+
+  const handleDeletePage = useCallback(
+    (targetId: string) => {
+      if (!editable) return;
+      const target = content[targetId];
+      if (target?.type !== "page") return;
+      const doomed = new Set([targetId, ...descendantsOf(content, targetId)]);
+      const kept = pagesOf(content).filter(([id]) => !doomed.has(id));
+      if (!kept.length) return;
+      flushDraft();
+      // The parent opens next; for a top-level page, the top-level page listed before it.
+      const parentId = (target as PageRecord).parentId;
+      const topLevel = topLevelPages(content).map((row) => row.id);
+      const nextId =
+        parentId !== undefined && content[parentId]?.type === "page"
+          ? parentId
+          : (topLevel[topLevel.indexOf(targetId) - 1] ??
+            topLevel.find((id) => id !== targetId) ??
+            kept[0]![0]);
+      const label = doomed.size === 1 ? "Delete page" : "Delete pages";
+      write(label, [
+        ...[...doomed].map((id): CanvasOp => ({ op: "del", id })),
+        ...unusedImageOps(
+          content,
+          kept.map(([, record]) => record.body),
+        ),
+      ]);
+      const subpages = doomed.size - 1;
+      const title = (target as PageRecord).title;
+      setDeleteNotice({
+        label,
+        text:
+          subpages === 0
+            ? `Deleted ${title}`
+            : `Deleted ${title} and ${subpages} ${subpages === 1 ? "subpage" : "subpages"}`,
+      });
+      onSelectPage(nextId);
+    },
+    [content, editable, flushDraft, onSelectPage, write],
   );
 
   const handleMovePage = useCallback(
@@ -401,7 +468,8 @@ export function NotebookPageView({
               flushDraft();
               onSelectPage(nextId);
             }}
-            onAddSubpage={handleAddSubpage}
+            onAddPage={handleAddPage}
+            onDeletePage={handleDeletePage}
             onMovePage={handleMovePage}
             onStartDragPage={setDraggingPageId}
             onEndDragPage={() => setDraggingPageId(null)}
@@ -410,8 +478,23 @@ export function NotebookPageView({
 
         <main className="nb-doc-bench" aria-label="Page document">
           <div className="nb-doc-sheet fm-paper fm-light">
+            {/* Undo here must undo the delete, so the notice goes once another change is on top. */}
+            {deleteNotice && history?.undoLabel === deleteNotice.label && (
+              <div className="fm-notice nb-sheet-notice" role="status">
+                <span>{deleteNotice.text}</span>
+                <Button
+                  size="xs"
+                  onClick={() => {
+                    setDeleteNotice(null);
+                    handleStep("undo");
+                  }}
+                >
+                  Undo
+                </Button>
+              </div>
+            )}
             {pasteError && (
-              <div className="fm-notice fm-notice--failure nb-paste-error" role="alert">
+              <div className="fm-notice fm-notice--failure nb-sheet-notice" role="alert">
                 <span>{pasteError}</span>
                 <Button
                   size="icon-xs"

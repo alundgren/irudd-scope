@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { rm } from "node:fs/promises";
 import { desktopFixture } from "./desktop-fixture.ts";
-import { board, cardContent, newCanvas, openCard, pane } from "./canvas-fixture.ts";
+import { board, cardContent, newCanvas, openCard, pane, records } from "./canvas-fixture.ts";
 import { chatSeen, chatTurn, scriptChat, type ChatStep } from "./canvas-prototype-fixture.ts";
 
 // Valid 1x1 red PNG (68 bytes).
@@ -112,9 +112,7 @@ test("notebook card supports tree skimming, always-editable page with clipboard 
       .toBe(true);
 
     // Add a subpage via + Subpage in the putty Pages sidebar.
-    await pane(page)
-      .getByRole("button", { name: /subpage/i })
-      .click();
+    await pane(page).getByRole("button", { name: "Subpage", exact: true }).click();
     await titleInput.fill("Saturn Flyby");
     await titleInput.press("Enter");
     await pane(page).locator('[data-nb-editable="true"]').first().click();
@@ -349,6 +347,96 @@ test("notebook page text is edited across lines with a real keyboard", async () 
     await page.keyboard.type("New");
     await expect.poll(saved).toBe("**AlphaBeta!**\n\n# New\n\n- oneX big\n\n```\na\n  b\n```");
     await expect.poll(shown).toBe("AlphaBeta!|New|oneX big|a\n  b|");
+  } finally {
+    await app.close().catch(() => {});
+    await rm(fixture.directory, { recursive: true, force: true });
+  }
+}, 90_000);
+
+test("the Pages sidebar adds a top-level page and deletes a page with its subpages", async () => {
+  const fixture = await desktopFixture();
+  const app = await fixture.launch();
+  try {
+    const page = await app.firstWindow();
+    const tabId = await newCanvas(page, "Pages Notebook");
+    const boardToolbar = pane(page).getByRole("toolbar", { name: "Board" });
+    await boardToolbar.getByRole("button", { name: /add card/i }).click();
+    await page.getByRole("menuitem", { name: "Notebook", exact: true }).click();
+    await expect.poll(async () => Object.keys(await board(page, tabId)).length).toBe(1);
+    const [cardId] = Object.keys(await board(page, tabId));
+    await openCard(page, (await board(page, tabId))[cardId!]!.title);
+    await pane(page)
+      .getByRole("button", { name: /create first page/i })
+      .click();
+    const titleInput = pane(page).getByLabel("Page title", { exact: true });
+    const sidebar = pane(page).getByLabel("Pages", { exact: true });
+    const rows = sidebar.getByLabel("Notebook pages", { exact: true }).getByRole("button");
+    const titles = async () =>
+      records(await cardContent(page, tabId, cardId!), "page")
+        .map(([, record]) => record.title)
+        .toSorted();
+    const name = async (title: string) => {
+      await titleInput.fill(title);
+      await titleInput.press("Enter");
+    };
+
+    // The only page cannot be deleted.
+    await name("Voyager");
+    const deletePage = sidebar.getByRole("button", { name: /^Delete page/ });
+    expect(await deletePage.isDisabled()).toBe(true);
+
+    await sidebar.getByRole("button", { name: "Subpage", exact: true }).click();
+    await name("Saturn");
+    await sidebar.getByRole("button", { name: "Subpage", exact: true }).click();
+    await name("Rings");
+    await expect.poll(titles).toEqual(["Rings", "Saturn", "Voyager"]);
+
+    // A page added with Page sits at the top level, after the other top-level pages.
+    await sidebar.getByRole("button", { name: "Page", exact: true }).click();
+    await name("Appendix");
+    await expect
+      .poll(() => rows.allTextContents())
+      .toEqual(["Voyager", "Saturn", "Rings", "Appendix"]);
+    const appendix = records(await cardContent(page, tabId, cardId!), "page").find(
+      ([, record]) => record.title === "Appendix",
+    )!;
+    expect(appendix[1].parentId).toBeUndefined();
+
+    // Deleting a page takes its subpages with it and opens its parent.
+    await rows.filter({ hasText: "Saturn" }).click();
+    await sidebar.getByRole("button", { name: "Delete page and 1 subpage", exact: true }).click();
+    await expect.poll(titles).toEqual(["Appendix", "Voyager"]);
+    await expect.poll(() => titleInput.inputValue()).toBe("Voyager");
+
+    // The notice names what went, and its Undo brings both pages back.
+    const notice = pane(page).getByRole("status").filter({ hasText: "Deleted" });
+    await expect
+      .poll(() => notice.locator("span").textContent())
+      .toBe("Deleted Saturn and 1 subpage");
+    if (process.env.SHOT_OUT) await page.screenshot({ path: process.env.SHOT_OUT });
+    await notice.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect.poll(titles).toEqual(["Appendix", "Rings", "Saturn", "Voyager"]);
+    expect(await notice.count()).toBe(0);
+
+    // Deleting a top-level page opens the page listed before it.
+    await rows.filter({ hasText: "Appendix" }).click();
+    await sidebar.getByRole("button", { name: "Delete page", exact: true }).click();
+    await expect.poll(titles).toEqual(["Rings", "Saturn", "Voyager"]);
+    await expect.poll(() => titleInput.inputValue()).toBe("Voyager");
+
+    // Deleting the first top-level page opens the next top-level page, not a subpage.
+    await sidebar.getByRole("button", { name: "Page", exact: true }).click();
+    await name("Appendix");
+    await rows.filter({ hasText: "Voyager" }).click();
+    await sidebar.getByRole("button", { name: "Delete page and 2 subpages", exact: true }).click();
+    await expect.poll(titles).toEqual(["Appendix"]);
+    await expect.poll(() => titleInput.inputValue()).toBe("Appendix");
+
+    // Typing puts a newer change on top, so the notice and its Undo go away.
+    await expect.poll(() => notice.count()).toBe(1);
+    await pane(page).getByRole("textbox", { name: "Page text", exact: true }).click();
+    await page.keyboard.type("x");
+    await expect.poll(() => notice.count()).toBe(0);
   } finally {
     await app.close().catch(() => {});
     await rm(fixture.directory, { recursive: true, force: true });
