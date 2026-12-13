@@ -10,7 +10,8 @@ import {
 } from "react";
 import { Pencil, X } from "lucide-react";
 import { Schema } from "effect";
-import type { CanvasWriteResult, CardContent } from "../../canvas-records/contract.ts";
+import { ContentWindow } from "../../capabilities/content-window.tsx";
+import type { CardContent, CanvasWriteResult } from "../../canvas-records/contract.ts";
 import { useCanvas } from "../../canvas-records/use-records.ts";
 import {
   CHAT_PANEL_DEFAULT_WIDTH,
@@ -34,6 +35,16 @@ import {
   PROTOTYPE_SANDBOX,
 } from "../../prototype/frame.ts";
 import { contentKey, useFrameReports, VIEWPORTS } from "../../prototype/frame-controls.tsx";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "../../renderer/components/ui/alert-dialog.tsx";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import {
   createResizableController,
@@ -45,6 +56,13 @@ import { SettingsContext } from "../../renderer/settings-context.tsx";
 import type { Tab } from "../../workspace/contract.ts";
 import type { TabContext } from "../api.ts";
 import { AppTabState, type AppMode } from "./contract.ts";
+import { AppCapabilitiesPopover } from "./capabilities-popover.tsx";
+import {
+  appFrameName,
+  grantBooleanMap,
+  useAppCapabilitiesHost,
+  type AppFloatingWindow,
+} from "./frame-host.ts";
 import { AppToolbar } from "./toolbar.tsx";
 import "./style.css";
 
@@ -78,19 +96,74 @@ function handleUndoShortcut(
   }
 }
 
+function AppFloatingWindowView({
+  win,
+  content,
+  capabilities,
+  attach,
+  onActivate,
+  onClose,
+}: {
+  win: AppFloatingWindow;
+  content: CardContent;
+  capabilities: Record<string, boolean>;
+  attach: (element: HTMLIFrameElement | null) => void;
+  onActivate: () => void;
+  onClose: () => void;
+}) {
+  // Capture initial grants once per window mount; live changes push via postMessage without reloading.
+  const initialGrantsRef = useRef(capabilities);
+  const srcDoc = useMemo(
+    () =>
+      assemblePrototypeHtml(content, {
+        assetBaseUrl: PROTOTYPE_ASSETS,
+        activeScreen: win.screen,
+        channel: win.channel,
+        preview: false,
+        windowContext: { id: win.id, openerId: win.openerId, context: win.context },
+        capabilities: initialGrantsRef.current,
+      }),
+    [content, win.screen, win.channel, win.id, win.openerId, win.context],
+  );
+  return (
+    <ContentWindow
+      title={win.title}
+      srcDoc={srcDoc}
+      frameName={win.frameName}
+      sandbox={PROTOTYPE_SANDBOX}
+      csp={PROTOTYPE_FRAME_POLICY}
+      zIndex={win.z}
+      attach={attach}
+      onActivate={onActivate}
+      onClose={onClose}
+      label="app window"
+    />
+  );
+}
+
 function AppStage({
   tabId,
   cardId,
   title,
   frameKey,
+  frameName,
   frame,
   srcDoc,
+  content,
+  capabilityFlags,
+  floatingWindows,
+  linkToast,
   hasScreens,
   editing,
   viewing,
   activeViewport,
   chatOpen,
   chatPanel,
+  onMainFrameLoad,
+  onAttachWindow,
+  onFocusWindow,
+  onCloseWindow,
+  onDismissLinkToast,
   onSaveChatPanel,
   onEnterEdit,
 }: {
@@ -98,14 +171,24 @@ function AppStage({
   cardId: string;
   title: string;
   frameKey: string;
+  frameName: string;
   frame: RefObject<HTMLIFrameElement | null>;
   srcDoc: string;
+  content: CardContent;
+  capabilityFlags: Record<string, boolean>;
+  floatingWindows: readonly AppFloatingWindow[];
+  linkToast: string;
   hasScreens: boolean;
   editing: boolean;
   viewing: boolean;
   activeViewport: PrototypeViewport;
   chatOpen: boolean;
   chatPanel: ChatPanelState;
+  onMainFrameLoad: () => void;
+  onAttachWindow: (id: string, element: HTMLIFrameElement | null) => void;
+  onFocusWindow: (id: string) => void;
+  onCloseWindow: (id: string) => void;
+  onDismissLinkToast: () => void;
   onSaveChatPanel: (panel: ChatPanelState) => void;
   onEnterEdit: () => void;
 }) {
@@ -152,11 +235,13 @@ function AppStage({
             <iframe
               key={frameKey}
               ref={frame}
+              name={frameName}
               className="prototype-frame"
               title={title}
               sandbox={PROTOTYPE_SANDBOX}
               {...{ csp: PROTOTYPE_FRAME_POLICY }}
               srcDoc={srcDoc}
+              onLoad={onMainFrameLoad}
               style={size ? { width: size[0], height: size[1] } : undefined}
             />
           </div>
@@ -168,6 +253,30 @@ function AppStage({
             </p>
           )}
         </div>
+        {floatingWindows.map((win) => (
+          <AppFloatingWindowView
+            key={win.id}
+            win={win}
+            content={content}
+            capabilities={capabilityFlags}
+            attach={(element) => onAttachWindow(win.id, element)}
+            onActivate={() => onFocusWindow(win.id)}
+            onClose={() => onCloseWindow(win.id)}
+          />
+        ))}
+        {linkToast && (
+          <div className="app-link-toast" role="status" aria-live="polite">
+            <span className="app-link-toast-text">{linkToast}</span>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Dismiss link notice"
+              onClick={onDismissLinkToast}
+            >
+              <X />
+            </Button>
+          </div>
+        )}
         {!editing && !viewing && (
           <div className="app-use-controls">
             <Button
@@ -243,8 +352,28 @@ export function AppView({
   );
   const [reloads, setReloads] = useState(0);
   const [screen, setScreen] = useState<string>();
+  const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
+  const pendingCapabilitiesOpen = useRef(false);
   const shownScreen = useRef<string>(undefined);
   const frame = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    const onOpenCapabilities = (event: Event) => {
+      const detail = (event as CustomEvent<{ tabId?: string }>).detail;
+      if (detail?.tabId !== context.tabId) return;
+      if (editing) setCapabilitiesOpen(true);
+      else pendingCapabilitiesOpen.current = true;
+    };
+    window.addEventListener("scope:app-open-capabilities", onOpenCapabilities);
+    return () => window.removeEventListener("scope:app-open-capabilities", onOpenCapabilities);
+  }, [context.tabId, editing]);
+
+  useEffect(() => {
+    if (editing && pendingCapabilitiesOpen.current) {
+      pendingCapabilitiesOpen.current = false;
+      setCapabilitiesOpen(true);
+    }
+  }, [editing]);
 
   const show = useCallback((name: string) => {
     shownScreen.current = name;
@@ -258,6 +387,7 @@ export function AppView({
   // Remount the sandboxed frame whenever the saved records change or the person reloads;
   // updating srcDoc in place on a sandboxed iframe leaves Chromium's layout uninitialized.
   const frameKey = `${reloads}:${contentKey(content)}`;
+  const initialGrantsRef = useRef<Record<string, boolean>>(grantBooleanMap(null));
   const { srcDoc, channel } = useMemo(() => {
     const channel = crypto.randomUUID();
     return {
@@ -266,9 +396,23 @@ export function AppView({
         assetBaseUrl: PROTOTYPE_ASSETS,
         activeScreen: shownScreen.current,
         channel,
+        preview: false,
+        capabilities: initialGrantsRef.current,
       }),
     };
   }, [content, reloads]);
+
+  const capabilitiesHost = useAppCapabilitiesHost({
+    tabId: context.tabId,
+    mainFrame: frame,
+    mainChannel: channel,
+  });
+  const capabilityFlags = useMemo(
+    () => grantBooleanMap(capabilitiesHost.snapshot),
+    [capabilitiesHost.snapshot],
+  );
+  initialGrantsRef.current = capabilityFlags;
+  const mainFrameName = appFrameName(context.tabId, channel);
 
   const reports = useFrameReports(frame, channel, show);
   useEffect(() => {
@@ -372,6 +516,16 @@ export function AppView({
           errors={reports.errors}
           chatEnabled={chatEnabled}
           chatOpen={chatOpen}
+          capabilitiesControl={
+            <AppCapabilitiesPopover
+              tabId={context.tabId}
+              snapshot={capabilitiesHost.snapshot}
+              requested={parts.meta.capabilities}
+              open={capabilitiesOpen}
+              onOpenChange={setCapabilitiesOpen}
+              onSnapshot={capabilitiesHost.applySnapshot}
+            />
+          }
           onRename={context.rename}
           onModeChange={setMode}
           onStep={step}
@@ -400,17 +554,53 @@ export function AppView({
         cardId={cardId}
         title={tab.title}
         frameKey={frameKey}
+        frameName={mainFrameName}
         frame={frame}
         srcDoc={srcDoc}
+        content={content}
+        capabilityFlags={capabilityFlags}
+        floatingWindows={capabilitiesHost.windows}
+        linkToast={capabilitiesHost.linkToast}
         hasScreens={parts.screens.length > 0}
         editing={editing}
         viewing={viewing}
         activeViewport={editing ? viewport : "fit"}
         chatOpen={chatOpen}
         chatPanel={chatPanel}
+        onMainFrameLoad={capabilitiesHost.onMainFrameLoad}
+        onAttachWindow={capabilitiesHost.attachWindowFrame}
+        onFocusWindow={capabilitiesHost.focusWindow}
+        onCloseWindow={capabilitiesHost.closeWindow}
+        onDismissLinkToast={capabilitiesHost.dismissLinkToast}
         onSaveChatPanel={saveChatPanel}
         onEnterEdit={() => setMode("edit")}
       />
+      <AlertDialog
+        open={capabilitiesHost.confirmation !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) void capabilitiesHost.resolveConfirmation(false);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Open external link?</AlertDialogTitle>
+            <AlertDialogDescription>
+              An active agent turn in this app requested to open an external URL in your browser.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {capabilitiesHost.confirmation && (
+            <p className="app-confirm-url">{capabilitiesHost.confirmation.url}</p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => void capabilitiesHost.resolveConfirmation(false)}>
+              Deny
+            </AlertDialogCancel>
+            <AlertDialogAction onClick={() => void capabilitiesHost.resolveConfirmation(true)}>
+              Allow
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

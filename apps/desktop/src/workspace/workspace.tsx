@@ -13,6 +13,7 @@ import {
   Pencil,
   PencilLine,
   Play,
+  Shield,
   Download,
   Maximize2,
   Minimize2,
@@ -67,7 +68,11 @@ import { pluginForArtifact, tabArtifactId } from "../plugins/registry.renderer.t
 
 type FullscreenMode = "edit" | "view" | "present";
 
-function appModeAction(tab: Tab | undefined, onSwitch: (id: string, state: AppTabState) => void) {
+function appModeAction(
+  tab: Tab | undefined,
+  onSwitch: (id: string, state: AppTabState) => void,
+  onCloseSearch: () => void,
+) {
   if (tab?.type !== APP_TAB_TYPE) return [];
   try {
     const state = Schema.decodeUnknownSync(AppTabState)(tab.state);
@@ -78,11 +83,33 @@ function appModeAction(tab: Tab | undefined, onSwitch: (id: string, state: AppTa
         title: editing ? "Use app" : "Edit app",
         keywords: "app mode edit use build preview chat",
         icon: editing ? Play : Pencil,
-        onSelect: () =>
+        onSelect: () => {
+          onCloseSearch();
           onSwitch(tab.id, {
             version: 1,
             data: { ...state.data, mode: editing ? "use" : "edit" },
-          }),
+          });
+        },
+      },
+      {
+        id: "app-capabilities",
+        title: "App capabilities",
+        keywords: "app capabilities permissions external links windows grants",
+        icon: Shield,
+        onSelect: () => {
+          onCloseSearch();
+          if (!editing) {
+            onSwitch(tab.id, {
+              version: 1,
+              data: { ...state.data, mode: "edit" },
+            });
+          }
+          requestAnimationFrame(() => {
+            window.dispatchEvent(
+              new CustomEvent("scope:app-open-capabilities", { detail: { tabId: tab.id } }),
+            );
+          });
+        },
       },
     ];
   } catch {
@@ -762,10 +789,11 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                         },
                       ]
                     : []),
-                  ...appModeAction(active, (id, nextState) => {
-                    setSearch(false);
-                    updateState(id, nextState);
-                  }),
+                  ...appModeAction(
+                    active,
+                    (id, nextState) => updateState(id, nextState),
+                    () => setSearch(false),
+                  ),
                   ...(!activeAlwaysPermanent
                     ? [
                         {

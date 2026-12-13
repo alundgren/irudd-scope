@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { MessageSquare, Redo2, RotateCw, Undo2 } from "lucide-react";
 import type { CanvasHistoryState } from "../../canvas-records/contract.ts";
 import type { PrototypeParts } from "../../prototype/assemble.ts";
@@ -165,6 +166,7 @@ export function AppToolbar({
   errors,
   chatEnabled,
   chatOpen,
+  capabilitiesControl,
   onRename,
   onModeChange,
   onStep,
@@ -183,6 +185,7 @@ export function AppToolbar({
   errors: string[];
   chatEnabled: boolean;
   chatOpen: boolean;
+  capabilitiesControl?: ReactNode;
   onRename: (name: string) => void;
   onModeChange: (mode: AppMode) => void;
   onStep: (direction: "undo" | "redo") => void;
@@ -219,8 +222,10 @@ export function AppToolbar({
         onReload={onReload}
         onClearErrors={onClearErrors}
       />
-      {/* Reserved slots for Capabilities and Debug Console controls added in follow-up issues. */}
-      <div className="app-toolbar-slots" data-slot="app-extensions" />
+      {/* Extension controls in the Edit-mode toolbar (Capabilities, and Debug Console in follow-up). */}
+      <div className="app-toolbar-slots" data-slot="app-extensions">
+        {capabilitiesControl}
+      </div>
       {chatEnabled && (
         <Button
           size="xs"

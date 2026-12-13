@@ -1,9 +1,8 @@
 import { useMemo } from "react";
-import { ContentWindow } from "../../renderer/components/ui/content-window.tsx";
+import { ContentWindow } from "../../capabilities/content-window.tsx";
 import { githubWorkspaceDocument } from "./frame-sdk.ts";
 import type { ContentWindow as ContentWindowData } from "./window-content.ts";
 import type { WorkspaceFrameHost } from "./frame-host.ts";
-import "./content-window.css";
 
 export function WorkspaceContentWindow({
   content,
@@ -29,11 +28,7 @@ export function WorkspaceContentWindow({
       onClose={() => host.close(content.environment.id)}
       onError={onError}
       label="window"
-      className="scope-github-workspace-window"
-      maximizedClassName="scope-github-workspace-maximized"
-      toolbarClassName="scope-github-workspace-toolbar"
-      documentClassName="scope-github-workspace-document"
-      resizeClassName="scope-github-workspace-resize"
+      className="scope-content-window scope-github-workspace-window"
     />
   );
 }

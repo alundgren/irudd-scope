@@ -51,6 +51,7 @@ import {
   staleFolderTab,
 } from "./folder-tab-store.ts";
 import { createAppTab, promotePrototypeToApp } from "./app-tab-store.ts";
+import { APP_CAPABILITIES_SCHEMA_VERSION, AppCapabilityStore } from "./app-capability-store.ts";
 import { FolderIdentity } from "@irudd-scope/protocol/folder";
 import type { FolderSelection } from "../plugins/folder/contract.ts";
 
@@ -93,6 +94,7 @@ export class ArtifactStore {
   githubWorkspaces!: GitHubWorkspaceStore;
   canvases!: CanvasStore;
   chats!: CardChatStore;
+  appCapabilities!: AppCapabilityStore;
   onChanged: (event: LiveEvent) => void = () => {};
   private readonly listeners = new Set<(event?: LiveEvent) => void>();
   subscribe(listener: (event?: LiveEvent) => void): () => void {
@@ -171,6 +173,8 @@ export class ArtifactStore {
       });
       await store.githubWorkspaces.initialize();
       await store.githubWorkspaces.recoverInterruptedSync();
+      store.appCapabilities = new AppCapabilityStore({ sql, run: (effect) => store.run(effect) });
+      await store.appCapabilities.initialize();
       store.maintenance = new DatabaseMaintenance(filename, "scope.db", () => store.reclaim());
       return store;
     } catch (error) {
@@ -253,7 +257,14 @@ export class ArtifactStore {
     const [{ user_version: version }] = await this.run(
       sql<{ user_version: number }>`PRAGMA user_version`,
     );
-    if (version > Math.max(CHAT_SCHEMA_VERSION, GITHUB_WORKSPACE_SCHEMA_VERSION))
+    if (
+      version >
+      Math.max(
+        CHAT_SCHEMA_VERSION,
+        GITHUB_WORKSPACE_SCHEMA_VERSION,
+        APP_CAPABILITIES_SCHEMA_VERSION,
+      )
+    )
       throw new Error("The artifact database requires a newer Scope version.");
     if (version >= 2) return;
 

@@ -247,6 +247,7 @@ export function PrototypeEditor({
         activeScreen: shownScreen.current,
         channel,
         camera: true,
+        preview: true,
       }),
     };
   }, [content, reloads]);

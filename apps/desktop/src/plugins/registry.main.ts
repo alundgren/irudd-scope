@@ -20,7 +20,7 @@ export function registerMainPlugins(context: MainPluginContext) {
   const retros = registerRetroIpc(context);
   registerSketchpadIpc(context);
   const canvases = registerCanvasIpc(context);
-  registerAppIpc(context);
+  const apps = registerAppIpc(context);
   registerHarnessesIpc(context);
   const sessions = registerSessionsIpc(context);
   const pullRequests = registerPullRequestsIpc(context);
@@ -40,11 +40,13 @@ export function registerMainPlugins(context: MainPluginContext) {
       pullRequests.cancelTabs(ids);
       githubWorkspaces.cancelTabs(ids);
       canvases.removed(ids);
+      apps.cancelTabs(ids);
       folders.cancelTabs(ids);
     },
     hiddenTabs: (ids: string[]) => folders.tabsClosed(ids),
     dispose: () => {
       folders.dispose();
+      apps.dispose();
       canvases.dispose();
       retros.dispose();
       sessions.dispose();

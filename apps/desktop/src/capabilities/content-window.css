@@ -1,4 +1,4 @@
-/* A window of borrowed content inside a tab: a steel frame around the page. */
+/* A floating window inside a tab: a cast-iron steel frame around the page. */
 .scope-content-window {
   position: absolute;
   top: 4%;
@@ -71,6 +71,8 @@
   flex: 1;
   width: 100%;
   min-height: 0;
+  border: 0;
+  background: var(--fm-content-page);
 }
 /* The resize corner is a brass grip. */
 .fm-btn.scope-content-resize {
