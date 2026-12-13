@@ -163,7 +163,8 @@ export function createDirectChildFrameTracker(
     prune();
     if (
       frame.parent?.frameTreeNodeId === contents.mainFrame.frameTreeNodeId &&
-      frame.name.startsWith(prefix)
+      frame.name.startsWith(prefix) &&
+      !initialNames.has(frame.frameTreeNodeId)
     ) {
       initialNames.set(frame.frameTreeNodeId, frame.name);
     }

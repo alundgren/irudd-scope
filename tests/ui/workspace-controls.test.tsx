@@ -68,9 +68,15 @@ beforeEach(() => {
   Object.assign(window, {
     scope: {
       platform: "win32",
-      trashSummary: vi
-        .fn()
-        .mockResolvedValue({ tabs: 1, notes: 0, snoozes: 0, canvases: 0, cards: 0, apps: 0 }),
+      trashSummary: vi.fn().mockResolvedValue({
+        tabs: 1,
+        notes: 0,
+        snoozes: 0,
+        canvases: 0,
+        cards: 0,
+        apps: 0,
+        vfsFiles: 0,
+      }),
       emptyTrash: vi.fn().mockResolvedValue(undefined),
     },
   });
@@ -80,9 +86,15 @@ describe("EmptyTrash", () => {
   test("expands, focuses slider, unlocks at 100, and gates agent confirmation", async () => {
     const user = userEvent.setup();
     const emptyTrash = vi.fn().mockResolvedValue(undefined);
-    const trashSummary = vi
-      .fn()
-      .mockResolvedValue({ tabs: 1, notes: 0, snoozes: 0, canvases: 0, cards: 0, apps: 0 });
+    const trashSummary = vi.fn().mockResolvedValue({
+      tabs: 1,
+      notes: 0,
+      snoozes: 0,
+      canvases: 0,
+      cards: 0,
+      apps: 0,
+      vfsFiles: 0,
+    });
     Object.assign(window, { scope: { platform: "win32", emptyTrash, trashSummary } });
 
     render(<EmptyTrash entries={[{ id: "tab-1", trashedAt: Date.now() - 1000 }]} />);
@@ -129,9 +141,15 @@ describe("EmptyTrash", () => {
 
   test("displays local-only data counts for trashed entries before confirmation", async () => {
     const user = userEvent.setup();
-    const trashSummary = vi
-      .fn()
-      .mockResolvedValue({ tabs: 4, notes: 2, snoozes: 1, canvases: 1, cards: 4, apps: 1 });
+    const trashSummary = vi.fn().mockResolvedValue({
+      tabs: 4,
+      notes: 2,
+      snoozes: 1,
+      canvases: 1,
+      cards: 4,
+      apps: 1,
+      vfsFiles: 3,
+    });
     Object.assign(window, {
       scope: {
         platform: "win32",
@@ -151,7 +169,7 @@ describe("EmptyTrash", () => {
     expect(trashSummary).toHaveBeenCalledWith(entries);
     expect(
       await screen.findByText(
-        /Empty Trashcan and permanently delete 4 tabs\. Includes 1 app, 1 canvas \(4 cards\), 2 local notes, and 1 snooze\. Content and drafts cannot be recovered\./,
+        /Empty Trashcan and permanently delete 4 tabs\. Includes 1 app \(3 files\), 1 canvas \(4 cards\), 2 local notes, and 1 snooze\. Content and drafts cannot be recovered\./,
       ),
     ).toBeTruthy();
   });

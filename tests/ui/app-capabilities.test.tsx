@@ -50,9 +50,13 @@ describe("capability registry and dependency helpers", () => {
     { id: "cycle-b", label: "B", description: "B", defaultOn: false, requires: ["cycle-a"] },
   ];
 
-  test("registers default-on external-links and windows", () => {
-    expect(CAPABILITIES.map((c) => c.id)).toEqual(["external-links", "windows"]);
-    expect(CAPABILITIES.every((c) => c.defaultOn && c.requires.length === 0)).toBe(true);
+  test("registers default-on external-links and windows plus opt-in vfs", () => {
+    expect(CAPABILITIES.map((c) => c.id)).toEqual(["external-links", "windows", "vfs"]);
+    expect(CAPABILITIES.filter((c) => c.defaultOn).map((c) => c.id)).toEqual([
+      "external-links",
+      "windows",
+    ]);
+    expect(CAPABILITIES.every((c) => c.requires.length === 0)).toBe(true);
   });
 
   test("resolves transitive requires in dependency-first order and handles cycles", () => {
@@ -185,6 +189,7 @@ describe("AppCapabilitiesPopover UI", () => {
       grants: {
         "external-links": { enabled: true, config: {}, updatedAt: null },
         windows: { enabled: false, config: {}, updatedAt: 1000 },
+        vfs: { enabled: false, config: {}, updatedAt: null },
       },
     };
     const setAppCapability = vi
@@ -201,6 +206,7 @@ describe("AppCapabilitiesPopover UI", () => {
           grants: {
             "external-links": { enabled: false, config: {}, updatedAt: 2000 },
             windows: { enabled: false, config: {}, updatedAt: 2000 },
+            vfs: { enabled: false, config: {}, updatedAt: null },
           },
         },
         autoEnabled: [],
@@ -367,9 +373,11 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
           grants: {
             "external-links": { enabled: true, config: {}, updatedAt: null },
             windows: { enabled: true, config: {}, updatedAt: null },
+            vfs: { enabled: false, config: {}, updatedAt: null },
           },
         })),
         onAppCapabilitiesChanged: vi.fn(() => () => {}),
+        onAppVfsChanged: vi.fn(() => () => {}),
         registerAppFrame: vi.fn().mockResolvedValue(undefined),
         unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
         invokeAppCapability,

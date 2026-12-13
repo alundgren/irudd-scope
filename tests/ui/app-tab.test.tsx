@@ -83,6 +83,7 @@ function stubScope(snapshot: CanvasSnapshot) {
         grants: {
           "external-links": { enabled: true, config: {}, updatedAt: null },
           windows: { enabled: true, config: {}, updatedAt: null },
+          vfs: { enabled: false, config: {}, updatedAt: null },
         },
       })),
       setAppCapability: vi.fn(async ({ tabId, capability, enabled }) => ({
@@ -100,6 +101,11 @@ function stubScope(snapshot: CanvasSnapshot) {
               config: {},
               updatedAt: Date.now(),
             },
+            vfs: {
+              enabled: capability === "vfs" ? enabled : false,
+              config: {},
+              updatedAt: Date.now(),
+            },
           },
         },
         autoEnabled: [],
@@ -111,6 +117,7 @@ function stubScope(snapshot: CanvasSnapshot) {
       invokeAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
       confirmAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
       onAppCapabilitiesChanged: vi.fn(() => () => {}),
+      onAppVfsChanged: vi.fn(() => () => {}),
     },
   });
   return { canvasStep, chatLayout };

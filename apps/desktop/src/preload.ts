@@ -288,6 +288,7 @@ const bridge: ScopeBridge = {
   invokeAppCapability: (input) => ipcRenderer.invoke("scope:app-capability-invoke", input),
   confirmAppCapability: (input) => ipcRenderer.invoke("scope:app-capability-confirm", input),
   onAppCapabilitiesChanged: (listener) => subscribe("scope:app-capabilities-changed", listener),
+  onAppVfsChanged: (listener) => subscribe("scope:app-vfs-changed", listener),
   canvasRead: (tabId) => ipcRenderer.invoke("scope:canvas-read", tabId),
   canvasChange: (change) => ipcRenderer.invoke("scope:canvas-change", change),
   canvasStep: (step) => ipcRenderer.invoke("scope:canvas-step", step),

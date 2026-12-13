@@ -61,6 +61,8 @@ type Chat = {
   resuming: boolean;
   /** Counts sessions, so events from a session this chat replaced are ignored. */
   generation: number;
+  /** Tool names offered to the currently active harness session. */
+  offeredTools: Set<string>;
   /** Pending approval items and the session and request they answer. */
   approvals: Map<string, { generation: number; id: string }>;
   saveTimer?: ReturnType<typeof setTimeout>;
@@ -105,6 +107,13 @@ export type CardChatTurnEvent = {
   readonly harness?: ChatHarnessId | null;
 };
 
+/** Optional provider supplying additional session tools for a chat target (e.g. capability tools). */
+export type ExtraChatToolsProvider = (context: {
+  readonly target: ChatTarget;
+  readonly harness: ChatHarnessId;
+  readonly getTurnId: () => string | undefined;
+}) => Promise<readonly HarnessTool[]>;
+
 /** Each open card's chat: what the panel shows and the harness session behind it. */
 export class CardChats {
   private readonly chats = new Map<string, Chat>();
@@ -121,6 +130,7 @@ export class CardChats {
     private readonly tools?: CardToolService,
     private readonly timing: ListTiming = LIST_TIMING,
     private readonly onTurnChange?: (event: CardChatTurnEvent) => void,
+    private readonly extraTools?: ExtraChatToolsProvider,
   ) {}
 
   private hasRunningTurn(tabId: string): boolean {
@@ -255,6 +265,7 @@ export class CardChats {
     void chat.session?.then((session) => session.close()).catch(() => {});
     chat.session = undefined;
     chat.generation += 1;
+    chat.offeredTools.clear();
     chat.approvals.clear();
   }
 
@@ -285,6 +296,7 @@ export class CardChats {
         changes: [],
         resuming: false,
         generation: 0,
+        offeredTools: new Set(),
         approvals: new Map(),
       };
       this.chats.set(key, chat);
@@ -348,6 +360,16 @@ export class CardChats {
     this.changed(target);
     this.save(chat);
     try {
+      if (chat.session && this.extraTools) {
+        const latestExtra = await this.extraTools({
+          target: chat.target,
+          harness: harnessId,
+          getTurnId: () => chat.turn,
+        });
+        if (latestExtra.some((entry) => !chat.offeredTools.has(entry.name))) {
+          this.retire(chat);
+        }
+      }
       chat.session ??= this.start(chat, accepted);
       const session = await chat.session;
       if (chat.blocked) return;
@@ -382,7 +404,8 @@ export class CardChats {
     await this.saved.folderMade(chat.target.cardId);
     await mkdir(folder, { recursive: true, mode: 0o700 });
     chat.resuming = Boolean(chat.sessionId);
-    const tools = await this.cardTools(chat);
+    const tools = await this.cardTools(chat, harness.id);
+    chat.offeredTools = new Set(tools.map((entry) => entry.name));
     return harness.start({
       target: chat.target,
       run,
@@ -396,10 +419,17 @@ export class CardChats {
   }
 
   /** The open card's tools for this chat's agent, bound to its turns and last read. */
-  private async cardTools(chat: Chat): Promise<HarnessTool[]> {
+  private async cardTools(chat: Chat, harnessId: ChatHarnessId): Promise<HarnessTool[]> {
     const service = this.tools;
     const declared = await service?.declared(chat.target);
-    if (!service || !declared) return [];
+    const extraProvided = this.extraTools
+      ? await this.extraTools({
+          target: chat.target,
+          harness: harnessId,
+          getTurnId: () => chat.turn,
+        })
+      : [];
+    if (!service || !declared) return [...extraProvided];
     const { read, edit, extra = [] } = declared;
     return [
       {
@@ -437,6 +467,7 @@ export class CardChats {
         input: tool.input,
         call: (input: Record<string, unknown>) => service.extra(chat.target, tool.name, input),
       })),
+      ...extraProvided,
     ];
   }
 

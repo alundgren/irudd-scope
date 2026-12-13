@@ -273,7 +273,15 @@ async function verifyAppLifecycleAndChat(
       .map((entry) => ({ id: entry.tab.id, trashedAt: entry.trashedAt! }));
     return window.scope.trashSummary(trashed);
   });
-  expect(summary).toEqual({ tabs: 1, notes: 0, snoozes: 0, canvases: 0, cards: 0, apps: 1 });
+  expect(summary).toEqual({
+    tabs: 1,
+    notes: 0,
+    snoozes: 0,
+    canvases: 0,
+    cards: 0,
+    apps: 1,
+    vfsFiles: 0,
+  });
 
   await page.locator(".tab-overflow-trigger").click();
   await page

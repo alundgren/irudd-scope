@@ -19,7 +19,14 @@ function formatList(items: readonly string[]): string {
 
 function localDataDetails(summary: TrashSummary): string[] {
   const parts: string[] = [];
-  if (summary.apps > 0) parts.push(`${summary.apps} ${summary.apps === 1 ? "app" : "apps"}`);
+  if (summary.apps > 0) {
+    const label = `${summary.apps} ${summary.apps === 1 ? "app" : "apps"}`;
+    parts.push(
+      summary.vfsFiles > 0
+        ? `${label} (${summary.vfsFiles} ${summary.vfsFiles === 1 ? "file" : "files"})`
+        : label,
+    );
+  }
   if (summary.canvases > 0) {
     const label = `${summary.canvases} ${summary.canvases === 1 ? "canvas" : "canvases"}`;
     parts.push(

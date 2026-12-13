@@ -603,6 +603,11 @@ test("SQLite schema upgrades cleanly from v21 to v22 while preserving existing a
     const dbPath = join(dir, "scope.db");
     const db = new DatabaseSync(dbPath);
     try {
+      db.exec("DROP TABLE app_vfs_revisions");
+      db.exec("DROP TABLE app_vfs_entries");
+      db.exec("DROP TABLE app_vfs_chunks");
+      db.exec("DROP TABLE app_vfs_contents");
+      db.exec("DROP TABLE app_vfs_state");
       db.exec("DROP TABLE app_capability_log");
       db.exec("DROP TABLE app_capabilities");
       db.exec("PRAGMA user_version = 21");
@@ -614,7 +619,7 @@ test("SQLite schema upgrades cleanly from v21 to v22 while preserving existing a
     store = await ArtifactStore.open(dir);
     const verifyDb = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verifyDb.prepare("PRAGMA user_version").get()?.user_version).toBe(22);
+      expect(verifyDb.prepare("PRAGMA user_version").get()?.user_version).toBe(23);
       expect(verifyDb.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       const tables = verifyDb
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")

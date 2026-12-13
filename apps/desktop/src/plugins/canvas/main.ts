@@ -12,7 +12,7 @@ import { scriptedHarness } from "./chat/scripted.ts";
 import { cardImages } from "./chat/card-image.ts";
 import { cardToolService } from "./chat/card-tools.ts";
 import { ChatPanelState } from "./chat/contract.ts";
-import type { CardChatTurnEvent } from "./chat/service.ts";
+import type { CardChatTurnEvent, ExtraChatToolsProvider } from "./chat/service.ts";
 import { registerCardChat } from "./chat/view.ts";
 import { cardThumbnails } from "./thumbnails.ts";
 import {
@@ -29,7 +29,10 @@ import {
 
 export function registerCanvasIpc(
   context: MainPluginContext,
-  options?: { onTurnChange?: (event: CardChatTurnEvent) => void },
+  options?: {
+    onTurnChange?: (event: CardChatTurnEvent) => void;
+    extraTools?: ExtraChatToolsProvider;
+  },
 ) {
   const { handle, artifacts, window, store } = context;
   const canvases = artifacts.canvases;
@@ -65,6 +68,7 @@ export function registerCanvasIpc(
         ],
     cardToolService(canvases, announce, images),
     options?.onTurnChange,
+    options?.extraTools,
   );
   // Trimming board history can remove a deleted card for good, and with it its chat folder.
   let swept = 0;

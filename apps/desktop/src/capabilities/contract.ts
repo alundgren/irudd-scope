@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { Uuid } from "../workspace/contract.ts";
 import { CapabilityIdSchema, type CapabilityId } from "./registry.ts";
+import type { VfsChangeEvent } from "./vfs/types.ts";
 
 export const APP_FRAME_PREFIX = "scope-app-";
 
@@ -114,7 +115,13 @@ export type PendingLinkConfirmation = {
 
 export type InvokeAppCapabilityResult =
   | { readonly ok: true; readonly result: unknown }
-  | { readonly ok: false; readonly denied?: boolean; readonly error: string }
+  | {
+      readonly ok: false;
+      readonly denied?: boolean;
+      readonly error: string;
+      readonly code?: string;
+      readonly path?: string;
+    }
   | {
       readonly ok: false;
       readonly needsConfirmation: true;
@@ -138,4 +145,9 @@ export type AppAgentTurnUpdate = {
 export type AppCapabilityChangedEvent = {
   readonly tabId: string;
   readonly snapshot: AppCapabilitiesSnapshot;
+};
+
+export type AppVfsChangedEvent = {
+  readonly tabId: string;
+  readonly event: VfsChangeEvent;
 };
