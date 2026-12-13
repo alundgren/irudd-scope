@@ -1,9 +1,14 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { createAgent } from "@ui-sdk/react/agent";
+import { createRef, useState } from "react";
 import { expect, test, vi } from "vite-plus/test";
 import type { CardContent } from "../../apps/desktop/src/plugins/canvas/contract.ts";
 import type { Block } from "../../apps/desktop/src/plugins/canvas/cards/notebook/blocks.ts";
-import { NotebookEditorSurface } from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor/surface.tsx";
+import { NOTEBOOK_COPY_MIME } from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor/clipboard.ts";
+import {
+  NotebookEditorSurface,
+  type NotebookEditorHandle,
+} from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor/surface.tsx";
 import { blocks, show } from "../notebook-fixture.ts";
 
 const content: CardContent = {
@@ -12,6 +17,10 @@ const content: CardContent = {
 };
 
 let saved: Block[];
+let steps: { label: string; immediate: boolean }[] = [];
+let setExternal: (next: Block[]) => void = () => {};
+const onPasteImage = vi.fn(async () => false);
+const surface = createRef<NotebookEditorHandle>();
 let made = 0;
 const newId = () => `new${String(++made).padStart(5, "0")}`;
 
@@ -25,17 +34,22 @@ function Page({
   cardContent?: CardContent;
 }) {
   const [page, setPage] = useState(() => blocks(body));
+  setExternal = setPage;
   saved = page;
   return (
     <NotebookEditorSurface
+      ref={surface}
       blocks={page}
       content={cardContent}
       blobUrls={{}}
       editable
       draggingPageId={null}
-      onChange={setPage}
+      onChange={(next, immediate, label) => {
+        steps.push({ label, immediate });
+        setPage(next);
+      }}
       newId={newId}
-      onPasteImage={async () => false}
+      onPasteImage={onPasteImage}
       onFormatChange={() => {}}
       onNavigatePage={() => {}}
       onOpenLightbox={() => {}}
@@ -49,6 +63,7 @@ const editor = () => screen.getByRole("textbox", { name: "Page text" });
 const body = () => show(saved);
 
 function open(text: string, onStep?: (d: string) => void) {
+  steps = [];
   render(<Page body={text} onStep={onStep} />);
   editor().focus();
 }
@@ -143,17 +158,104 @@ test("the first Backspace selects a divider and the second removes it", () => {
   expect(caretAt()).toEqual({ text: "Two", offset: 0, collapsed: true });
 });
 
-test("copy and cut put the selected lines on the clipboard as plain text only", () => {
+test("copy and cut put plain text and a name for the copy on the clipboard, never HTML", () => {
   open("# Title\n\nSome **bold** text");
   select(0, 2, 1, 4);
   const copied = new Map<string, string>();
   const clipboardData = { setData: (type: string, value: string) => copied.set(type, value) };
   fireEvent.copy(editor(), { clipboardData });
-  expect([...copied]).toEqual([["text/plain", "tle\nSome"]]);
+  expect([...copied.keys()]).toEqual(["text/plain", NOTEBOOK_COPY_MIME]);
+  expect(copied.get("text/plain")).toBe("tle\nSome");
   expect(body()).toBe("# Title\n\nSome **bold** text");
 
   fireEvent.cut(editor(), { clipboardData });
   expect(body()).toBe("# Ti **bold** text");
+});
+
+/** A clipboard that keeps what copy and cut put on it, as the system clipboard does. */
+function clipboard() {
+  const data = new Map<string, string>();
+  return {
+    data,
+    clipboardData: {
+      items: [],
+      files: [],
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+    },
+  };
+}
+
+test("lines cut in the notebook paste back with their formatting, link and image", () => {
+  open(
+    "Top\n\nSome **bold** [site](https://example.com)\n\n![Rings](canvas-image:img00001)\n\nEnd",
+  );
+  const { clipboardData } = clipboard();
+  // The selection ends before "End", so the image is inside it.
+  select(1, 0, 3, 0);
+  fireEvent.cut(editor(), { clipboardData });
+  // The line the selection started in stays, empty.
+  expect(saved.map((block) => block.kind)).toEqual(["paragraph", "paragraph", "paragraph"]);
+  expect(editor().textContent).toBe("TopEnd");
+
+  select(1, 0);
+  fireEvent.paste(editor(), { clipboardData });
+  expect(show(saved.slice(1, 3))).toBe(
+    "Some **bold** [site](https://example.com)\n\n![Rings](canvas-image:img00001)",
+  );
+  expect(editor().querySelector("strong")?.textContent).toBe("bold");
+  expect(editor().querySelector("figure")).toBeTruthy();
+  // Pasted lines are new blocks: no two share an ID.
+  expect(new Set(saved.map((block) => block.id)).size).toBe(saved.length);
+});
+
+test("text that another program put on the clipboard pastes as plain text", () => {
+  open("Some **bold** text\n\nEnd");
+  const { data, clipboardData } = clipboard();
+  document.getSelection()!.selectAllChildren(editor().querySelector('[data-line="0"]')!);
+  fireEvent.copy(editor(), { clipboardData });
+  // Something else is copied afterwards: the name of the notebook's copy is gone.
+  data.clear();
+  data.set("text/plain", "Some bold text");
+  select(1, 3);
+  fireEvent.paste(editor(), { clipboardData });
+  expect(body()).toBe("Some **bold** text\n\nEndSome bold text");
+});
+
+test("part of a code block copies as text, so pasting it does not start a code block", () => {
+  open("```\nlet a = 1\n```\n\nSee ");
+  const { data, clipboardData } = clipboard();
+  select(0, 0, 0, 5);
+  fireEvent.copy(editor(), { clipboardData });
+  expect([...data.keys()]).toEqual(["text/plain"]);
+  select(1, 4);
+  fireEvent.paste(editor(), { clipboardData });
+  expect(body()).toBe("```\nlet a = 1\n```\n\nSee let a");
+});
+
+test("the caret stays in its line when someone else adds lines above it", () => {
+  open("One\n\nTwo");
+  select(1, 2);
+  input("insertText", "!");
+  expect(body()).toBe("One\n\nTw!o");
+
+  // Card Chat puts two lines at the top of the page.
+  act(() => setExternal([...blocks("New\n\nNewer", "ext"), ...saved]));
+  expect(show(saved)).toBe("New\n\nNewer\n\nOne\n\nTw!o");
+  input("insertText", "?");
+  expect(body()).toBe("New\n\nNewer\n\nOne\n\nTw!?o");
+});
+
+test("each kind of edit says how it is saved", () => {
+  open("Text");
+  select(0, 4);
+  input("insertText", "s");
+  expect(steps.at(-1)).toEqual({ label: "Edit page", immediate: false });
+  fireEvent.keyDown(editor(), { key: "Enter" });
+  expect(steps.at(-1)).toEqual({ label: "Edit page", immediate: true });
+  select(0, 0, 0, 4);
+  fireEvent.keyDown(editor(), { key: "b", ctrlKey: true });
+  expect(steps.at(-1)).toEqual({ label: "Format bold", immediate: true });
 });
 
 test("pasted text becomes plain lines, and formatting from the clipboard's HTML is ignored", () => {
@@ -265,4 +367,168 @@ test("every block has its own ID, and a page nobody wrote on starts with one emp
     kind: "paragraph",
     inlines: [{ type: "text", text: "a!" }],
   });
+});
+
+const kinds = () => saved.map((block) => block.kind);
+
+test("the slash menu follows the arrow keys, and pressing an option applies its block", () => {
+  open("Notes");
+  select(0, 5);
+  input("insertText", " ");
+  input("insertText", "/");
+  const list = screen.getByRole("listbox", { name: "Insert block" });
+  expect(within(list).getAllByRole("option")).toHaveLength(8);
+  const option = (name: RegExp) => screen.getByRole("option", { name });
+  // Focus stays in the text, which points at the highlighted option.
+  expect(document.activeElement).toBe(editor());
+  expect(editor().getAttribute("aria-activedescendant")).toBe(option(/heading 1/i).id);
+  expect(option(/heading 1/i).getAttribute("aria-selected")).toBe("true");
+
+  fireEvent.keyDown(editor(), { key: "ArrowDown" });
+  expect(editor().getAttribute("aria-activedescendant")).toBe(option(/heading 2/i).id);
+  fireEvent.keyDown(editor(), { key: "ArrowUp" });
+  fireEvent.keyDown(editor(), { key: "ArrowUp" });
+  expect(option(/divider/i).getAttribute("aria-selected")).toBe("true");
+
+  fireEvent.click(option(/code block/i));
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(editor().hasAttribute("aria-activedescendant")).toBe(false);
+  expect(kinds()).toEqual(["code"]);
+});
+
+test("Escape closes the slash menu and nothing else, and unknown text shows no options", () => {
+  open("");
+  select(0, 0);
+  input("insertText", "/");
+  input("insertText", "z");
+  input("insertText", "z");
+  expect(screen.getByRole("listbox").textContent).toBe("No matching blocks");
+  const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  const outside = vi.fn();
+  document.addEventListener("keydown", outside);
+  act(() => {
+    editor().dispatchEvent(escape);
+  });
+  document.removeEventListener("keydown", outside);
+  expect(escape.defaultPrevented).toBe(true);
+  expect(outside).not.toHaveBeenCalled();
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(body()).toBe("/zz");
+});
+
+function selectionMoved() {
+  act(() => {
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+}
+
+test("selected text gets a formatting toolbar, and its buttons format the selection", () => {
+  open("Hello World");
+  expect(screen.queryByRole("toolbar", { name: "Selection formatting" })).toBeNull();
+  select(0, 0, 0, 5);
+  selectionMoved();
+  const bar = () => screen.getByRole("toolbar", { name: "Selection formatting" });
+  const bold = () => within(bar()).getByRole("button", { name: "Bold" });
+  expect(bold().getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(bold());
+  expect(body()).toBe("**Hello** World");
+  expect(bold().getAttribute("aria-pressed")).toBe("true");
+
+  fireEvent.click(within(bar()).getByRole("button", { name: "Quote" }));
+  expect(body()).toBe("> **Hello** World");
+
+  // A caret selects nothing, so the toolbar goes away.
+  select(0, 2);
+  selectionMoved();
+  expect(screen.queryByRole("toolbar", { name: "Selection formatting" })).toBeNull();
+});
+
+test("the link form sets, shows and removes the link on the selected text", () => {
+  open("Hello World");
+  select(0, 0, 0, 5);
+  fireEvent.keyDown(editor(), { key: "k", ctrlKey: true });
+  const field = () => screen.getByRole("textbox", { name: "Link URL" }) as HTMLInputElement;
+  fireEvent.change(field(), { target: { value: "https://example.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(body()).toBe("[Hello](https://example.com) World");
+  expect(screen.queryByRole("textbox", { name: "Link URL" })).toBeNull();
+
+  select(0, 2);
+  fireEvent.keyDown(editor(), { key: "k", ctrlKey: true });
+  expect(field().value).toBe("https://example.com");
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(body()).toBe("Hello World");
+});
+
+test("an agent finds the page text by name and edits it as its own change", async () => {
+  const agent = createAgent();
+  open("Hello");
+  select(0, 5);
+  const entry = agent.snapshot().find((item) => item.component === "notebook-editor");
+  expect(entry?.label).toBe("Page text");
+  const typed = await agent.act({
+    steps: [{ ref: "Page text", action: "type", args: [" there"] }],
+  });
+  expect(typed.ok).toBe(true);
+  expect(body()).toBe("Hello there");
+  expect(steps.at(-1)).toEqual({ label: "Edit page", immediate: false });
+});
+
+test("a paste is text or a picture, never both", async () => {
+  open("Start");
+  select(0, 5);
+  onPasteImage.mockClear();
+  const file = new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" });
+  const items = [{ kind: "file", type: "image/png", getAsFile: () => file }];
+
+  // Cells copied from a spreadsheet come with a picture of them; the text wins.
+  fireEvent.paste(editor(), {
+    clipboardData: {
+      items,
+      files: [],
+      getData: (type: string) => (type === "text/plain" ? "!" : ""),
+    },
+  });
+  expect(body()).toBe("Start!");
+  await Promise.resolve();
+  expect(onPasteImage).not.toHaveBeenCalled();
+
+  fireEvent.paste(editor(), { clipboardData: { items, files: [], getData: () => "" } });
+  await vi.waitFor(() => expect(onPasteImage).toHaveBeenCalledTimes(1));
+  expect(body()).toBe("Start!");
+});
+
+test("the link form takes focus, and Escape gives the selection back to the text", async () => {
+  open("Hello World");
+  select(0, 0, 0, 5);
+  fireEvent.keyDown(editor(), { key: "k", ctrlKey: true });
+  const field = () => screen.queryByRole("textbox", { name: "Link URL" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+  fireEvent.keyDown(field()!, { key: "Escape" });
+  await vi.waitFor(() => expect(field()).toBeNull());
+  expect(document.activeElement).toBe(editor());
+  expect(document.getSelection()!.toString()).toBe("Hello");
+  expect(body()).toBe("Hello World");
+});
+
+test("closing the formatting toolbar from one of its buttons puts focus back in the text", () => {
+  open("Hello World");
+  select(0, 0, 0, 5);
+  selectionMoved();
+  const bold = within(screen.getByRole("toolbar", { name: "Selection formatting" })).getByRole(
+    "button",
+    { name: "Bold" },
+  );
+  act(() => bold.focus());
+  expect(document.activeElement).toBe(bold);
+  // The card's Escape key asks the editor to close its topmost menu.
+  let closed = false;
+  act(() => {
+    closed = surface.current!.closePopovers();
+  });
+  expect(closed).toBe(true);
+  expect(screen.queryByRole("toolbar", { name: "Selection formatting" })).toBeNull();
+  expect(document.activeElement).toBe(editor());
+  expect(document.getSelection()!.toString()).toBe("Hello");
+  expect(surface.current!.closePopovers()).toBe(false);
 });

@@ -81,7 +81,7 @@ test("notebook card supports tree skimming, always-editable page with clipboard 
     await titleInput.fill("Voyager Program");
     await titleInput.press("Enter");
 
-    const firstParagraph = pane(page).locator('[data-nb-editable="true"]').first();
+    const firstParagraph = pane(page).locator('[data-slot="notebook-editor-content"]').first();
     await firstParagraph.click();
     await page.keyboard.type("Twin spacecraft exploring the outer planets.");
 
@@ -95,7 +95,7 @@ test("notebook card supports tree skimming, always-editable page with clipboard 
         const dt = new DataTransfer();
         dt.items.add(file);
         const target = document.querySelector<HTMLElement>(
-          '[role="tabpanel"]:not([hidden]) [data-nb-editable="true"]',
+          '[role="tabpanel"]:not([hidden]) [data-slot="notebook-editor-content"]',
         )!;
         target.focus();
         target.dispatchEvent(
@@ -120,7 +120,7 @@ test("notebook card supports tree skimming, always-editable page with clipboard 
     await pane(page).getByRole("button", { name: "Subpage", exact: true }).click();
     await titleInput.fill("Saturn Flyby");
     await titleInput.press("Enter");
-    await pane(page).locator('[data-nb-editable="true"]').first().click();
+    await pane(page).locator('[data-slot="notebook-editor-content"]').first().click();
     await page.keyboard.type("Ring spokes and Titan nitrogen haze.");
 
     // Switch back to Voyager Program in sidebar, then drag Saturn Flyby onto the document to insert a live link chip.
@@ -143,7 +143,7 @@ test("notebook card supports tree skimming, always-editable page with clipboard 
     const saturnRow = pane(page)
       .getByLabel("Notebook pages", { exact: true })
       .getByRole("button", { name: "Saturn Flyby" });
-    const targetPara = pane(page).locator('[data-nb-editable="true"]').first();
+    const targetPara = pane(page).locator('[data-slot="notebook-editor-content"]').first();
     await saturnRow.dragTo(targetPara);
 
     const chip = pane(page).locator(`[data-page-link="${saturnId}"]`).first();
@@ -359,6 +359,32 @@ test("notebook page text is edited across lines with a real keyboard", async () 
     await page.keyboard.type("New");
     await expect.poll(saved).toBe("**AlphaBeta!**\n\n# New\n\n- oneX big\n\n```\na\n  b\n```");
     await expect.poll(shown).toBe("AlphaBeta!|New|oneX big|a\n  b|");
+
+    // A line cut here and pasted here keeps its bold, while the clipboard itself gets
+    // plain text and no HTML.
+    await editor.locator("p").first().click({ clickCount: 3 });
+    const cut = await editor.evaluate((el) => {
+      const data = new DataTransfer();
+      el.dispatchEvent(
+        new ClipboardEvent("cut", { bubbles: true, cancelable: true, clipboardData: data }),
+      );
+      (window as unknown as { cutData: DataTransfer }).cutData = data;
+      return { types: [...data.types], text: data.getData("text/plain") };
+    });
+    expect(cut.text).toBe("AlphaBeta!");
+    expect(cut.types).not.toContain("text/html");
+    await expect.poll(shown).toBe("|New|oneX big|a\n  b|");
+    await editor.locator("h1").click();
+    await editor.evaluate((el) => {
+      const selection = document.getSelection()!;
+      selection.selectAllChildren(el.querySelector("h1")!);
+      selection.collapseToEnd();
+      const data = (window as unknown as { cutData: DataTransfer }).cutData;
+      el.dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }),
+      );
+    });
+    await expect.poll(saved).toContain("# New**AlphaBeta!**\n\n- oneX big");
 
     // Eighty pasted lines are more new blocks than there are reserved IDs, so main names
     // most of them. Text typed right after the paste still lands in the last one.

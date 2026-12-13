@@ -1,4 +1,8 @@
-import { useEffect, useState } from "react";
+"use client";
+
+import { Toolbar, ToolbarButton, ToolbarSeparator } from "@ui-sdk/react/toolbar";
+import { usePart } from "@ui-sdk/react/primitive";
+import { useMemo, useState } from "react";
 import {
   Bold,
   Code,
@@ -12,215 +16,166 @@ import {
   ListOrdered,
   Minus,
   Quote,
+  type LucideIcon,
 } from "lucide-react";
 import { Button } from "../../../../../renderer/components/ui/button.tsx";
 import { Input } from "../../../../../renderer/components/ui/input.tsx";
+import { Popover, PopoverContent } from "../../../../../renderer/components/ui/popover.tsx";
+import { useEditorApi } from "./api-context.ts";
 import type { ActiveFormatState, BlockTargetKind } from "./commands.ts";
+import { notebookEditor, type NotebookEditorState, type SlashItem } from "./editor.ts";
+import { caret, selRange } from "./lines.ts";
 
-export type SlashItem = {
-  id: BlockTargetKind;
+function BubbleButton({
+  label,
+  title,
+  pressed,
+  icon: Icon,
+  onPress,
+}: {
   label: string;
-  hint: string;
-  keywords: string;
+  title: string;
+  pressed: boolean;
+  icon: LucideIcon;
+  onPress: () => void;
+}) {
+  return (
+    <ToolbarButton
+      className="nb-bubble-btn"
+      aria-label={label}
+      aria-pressed={pressed}
+      title={title}
+      onClick={onPress}
+    >
+      <Icon aria-hidden="true" />
+    </ToolbarButton>
+  );
+}
+
+/** The formatting buttons that float over selected text. */
+export function NotebookBubbleMenu() {
+  const api = useEditorApi();
+  return usePart(
+    notebookEditor,
+    "bubble",
+    {},
+    {
+      className: "nb-bubble",
+      children: ({ format }: { format: ActiveFormatState }) => (
+        <Toolbar className="nb-bubble-menu" aria-label="Selection formatting">
+          <BubbleButton
+            label="Bold"
+            title="Bold · Ctrl+B"
+            pressed={format.bold}
+            icon={Bold}
+            onPress={() => api.toggleMark("bold")}
+          />
+          <BubbleButton
+            label="Italic"
+            title="Italic · Ctrl+I"
+            pressed={format.italic}
+            icon={Italic}
+            onPress={() => api.toggleMark("italic")}
+          />
+          <BubbleButton
+            label="Inline code"
+            title="Inline code · Ctrl+E"
+            pressed={format.code}
+            icon={Code}
+            onPress={() => api.toggleMark("code")}
+          />
+          <BubbleButton
+            label="Link"
+            title="Link · Ctrl+K"
+            pressed={Boolean(format.href)}
+            icon={Link2}
+            onPress={() => api.openLink()}
+          />
+          <ToolbarSeparator className="nb-bubble-sep" />
+          <BubbleButton
+            label="Heading 2"
+            title="Heading 2"
+            pressed={format.blockType === "heading" && format.headingLevel === 2}
+            icon={Heading2}
+            onPress={() => api.setBlock("h2")}
+          />
+          <BubbleButton
+            label="Quote"
+            title="Quote"
+            pressed={format.blockType === "blockquote"}
+            icon={Quote}
+            onPress={() => api.setBlock("blockquote")}
+          />
+        </Toolbar>
+      ),
+    },
+    "div",
+  );
+}
+
+const SLASH_ICONS: Record<BlockTargetKind, LucideIcon | null> = {
+  paragraph: null,
+  h1: Heading1,
+  h2: Heading2,
+  h3: Heading3,
+  bulletList: List,
+  orderedList: ListOrdered,
+  blockquote: Quote,
+  codeBlock: FileCode,
+  divider: Minus,
 };
 
-export const SLASH_ITEMS: readonly SlashItem[] = [
-  { id: "h1", label: "Heading 1", hint: "#", keywords: "h1 heading title" },
-  { id: "h2", label: "Heading 2", hint: "##", keywords: "h2 heading section" },
-  { id: "h3", label: "Heading 3", hint: "###", keywords: "h3 heading subheading" },
-  { id: "bulletList", label: "Bulleted list", hint: "-", keywords: "ul bullet list" },
-  { id: "orderedList", label: "Numbered list", hint: "1.", keywords: "ol numbered ordered list" },
-  { id: "blockquote", label: "Quote", hint: ">", keywords: "quote blockquote callout" },
-  { id: "codeBlock", label: "Code block", hint: "```", keywords: "code pre snippet" },
-  { id: "divider", label: "Divider", hint: "---", keywords: "hr divider rule line" },
-];
-
-export function filterSlashItems(query: string): SlashItem[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [...SLASH_ITEMS];
-  return SLASH_ITEMS.filter(
-    (item) => item.label.toLowerCase().includes(q) || item.keywords.includes(q),
+function SlashOption({ item }: { item: SlashItem }) {
+  const Icon = SLASH_ICONS[item.value];
+  return usePart(
+    notebookEditor,
+    "slash-option",
+    { value: item.value },
+    {
+      className: "nb-slash-item",
+      children: (
+        <>
+          {Icon && <Icon className="nb-slash-icon" aria-hidden="true" />}
+          <span className="nb-slash-label">{item.label}</span>
+          <span className="nb-slash-hint fm-mono" aria-hidden="true">
+            {item.hint}
+          </span>
+        </>
+      ),
+    },
+    "div",
   );
 }
 
-function slashIcon(id: BlockTargetKind) {
-  switch (id) {
-    case "h1":
-      return <Heading1 className="nb-slash-icon" aria-hidden="true" />;
-    case "h2":
-      return <Heading2 className="nb-slash-icon" aria-hidden="true" />;
-    case "h3":
-      return <Heading3 className="nb-slash-icon" aria-hidden="true" />;
-    case "bulletList":
-      return <List className="nb-slash-icon" aria-hidden="true" />;
-    case "orderedList":
-      return <ListOrdered className="nb-slash-icon" aria-hidden="true" />;
-    case "blockquote":
-      return <Quote className="nb-slash-icon" aria-hidden="true" />;
-    case "codeBlock":
-      return <FileCode className="nb-slash-icon" aria-hidden="true" />;
-    case "divider":
-      return <Minus className="nb-slash-icon" aria-hidden="true" />;
-    default:
-      return null;
-  }
-}
-
-/** Floating cast-iron selection bubble menu over non-collapsed text selections. */
-export function NotebookBubbleMenu({
-  rect,
-  format,
-  onToggleMark,
-  onSetBlock,
-  onRequestLink,
-}: {
-  rect: { left: number; top: number };
-  format: ActiveFormatState;
-  onToggleMark: (mark: "bold" | "italic" | "code") => void;
-  onSetBlock: (kind: BlockTargetKind) => void;
-  onRequestLink: () => void;
-}) {
-  return (
-    <div
-      className="nb-bubble-menu"
-      role="toolbar"
-      aria-label="Selection formatting"
-      style={{ left: rect.left, top: rect.top }}
-      onMouseDown={(event) => event.preventDefault()}
-    >
-      <button
-        type="button"
-        className="nb-bubble-btn"
-        aria-label="Bold"
-        aria-pressed={format.bold}
-        title="Bold · Ctrl+B"
-        onClick={() => onToggleMark("bold")}
-      >
-        <Bold />
-      </button>
-      <button
-        type="button"
-        className="nb-bubble-btn"
-        aria-label="Italic"
-        aria-pressed={format.italic}
-        title="Italic · Ctrl+I"
-        onClick={() => onToggleMark("italic")}
-      >
-        <Italic />
-      </button>
-      <button
-        type="button"
-        className="nb-bubble-btn"
-        aria-label="Inline code"
-        aria-pressed={format.code}
-        title="Inline code · Ctrl+E"
-        onClick={() => onToggleMark("code")}
-      >
-        <Code />
-      </button>
-      <button
-        type="button"
-        className="nb-bubble-btn"
-        aria-label="Link"
-        aria-pressed={Boolean(format.href)}
-        title="Link · Ctrl+K"
-        onClick={onRequestLink}
-      >
-        <Link2 />
-      </button>
-      <span className="nb-bubble-sep" aria-hidden="true" />
-      <button
-        type="button"
-        className="nb-bubble-btn"
-        aria-label="Heading 2"
-        aria-pressed={format.blockType === "heading" && format.headingLevel === 2}
-        title="Heading 2"
-        onClick={() => onSetBlock("h2")}
-      >
-        <Heading2 />
-      </button>
-      <button
-        type="button"
-        className="nb-bubble-btn"
-        aria-label="Quote"
-        aria-pressed={format.blockType === "blockquote"}
-        title="Quote"
-        onClick={() => onSetBlock("blockquote")}
-      >
-        <Quote />
-      </button>
-    </div>
+/** The list of blocks that opens when someone types `/` in a line. */
+export function NotebookSlashMenu() {
+  return usePart(
+    notebookEditor,
+    "slash-menu",
+    {},
+    {
+      className: "nb-slash-menu",
+      "aria-label": "Insert block",
+      children: ({ items }: { items: SlashItem[] }) =>
+        items.length === 0 ? (
+          <div className="nb-slash-empty">No matching blocks</div>
+        ) : (
+          items.map((item) => <SlashOption key={item.value} item={item} />)
+        ),
+    },
+    "div",
   );
 }
 
-/** Slash command menu triggered by typing `/` in an editable block. */
-export function NotebookSlashMenu({
-  rect,
-  items,
-  activeIndex,
-  onSelect,
-  onHover,
-}: {
-  rect: { left: number; top: number };
-  items: readonly SlashItem[];
-  activeIndex: number;
-  onSelect: (kind: BlockTargetKind) => void;
-  onHover: (index: number) => void;
-}) {
-  return (
-    <div
-      className="nb-slash-menu"
-      role="listbox"
-      aria-label="Insert block"
-      style={{ left: rect.left, top: rect.top }}
-      onMouseDown={(event) => event.preventDefault()}
-    >
-      {items.length === 0 ? (
-        <div className="nb-slash-empty">No matching blocks</div>
-      ) : (
-        items.map((item, index) => (
-          <button
-            key={item.id}
-            type="button"
-            role="option"
-            aria-selected={index === activeIndex}
-            className="nb-slash-item"
-            data-active={index === activeIndex ? "true" : undefined}
-            onMouseEnter={() => onHover(index)}
-            onClick={() => onSelect(item.id)}
-          >
-            {slashIcon(item.id)}
-            <span className="nb-slash-label">{item.label}</span>
-            <span className="nb-slash-hint fm-mono">{item.hint}</span>
-          </button>
-        ))
-      )}
-    </div>
-  );
-}
-
-/** Small cast-iron link URL popover for setting or clearing an external link mark. */
-export function NotebookLinkPopover({
-  rect,
-  initialHref,
-  onApply,
-  onClose,
-}: {
-  rect: { left: number; top: number };
-  initialHref: string;
-  onApply: (href: string | null) => void;
-  onClose: () => void;
-}) {
-  const [value, setValue] = useState(initialHref);
-  useEffect(() => setValue(initialHref), [initialHref]);
-
+function LinkForm({ href }: { href: string }) {
+  const api = useEditorApi();
+  const [value, setValue] = useState(href);
   return (
     <form
-      className="nb-link-popover"
-      style={{ left: rect.left, top: rect.top }}
+      className="nb-link-form"
       onSubmit={(event) => {
         event.preventDefault();
-        onApply(value.trim() || null);
+        api.applyLink(value.trim() || null);
       }}
     >
       <Input
@@ -230,22 +185,40 @@ export function NotebookLinkPopover({
         aria-label="Link URL"
         value={value}
         onChange={(event) => setValue(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            onClose();
-          }
-        }}
       />
       <Button type="submit" size="xs">
         Apply
       </Button>
-      {initialHref && (
-        <Button type="button" size="xs" variant="ghost" onClick={() => onApply(null)}>
+      {href && (
+        <Button type="button" size="xs" variant="ghost" onClick={() => api.applyLink(null)}>
           Remove
         </Button>
       )}
     </form>
+  );
+}
+
+/** The small form that sets or removes the link on the selected text. */
+export function NotebookLinkPopover({ link }: { link: NotebookEditorState["link"] }) {
+  const api = useEditorApi();
+  const anchor = useMemo(
+    () => ({
+      getBoundingClientRect: () =>
+        (link ? api.rectOf(caret(selRange(link.sel).from)) : null) ?? new DOMRect(),
+    }),
+    [api, link],
+  );
+  return (
+    <Popover
+      open={link !== null}
+      onOpenChange={(open, details) => {
+        // A press elsewhere chose its own place; any other way out returns to the text.
+        if (!open) api.closeLink(details.reason !== "outside-press");
+      }}
+    >
+      <PopoverContent anchor={anchor} side="bottom" align="start" aria-label="Link">
+        {link && <LinkForm href={link.href} />}
+      </PopoverContent>
+    </Popover>
   );
 }

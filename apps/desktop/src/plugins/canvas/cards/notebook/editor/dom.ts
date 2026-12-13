@@ -3,6 +3,7 @@ import {
   isAtom,
   isRich,
   lineLength,
+  selRange,
   type Line,
   type Pos,
   type Sel,
@@ -14,6 +15,11 @@ import {
  * fills the text inside a line and maps between DOM points and line positions. A page-link
  * chip counts as one character, and the `<br>` that keeps an empty line open counts as none.
  */
+
+/** Whether an event came from a field or button inside the page, such as an image caption. */
+export function isControl(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("input, textarea, button, select") !== null;
+}
 
 export type PageTitle = { title: string; missing: boolean };
 export type ResolvePageTitle = (pageId: string) => PageTitle;
@@ -311,6 +317,25 @@ export function caretRect(root: HTMLElement, pos: Pos): DOMRect | null {
   if (rect) return rect;
   // An empty line has no caret rectangle of its own, so use the line's box.
   return lineElement(root, pos.line)?.getBoundingClientRect() ?? null;
+}
+
+/** The box around a selection in the drawn text, for placing a menu beside it. */
+export function selectionRect(root: HTMLElement, sel: Sel): DOMRect | null {
+  const { from, to } = selRange(sel);
+  const start = posToDomPoint(root, from);
+  const end = posToDomPoint(root, to);
+  const range = root.ownerDocument.createRange();
+  if (start && end && typeof range.getBoundingClientRect === "function") {
+    try {
+      range.setStart(start.node, start.offset);
+      range.setEnd(end.node, end.offset);
+      const rect = range.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) return rect;
+    } catch {
+      // A line was removed since the selection was made; fall back to the caret.
+    }
+  }
+  return caretRect(root, sel.focus);
 }
 
 /** The line position under a pointer, falling back to the end of the nearest line. */

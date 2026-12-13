@@ -55,6 +55,13 @@ export function emptyParagraph(): RichLine {
   return { kind: "paragraph", inlines: [] };
 }
 
+const BLANK_PAGE: Line[] = [emptyParagraph()];
+
+/** The lines the editor shows: a page nobody wrote on has one empty line to type in. */
+export function pageLines(blocks: readonly Line[]): Line[] {
+  return blocks.length ? (blocks as Line[]) : BLANK_PAGE;
+}
+
 export function inlineLength(inlines: readonly Inline[]): number {
   let len = 0;
   for (const node of inlines) len += node.type === "pageLink" ? 1 : node.text.length;
@@ -118,6 +125,12 @@ export function inlinesText(inlines: readonly Inline[]): string {
 
 export function lineText(line: TextLine): string {
   return isRich(line) ? inlinesText(line.inlines) : line.text;
+}
+
+/** A text line's characters, with one stand-in per page-link chip so indexes match offsets. */
+export function lineChars(line: TextLine): string {
+  if (!isRich(line)) return line.text;
+  return line.inlines.map((node) => (node.type === "text" ? node.text : "\uFFFC")).join("");
 }
 
 /**
@@ -204,4 +217,18 @@ export function trimTrailingLineStart(lines: readonly Line[], sel: Sel): Sel {
   return comparePos(sel.anchor, sel.focus) <= 0
     ? { anchor: sel.anchor, focus: end }
     : { anchor: end, focus: sel.focus };
+}
+
+/**
+ * Where a selection made in `from` sits in `to`, after someone else changed the page. A
+ * position follows its line by ID, so text added above the caret does not move the caret
+ * into another line. A line that is gone leaves the position at the same line number.
+ */
+export function remapSel(from: readonly Line[], to: readonly Line[], sel: Sel): Sel {
+  const move = (pos: Pos): Pos => {
+    const id = from[pos.line]?.id;
+    const found = id === undefined ? -1 : to.findIndex((line) => line.id === id);
+    return clampPos(to, { line: found >= 0 ? found : pos.line, offset: pos.offset });
+  };
+  return { anchor: move(sel.anchor), focus: move(sel.focus) };
 }

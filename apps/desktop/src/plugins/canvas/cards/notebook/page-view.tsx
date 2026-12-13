@@ -29,6 +29,7 @@ import {
 } from "./contract.ts";
 import type { ActiveFormatState } from "./editor/commands.ts";
 import { flattenedTree } from "./layout.ts";
+import { createCopiedLines } from "./editor/clipboard.ts";
 import { NotebookEditorSurface, type NotebookEditorHandle } from "./editor/surface.tsx";
 import type { BlobUrlRegistry } from "./blob-cache.ts";
 import type { LightboxImage } from "./lightbox.tsx";
@@ -61,12 +62,20 @@ function afterOps(content: CardContent, ops: readonly CanvasOp[]): CardContent {
   return applyOps(content, known).content;
 }
 
-/** Deletes for the images no page shows and the blocks no page holds once `ops` are applied. */
-function cleanupOps(content: CardContent, ops: readonly CanvasOp[]): CanvasOp[] {
+/**
+ * Deletes for the images no page shows and the blocks no page holds once `ops` are applied.
+ * An image in `held` stays: it was cut and can still be pasted back.
+ */
+function cleanupOps(
+  content: CardContent,
+  ops: readonly CanvasOp[],
+  held: readonly string[],
+): CanvasOp[] {
   const after = afterOps(content, ops);
   const strays = strayBlockIds(after);
   for (const id of strays) delete after[id];
-  return [...strays, ...unusedImageIds(after)].map((id) => ({ op: "del", id }));
+  const unused = unusedImageIds(after).filter((id) => !held.includes(id));
+  return [...strays, ...unused].map((id) => ({ op: "del", id }));
 }
 
 /** The saved blocks as the editor holds them, reusing the blocks of `prev` that did not change. */
@@ -148,6 +157,7 @@ export function NotebookPageView({
   onRegisterClosePopovers: (close: () => boolean) => () => void;
 }) {
   const surfaceRef = useRef<NotebookEditorHandle>(null);
+  const copies = useMemo(createCopiedLines, []);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const shouldFocusTitleRef = useRef(
     page.title === "Untitled page" && pageBlocks(content, pageId).length === 0,
@@ -221,7 +231,7 @@ export function NotebookPageView({
       if (!ops.length) return [];
       for (const op of ops) if (op.op === "put" && !op.id.startsWith("$")) unseen.add(op.id);
       savedRef.current = { pageId: pending.pageId, title, blocks: next.blocks };
-      const all = [...ops, ...cleanupOps(current, ops)];
+      const all = [...ops, ...cleanupOps(current, ops, copies.imageIds())];
       write(pending.label, all);
       return all;
     },
@@ -351,9 +361,8 @@ export function NotebookPageView({
         // If the person switched to another page while uploading, do not overwrite the new page.
         if (pendingRef.current.pageId !== targetPageId) return false;
         const imageId = newId();
-        const next = surfaceRef.current?.insertImage(imageId);
-        if (!next) return false;
         blobs.register(stored.blobId, bytes, stored.mime);
+        if (!surfaceRef.current?.insertImage(imageId)) return false;
         const imageRecord: ImageRecord = {
           type: "image",
           blobId: stored.blobId,
@@ -362,8 +371,6 @@ export function NotebookPageView({
           h: stored.h,
         };
         // The image record, its block and any typing still waiting are saved as one step.
-        pendingRef.current = { ...pendingRef.current, blocks: next, label: "Paste image" };
-        setBlocksDraft(next);
         flushDraft([{ op: "put", id: imageId, value: imageRecord }]);
         return true;
       } catch (error) {
@@ -432,7 +439,7 @@ export function NotebookPageView({
             kept[0]![0]);
       const label = doomed.size === 1 ? "Delete page" : "Delete pages";
       const dels = [...doomed].map((id): CanvasOp => ({ op: "del", id }));
-      write(label, [...dels, ...cleanupOps(afterOps(content, flushed), dels)]);
+      write(label, [...dels, ...cleanupOps(afterOps(content, flushed), dels, copies.imageIds())]);
       const subpages = doomed.size - 1;
       const title = (target as PageRecord).title;
       setDeleteNotice({
@@ -591,6 +598,7 @@ export function NotebookPageView({
               blobUrls={blobs.urls}
               editable={editable}
               draggingPageId={draggingPageId}
+              copies={copies}
               onChange={handleChangeBlocks}
               newId={newId}
               onPasteImage={handlePasteImage}

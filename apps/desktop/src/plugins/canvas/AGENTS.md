@@ -51,6 +51,15 @@ and stacking order; a card's editor changes only that card's content.
   out the ops that save them, without React or Electron; the editor, the tree
   view, search and the card tools all go through it, so agents read and write
   the same blocks the person edits.
+- The Notebook page editor in `cards/notebook/editor/` has four parts that
+  stay apart. `lines.ts` and `commands.ts` are the page as data and the edits
+  on it. `editor.ts` is a ui-sdk primitive that holds the selection and open
+  menus and reports every edit as one `value` change with a reason.
+  `binding.ts` is the only code that knows the page is a `contentEditable`
+  element: it turns browser events into edits and puts the selection back.
+  `surface.tsx` and `menus.tsx` draw the state and never read text back from
+  the page. Copy and cut put plain text on the system clipboard; the copied
+  lines stay in the card, so pasting them back keeps formatting and images.
 - The tab type is `canvas`. Never use `diagram`: startup deletes old diagram
   tabs. Canvases start permanent.
 - Card chat lives in `chat/`. Its panel is a separate web view with its own
