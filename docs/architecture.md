@@ -802,7 +802,21 @@ feeds). Frames access VFS through `@scope/app` (`vfs.*` and `vfs.toBlobUrl`
 via `URL.createObjectURL`, never `scope://`) scoped to the registered `tabId`;
 built-in app chat receives `vfs_*` tools (`capabilities/vfs/agent-tools.ts`) when
 `vfs` is granted, enforcing the grant dynamically per call with `agent:<harness>`
-authorship and ledger entries. Canvas sketches
+authorship and ledger entries. Each `app` tab also includes a collapsible bottom
+Debug Console (`plugins/app/debug-console.tsx`, toggled from the Edit toolbar or
+`Cmd+K` in Edit and Use modes, and closed automatically when entering fullscreen
+View/Present) docked inside the app column clear of `ChatSlot`. Its Activity tab
+streams committed entries live from `app_capability_log` with status, actor, and
+capability filters, routine-read hiding and consecutive-read collapsing, and
+expandable call details. When `vfs` is granted, its Files tab subscribes to VFS
+change and delete feeds, previews files safely through `renderer/file-views.tsx`
+(always rendering HTML/SVG as source text), and invokes main-process person-only
+VFS IPCs (`author: "person"` in both `app_vfs_revisions` and `app_capability_log`)
+for creation, inline `ifVersion`-checked edits, rename, delete, export via native
+save dialog, revision history, and one-click `restore` from Recently Deleted. Its
+UI & Errors tab surfaces live uncaught errors from main and floating frames and
+queries `prototype:snapshot` over the validated channel nonce for live `ui-sdk`
+component inspection. Canvas sketches
 and offscreen `runFrame` executions run in preview mode (`isPreview === true`),
 run an ephemeral in-memory VFS (optionally seeded from a `data` record named
 `vfs`), never register with main, and never write to `app_capability_log` or

@@ -1,6 +1,11 @@
 import { decode } from "@irudd-scope/protocol";
 import {
   type AppAgentTurnUpdate,
+  AppVfsApplyRequest,
+  AppVfsExportRequest,
+  AppVfsHistoryRequest,
+  AppVfsReadRequest,
+  AppVfsTabRequest,
   ConfirmAppCapabilityRequest,
   InvokeAppCapabilityRequest,
   ReadAppCapabilitiesRequest,
@@ -50,6 +55,24 @@ export function registerAppIpc(
   );
   handle("scope:app-capability-confirm", (input) =>
     capabilities.confirmExternalLink(decode(ConfirmAppCapabilityRequest, input)),
+  );
+  handle("scope:app-vfs-snapshot", (input) =>
+    capabilities.personVfsSnapshot(decode(AppVfsTabRequest, input).tabId),
+  );
+  handle("scope:app-vfs-recent-deletes", (input) =>
+    capabilities.personVfsRecentDeletes(decode(AppVfsTabRequest, input).tabId),
+  );
+  handle("scope:app-vfs-read", (input) =>
+    capabilities.personVfsRead(decode(AppVfsReadRequest, input)),
+  );
+  handle("scope:app-vfs-history", (input) =>
+    capabilities.personVfsHistory(decode(AppVfsHistoryRequest, input)),
+  );
+  handle("scope:app-vfs-apply", (input) =>
+    capabilities.personVfsApply(decode(AppVfsApplyRequest, input)),
+  );
+  handle("scope:app-vfs-export", (input) =>
+    capabilities.personVfsExport(decode(AppVfsExportRequest, input)),
   );
 
   return {

@@ -14,6 +14,7 @@ import {
   PencilLine,
   Play,
   Shield,
+  Terminal,
   Download,
   Maximize2,
   Minimize2,
@@ -70,6 +71,8 @@ type FullscreenMode = "edit" | "view" | "present";
 
 function appModeAction(
   tab: Tab | undefined,
+  consoleOpen: boolean,
+  viewing: boolean,
   onSwitch: (id: string, state: AppTabState) => void,
   onCloseSearch: () => void,
 ) {
@@ -111,6 +114,25 @@ function appModeAction(
           });
         },
       },
+      ...(!viewing
+        ? [
+            {
+              id: "app-console",
+              title: consoleOpen ? "Close Console" : "Open Console",
+              keywords: "app debug console activity ledger logs vfs files errors inspector ui",
+              icon: Terminal,
+              pressed: consoleOpen,
+              onSelect: () => {
+                onCloseSearch();
+                window.dispatchEvent(
+                  new CustomEvent("scope:app-toggle-console", {
+                    detail: { tabId: tab.id, open: !consoleOpen },
+                  }),
+                );
+              },
+            },
+          ]
+        : []),
     ];
   } catch {
     return [];
@@ -128,6 +150,24 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   const [fullscreenMode, setFullscreenMode] = useState<FullscreenMode>("edit");
   const [details, setDetails] = useState(false);
   const [error, setError] = useState("");
+  const [openAppConsoles, setOpenAppConsoles] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    const onConsoleState = (event: Event) => {
+      const detail = (event as CustomEvent<{ tabId?: string; open?: boolean }>).detail;
+      if (!detail?.tabId || typeof detail.open !== "boolean") return;
+      const { tabId, open } = detail;
+      setOpenAppConsoles((prev) => {
+        const has = prev.has(tabId);
+        if (open === has) return prev;
+        const next = new Set(prev);
+        if (open) next.add(tabId);
+        else next.delete(tabId);
+        return next;
+      });
+    };
+    window.addEventListener("scope:app-console-state", onConsoleState);
+    return () => window.removeEventListener("scope:app-console-state", onConsoleState);
+  }, []);
   useEffect(
     () =>
       window.scope.onFullscreenChange((value) => {
@@ -791,6 +831,8 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                     : []),
                   ...appModeAction(
                     active,
+                    openAppConsoles.has(active.id),
+                    viewing,
                     (id, nextState) => updateState(id, nextState),
                     () => setSearch(false),
                   ),

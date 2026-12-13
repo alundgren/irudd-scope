@@ -24,7 +24,14 @@ import type {
   AppCapabilityChangedEvent,
   AppCapabilityLogEntry,
   AppGitHubWorkspaceChangedEvent,
+  AppVfsApplyRequest,
   AppVfsChangedEvent,
+  AppVfsDeletedChangedEvent,
+  AppVfsExportRequest,
+  AppVfsExportResult,
+  AppVfsHistoryRequest,
+  AppVfsPersonResult,
+  AppVfsReadRequest,
   ConfirmAppCapabilityRequest,
   InvokeAppCapabilityRequest,
   InvokeAppCapabilityResult,
@@ -34,6 +41,13 @@ import type {
   SetAppCapabilityResult,
   UnregisterAppFrameRequest,
 } from "./capabilities/contract.ts";
+import type {
+  VfsApplyResult,
+  VfsDeletedEntry,
+  VfsReadResult,
+  VfsRevision,
+  VfsSnapshot,
+} from "./capabilities/vfs/types.ts";
 import type {
   CanvasChange,
   CanvasChanged,
@@ -315,10 +329,18 @@ export type ScopeBridge = {
   invokeAppCapability: (input: InvokeAppCapabilityRequest) => Promise<InvokeAppCapabilityResult>;
   confirmAppCapability: (input: ConfirmAppCapabilityRequest) => Promise<InvokeAppCapabilityResult>;
   onAppCapabilitiesChanged: (listener: (event: AppCapabilityChangedEvent) => void) => () => void;
+  onAppCapabilityLogEntry: (listener: (entry: AppCapabilityLogEntry) => void) => () => void;
   onAppVfsChanged: (listener: (event: AppVfsChangedEvent) => void) => () => void;
+  onAppVfsDeletedChanged: (listener: (event: AppVfsDeletedChangedEvent) => void) => () => void;
   onAppGitHubWorkspaceChanged: (
     listener: (event: AppGitHubWorkspaceChangedEvent) => void,
   ) => () => void;
+  appVfsSnapshot: (tabId: string) => Promise<AppVfsPersonResult<VfsSnapshot>>;
+  appVfsRecentDeletes: (tabId: string) => Promise<AppVfsPersonResult<VfsDeletedEntry[]>>;
+  appVfsRead: (input: AppVfsReadRequest) => Promise<AppVfsPersonResult<VfsReadResult>>;
+  appVfsHistory: (input: AppVfsHistoryRequest) => Promise<AppVfsPersonResult<VfsRevision[]>>;
+  appVfsApply: (input: AppVfsApplyRequest) => Promise<AppVfsPersonResult<VfsApplyResult>>;
+  appVfsExport: (input: AppVfsExportRequest) => Promise<AppVfsExportResult>;
   canvasRead: (tabId: string) => Promise<CanvasSnapshot | null>;
   canvasChange: (change: CanvasChange) => Promise<CanvasWriteResult>;
   /** Undoes or redoes the person's own latest step on the board or in one card. */

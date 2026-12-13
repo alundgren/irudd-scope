@@ -209,10 +209,19 @@ export function createAppCapabilitiesTables(sql: SqliteClient.SqliteClient) {
 }
 
 export class AppCapabilityStore {
+  private readonly logListeners = new Set<(entry: AppCapabilityLogEntry) => void>();
+
   constructor(private readonly database: Database) {}
 
   initialize(): Promise<void> {
     return this.database.run(createAppCapabilitiesTables(this.database.sql));
+  }
+
+  onLog(listener: (entry: AppCapabilityLogEntry) => void): () => void {
+    this.logListeners.add(listener);
+    return () => {
+      this.logListeners.delete(listener);
+    };
   }
 
   async readGrants(tabId: string): Promise<AppCapabilitiesSnapshot> {
@@ -326,7 +335,7 @@ export class AppCapabilityStore {
    * `CAPABILITY_LOG_MAX_PER_TAB` entries in one transaction. Silently ignores tabs
    * that are already deleted.
    */
-  recordLog({
+  async recordLog({
     tabId,
     actor,
     capability,
@@ -352,19 +361,19 @@ export class AppCapabilityStore {
     const boundedDuration = Math.max(0, Math.round(durationMs));
     const safeArgs = sanitizeCapabilityArgs(args);
     const safeDetail = sanitizeDetail(detail);
-    return run(
+    const inserted = await run(
       sql.withTransaction(
         Effect.gen(function* () {
           const [exists] = yield* sql<{
             id: string;
           }>`SELECT id FROM live_tabs WHERE id = ${tabId}`;
-          if (!exists) return;
-          yield* sql`INSERT INTO app_capability_log(
+          if (!exists) return null;
+          const [row] = yield* sql<LogRow>`INSERT INTO app_capability_log(
               tab_id, created_at, actor, capability, method, args, duration_ms, status, detail, cause_id
             ) VALUES (
               ${tabId}, ${now}, ${actor}, ${capability}, ${method}, ${safeArgs},
               ${boundedDuration}, ${status}, ${safeDetail}, ${causeId ?? null}
-            )`;
+            ) RETURNING id, tab_id, created_at, actor, capability, method, args, duration_ms, status, detail, cause_id`;
           yield* sql`DELETE FROM app_capability_log
             WHERE tab_id = ${tabId}
               AND id <= (
@@ -373,9 +382,19 @@ export class AppCapabilityStore {
                 ORDER BY id DESC
                 LIMIT 1 OFFSET ${CAPABILITY_LOG_MAX_PER_TAB}
               )`;
+          return row ? mapLogRow(row) : null;
         }),
       ),
     );
+    if (inserted) {
+      for (const listener of this.logListeners) {
+        try {
+          listener(inserted);
+        } catch {
+          // Isolate listener errors.
+        }
+      }
+    }
   }
 
   async readLog(tabId: string, limit = 200): Promise<AppCapabilityLogEntry[]> {

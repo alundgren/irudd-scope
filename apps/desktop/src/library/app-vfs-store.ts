@@ -203,6 +203,7 @@ export class AppVfsStore implements AppVfsBackend {
     (tabId: string, event: VfsChangeEvent) => void
   >();
   private readonly deleteListeners = new Map<string, Set<() => void>>();
+  private readonly globalDeleteListeners = new Set<(tabId: string) => void>();
   private pendingApply = Promise.resolve();
 
   constructor(
@@ -246,6 +247,13 @@ export class AppVfsStore implements AppVfsBackend {
     return () => {
       set.delete(listener);
       if (set.size === 0) this.deleteListeners.delete(tabId);
+    };
+  }
+
+  onAnyDeleted(listener: (tabId: string) => void): () => void {
+    this.globalDeleteListeners.add(listener);
+    return () => {
+      this.globalDeleteListeners.delete(listener);
     };
   }
 
@@ -1594,6 +1602,13 @@ export class AppVfsStore implements AppVfsBackend {
           } catch {
             // Isolate watcher exceptions.
           }
+        }
+      }
+      for (const listener of this.globalDeleteListeners) {
+        try {
+          listener(tabId);
+        } catch {
+          // Isolate watcher exceptions.
         }
       }
     }

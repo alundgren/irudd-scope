@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { Uuid } from "../workspace/contract.ts";
 import type { AppGitHubWorkspaceChangedEvent } from "./github-workspace/types.ts";
 import { CapabilityIdSchema, type CapabilityId } from "./registry.ts";
+import { MAX_FILE_BYTES } from "./vfs/paths.ts";
 import type { VfsChangeEvent } from "./vfs/types.ts";
 
 export type { AppGitHubWorkspaceChangedEvent };
@@ -154,3 +155,59 @@ export type AppVfsChangedEvent = {
   readonly tabId: string;
   readonly event: VfsChangeEvent;
 };
+
+export type AppVfsDeletedChangedEvent = {
+  readonly tabId: string;
+};
+
+export const AppVfsTabRequest = Schema.Struct({
+  tabId: Uuid,
+});
+export type AppVfsTabRequest = typeof AppVfsTabRequest.Type;
+
+export const AppVfsReadRequest = Schema.Struct({
+  tabId: Uuid,
+  ref: Schema.Unknown,
+  limit: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_FILE_BYTES })),
+  ),
+});
+export type AppVfsReadRequest = typeof AppVfsReadRequest.Type;
+
+export const AppVfsHistoryRequest = Schema.Struct({
+  tabId: Uuid,
+  ref: Schema.Unknown,
+});
+export type AppVfsHistoryRequest = typeof AppVfsHistoryRequest.Type;
+
+export const AppVfsApplyRequest = Schema.Struct({
+  tabId: Uuid,
+  ops: Schema.Array(Schema.Unknown),
+});
+export type AppVfsApplyRequest = typeof AppVfsApplyRequest.Type;
+
+export const AppVfsExportRequest = Schema.Struct({
+  tabId: Uuid,
+  ref: Schema.Unknown,
+});
+export type AppVfsExportRequest = typeof AppVfsExportRequest.Type;
+
+export type AppVfsPersonResult<T> =
+  | { readonly ok: true; readonly result: T }
+  | {
+      readonly ok: false;
+      readonly denied?: boolean;
+      readonly error: string;
+      readonly code?: string;
+      readonly path?: string;
+    };
+
+export type AppVfsExportResult =
+  | { readonly ok: true; readonly exported: boolean }
+  | {
+      readonly ok: false;
+      readonly denied?: boolean;
+      readonly error: string;
+      readonly code?: string;
+      readonly path?: string;
+    };

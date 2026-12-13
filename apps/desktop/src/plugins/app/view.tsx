@@ -57,6 +57,8 @@ import type { Tab } from "../../workspace/contract.ts";
 import type { TabContext } from "../api.ts";
 import { AppTabState, type AppMode } from "./contract.ts";
 import { AppCapabilitiesPopover } from "./capabilities-popover.tsx";
+import { AppDebugConsole } from "./debug-console.tsx";
+import type { AppRuntimeError, AppUiSnapshotItem } from "./debug-console-model.ts";
 import {
   appFrameName,
   grantBooleanMap,
@@ -167,6 +169,10 @@ function AppStage({
   editing,
   viewing,
   activeViewport,
+  currentScreen,
+  consoleOpen,
+  runtimeErrors,
+  mainFrameReadyVersion,
   chatOpen,
   chatPanel,
   onMainFrameLoad,
@@ -174,6 +180,9 @@ function AppStage({
   onFocusWindow,
   onCloseWindow,
   onDismissLinkToast,
+  onClearErrors,
+  onRequestSnapshot,
+  onCloseConsole,
   onSaveChatPanel,
   onEnterEdit,
 }: {
@@ -192,6 +201,10 @@ function AppStage({
   editing: boolean;
   viewing: boolean;
   activeViewport: PrototypeViewport;
+  currentScreen: string | undefined;
+  consoleOpen: boolean;
+  runtimeErrors: readonly AppRuntimeError[];
+  mainFrameReadyVersion: number;
   chatOpen: boolean;
   chatPanel: ChatPanelState;
   onMainFrameLoad: () => void;
@@ -199,14 +212,19 @@ function AppStage({
   onFocusWindow: (id: string) => void;
   onCloseWindow: (id: string) => void;
   onDismissLinkToast: () => void;
+  onClearErrors: () => void;
+  onRequestSnapshot: () => Promise<AppUiSnapshotItem[]>;
+  onCloseConsole: () => void;
   onSaveChatPanel: (panel: ChatPanelState) => void;
   onEnterEdit: () => void;
 }) {
   const [resizable] = useState(createResizableController);
+  const [consoleResizable] = useState(createResizableController);
   const bodyRef = useRef<HTMLDivElement>(null);
   const chatStateRef = useRef({ open: chatOpen, panel: chatPanel });
   chatStateRef.current = { open: chatOpen, panel: chatPanel };
   const { size } = VIEWPORTS[activeViewport];
+  const showConsole = consoleOpen && !viewing;
 
   useEffect(() => {
     if (!chatOpen) return;
@@ -234,73 +252,110 @@ function AppStage({
       }}
     >
       <ResizablePanel id="app" minSize={`${MIN_EDITOR_WIDTH}px`} className="app-stage-panel">
-        <div
-          className={`app-stage${size ? " app-stage-framed" : ""}`}
-          data-viewport={activeViewport}
-        >
-          <div
-            className="app-viewport"
-            style={size ? { width: size[0], height: size[1] } : undefined}
-          >
-            <iframe
-              key={frameKey}
-              ref={frame}
-              name={frameName}
-              className="prototype-frame"
-              title={title}
-              sandbox={PROTOTYPE_SANDBOX}
-              {...{ csp: PROTOTYPE_FRAME_POLICY }}
-              srcDoc={srcDoc}
-              onLoad={onMainFrameLoad}
-              style={size ? { width: size[0], height: size[1] } : undefined}
-            />
-          </div>
-          {!hasScreens && (
-            <p className="prototype-empty content-notice" role="status">
-              {editing
-                ? "This app has no screens yet."
-                : "This app has no screens yet. Switch to Edit to build it."}
-            </p>
+        <Resizable
+          controller={consoleResizable}
+          orientation="vertical"
+          step={2}
+          largeStep={6}
+          className="app-stage-split"
+          render={(props, state) => (
+            <div {...props} data-resizing={showConsole && state.dragging ? "true" : undefined} />
           )}
-        </div>
-        {floatingWindows.map((win) => (
-          <AppFloatingWindowView
-            key={win.id}
-            win={win}
-            content={content}
-            capabilities={capabilityFlags}
-            onAttach={onAttachWindow}
-            onFocus={onFocusWindow}
-            onCloseWindow={onCloseWindow}
-          />
-        ))}
-        {linkToast && (
-          <div className="app-link-toast" role="status" aria-live="polite">
-            <span className="app-link-toast-text">{linkToast}</span>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label="Dismiss link notice"
-              onClick={onDismissLinkToast}
+        >
+          <ResizablePanel id="app-stage-top" minSize="25%" className="app-stage-top">
+            <div
+              className={`app-stage${size ? " app-stage-framed" : ""}`}
+              data-viewport={activeViewport}
             >
-              <X />
-            </Button>
-          </div>
-        )}
-        {!editing && !viewing && (
-          <div className="app-use-controls">
-            <Button
-              size="xs"
-              variant="secondary"
-              className="app-edit-trigger"
-              aria-label="Edit app"
-              title="Edit app"
-              onClick={onEnterEdit}
-            >
-              <Pencil aria-hidden="true" /> Edit
-            </Button>
-          </div>
-        )}
+              <div
+                className="app-viewport"
+                style={size ? { width: size[0], height: size[1] } : undefined}
+              >
+                <iframe
+                  key={frameKey}
+                  ref={frame}
+                  name={frameName}
+                  className="prototype-frame"
+                  title={title}
+                  sandbox={PROTOTYPE_SANDBOX}
+                  {...{ csp: PROTOTYPE_FRAME_POLICY }}
+                  srcDoc={srcDoc}
+                  onLoad={onMainFrameLoad}
+                  style={size ? { width: size[0], height: size[1] } : undefined}
+                />
+              </div>
+              {!hasScreens && (
+                <p className="prototype-empty content-notice" role="status">
+                  {editing
+                    ? "This app has no screens yet."
+                    : "This app has no screens yet. Switch to Edit to build it."}
+                </p>
+              )}
+            </div>
+            {floatingWindows.map((win) => (
+              <AppFloatingWindowView
+                key={win.id}
+                win={win}
+                content={content}
+                capabilities={capabilityFlags}
+                onAttach={onAttachWindow}
+                onFocus={onFocusWindow}
+                onCloseWindow={onCloseWindow}
+              />
+            ))}
+            {linkToast && (
+              <div className="app-link-toast" role="status" aria-live="polite">
+                <span className="app-link-toast-text">{linkToast}</span>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="Dismiss link notice"
+                  onClick={onDismissLinkToast}
+                >
+                  <X />
+                </Button>
+              </div>
+            )}
+            {!editing && !viewing && (
+              <div className="app-use-controls">
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  className="app-edit-trigger"
+                  aria-label="Edit app"
+                  title="Edit app"
+                  onClick={onEnterEdit}
+                >
+                  <Pencil aria-hidden="true" /> Edit
+                </Button>
+              </div>
+            )}
+          </ResizablePanel>
+          {showConsole && (
+            <>
+              <ResizableHandle className="app-console-resizer" aria-label="Resize Debug Console" />
+              <ResizablePanel
+                id="app-console"
+                className="app-console-panel-host"
+                defaultSize="280px"
+                minSize="160px"
+                maxSize="65%"
+              >
+                <AppDebugConsole
+                  tabId={tabId}
+                  vfsGranted={Boolean(capabilityFlags.vfs)}
+                  currentScreen={currentScreen}
+                  frameKey={frameKey}
+                  frameReadyVersion={mainFrameReadyVersion}
+                  errors={runtimeErrors}
+                  onClearErrors={onClearErrors}
+                  onRequestSnapshot={onRequestSnapshot}
+                  onClose={onCloseConsole}
+                />
+              </ResizablePanel>
+            </>
+          )}
+        </Resizable>
       </ResizablePanel>
       {chatOpen && (
         <>
@@ -363,6 +418,7 @@ export function AppView({
   const [reloads, setReloads] = useState(0);
   const [screen, setScreen] = useState<string>();
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
+  const [consoleOpen, setConsoleOpen] = useState(false);
   const pendingCapabilitiesOpen = useRef(false);
   const shownScreen = useRef<string>(undefined);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -378,9 +434,41 @@ export function AppView({
       if (editing) setCapabilitiesOpen(true);
       else pendingCapabilitiesOpen.current = true;
     };
+    const onToggleConsole = (event: Event) => {
+      const detail = (event as CustomEvent<{ tabId?: string; open?: boolean }>).detail;
+      if (detail?.tabId !== context.tabId || viewing) return;
+      setConsoleOpen((prev) => (typeof detail.open === "boolean" ? detail.open : !prev));
+    };
     window.addEventListener("scope:app-open-capabilities", onOpenCapabilities);
-    return () => window.removeEventListener("scope:app-open-capabilities", onOpenCapabilities);
+    window.addEventListener("scope:app-toggle-console", onToggleConsole);
+    return () => {
+      window.removeEventListener("scope:app-open-capabilities", onOpenCapabilities);
+      window.removeEventListener("scope:app-toggle-console", onToggleConsole);
+    };
   }, [context.tabId, editing, viewing]);
+
+  useEffect(() => {
+    if (viewing) setConsoleOpen(false);
+  }, [viewing]);
+
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("scope:app-console-state", {
+        detail: { tabId: context.tabId, open: consoleOpen && !viewing },
+      }),
+    );
+  }, [context.tabId, consoleOpen, viewing]);
+
+  useEffect(
+    () => () => {
+      window.dispatchEvent(
+        new CustomEvent("scope:app-console-state", {
+          detail: { tabId: context.tabId, open: false },
+        }),
+      );
+    },
+    [context.tabId],
+  );
 
   useEffect(() => {
     if (!editing) {
@@ -450,9 +538,15 @@ export function AppView({
   }, [githubWorkspaceEnabled, active, tab.hidden, context.tabId]);
 
   const reports = useFrameReports(frame, channel, show);
+  const clearAllErrors = useCallback(() => {
+    reports.clear();
+    capabilitiesHost.clearRuntimeErrors();
+  }, [reports.clear, capabilitiesHost.clearRuntimeErrors]);
   useEffect(() => {
     reports.restart();
+    capabilitiesHost.clearRuntimeErrors();
   }, [frameKey]);
+  const currentScreenName = startScreen(parts, screen);
 
   const setMode = useCallback(
     (next: AppMode) => {
@@ -545,12 +639,13 @@ export function AppView({
           name={tab.title}
           mode={mode}
           parts={parts}
-          currentScreen={startScreen(parts, screen)}
+          currentScreen={currentScreenName}
           viewport={viewport}
           history={records.snapshot.history[cardId]}
-          errors={reports.errors}
+          errors={capabilitiesHost.runtimeErrors.map((err) => err.message)}
           chatEnabled={chatEnabled}
           chatOpen={chatOpen}
+          consoleOpen={consoleOpen}
           capabilitiesControl={
             <AppCapabilitiesPopover
               tabId={context.tabId}
@@ -567,7 +662,8 @@ export function AppView({
           onNavigate={navigate}
           onViewportChange={setViewportChoice}
           onReload={() => setReloads((count) => count + 1)}
-          onClearErrors={reports.clear}
+          onClearErrors={clearAllErrors}
+          onConsoleOpenChange={setConsoleOpen}
           onChatOpenChange={(nextOpen) => saveChatPanel({ ...chatPanel, hidden: !nextOpen })}
         />
       )}
@@ -600,6 +696,10 @@ export function AppView({
         editing={editing}
         viewing={viewing}
         activeViewport={editing ? viewport : "fit"}
+        currentScreen={currentScreenName}
+        consoleOpen={consoleOpen}
+        runtimeErrors={capabilitiesHost.runtimeErrors}
+        mainFrameReadyVersion={capabilitiesHost.mainFrameReadyVersion}
         chatOpen={chatOpen}
         chatPanel={chatPanel}
         onMainFrameLoad={capabilitiesHost.onMainFrameLoad}
@@ -607,6 +707,9 @@ export function AppView({
         onFocusWindow={capabilitiesHost.focusWindow}
         onCloseWindow={capabilitiesHost.closeWindow}
         onDismissLinkToast={capabilitiesHost.dismissLinkToast}
+        onClearErrors={clearAllErrors}
+        onRequestSnapshot={capabilitiesHost.requestSnapshot}
+        onCloseConsole={() => setConsoleOpen(false)}
         onSaveChatPanel={saveChatPanel}
         onEnterEdit={() => setMode("edit")}
       />
