@@ -37,6 +37,7 @@ import {
   type HistoryRow,
 } from "../plugins/canvas/changes.ts";
 import { findCardType } from "../plugins/canvas/cards/registry.ts";
+import { releaseUnusedTabBlobs } from "./blob-references.ts";
 import { validateImageBytes } from "./image-validation.ts";
 
 type Database = {
@@ -284,15 +285,6 @@ export function createCanvasBlobsTable(sql: Sql) {
   );
 }
 
-function pruneUnreferencedTabBlobs(sql: Sql, tabId: string, now: number) {
-  return sql`DELETE FROM tab_blobs
-    WHERE tab_id = ${tabId}
-      AND staged_until <= ${now}
-      AND NOT EXISTS (SELECT 1 FROM artifacts WHERE artifacts.tab_id = tab_blobs.tab_id AND artifacts.blob_id = tab_blobs.blob_id)
-      AND NOT EXISTS (SELECT 1 FROM publications WHERE publications.tab_id = tab_blobs.tab_id AND (publications.checkpoint_blob = tab_blobs.blob_id OR publications.operation_blob = tab_blobs.blob_id))
-      AND NOT EXISTS (SELECT 1 FROM canvas_blobs WHERE canvas_blobs.tab_id = tab_blobs.tab_id AND canvas_blobs.blob_id = tab_blobs.blob_id)`;
-}
-
 function collectBlobIds(texts: readonly string[]): Set<string> {
   const refs = new Set<string>();
   for (const text of texts) {
@@ -321,7 +313,7 @@ function sweepCardBlobs(sql: Sql, tabId: string, cardId: string, now: number) {
     const dead = candidates.map((row) => row.blob_id).filter((id) => !live.has(id));
     if (!dead.length) return 0;
     yield* sql`DELETE FROM canvas_blobs WHERE tab_id = ${tabId} AND card_id = ${cardId} AND ${sql.in("blob_id", dead)}`;
-    yield* pruneUnreferencedTabBlobs(sql, tabId, now);
+    yield* releaseUnusedTabBlobs(sql, now, tabId);
     return dead.length;
   });
 }
@@ -374,7 +366,7 @@ function trimHistory(sql: Sql, tabId: string, scope: string, now: number) {
         "scope",
         gone.map((row) => row.card_id),
       )}`;
-      yield* pruneUnreferencedTabBlobs(sql, tabId, now);
+      yield* releaseUnusedTabBlobs(sql, now, tabId);
     }
   });
 }

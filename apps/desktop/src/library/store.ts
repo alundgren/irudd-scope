@@ -5,6 +5,7 @@ import {
   CanvasStore,
   sweepExpiredCanvasBlobs,
 } from "./canvas-store.ts";
+import { releaseUnusedTabBlobs, unusedBlobBytes } from "./blob-references.ts";
 import { CHAT_SCHEMA_VERSION, CardChatStore } from "./card-chat-store.ts";
 import { PromptDraft } from "../plugins/prompts/contract.ts";
 import { PromptStore } from "./prompt-store.ts";
@@ -1016,11 +1017,9 @@ export class ArtifactStore {
       sql.withTransaction(
         Effect.gen(function* () {
           yield* sweepExpiredCanvasBlobs(sql, now);
-          yield* sql`DELETE FROM tab_blobs WHERE staged_until <= ${now} AND NOT EXISTS (SELECT 1 FROM artifacts WHERE artifacts.tab_id = tab_blobs.tab_id AND artifacts.blob_id = tab_blobs.blob_id) AND NOT EXISTS (SELECT 1 FROM publications WHERE publications.tab_id = tab_blobs.tab_id AND (publications.checkpoint_blob = tab_blobs.blob_id OR publications.operation_blob = tab_blobs.blob_id)) AND NOT EXISTS (SELECT 1 FROM canvas_blobs WHERE canvas_blobs.tab_id = tab_blobs.tab_id AND canvas_blobs.blob_id = tab_blobs.blob_id)`;
+          yield* releaseUnusedTabBlobs(sql, now);
           yield* sql`DELETE FROM live_tabs WHERE opened = 0 AND created_at <= ${now - UPLOAD_GRACE_MS} AND NOT EXISTS (SELECT 1 FROM artifacts WHERE artifacts.tab_id = live_tabs.id) AND NOT EXISTS (SELECT 1 FROM tab_blobs WHERE tab_blobs.tab_id = live_tabs.id)`;
-          const [row] = yield* sql<{
-            bytes: number;
-          }>`SELECT coalesce(sum(length(content)), 0) AS bytes FROM blobs WHERE id NOT IN (SELECT blob_id FROM artifacts UNION SELECT checkpoint_blob FROM publications WHERE checkpoint_blob IS NOT NULL UNION SELECT operation_blob FROM publications WHERE operation_blob IS NOT NULL UNION SELECT blob_id FROM canvas_blobs)`;
+          const [row] = yield* unusedBlobBytes(sql);
           return row.bytes;
         }),
       ),
@@ -1293,7 +1292,7 @@ export class ArtifactStore {
           yield* sql`INSERT INTO tab_blobs VALUES (${row.tab_id}, ${blob}, 0) ON CONFLICT(tab_id, blob_id) DO NOTHING`;
           yield* sql`UPDATE artifacts SET revision = ${artifact.revision}, document = ${JSON.stringify(artifact)}, blob_id = ${blob} WHERE id = ${id}`;
           yield* sql`UPDATE lifecycle SET value = max(value, ${artifact.revision}) WHERE name = 'max_revision'`;
-          yield* sql`DELETE FROM tab_blobs WHERE tab_id = ${row.tab_id} AND staged_until = 0 AND blob_id <> ${blob} AND NOT EXISTS (SELECT 1 FROM publications WHERE publications.tab_id = tab_blobs.tab_id AND (publications.checkpoint_blob = tab_blobs.blob_id OR publications.operation_blob = tab_blobs.blob_id)) AND NOT EXISTS (SELECT 1 FROM canvas_blobs WHERE canvas_blobs.tab_id = tab_blobs.tab_id AND canvas_blobs.blob_id = tab_blobs.blob_id)`;
+          yield* releaseUnusedTabBlobs(sql, 0, row.tab_id);
           return artifact;
         }),
       ),
