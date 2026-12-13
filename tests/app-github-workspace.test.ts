@@ -1658,9 +1658,10 @@ test("Electron app tab enforces github-workspace dependencies, configures repo/b
     ).toBe("true");
 
     // 3. Configure repository + Project v2 board in host Capabilities UI.
-    await popover.getByLabel("GitHub repository").fill("example/project");
-    await popover.getByLabel("Project board number").fill("7");
-    await popover.getByRole("button", { name: "Save" }).click();
+    const githubForm = popover.getByRole("form", { name: "GitHub workspace configuration" });
+    await githubForm.getByLabel("GitHub repository").fill("example/project");
+    await githubForm.getByLabel("Project board number").fill("7");
+    await githubForm.getByRole("button", { name: "Save" }).click();
     await expect
       .poll(() => popover.getByText("Connected: example/project · Project #7").isVisible())
       .toBe(true);

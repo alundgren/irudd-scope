@@ -48,6 +48,28 @@ import {
   type OpenRouterMessage,
   type OpenRouterToolDefinition,
 } from "./openrouter.ts";
+import {
+  buildCachedWebSearch,
+  formatWebSearchDetailReply,
+  formatWebSearchPageReply,
+  parseWebSearchInput,
+  serializeBoundedWebSearchReply,
+  WEB_SEARCH_TOOL_DEFINITION,
+  WEB_SEARCH_TOOL_NAME,
+  WebSearchCache,
+} from "./web-search.ts";
+
+class FatalRunError extends Error {
+  readonly code: string;
+  readonly denied: boolean;
+
+  constructor(message: string, code: string, denied = false) {
+    super(message);
+    this.name = "FatalRunError";
+    this.code = code;
+    this.denied = denied;
+  }
+}
 
 export const INTERRUPTED_DETAIL = "interrupted, charge uncertain, no retry";
 
@@ -376,6 +398,7 @@ export type AiRunnerDeps = {
     readonly createdAt: number;
   }) => Promise<void>;
   readonly isActiveTab: (tabId: string) => boolean;
+  readonly checkVfsAccess?: (tabId: string) => Promise<string | null>;
   readonly listWindowWebMcpTools: (tabId: string, windowId: string) => AppWindowTools | undefined;
   readonly executeWebMcpTool: (
     input: Omit<LiveDriveExecuteInput, "availableScreens">,
@@ -417,6 +440,7 @@ export class AppAiRunner {
     symbol,
     { readonly tabId: string; readonly dayUtc: string; readonly amountUsd: number }
   >();
+  private readonly webSearchCache = new WebSearchCache();
   private readonly openRouter: OpenRouterAiClient;
   private readonly now: () => number;
   private readonly toolTimeoutMs: number;
@@ -563,6 +587,14 @@ export class AppAiRunner {
     return true;
   }
 
+  clearWebSearchCacheForTab(tabId: string): void {
+    this.webSearchCache.clearTab(tabId);
+  }
+
+  clearAllWebSearchCache(): void {
+    this.webSearchCache.clearAll();
+  }
+
   abortForTab(
     tabId: string,
     reason = `App closed or capability revoked (${INTERRUPTED_DETAIL}).`,
@@ -587,6 +619,7 @@ export class AppAiRunner {
     reason = `App AI models turned off (${INTERRUPTED_DETAIL}).`,
     status: CapabilityLogStatus = "denied",
   ): void {
+    this.webSearchCache.clearAll();
     const slots = [...this.activeRuns.values()];
     this.activeRuns.clear();
     for (const slot of slots) {
@@ -788,13 +821,33 @@ export class AppAiRunner {
               parameters: zodFieldsToJsonSchema(vfsTool.input),
             },
           },
-          execute: (args, signal) =>
-            withTimeout(
+          execute: async (args, signal) => {
+            if (this.deps.checkVfsAccess) {
+              const vfsBlocked = await this.deps.checkVfsAccess(tabId);
+              if (vfsBlocked) {
+                await this.deps.artifacts.appCapabilities
+                  .recordLog({
+                    tabId,
+                    actor: slot.actor,
+                    capability: "vfs",
+                    method: vfsTool.name,
+                    args: typeof args.path === "string" ? { path: args.path } : {},
+                    durationMs: 0,
+                    status: "denied",
+                    detail: vfsBlocked,
+                    causeId,
+                  })
+                  .catch(() => {});
+                return { ok: false, text: vfsBlocked };
+              }
+            }
+            return withTimeout(
               vfsTool.call(args),
               this.toolTimeoutMs,
               signal,
               `Tool "${toolName}" timed out after ${Math.round(this.toolTimeoutMs / 1000)} seconds.`,
-            ),
+            );
+          },
         });
         continue;
       }
@@ -827,6 +880,25 @@ export class AppAiRunner {
               signal,
               `Tool "${toolName}" timed out after ${Math.round(this.toolTimeoutMs / 1000)} seconds.`,
             ),
+        });
+        continue;
+      }
+
+      if (toolName === WEB_SEARCH_TOOL_NAME) {
+        if (!grantsSnapshot.grants["web-search"].enabled) {
+          return failRun({
+            error:
+              'Tool "web_search" requires the "web-search" capability to be enabled for this app.',
+            code: "tool-denied",
+            denied: true,
+            role: req.role,
+            model,
+            method: req.method,
+          });
+        }
+        activeTools.set(toolName, {
+          definition: WEB_SEARCH_TOOL_DEFINITION,
+          execute: (args, signal) => runWebSearchTool(args, signal),
         });
         continue;
       }
@@ -1004,6 +1076,456 @@ export class AppAiRunner {
       } finally {
         this.pendingSpend.delete(stepState.spendToken);
         if (activeStep === stepState) activeStep = null;
+      }
+    };
+
+    const runWebSearchTool = async (
+      args: Record<string, unknown>,
+      signal: AbortSignal,
+    ): Promise<{ ok: boolean; text: string }> => {
+      const searchStarted = this.now();
+      const recordSearchLog = (entry: {
+        method: "search" | "page" | "detail";
+        args: Record<string, unknown>;
+        status: CapabilityLogStatus;
+        detail?: string | null;
+      }) =>
+        this.deps.artifacts.appCapabilities
+          .recordLog({
+            tabId,
+            actor: slot.actor,
+            capability: "web-search",
+            method: entry.method,
+            args: entry.args,
+            durationMs: Math.max(0, this.now() - searchStarted),
+            status: entry.status,
+            detail: entry.detail ?? null,
+            causeId,
+          })
+          .catch(() => {});
+
+      if (signal.aborted) {
+        throw new Error("Aborted");
+      }
+
+      const parsed = parseWebSearchInput(args);
+      if (!parsed.ok) {
+        await recordSearchLog({
+          method: "search",
+          args: { invalid: true },
+          status: "error",
+          detail: parsed.error,
+        });
+        return { ok: false, text: parsed.error };
+      }
+
+      // Dynamically re-check global setting and capability grants before every web_search call.
+      const currentSettings = this.deps.readSettings();
+      if (!currentSettings.appModelsEnabled) {
+        const detail = `App AI models turned off (${INTERRUPTED_DETAIL}).`;
+        await recordSearchLog({
+          method: parsed.value.mode,
+          args: { mode: parsed.value.mode },
+          status: "denied",
+          detail,
+        });
+        throw new FatalRunError(detail, "disabled", true);
+      }
+      const currentGrants = (await this.deps.artifacts.appCapabilities.readGrants(tabId)).grants;
+      if (signal.aborted) {
+        throw new Error("Aborted");
+      }
+      if (!currentGrants.ai.enabled || !currentGrants["web-search"].enabled) {
+        const detail = !currentGrants.ai.enabled
+          ? `Capability "ai" was revoked (${INTERRUPTED_DETAIL}).`
+          : 'Capability "web-search" is turned off for this app.';
+        await recordSearchLog({
+          method: parsed.value.mode,
+          args: { mode: parsed.value.mode },
+          status: "denied",
+          detail,
+        });
+        return { ok: false, text: detail };
+      }
+
+      if (parsed.value.mode === "page") {
+        const cached = this.webSearchCache.get(tabId, parsed.value.searchId, this.now());
+        if (!cached) {
+          const detail =
+            "Cached web search expired or was not found for this app. Run a new web_search with query.";
+          await recordSearchLog({
+            method: "page",
+            args: { mode: "page", cursor: parsed.value.cursor },
+            status: "error",
+            detail,
+          });
+          return { ok: false, text: detail };
+        }
+        const reply = formatWebSearchPageReply(cached, {
+          mode: "page",
+          offset: parsed.value.offset,
+          pageSize: parsed.value.pageSize,
+          costUsd: 0,
+        });
+        const text = serializeBoundedWebSearchReply(reply);
+        await recordSearchLog({
+          method: "page",
+          args: {
+            mode: "page",
+            query: cached.query,
+            searchId: cached.searchId,
+            cursor: parsed.value.cursor,
+            offset: reply.offset,
+            page: reply.page,
+            pageSize: reply.pageSize,
+            totalResults: reply.totalResults,
+            returnedCount: reply.returnedCount,
+            hasMore: reply.hasMore,
+            truncated: reply.truncated,
+            costUsd: 0,
+          },
+          status: "ok",
+        });
+        return { ok: true, text };
+      }
+
+      if (parsed.value.mode === "detail") {
+        const cached = this.webSearchCache.get(tabId, parsed.value.searchId, this.now());
+        if (!cached) {
+          const detail =
+            "Cached web search expired or was not found for this app. Run a new web_search with query.";
+          await recordSearchLog({
+            method: "detail",
+            args: {
+              mode: "detail",
+              searchId: parsed.value.searchId,
+              resultId: parsed.value.resultId,
+            },
+            status: "error",
+            detail,
+          });
+          return { ok: false, text: detail };
+        }
+        const reply = formatWebSearchDetailReply(cached, parsed.value.resultId);
+        if (!reply) {
+          const detail = `Result "${parsed.value.resultId}" was not found in cached search "${parsed.value.searchId}".`;
+          await recordSearchLog({
+            method: "detail",
+            args: {
+              mode: "detail",
+              query: cached.query,
+              searchId: cached.searchId,
+              resultId: parsed.value.resultId,
+            },
+            status: "error",
+            detail,
+          });
+          return { ok: false, text: detail };
+        }
+        const text = serializeBoundedWebSearchReply(reply);
+        await recordSearchLog({
+          method: "detail",
+          args: {
+            mode: "detail",
+            query: cached.query,
+            searchId: cached.searchId,
+            resultId: parsed.value.resultId,
+            totalResults: reply.totalResults,
+            returnedCount: reply.returnedCount,
+            hasMore: reply.hasMore,
+            truncated: reply.truncated,
+            costUsd: 0,
+          },
+          status: "ok",
+        });
+        return { ok: true, text };
+      }
+
+      // New search: enforce per-run, per-app daily, and global daily spend caps before HTTP.
+      const searchModel = resolveModelForRole(
+        "fast",
+        currentSettings.appModelRoles,
+        readAppAiCapabilityConfig(currentGrants.ai.config),
+      );
+      const stepNow = this.now();
+      const dayUtc = utcDayKey(stepNow);
+      const caps = effectiveSpendCaps(
+        currentSettings.appModelsDailyCapUsd,
+        readAppAiCapabilityConfig(currentGrants.ai.config),
+      );
+      const dailyPersisted = await this.deps.readDailySpend(tabId, dayUtc);
+      const pending = this.reservedSpendFor(tabId, dayUtc);
+      const daily = {
+        globalUsd: dailyPersisted.globalUsd + pending.globalUsd,
+        appUsd: dailyPersisted.appUsd + pending.appUsd,
+      };
+      const epsilon = 1e-12;
+      if (caps.runCapUsd - runSpentUsd <= epsilon) {
+        const detail = `Per-run spend cap (${formatUsd(caps.runCapUsd)}) reached.`;
+        await recordSearchLog({
+          method: "search",
+          args: { mode: "search", query: parsed.value.query, model: searchModel, costUsd: 0 },
+          status: "denied",
+          detail,
+        });
+        throw new FatalRunError(detail, "spend-cap", true);
+      }
+      if (caps.appDailyCapUsd - daily.appUsd <= epsilon) {
+        const detail = `Per-app daily spend cap (${formatUsd(caps.appDailyCapUsd)}) reached.`;
+        await recordSearchLog({
+          method: "search",
+          args: { mode: "search", query: parsed.value.query, model: searchModel, costUsd: 0 },
+          status: "denied",
+          detail,
+        });
+        throw new FatalRunError(detail, "spend-cap", true);
+      }
+      if (caps.globalDailyCapUsd - daily.globalUsd <= epsilon) {
+        const detail = `Global daily spend cap (${formatUsd(caps.globalDailyCapUsd)}) reached.`;
+        await recordSearchLog({
+          method: "search",
+          args: { mode: "search", query: parsed.value.query, model: searchModel, costUsd: 0 },
+          status: "denied",
+          detail,
+        });
+        throw new FatalRunError(detail, "spend-cap", true);
+      }
+      if (signal.aborted) {
+        throw new Error("Aborted");
+      }
+
+      const remainingRunBudget = roundUsd(caps.runCapUsd - runSpentUsd);
+      const spendToken = Symbol("web-search-spend");
+      this.pendingSpend.set(spendToken, {
+        tabId,
+        dayUtc,
+        amountUsd: remainingRunBudget,
+      });
+
+      let searchGenId: string | null = null;
+      let searchPromptTokens = 0;
+      let searchCompletionTokens = 0;
+      let settled = false;
+
+      const settleSearchFallback = async (alreadyLookedUp: boolean): Promise<number> => {
+        if (settled) return 0;
+        settled = true;
+        try {
+          let settledCost: number | null = null;
+          if (!alreadyLookedUp && searchGenId) {
+            settledCost = await this.openRouter
+              .lookupGenerationCost({ apiKey, generationId: searchGenId })
+              .catch(() => null);
+          }
+          if (settledCost === null) {
+            settledCost = roundUsd(caps.runCapUsd - runSpentUsd);
+          }
+          runSpentUsd = roundUsd(runSpentUsd + settledCost);
+          await this.deps
+            .recordSpend({
+              dayUtc,
+              tabId,
+              runId: slot.runId,
+              model: searchModel,
+              generationId: searchGenId,
+              costUsd: settledCost,
+              promptTokens: searchPromptTokens,
+              completionTokens: searchCompletionTokens,
+              createdAt: this.now(),
+            })
+            .catch(() => {});
+          return settledCost;
+        } finally {
+          this.pendingSpend.delete(spendToken);
+        }
+      };
+
+      const timeoutSignal = AbortSignal.timeout(this.toolTimeoutMs);
+      const searchSignal = AbortSignal.any([signal, timeoutSignal]);
+
+      try {
+        const searchResponse = await this.openRouter.runWebSearch({
+          apiKey,
+          model: searchModel,
+          query: parsed.value.query,
+          maxResults: parsed.value.maxResults,
+          signal: searchSignal,
+          onGenerationId: (id) => {
+            searchGenId = id;
+          },
+        });
+        searchGenId = searchResponse.generationId ?? searchGenId;
+        searchPromptTokens = searchResponse.promptTokens;
+        searchCompletionTokens = searchResponse.completionTokens;
+        totalPromptTokens += searchResponse.promptTokens;
+        totalCompletionTokens += searchResponse.completionTokens;
+
+        if (searchResponse.costUsd === null) {
+          const chargedUsd = await settleSearchFallback(Boolean(searchResponse.generationId));
+          const detail =
+            "Could not determine OpenRouter cost for web_search; run stopped to protect spend caps.";
+          await recordSearchLog({
+            method: "search",
+            args: {
+              mode: "search",
+              query: parsed.value.query,
+              model: searchModel,
+              costUsd: chargedUsd,
+            },
+            status: "error",
+            detail,
+          });
+          throw new FatalRunError(detail, "cost-unknown", false);
+        }
+
+        settled = true;
+        const billedUsd = roundUsd(searchResponse.costUsd);
+        runSpentUsd = roundUsd(runSpentUsd + billedUsd);
+        try {
+          await this.deps.recordSpend({
+            dayUtc,
+            tabId,
+            runId: slot.runId,
+            model: searchModel,
+            generationId: searchResponse.generationId,
+            costUsd: billedUsd,
+            promptTokens: searchResponse.promptTokens,
+            completionTokens: searchResponse.completionTokens,
+            createdAt: this.now(),
+          });
+        } catch (spendFailure) {
+          const detail =
+            spendFailure instanceof Error ? spendFailure.message : String(spendFailure);
+          await recordSearchLog({
+            method: "search",
+            args: {
+              mode: "search",
+              query: parsed.value.query,
+              model: searchModel,
+              costUsd: billedUsd,
+            },
+            status: "error",
+            detail,
+          });
+          throw new FatalRunError(detail, "provider-error", false);
+        } finally {
+          this.pendingSpend.delete(spendToken);
+        }
+
+        if (signal.aborted) {
+          throw new Error("Aborted");
+        }
+        const postSearchGrants = (await this.deps.artifacts.appCapabilities.readGrants(tabId))
+          .grants;
+        if (signal.aborted) {
+          throw new Error("Aborted");
+        }
+        if (!postSearchGrants.ai.enabled || !postSearchGrants["web-search"].enabled) {
+          const detail = !postSearchGrants.ai.enabled
+            ? `Capability "ai" was revoked (${INTERRUPTED_DETAIL}).`
+            : `Capability "web-search" was revoked (${INTERRUPTED_DETAIL}).`;
+          await recordSearchLog({
+            method: "search",
+            args: {
+              mode: "search",
+              query: parsed.value.query,
+              model: searchModel,
+              costUsd: billedUsd,
+            },
+            status: "denied",
+            detail,
+          });
+          throw new FatalRunError(detail, "revoked", true);
+        }
+
+        const cached = buildCachedWebSearch({
+          query: parsed.value.query,
+          summaryText: searchResponse.summaryText,
+          citations: searchResponse.citations,
+          nowMs: this.now(),
+        });
+        this.webSearchCache.put(tabId, cached, this.now());
+
+        const reply = formatWebSearchPageReply(cached, {
+          mode: "search",
+          offset: 0,
+          pageSize: parsed.value.pageSize,
+          costUsd: billedUsd,
+        });
+        const text = serializeBoundedWebSearchReply(reply);
+
+        await recordSearchLog({
+          method: "search",
+          args: {
+            mode: "search",
+            query: parsed.value.query,
+            searchId: cached.searchId,
+            model: searchModel,
+            offset: reply.offset,
+            page: reply.page,
+            pageSize: reply.pageSize,
+            totalResults: reply.totalResults,
+            returnedCount: reply.returnedCount,
+            hasMore: reply.hasMore,
+            truncated: reply.truncated,
+            costUsd: reply.costUsd,
+          },
+          status: "ok",
+        });
+
+        return { ok: true, text };
+      } catch (failure) {
+        if (failure instanceof FatalRunError) {
+          throw failure;
+        }
+        let settledCost = 0;
+        if (!settled) {
+          if (
+            failure instanceof OpenRouterHttpError &&
+            failure.status >= 400 &&
+            failure.status < 500 &&
+            !failure.generationId &&
+            !searchGenId
+          ) {
+            settled = true;
+            this.pendingSpend.delete(spendToken);
+          } else {
+            settledCost = await settleSearchFallback(false);
+          }
+        }
+        if (signal.aborted) {
+          await recordSearchLog({
+            method: "search",
+            args: {
+              mode: "search",
+              query: parsed.value.query,
+              model: searchModel,
+              costUsd: settledCost,
+            },
+            status: "error",
+            detail: slot.abortReason ?? `web_search aborted (${INTERRUPTED_DETAIL}).`,
+          });
+          throw new Error("Aborted");
+        }
+        const detail = timeoutSignal.aborted
+          ? `Tool "web_search" timed out after ${Math.round(this.toolTimeoutMs / 1000)} seconds.`
+          : failure instanceof Error
+            ? failure.message
+            : String(failure);
+        await recordSearchLog({
+          method: "search",
+          args: {
+            mode: "search",
+            query: parsed.value.query,
+            model: searchModel,
+            costUsd: settledCost,
+          },
+          status: "error",
+          detail,
+        });
+        return { ok: false, text: detail };
+      } finally {
+        this.pendingSpend.delete(spendToken);
       }
     };
 
@@ -1391,6 +1913,21 @@ export class AppAiRunner {
                 toolContent = capToolResultText(answer.text);
                 if (!answer.ok) toolError = answer.text.slice(0, 300);
               } catch (failure) {
+                if (failure instanceof FatalRunError) {
+                  return failRun({
+                    error: failure.message,
+                    code: failure.code,
+                    denied: failure.denied,
+                    role: req.role,
+                    model,
+                    steps: stepsRun,
+                    promptTokens: totalPromptTokens,
+                    completionTokens: totalCompletionTokens,
+                    costUsd: runSpentUsd,
+                    toolCalls,
+                    method: req.method,
+                  });
+                }
                 if (slot.abortController.signal.aborted) {
                   return failRun({
                     error: slot.abortReason ?? `AI run aborted (${INTERRUPTED_DETAIL}).`,

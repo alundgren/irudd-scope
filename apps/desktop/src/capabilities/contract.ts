@@ -1,13 +1,17 @@
 import { Schema } from "effect";
 import { Uuid } from "../workspace/contract.ts";
 import type { AiModelRole } from "./ai/config.ts";
+import type {
+  ExternalLinkConfirmationReason,
+  ExternalLinkPolicy,
+} from "./external-links-config.ts";
 import type { AppGitHubWorkspaceChangedEvent } from "./github-workspace/types.ts";
 import { CapabilityIdSchema, type CapabilityId } from "./registry.ts";
 import { MAX_FILE_BYTES } from "./vfs/paths.ts";
 import type { VfsChangeEvent } from "./vfs/types.ts";
 import { MAX_WEBMCP_REPORTED_TOOLS } from "./webmcp-contract.ts";
 
-export type { AppGitHubWorkspaceChangedEvent };
+export type { AppGitHubWorkspaceChangedEvent, ExternalLinkConfirmationReason, ExternalLinkPolicy };
 
 export const APP_FRAME_PREFIX = "scope-app-";
 
@@ -117,6 +121,10 @@ export type PendingLinkConfirmation = {
   readonly token: string;
   readonly url: string;
   readonly causeId: string | null;
+  readonly reason: ExternalLinkConfirmationReason;
+  readonly policy: ExternalLinkPolicy;
+  readonly outsideAllowlist: boolean;
+  readonly host: string;
 };
 
 export type InvokeAppCapabilityResult =

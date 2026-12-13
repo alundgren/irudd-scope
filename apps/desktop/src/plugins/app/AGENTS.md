@@ -59,7 +59,15 @@ and chat working folder when emptied or expired.
   per-app daily spend caps plus optional `fast`/`smart` OpenRouter model overrides in the
   Capabilities popover (host-owned, never modifiable by app JS), streams `ai.run` / `ai.complete`
   events over the channel-nonce bridge while the tab is active, and records grouped run entries
-  with linked `causeId` tool calls in the Debug Console Activity tab.
+  with linked `causeId` tool calls in the Debug Console Activity tab. Enabling `web-search`
+  automatically enables `ai` and exposes the bounded `web_search` tool inside
+  `ai.run({ tools: ["web_search"] })` under the same spend caps. `external-links` exposes
+  host-owned prompt policy (`agent-confirm` vs `always-confirm`) and optional `allowedDomains` in
+  the Capabilities popover (with a calm recommendation notice when `web-search` is combined with
+  `vfs` or `github-workspace` on default link policy), a host-rendered link destination preview
+  pill at the bottom-left of the stage on anchor hover/focus (`scope:link-preview`), and an
+  external-link confirmation dialog displaying parsed origin/host separately from path/query,
+  confirmation reason, outside-allowlist status, and long/query URL warnings.
 - Apps targeting an unsupported `meta.api`, pending a forward `dataVersion` migration (`code > data`),
   or behind live VFS data (`code < data`, such as after Undo across a schema bump) pause in a
   read-only safe state with a clear banner offering Dry run, Migrate & apply, Migrate with agent

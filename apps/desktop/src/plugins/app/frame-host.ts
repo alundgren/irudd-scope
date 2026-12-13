@@ -9,6 +9,12 @@ import {
   type PendingLinkConfirmation,
 } from "../../capabilities/contract.ts";
 import {
+  inspectExternalLinkUrl,
+  matchesAllowedDomain,
+  readExternalLinksConfig,
+  type ParsedExternalLinkDisplay,
+} from "../../capabilities/external-links-config.ts";
+import {
   CAPABILITIES,
   defaultCapabilityGrants,
   isCapabilityId,
@@ -49,6 +55,15 @@ export type AppFloatingWindow = {
   readonly channel: string;
   readonly frameName: string;
   readonly z: number;
+};
+
+export type AppLinkPreview = ParsedExternalLinkDisplay & {
+  readonly outsideAllowlist: boolean;
+};
+
+type LinkPreviewState = {
+  readonly channel: string;
+  readonly preview: AppLinkPreview;
 };
 
 type ConfirmationPrompt = PendingLinkConfirmation & {
@@ -178,6 +193,7 @@ export function useAppCapabilitiesHost({
   const [snapshot, setSnapshot] = useState<AppCapabilitiesSnapshot | null>(null);
   const [windows, setWindows] = useState<AppFloatingWindow[]>([]);
   const [linkToast, setLinkToast] = useState("");
+  const [linkPreviewState, setLinkPreviewState] = useState<LinkPreviewState | null>(null);
   const [confirmations, setConfirmations] = useState<ConfirmationPrompt[]>([]);
   const [driveConfirmations, setDriveConfirmations] = useState<PendingDriveConfirmation[]>([]);
   const [activeDrive, setActiveDrive] = useState<AppDriveActiveState | null>(null);
@@ -330,6 +346,26 @@ export function useAppCapabilitiesHost({
       const grants = grantBooleanMap(next);
       for (const entry of framesRef.current.values()) postGrants(entry, grants);
       if (!next.grants.windows.enabled) closeAllWindows();
+      if (!next.grants["external-links"].enabled) {
+        setLinkPreviewState(null);
+      } else {
+        const linkCfg = readExternalLinksConfig(next.grants["external-links"].config);
+        setLinkPreviewState((prev) => {
+          if (!prev) return null;
+          let hostname = "";
+          try {
+            hostname = new URL(prev.preview.href).hostname;
+          } catch {
+            return null;
+          }
+          const outsideAllowlist =
+            linkCfg.allowedDomains.length > 0 &&
+            !matchesAllowedDomain(hostname, linkCfg.allowedDomains);
+          return prev.preview.outsideAllowlist === outsideAllowlist
+            ? prev
+            : { ...prev, preview: { ...prev.preview, outsideAllowlist } };
+        });
+      }
     },
     [closeAllWindows],
   );
@@ -501,8 +537,10 @@ export function useAppCapabilitiesHost({
       element: mainFrame.current,
     };
     framesRef.current.set("main", entry);
+    setLinkPreviewState(null);
     return () => {
       if (framesRef.current.get("main") === entry) framesRef.current.delete("main");
+      setLinkPreviewState((prev) => (prev?.channel === mainChannel ? null : prev));
       for (const pending of pendingSnapshotsRef.current.values()) {
         clearTimeout(pending.timer);
         pending.reject(new Error("App frame reloaded."));
@@ -534,6 +572,7 @@ export function useAppCapabilitiesHost({
     const entry = framesRef.current.get("main");
     if (!entry) return;
     entry.element = mainFrame.current;
+    setLinkPreviewState((prev) => (prev?.channel === entry.channel ? null : prev));
     postGrants(entry, grantBooleanMap(snapshotRef.current));
     void ensureRegistered(entry);
   }, [mainFrame, ensureRegistered]);
@@ -573,6 +612,7 @@ export function useAppCapabilitiesHost({
       const entry = framesRef.current.get(windowId);
       framesRef.current.delete(windowId);
       if (entry) {
+        setLinkPreviewState((prev) => (prev?.channel === entry.channel ? null : prev));
         void window.scope
           .unregisterAppFrame({ tabId, channel: entry.channel, windowId: entry.windowId })
           .catch(() => {});
@@ -753,6 +793,43 @@ export function useAppCapabilitiesHost({
         focusWindow(entry.windowId);
         return;
       }
+      if (data.type === "scope:link-preview") {
+        if (!snapshotRef.current?.grants["external-links"].enabled) {
+          setLinkPreviewState((prev) => (prev?.channel === entry.channel ? null : prev));
+          return;
+        }
+        if (data.href === null || data.href === "") {
+          setLinkPreviewState((prev) => (prev?.channel === entry.channel ? null : prev));
+          return;
+        }
+        if (typeof data.href !== "string") {
+          setLinkPreviewState((prev) => (prev?.channel === entry.channel ? null : prev));
+          return;
+        }
+        const inspected = inspectExternalLinkUrl(data.href);
+        if (!inspected) {
+          setLinkPreviewState((prev) => (prev?.channel === entry.channel ? null : prev));
+          return;
+        }
+        const linkCfg = readExternalLinksConfig(
+          snapshotRef.current?.grants["external-links"].config,
+        );
+        let hostname = "";
+        try {
+          hostname = new URL(inspected.href).hostname;
+        } catch {
+          setLinkPreviewState((prev) => (prev?.channel === entry.channel ? null : prev));
+          return;
+        }
+        const outsideAllowlist =
+          linkCfg.allowedDomains.length > 0 &&
+          !matchesAllowedDomain(hostname, linkCfg.allowedDomains);
+        setLinkPreviewState({
+          channel: entry.channel,
+          preview: { ...inspected, outsideAllowlist },
+        });
+        return;
+      }
       if (data.type === "scope:webmcp-tools") {
         const uiTools = Array.isArray(data.uiTools)
           ? data.uiTools.slice(0, MAX_WEBMCP_REPORTED_TOOLS)
@@ -907,6 +984,7 @@ export function useAppCapabilitiesHost({
     windows,
     linkToast,
     dismissLinkToast,
+    linkPreview: linkPreviewState?.preview ?? null,
     runtimeErrors,
     clearRuntimeErrors,
     activeDrive,

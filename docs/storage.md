@@ -359,8 +359,11 @@ deleted so global daily spend caps remain accurate. On desktop startup, Scope de
 `app_ai_spend` rows older than 90 UTC days; normal SQLite maintenance reclaims the freed
 pages. Global app AI settings (`enabled`, `fast`/`smart` role model IDs, and `dailyCapUsd`)
 live in the `app-models` preference row in `desktop.db` (default off). Per-app opt-in
-grants, per-run and per-app daily spend caps, and optional host role overrides live in
-`app_capabilities.config` in `scope.db`. Older desktops reject desktop schema version 8;
+grants (including `ai` and `web-search`), per-run and per-app daily spend caps, optional
+host role overrides, and host-owned `external-links` policy (`policy` and `allowedDomains`)
+live in `app_capabilities.config` in `scope.db`. Web search result caches for `web_search`
+paging and detail lookup stay in main-process memory only (bounded per-tab LRU, 10-minute
+TTL) and are never persisted. Older desktops reject desktop schema version 8;
 restore a compatible backup to downgrade.
 
 ## Plans

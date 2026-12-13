@@ -70,6 +70,33 @@ export type OpenRouterStepResponse = {
   readonly finishReason: string | null;
 };
 
+export type OpenRouterUrlCitation = {
+  readonly url: string;
+  readonly title?: string;
+  readonly content?: string;
+  readonly startIndex?: number;
+  readonly endIndex?: number;
+};
+
+export type OpenRouterWebSearchRequest = {
+  readonly apiKey: string;
+  readonly model: string;
+  readonly query: string;
+  readonly maxResults: number;
+  readonly signal: AbortSignal;
+  readonly onGenerationId?: (generationId: string) => void;
+};
+
+export type OpenRouterWebSearchResponse = {
+  readonly generationId: string | null;
+  readonly summaryText: string;
+  readonly citations: readonly OpenRouterUrlCitation[];
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+  readonly costUsd: number | null;
+};
+
 export type OpenRouterAiClientOptions = {
   readonly baseUrl?: string;
   readonly fetcher?: typeof fetch;
@@ -152,6 +179,71 @@ type MutableToolCall = {
   name: string;
   argumentsText: string;
 };
+
+function extractAnnotations(payload: Record<string, unknown>): OpenRouterUrlCitation[] {
+  const out: OpenRouterUrlCitation[] = [];
+  const choices = Array.isArray(payload.choices) ? payload.choices : [];
+  const first = (choices[0] ?? {}) as Record<string, unknown>;
+  const message = (first.message ?? {}) as Record<string, unknown>;
+  const rawAnnotations = Array.isArray(message.annotations) ? message.annotations : [];
+
+  for (const item of rawAnnotations) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const citationObj =
+      rec.url_citation && typeof rec.url_citation === "object"
+        ? (rec.url_citation as Record<string, unknown>)
+        : rec;
+    const url = typeof citationObj.url === "string" ? citationObj.url : "";
+    if (!url) continue;
+    const title = typeof citationObj.title === "string" ? citationObj.title : undefined;
+    const content =
+      typeof citationObj.content === "string"
+        ? citationObj.content
+        : typeof citationObj.snippet === "string"
+          ? citationObj.snippet
+          : typeof citationObj.text === "string"
+            ? citationObj.text
+            : undefined;
+    const startIndex =
+      typeof citationObj.start_index === "number" && Number.isFinite(citationObj.start_index)
+        ? citationObj.start_index
+        : undefined;
+    const endIndex =
+      typeof citationObj.end_index === "number" && Number.isFinite(citationObj.end_index)
+        ? citationObj.end_index
+        : undefined;
+    out.push({
+      url,
+      ...(title !== undefined ? { title } : {}),
+      ...(content !== undefined ? { content } : {}),
+      ...(startIndex !== undefined ? { startIndex } : {}),
+      ...(endIndex !== undefined ? { endIndex } : {}),
+    });
+  }
+
+  const rawTopCitations = Array.isArray(payload.citations) ? payload.citations : [];
+  for (const item of rawTopCitations) {
+    if (typeof item === "string" && item.trim().length > 0) {
+      out.push({ url: item });
+    } else if (item && typeof item === "object") {
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.url === "string" && rec.url.trim().length > 0) {
+        out.push({
+          url: rec.url,
+          ...(typeof rec.title === "string" ? { title: rec.title } : {}),
+          ...(typeof rec.content === "string"
+            ? { content: rec.content }
+            : typeof rec.snippet === "string"
+              ? { content: rec.snippet }
+              : {}),
+        });
+      }
+    }
+  }
+
+  return out;
+}
 
 function parseJsonCompletion(
   payload: Record<string, unknown>,
@@ -480,6 +572,89 @@ export function createOpenRouterAiClient(options: OpenRouterAiClientOptions = {}
         totalTokens: parsed.totalTokens,
         costUsd,
         finishReason: parsed.finishReason,
+      };
+    },
+    async runWebSearch(request: OpenRouterWebSearchRequest): Promise<OpenRouterWebSearchResponse> {
+      const baseUrl = resolveOpenRouterBaseUrl(options.baseUrl);
+      const boundedMaxResults = Math.max(1, Math.min(20, Math.floor(request.maxResults)));
+      const body = {
+        model: request.model,
+        messages: [
+          {
+            role: "system",
+            content:
+              "Perform a web search for the user's query and provide a concise factual summary grounded in the search results.",
+          },
+          {
+            role: "user",
+            content: request.query,
+          },
+        ],
+        plugins: [{ id: "web", max_results: boundedMaxResults }],
+        stream: false,
+        usage: { include: true },
+        max_tokens: 1024,
+      };
+
+      const response = await fetcher(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        redirect: "error",
+        signal: request.signal,
+        headers: {
+          Authorization: `Bearer ${request.apiKey}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+
+      const headerGenIdRaw = response.headers.get("x-generation-id");
+      const headerGenId =
+        headerGenIdRaw && headerGenIdRaw.trim().length > 0 ? headerGenIdRaw.trim() : null;
+      let reportedGenId: string | null = null;
+      const reportGenId = (id: string | null) => {
+        if (id && id !== reportedGenId) {
+          reportedGenId = id;
+          request.onGenerationId?.(id);
+        }
+      };
+      reportGenId(headerGenId);
+
+      if (!response.ok) {
+        const errorBody = await readBoundedText(response, MAX_ERROR_BYTES);
+        throw new OpenRouterHttpError(
+          extractApiErrorMessage(response.status, errorBody),
+          response.status,
+          headerGenId,
+        );
+      }
+
+      const rawText = await readBoundedText(response, MAX_STREAM_BYTES);
+      const json = JSON.parse(rawText) as Record<string, unknown>;
+      const parsed = parseJsonCompletion(json, headerGenId);
+      reportGenId(parsed.generationId);
+      const citations = extractAnnotations(json);
+
+      let costUsd: number | null = parsed.rawCost;
+      if (costUsd === null && parsed.generationId) {
+        costUsd = await lookupGenerationCost({
+          apiKey: request.apiKey,
+          generationId: parsed.generationId,
+          signal: request.signal,
+        });
+        if (costUsd === null && request.signal.aborted) {
+          throw new Error("Aborted");
+        }
+      }
+
+      return {
+        generationId: parsed.generationId,
+        summaryText: parsed.text,
+        citations,
+        promptTokens: parsed.promptTokens,
+        completionTokens: parsed.completionTokens,
+        totalTokens: parsed.totalTokens,
+        costUsd,
       };
     },
   };

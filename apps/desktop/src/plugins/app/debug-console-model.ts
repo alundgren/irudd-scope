@@ -276,6 +276,23 @@ export function summarizeLogArgs(args: unknown): string {
   if (typeof args === "string") return args;
   if (typeof args !== "object" || Array.isArray(args)) return JSON.stringify(args);
   const obj = args as Record<string, unknown>;
+  if (obj.mode === "search" || obj.mode === "page" || obj.mode === "detail") {
+    const parts: string[] = [];
+    if (obj.mode === "search" && typeof obj.query === "string") {
+      parts.push(`"${obj.query.slice(0, 48)}${obj.query.length > 48 ? "…" : ""}"`);
+    } else if (obj.mode === "page") {
+      parts.push(`page ${typeof obj.page === "number" ? obj.page : "?"}`);
+    } else if (obj.mode === "detail" && typeof obj.resultId === "string") {
+      parts.push(`detail ${obj.resultId}`);
+    }
+    if (typeof obj.returnedCount === "number" && typeof obj.totalResults === "number") {
+      parts.push(`${obj.returnedCount}/${obj.totalResults} results`);
+    }
+    if (typeof obj.costUsd === "number" && obj.costUsd > 0) {
+      parts.push(formatUsd(obj.costUsd));
+    }
+    return parts.join(" · ");
+  }
   if (typeof obj.model === "string") {
     const parts = [obj.model];
     if (typeof obj.steps === "number") {

@@ -11,6 +11,12 @@ import {
 } from "../../capabilities/ai/config.ts";
 import type { AppCapabilitiesSnapshot, AppCapabilityConfig } from "../../capabilities/contract.ts";
 import {
+  parseAllowedDomainsText,
+  parseExternalLinksConfig,
+  readExternalLinksConfig,
+  type ExternalLinkPolicy,
+} from "../../capabilities/external-links-config.ts";
+import {
   parseRepositorySlug,
   readAppGitHubWorkspaceConfig,
 } from "../../capabilities/github-workspace/config.ts";
@@ -53,6 +59,117 @@ function enabledCapabilitiesSet(snapshot: AppCapabilitiesSnapshot | null): Set<C
 
 function labelFor(id: CapabilityId): string {
   return CAPABILITY_MAP.get(id)?.label ?? id;
+}
+
+function ExternalLinksConfigForm({
+  config,
+  disabled,
+  onSave,
+}: {
+  config: Record<string, unknown>;
+  disabled: boolean;
+  onSave: (nextConfig: AppCapabilityConfig) => Promise<void>;
+}) {
+  const saved = readExternalLinksConfig(config);
+  const savedDomainsText = saved.allowedDomains.join(", ");
+  const hasCustom = saved.policy !== "agent-confirm" || saved.allowedDomains.length > 0;
+
+  const [policy, setPolicy] = useState<ExternalLinkPolicy>(saved.policy);
+  const [domainsText, setDomainsText] = useState(savedDomainsText);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setPolicy(saved.policy);
+    setDomainsText(savedDomainsText);
+    setError("");
+  }, [saved.policy, savedDomainsText]);
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    try {
+      const allowedDomains = parseAllowedDomainsText(domainsText);
+      const normalized = parseExternalLinksConfig({
+        policy,
+        ...(allowedDomains.length > 0 ? { allowedDomains } : {}),
+      });
+      await onSave(normalized as AppCapabilityConfig);
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "Invalid external links configuration.",
+      );
+    }
+  }
+
+  return (
+    <form
+      className="app-capability-config"
+      aria-label="External links configuration"
+      onSubmit={(event) => void handleSubmit(event)}
+    >
+      <p className="app-capability-config-status">
+        {saved.policy === "always-confirm"
+          ? "Always prompt before opening any link."
+          : saved.allowedDomains.length > 0
+            ? `Prompt during agent/AI runs · ${saved.allowedDomains.length} allowed ${saved.allowedDomains.length === 1 ? "domain" : "domains"} (others always prompt).`
+            : "Prompt during agent/AI runs · human clicks open immediately."}
+      </p>
+      <div className="app-capability-board-fields">
+        <span className="app-capability-field-label">Confirmation policy</span>
+        <SegmentedControl
+          variant="choice"
+          aria-label="External link prompt policy"
+          value={policy}
+          onValueChange={(value) => {
+            if (value === "agent-confirm" || value === "always-confirm") {
+              setPolicy(value);
+            }
+          }}
+        >
+          <SegmentedControlItem value="agent-confirm" disabled={disabled}>
+            During agent/AI
+          </SegmentedControlItem>
+          <SegmentedControlItem value="always-confirm" disabled={disabled}>
+            Always prompt
+          </SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+      <label className="app-capability-field">
+        <span>Allowed domains (optional)</span>
+        <Input
+          aria-label="Allowed domains"
+          placeholder="github.com, docs.python.org"
+          value={domainsText}
+          disabled={disabled}
+          onChange={(event) => setDomainsText(event.target.value)}
+        />
+      </label>
+      <p className="app-capability-config-hint">
+        Matches exact domains and subdomains. Any link outside this list always prompts.
+      </p>
+      {error && (
+        <p className="app-capability-config-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="app-capability-config-actions">
+        <Button size="xs" variant="secondary" type="submit" disabled={disabled}>
+          Save
+        </Button>
+        {hasCustom && (
+          <Button
+            size="xs"
+            variant="ghost"
+            type="button"
+            disabled={disabled}
+            onClick={() => void onSave({})}
+          >
+            Reset defaults
+          </Button>
+        )}
+      </div>
+    </form>
+  );
 }
 
 function GitHubWorkspaceConfigForm({
@@ -384,6 +501,13 @@ export function AppCapabilitiesPopover({
   const requestedSet = new Set(requested);
   const enabledSet = enabledCapabilitiesSet(snapshot);
   const pendingRequestedCount = requested.filter((id) => !enabledSet.has(id)).length;
+  const externalLinksConfig = readExternalLinksConfig(snapshot?.grants["external-links"].config);
+  const showLinkHardeningNotice =
+    enabledSet.has("web-search") &&
+    (enabledSet.has("vfs") || enabledSet.has("github-workspace")) &&
+    enabledSet.has("external-links") &&
+    externalLinksConfig.policy === "agent-confirm" &&
+    externalLinksConfig.allowedDomains.length === 0;
 
   async function applyToggle(
     capability: CapabilityId,
@@ -429,6 +553,17 @@ export function AppCapabilitiesPopover({
         const saved = readAppAiCapabilityConfig(result.snapshot.grants.ai.config);
         setNotice(
           `Saved AI caps (${formatUsd(saved.runCapUsd ?? DEFAULT_RUN_CAP_USD)}/run, ${formatUsd(saved.dailyCapUsd ?? DEFAULT_APP_DAILY_CAP_USD)}/day).`,
+        );
+      } else if (capability === "external-links" && options.config !== undefined) {
+        const saved = readExternalLinksConfig(result.snapshot.grants["external-links"].config);
+        const policyText =
+          saved.policy === "always-confirm"
+            ? "Always prompt before opening"
+            : "Prompt during agent/AI runs";
+        setNotice(
+          saved.allowedDomains.length > 0
+            ? `Saved external link policy (${policyText}, ${saved.allowedDomains.length} allowed ${saved.allowedDomains.length === 1 ? "domain" : "domains"}).`
+            : `Saved external link policy (${policyText}).`,
         );
       }
     } catch (error) {
@@ -510,6 +645,33 @@ export function AppCapabilitiesPopover({
             </div>
           </div>
         )}
+        {showLinkHardeningNotice && (
+          <div
+            className="app-capabilities-recommendation"
+            role="status"
+            data-testid="external-links-recommendation"
+          >
+            <p>
+              This app combines Web search with private app data. Web pages can influence links
+              shown after an AI run finishes. Consider switching External links to Always prompt or
+              adding allowed domains.
+            </p>
+            <div className="app-capabilities-confirm-actions">
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={busy !== null}
+                onClick={() =>
+                  void applyToggle("external-links", true, {
+                    config: { policy: "always-confirm" },
+                  })
+                }
+              >
+                Switch to Always prompt
+              </Button>
+            </div>
+          </div>
+        )}
         <div className="app-capabilities-list" role="group" aria-label="App capability toggles">
           {CAPABILITIES.map((def) => {
             const enabled = enabledSet.has(def.id);
@@ -545,6 +707,15 @@ export function AppCapabilitiesPopover({
                       </span>
                     )}
                   </div>
+                )}
+                {def.id === "external-links" && enabled && (
+                  <ExternalLinksConfigForm
+                    config={snapshot?.grants["external-links"].config ?? {}}
+                    disabled={busy !== null}
+                    onSave={(nextConfig) =>
+                      applyToggle("external-links", true, { config: nextConfig })
+                    }
+                  />
                 )}
                 {def.id === "github-workspace" && enabled && (
                   <GitHubWorkspaceConfigForm

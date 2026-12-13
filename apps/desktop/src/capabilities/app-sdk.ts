@@ -926,12 +926,21 @@ function scrollToHash(rawHref: string): void {
   if (el) el.scrollIntoView();
 }
 
-function findAnchor(event: MouseEvent): HTMLAnchorElement | null {
+function findAnchor(event: Event): HTMLAnchorElement | null {
   for (const node of event.composedPath()) {
     if (node instanceof HTMLAnchorElement && node.hasAttribute("href")) return node;
   }
   const target = event.target instanceof Element ? event.target : null;
   return target?.closest<HTMLAnchorElement>("a[href]") ?? null;
+}
+
+function resolvePreviewHref(anchor: HTMLAnchorElement | null): string | null {
+  if (!anchor) return null;
+  const rawHref = anchor.getAttribute("href");
+  if (!rawHref || rawHref.startsWith("#")) return null;
+  const parsed = parseHttpUrl(rawHref);
+  if (!parsed || parsed.username || parsed.password || parsed.href.length > 8192) return null;
+  return parsed.href;
 }
 
 function interceptAnchorEvent(event: MouseEvent, allowedButton: number) {
@@ -964,6 +973,78 @@ document.addEventListener("click", (event) => interceptAnchorEvent(event, 0), tr
 document.addEventListener("auxclick", (event) => interceptAnchorEvent(event, 1), true);
 
 if (!isPreview) {
+  let hoveredPreviewHref: string | null = null;
+  let focusedPreviewHref: string | null = null;
+  let lastPostedPreviewHref: string | null = null;
+
+  const syncLinkPreview = () => {
+    const next = hoveredPreviewHref ?? focusedPreviewHref;
+    if (next === lastPostedPreviewHref) return;
+    lastPostedPreviewHref = next;
+    post({ type: "scope:link-preview", href: next });
+  };
+
+  document.addEventListener(
+    "mouseover",
+    (event) => {
+      hoveredPreviewHref = resolvePreviewHref(findAnchor(event));
+      syncLinkPreview();
+    },
+    true,
+  );
+  document.addEventListener(
+    "mouseout",
+    (event) => {
+      const related =
+        event.relatedTarget instanceof Element
+          ? event.relatedTarget.closest<HTMLAnchorElement>("a[href]")
+          : null;
+      hoveredPreviewHref = resolvePreviewHref(related);
+      syncLinkPreview();
+    },
+    true,
+  );
+  document.addEventListener(
+    "focusin",
+    (event) => {
+      focusedPreviewHref = resolvePreviewHref(findAnchor(event));
+      syncLinkPreview();
+    },
+    true,
+  );
+  document.addEventListener(
+    "focusout",
+    (event) => {
+      const related =
+        event.relatedTarget instanceof Element
+          ? event.relatedTarget.closest<HTMLAnchorElement>("a[href]")
+          : null;
+      focusedPreviewHref = resolvePreviewHref(related);
+      syncLinkPreview();
+    },
+    true,
+  );
+  document.addEventListener(
+    "scroll",
+    () => {
+      if (hoveredPreviewHref !== null) {
+        hoveredPreviewHref = null;
+        syncLinkPreview();
+      }
+    },
+    true,
+  );
+  window.addEventListener("blur", () => {
+    hoveredPreviewHref = null;
+    focusedPreviewHref = null;
+    syncLinkPreview();
+  });
+  window.addEventListener("pagehide", () => {
+    hoveredPreviewHref = null;
+    focusedPreviewHref = null;
+    syncLinkPreview();
+  });
+
   const nativeOpen = window.open.bind(window);
   window.open = (url?: string | URL, target?: string, features?: string) => {
     if (url !== undefined) {

@@ -6,6 +6,7 @@ export const CAPABILITY_IDS = [
   "vfs",
   "github-workspace",
   "ai",
+  "web-search",
 ] as const;
 export type CapabilityId = (typeof CAPABILITY_IDS)[number];
 
@@ -57,6 +58,14 @@ export const CAPABILITIES: readonly CapabilityDefinition[] = [
     defaultOn: false,
     requires: [],
   },
+  {
+    id: "web-search",
+    label: "Web search",
+    description:
+      "Run explicit web searches via OpenRouter inside AI tool loops using Scope's shared API key under your spend caps.",
+    defaultOn: false,
+    requires: ["ai"],
+  },
 ] as const;
 
 export const CAPABILITY_MAP: ReadonlyMap<CapabilityId, CapabilityDefinition> = new Map(
@@ -80,6 +89,7 @@ export function defaultCapabilityGrants(): Record<CapabilityId, boolean> {
     vfs: getCapability("vfs").defaultOn,
     "github-workspace": getCapability("github-workspace").defaultOn,
     ai: getCapability("ai").defaultOn,
+    "web-search": getCapability("web-search").defaultOn,
   };
 }
 
