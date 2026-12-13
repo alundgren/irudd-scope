@@ -6,6 +6,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import type {
   AppCapabilitiesSnapshot,
   AppCommand,
+  AppEvent,
 } from "../../apps/desktop/src/capabilities/contract.ts";
 import {
   createBurstRateLimiter,
@@ -36,7 +37,10 @@ import {
   sanitizeUrlForLog,
 } from "../../apps/desktop/src/library/app-capability-store.ts";
 import { AppCapabilitiesPopover } from "../../apps/desktop/src/plugins/app/capabilities-popover.tsx";
+import { AppDebugConsole } from "../../apps/desktop/src/plugins/app/debug-console.tsx";
+import { AppFrameSession } from "../../apps/desktop/src/plugins/app/frame-session.ts";
 import { useAppCapabilitiesHost } from "../../apps/desktop/src/plugins/app/frame-host.ts";
+import { subscribeAppEvents } from "../../apps/desktop/src/plugins/app/ipc-client.ts";
 import { AppLinkPreviewPill } from "../../apps/desktop/src/plugins/app/view.tsx";
 import {
   assemblePrototypeHtml,
@@ -321,14 +325,23 @@ describe("external-links and floating window validators", () => {
     expect(prototypeParts(content).meta.api).toBe(1);
     expect(prototypeParts(content).meta.capabilities).toEqual(["external-links"]);
 
+    const liveHtml = assemblePrototypeHtml(content, {
+      assetBaseUrl: "scope://ui-sdk/",
+      channel: "chan-live",
+      preview: false,
+    });
+    expect(liveHtml).toContain('"@scope/app":"scope://ui-sdk/app.js"');
+    expect(liveHtml).not.toContain('<meta name="scope-preview"');
+    expect(liveHtml).toContain('src="scope://ui-sdk/app.js"');
+
     const previewHtml = assemblePrototypeHtml(content, {
       assetBaseUrl: "scope://ui-sdk/",
       channel: "chan-1",
       preview: true,
     });
-    expect(previewHtml).toContain('"@scope/app":"scope://ui-sdk/app.js"');
+    expect(previewHtml).toContain('"@scope/app":"scope://ui-sdk/app-preview.js"');
     expect(previewHtml).toContain('<meta name="scope-preview" content="1" />');
-    expect(previewHtml).toContain('src="scope://ui-sdk/app.js"');
+    expect(previewHtml).toContain('src="scope://ui-sdk/app-preview.js"');
   });
 });
 
@@ -764,7 +777,7 @@ describe("@scope/app SDK preview mode and in-frame hash scrolling", () => {
     });
 
     try {
-      const sdk = await import("../../apps/desktop/src/capabilities/app-sdk.ts");
+      const sdk = await import("../../apps/desktop/src/capabilities/app-sdk-preview.ts");
       expect(sdk.isPreview).toBe(true);
       expect(await sdk.openExternal("https://example.com")).toEqual({
         url: "https://example.com/",
@@ -1400,5 +1413,158 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
       await settle();
     });
     expect(screen.queryByTestId("app-link-preview")).toBeNull();
+  });
+
+  test("multiplexes window.scope.app.onEvent across subscribers and rebinds when window.scope changes", () => {
+    const handlersA: ((event: AppEvent) => void)[] = [];
+    const unsubA = vi.fn();
+    const onEventA = vi.fn((cb: (event: AppEvent) => void) => {
+      handlersA.push(cb);
+      return unsubA;
+    });
+    Object.assign(window, {
+      scope: { app: { command: vi.fn(), onEvent: onEventA, invokeCapability: vi.fn() } },
+    });
+
+    const seen1: string[] = [];
+    const seen2: string[] = [];
+    const stop1 = subscribeAppEvents((ev) => seen1.push(ev.type));
+    const stop2 = subscribeAppEvents((ev) => seen2.push(ev.type));
+    expect(onEventA).toHaveBeenCalledTimes(1);
+
+    for (const cb of handlersA) cb({ type: "migration-changed", tabId: "t1" });
+    expect(seen1).toEqual(["migration-changed"]);
+    expect(seen2).toEqual(["migration-changed"]);
+
+    stop1();
+    expect(unsubA).not.toHaveBeenCalled();
+    stop2();
+    expect(unsubA).toHaveBeenCalledTimes(1);
+
+    // Replacing window.scope.app.onEvent attaches cleanly to the new source.
+    const handlersB: ((event: AppEvent) => void)[] = [];
+    const unsubB = vi.fn();
+    const onEventB = vi.fn((cb: (event: AppEvent) => void) => {
+      handlersB.push(cb);
+      return unsubB;
+    });
+    Object.assign(window, {
+      scope: { app: { command: vi.fn(), onEvent: onEventB, invokeCapability: vi.fn() } },
+    });
+    const seen3: string[] = [];
+    const stop3 = subscribeAppEvents((ev) => seen3.push(ev.type));
+    expect(onEventB).toHaveBeenCalledTimes(1);
+    for (const cb of handlersB) cb({ type: "migration-changed", tabId: "t2" });
+    expect(seen3).toEqual(["migration-changed"]);
+    stop3();
+    expect(unsubB).toHaveBeenCalledTimes(1);
+  });
+
+  test("AppFrameSession handles prototype:ready, prototype:navigate, prototype:error, and navigateScreen via one listener", () => {
+    const tabId = "00000000-0000-4000-8000-000000000058";
+    const posted: Record<string, unknown>[] = [];
+    const fakeWindow = { postMessage: vi.fn((msg: Record<string, unknown>) => posted.push(msg)) };
+    const fakeFrame = { contentWindow: fakeWindow } as unknown as HTMLIFrameElement;
+    const screens: string[] = [];
+
+    Object.assign(window, {
+      scope: {
+        app: {
+          command: vi.fn().mockResolvedValue(undefined),
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn(),
+        },
+      },
+    });
+
+    const session = new AppFrameSession(tabId);
+    session.setOnScreenChange((name) => screens.push(name));
+    session.start();
+    session.mountMainFrame("chan-single", () => fakeFrame);
+
+    // Before prototype:ready, navigateScreen returns false so caller falls back to reload.
+    expect(session.navigateScreen("settings")).toBe(false);
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: fakeWindow as unknown as MessageEventSource,
+        data: { type: "prototype:ready", channel: "chan-single" },
+      }),
+    );
+    expect(session.getSnapshot().mainFrameReadyVersion).toBe(1);
+    expect(session.navigateScreen("settings")).toBe(true);
+    expect(posted).toContainEqual(
+      expect.objectContaining({
+        type: "prototype:screen",
+        input: "settings",
+        channel: "chan-single",
+      }),
+    );
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: fakeWindow as unknown as MessageEventSource,
+        data: { type: "prototype:navigate", screen: "details", channel: "chan-single" },
+      }),
+    );
+    expect(screens).toEqual(["details"]);
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: fakeWindow as unknown as MessageEventSource,
+        data: { type: "prototype:error", message: "Boom", channel: "chan-single" },
+      }),
+    );
+    expect(session.getSnapshot().runtimeErrors).toHaveLength(1);
+    expect(session.getSnapshot().runtimeErrors[0]?.message).toBe("Boom");
+
+    session.dispose();
+  });
+
+  test("AppDebugConsole clamps controlled files section to activity when vfs is revoked", async () => {
+    Object.assign(window, {
+      scope: {
+        app: {
+          command: vi.fn().mockResolvedValue([]),
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn(),
+        },
+      },
+    });
+    const onSectionChange = vi.fn();
+    const { rerender } = render(
+      <AppDebugConsole
+        tabId="00000000-0000-4000-8000-000000000059"
+        vfsGranted
+        currentScreen="home"
+        section="files"
+        onSectionChange={onSectionChange}
+        errors={[]}
+        onClearErrors={vi.fn()}
+        onRequestSnapshot={vi.fn().mockResolvedValue([])}
+        onClose={vi.fn()}
+      />,
+    );
+    await act(settle);
+    expect(screen.getByRole("tab", { name: "Files" }).getAttribute("aria-selected")).toBe("true");
+
+    rerender(
+      <AppDebugConsole
+        tabId="00000000-0000-4000-8000-000000000059"
+        vfsGranted={false}
+        currentScreen="home"
+        section="files"
+        onSectionChange={onSectionChange}
+        errors={[]}
+        onClearErrors={vi.fn()}
+        onRequestSnapshot={vi.fn().mockResolvedValue([])}
+        onClose={vi.fn()}
+      />,
+    );
+    await act(settle);
+    expect(screen.queryByRole("tab", { name: "Files" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Activity" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
   });
 });

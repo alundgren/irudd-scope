@@ -15,6 +15,7 @@ import type {
   AppDriveActiveState,
   AppLiveDriveTraceEntry,
   PendingDriveConfirmation,
+  PendingLinkConfirmation,
 } from "../../capabilities/contract.ts";
 import {
   formatLinkPreviewHost,
@@ -24,8 +25,6 @@ import {
 import type {
   AppCheckpointSummary,
   AppMigrationStatus,
-  MigrationApplyResult,
-  MigrationDryRunResult,
 } from "../../capabilities/migrations/contract.ts";
 import type { CardContent, CanvasWriteResult } from "../../canvas-records/contract.ts";
 import { useCanvas } from "../../canvas-records/use-records.ts";
@@ -45,13 +44,13 @@ import {
 } from "../../card-chat/resizable.ts";
 import { ChatSlot } from "../../card-chat/slot.tsx";
 import { assemblePrototypeHtml, prototypeParts, startScreen } from "../../prototype/assemble.ts";
-import { checkAppApiCompatibility, type PrototypeViewport } from "../../prototype/contract.ts";
+import type { PrototypeViewport } from "../../prototype/contract.ts";
 import {
   PROTOTYPE_ASSETS,
   PROTOTYPE_FRAME_POLICY,
   PROTOTYPE_SANDBOX,
 } from "../../prototype/frame.ts";
-import { contentKey, useFrameReports, VIEWPORTS } from "../../prototype/frame-controls.tsx";
+import { contentKey, VIEWPORTS } from "../../prototype/frame-controls.tsx";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -88,9 +87,14 @@ import {
   type AppFloatingWindow,
   type AppLinkPreview,
 } from "./frame-host.ts";
-import { appIpc, hasAppBridge } from "./ipc-client.ts";
 import { AppMigrationBanners } from "./migration-banner.tsx";
 import { AppToolbar } from "./toolbar.tsx";
+import {
+  useAppMigration,
+  type AppMigrationCheckError,
+  type AppMigrationDryRunSuccess,
+  type AppMigrationFailure,
+} from "./use-app-migration.ts";
 import "./style.css";
 
 const EMPTY_CONTENT: CardContent = {};
@@ -207,143 +211,261 @@ export function AppLinkPreviewPill({ preview }: { preview: AppLinkPreview }) {
   );
 }
 
-function AppStage({
-  tabId,
-  cardId,
-  title,
-  frameKey,
-  frameName,
-  frame,
-  srcDoc,
-  content,
-  capabilityFlags,
-  floatingWindows,
-  linkToast,
-  linkPreview,
-  hasScreens,
-  editing,
-  viewing,
-  activeViewport,
-  currentScreen,
-  consoleOpen,
-  requestedConsoleSection,
-  migrationStatus,
-  migrationCheckError,
-  apiUnsupported,
-  codeApi,
-  dryRunResult,
-  migrationFailure,
-  migrationBusy,
-  safeReadOnly,
-  canRedo,
-  runtimeErrors,
-  activeDrive,
-  driveConfirmation,
-  driveTrace,
-  driveCompleteVersion,
-  mainFrameReadyVersion,
-  chatOpen,
-  chatPanel,
-  onMainFrameLoad,
-  onAttachWindow,
-  onFocusWindow,
-  onCloseWindow,
-  onDismissLinkToast,
-  onClearErrors,
-  onStopDrive,
-  onResolveDriveConfirmation,
-  onClearDriveTrace,
-  onRequestSnapshot,
-  onCloseConsole,
-  onRetryMigrationStatus,
-  onDryRun,
-  onApplyMigration,
-  onStartStaging,
-  onApplyStaging,
-  onDiscardStaging,
-  onInspectFiles,
-  onRequestRestoreCheckpoint,
-  onRequestDeleteCheckpoint,
-  onRevertToMatchedCode,
-  onRedo,
-  onAskAgent,
-  onSaveChatPanel,
-  onEnterEdit,
+function AppConfirmationDialogs({
+  pendingDeleteCheckpoint,
+  pendingRestore,
+  linkConfirmation,
+  onCancelDeleteCheckpoint,
+  onConfirmDeleteCheckpoint,
+  onCancelRestoreCheckpoint,
+  onConfirmRestoreCheckpoint,
+  onResolveLinkConfirmation,
 }: {
-  tabId: string;
-  cardId: string;
-  title: string;
-  frameKey: string;
-  frameName: string;
-  frame: RefObject<HTMLIFrameElement | null>;
-  srcDoc: string;
-  content: CardContent;
-  capabilityFlags: Record<string, boolean>;
-  floatingWindows: readonly AppFloatingWindow[];
-  linkToast: string;
-  linkPreview: AppLinkPreview | null;
-  hasScreens: boolean;
-  editing: boolean;
-  viewing: boolean;
-  activeViewport: PrototypeViewport;
-  currentScreen: string | undefined;
-  consoleOpen: boolean;
-  requestedConsoleSection?: { readonly section: DebugConsoleSection; readonly nonce: number };
-  migrationStatus: AppMigrationStatus | null;
-  migrationCheckError: { readonly message: string; readonly retryable: boolean } | null;
-  apiUnsupported: boolean;
-  codeApi: number;
-  dryRunResult: Extract<MigrationDryRunResult, { ok: true }> | null;
-  migrationFailure: Extract<MigrationDryRunResult | MigrationApplyResult, { ok: false }> | null;
-  migrationBusy: boolean;
-  safeReadOnly: boolean;
-  canRedo: boolean;
-  runtimeErrors: readonly AppRuntimeError[];
-  activeDrive: AppDriveActiveState | null;
-  driveConfirmation: PendingDriveConfirmation | null;
-  driveTrace: readonly AppLiveDriveTraceEntry[];
-  driveCompleteVersion: number;
-  mainFrameReadyVersion: number;
-  chatOpen: boolean;
-  chatPanel: ChatPanelState;
-  onMainFrameLoad: () => void;
-  onAttachWindow: (id: string, element: HTMLIFrameElement | null) => void;
-  onFocusWindow: (id: string) => void;
-  onCloseWindow: (id: string) => void;
-  onDismissLinkToast: () => void;
-  onClearErrors: () => void;
-  onStopDrive: () => void;
-  onResolveDriveConfirmation: (id: string, allow: boolean) => void;
-  onClearDriveTrace: () => void;
-  onRequestSnapshot: () => Promise<AppUiSnapshotItem[]>;
-  onCloseConsole: () => void;
-  onRetryMigrationStatus: () => void;
-  onDryRun: () => void;
-  onApplyMigration: () => void;
-  onStartStaging: () => void;
-  onApplyStaging: () => void;
-  onDiscardStaging: () => void;
-  onInspectFiles: () => void;
-  onRequestRestoreCheckpoint: (checkpoint: AppCheckpointSummary) => void;
-  onRequestDeleteCheckpoint: (checkpoint: AppCheckpointSummary) => void;
-  onRevertToMatchedCode: () => void;
-  onRedo: () => void;
-  onAskAgent: (prompt: string) => void;
-  onSaveChatPanel: (panel: ChatPanelState) => void;
-  onEnterEdit: () => void;
+  pendingDeleteCheckpoint: AppCheckpointSummary | null;
+  pendingRestore: AppCheckpointSummary | null;
+  linkConfirmation: PendingLinkConfirmation | null;
+  onCancelDeleteCheckpoint: () => void;
+  onConfirmDeleteCheckpoint: () => void;
+  onCancelRestoreCheckpoint: () => void;
+  onConfirmRestoreCheckpoint: () => void;
+  onResolveLinkConfirmation: (token: string, allow: boolean) => void;
+}) {
+  return (
+    <>
+      <AlertDialog
+        open={pendingDeleteCheckpoint !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) onCancelDeleteCheckpoint();
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete checkpoint?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingDeleteCheckpoint
+                ? `Deleting "${pendingDeleteCheckpoint.label}" (data v${pendingDeleteCheckpoint.dataVersion}, ${pendingDeleteCheckpoint.fileCount} ${pendingDeleteCheckpoint.fileCount === 1 ? "file" : "files"}) permanently removes this rollback snapshot and frees unused space. Live app files are not affected.`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={onCancelDeleteCheckpoint}>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="stop" onClick={onConfirmDeleteCheckpoint}>
+              Delete checkpoint
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={pendingRestore !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) onCancelRestoreCheckpoint();
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restore paired checkpoint?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingRestore
+                ? `Restoring "${pendingRestore.label}" (data v${pendingRestore.dataVersion}, ${pendingRestore.fileCount} ${pendingRestore.fileCount === 1 ? "file" : "files"}, saved ${new Date(pendingRestore.createdAt).toLocaleString()}) replaces both live VFS files and app code. Any file writes or code edits made since this checkpoint will be lost.`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={onCancelRestoreCheckpoint}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={onConfirmRestoreCheckpoint}>
+              Restore checkpoint
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={linkConfirmation !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && linkConfirmation) {
+            onResolveLinkConfirmation(linkConfirmation.token, false);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Open external link?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {linkConfirmation?.reason === "outside-allowlist"
+                ? "This link points to a domain outside this app's allowed domains list."
+                : linkConfirmation?.reason === "always-confirm"
+                  ? "This app is configured to always prompt before opening external links."
+                  : "An active agent turn or AI run in this app requested to open an external URL in your browser."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {linkConfirmation &&
+            (() => {
+              const inspected = inspectExternalLinkUrl(linkConfirmation.url);
+              if (!inspected) {
+                return (
+                  <p className="app-confirm-url">{stripBidiControlChars(linkConfirmation.url)}</p>
+                );
+              }
+              return (
+                <div className="app-confirm-url-card" data-testid="app-confirm-url-card">
+                  <div className="app-confirm-origin-row">
+                    <span className="app-confirm-origin fm-mono" data-testid="app-confirm-origin">
+                      {inspected.origin}
+                    </span>
+                    {linkConfirmation.outsideAllowlist && (
+                      <span
+                        className="app-confirm-badge"
+                        data-testid="app-confirm-outside-allowlist"
+                      >
+                        Outside allowlist
+                      </span>
+                    )}
+                  </div>
+                  <p className="app-confirm-url" data-testid="app-confirm-path">
+                    {inspected.pathAndQuery}
+                  </p>
+                  {(inspected.hasQuery || inspected.isLongUrl) && (
+                    <p className="app-confirm-warning" data-testid="app-confirm-url-warning">
+                      {inspected.hasQuery && inspected.isLongUrl
+                        ? "Long URL with query parameters. Check the full destination before opening."
+                        : inspected.hasQuery
+                          ? "This URL includes query parameters. Check the full destination before opening."
+                          : "This is a long URL. Check the full destination before opening."}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              onClick={() => {
+                if (linkConfirmation) onResolveLinkConfirmation(linkConfirmation.token, false);
+              }}
+            >
+              Deny
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (linkConfirmation) onResolveLinkConfirmation(linkConfirmation.token, true);
+              }}
+            >
+              Allow
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
+type AppStageIdentity = {
+  readonly tabId: string;
+  readonly cardId: string;
+  readonly title: string;
+};
+
+type AppStageFrameProps = {
+  readonly frameKey: string;
+  readonly frameName: string;
+  readonly frameRef: RefObject<HTMLIFrameElement | null>;
+  readonly srcDoc: string;
+  readonly content: CardContent;
+  readonly hasScreens: boolean;
+  readonly activeViewport: PrototypeViewport;
+  readonly currentScreen: string | undefined;
+  readonly onMainFrameLoad: () => void;
+};
+
+type AppStageHostProps = {
+  readonly capabilityFlags: Record<string, boolean>;
+  readonly floatingWindows: readonly AppFloatingWindow[];
+  readonly linkToast: string;
+  readonly linkPreview: AppLinkPreview | null;
+  readonly runtimeErrors: readonly AppRuntimeError[];
+  readonly activeDrive: AppDriveActiveState | null;
+  readonly driveConfirmation: PendingDriveConfirmation | null;
+  readonly driveTrace: readonly AppLiveDriveTraceEntry[];
+  readonly driveCompleteVersion: number;
+  readonly mainFrameReadyVersion: number;
+  readonly onAttachWindow: (id: string, element: HTMLIFrameElement | null) => void;
+  readonly onFocusWindow: (id: string) => void;
+  readonly onCloseWindow: (id: string) => void;
+  readonly onDismissLinkToast: () => void;
+  readonly onClearErrors: () => void;
+  readonly onStopDrive: () => void;
+  readonly onResolveDriveConfirmation: (id: string, allow: boolean) => void;
+  readonly onClearDriveTrace: () => void;
+  readonly onRequestSnapshot: () => Promise<AppUiSnapshotItem[]>;
+};
+
+type AppStageMigrationProps = {
+  readonly status: AppMigrationStatus | null;
+  readonly checkError: AppMigrationCheckError | null;
+  readonly apiUnsupported: boolean;
+  readonly codeApi: number;
+  readonly dryRunResult: AppMigrationDryRunSuccess | null;
+  readonly failure: AppMigrationFailure | null;
+  readonly busy: boolean;
+  readonly safeReadOnly: boolean;
+  readonly canRedo: boolean;
+  readonly onRetryStatus: () => void;
+  readonly onDryRun: () => void;
+  readonly onApplyMigration: () => void;
+  readonly onStartStaging: () => void;
+  readonly onApplyStaging: () => void;
+  readonly onDiscardStaging: () => void;
+  readonly onInspectFiles: () => void;
+  readonly onRequestRestoreCheckpoint: (checkpoint: AppCheckpointSummary) => void;
+  readonly onRequestDeleteCheckpoint: (checkpoint: AppCheckpointSummary) => void;
+  readonly onRevertToMatchedCode: () => void;
+  readonly onRedo: () => void;
+  readonly onAskAgent: (prompt: string) => void;
+};
+
+type AppStageConsoleProps = {
+  readonly open: boolean;
+  readonly section: DebugConsoleSection;
+  readonly onSectionChange: (section: DebugConsoleSection) => void;
+  readonly onClose: () => void;
+};
+
+type AppStageWorkspaceProps = {
+  readonly editing: boolean;
+  readonly viewing: boolean;
+  readonly chatOpen: boolean;
+  readonly chatPanel: ChatPanelState;
+  readonly onSaveChatPanel: (panel: ChatPanelState) => void;
+  readonly onEnterEdit: () => void;
+};
+
+function AppStage({
+  identity,
+  frame,
+  host,
+  migration,
+  consolePanel,
+  workspace,
+}: {
+  identity: AppStageIdentity;
+  frame: AppStageFrameProps;
+  host: AppStageHostProps;
+  migration: AppStageMigrationProps;
+  consolePanel: AppStageConsoleProps;
+  workspace: AppStageWorkspaceProps;
 }) {
   const [resizable] = useState(createResizableController);
   const [consoleResizable] = useState(createResizableController);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const chatStateRef = useRef({ open: chatOpen, panel: chatPanel });
-  chatStateRef.current = { open: chatOpen, panel: chatPanel };
-  const { size } = VIEWPORTS[activeViewport];
-  const showConsole = consoleOpen && !viewing;
+  const chatStateRef = useRef({ open: workspace.chatOpen, panel: workspace.chatPanel });
+  chatStateRef.current = { open: workspace.chatOpen, panel: workspace.chatPanel };
+  const { size } = VIEWPORTS[frame.activeViewport];
+  const showConsole = consolePanel.open && !workspace.viewing;
 
   useEffect(() => {
-    if (!chatOpen) return;
-    resizable.resize("chat", `${chatPanel.width}px`);
-  }, [chatOpen, chatPanel.width, resizable]);
+    if (!workspace.chatOpen) return;
+    resizable.resize("chat", `${workspace.chatPanel.width}px`);
+  }, [workspace.chatOpen, workspace.chatPanel.width, resizable]);
 
   return (
     <Resizable
@@ -354,14 +476,14 @@ function AppStage({
       largeStep={6}
       className="app-workspace"
       render={(props, state) => (
-        <div {...props} data-resizing={chatOpen && state.dragging ? "true" : undefined} />
+        <div {...props} data-resizing={workspace.chatOpen && state.dragging ? "true" : undefined} />
       )}
       onLayoutCommit={(layout, details) => {
         const latest = chatStateRef.current;
         if (!latest.open || details.reason === "resize" || details.reason === "imperative") return;
         const width = measureChatWidth(bodyRef.current, layout, latest.panel.width);
         if (width !== null && width !== latest.panel.width) {
-          onSaveChatPanel({ ...latest.panel, width });
+          workspace.onSaveChatPanel({ ...latest.panel, width });
         }
       }}
     >
@@ -377,27 +499,27 @@ function AppStage({
           )}
         >
           <ResizablePanel id="app-stage-top" minSize="25%" className="app-stage-top">
-            {migrationStatus &&
-              (migrationStatus.state !== "ready" || migrationStatus.staging?.active) && (
+            {migration.status &&
+              (migration.status.state !== "ready" || migration.status.staging?.active) && (
                 <AppMigrationBanners
-                  status={migrationStatus}
-                  busy={migrationBusy}
-                  canRedo={canRedo}
-                  dryRunResult={dryRunResult}
-                  lastFailure={migrationFailure}
-                  onDryRun={onDryRun}
-                  onApplyMigration={onApplyMigration}
-                  onStartStaging={onStartStaging}
-                  onApplyStaging={onApplyStaging}
-                  onDiscardStaging={onDiscardStaging}
-                  onInspectFiles={onInspectFiles}
-                  onRequestRestore={onRequestRestoreCheckpoint}
-                  onRevertToMatchedCode={onRevertToMatchedCode}
-                  onRedo={onRedo}
-                  onAskAgent={onAskAgent}
+                  status={migration.status}
+                  busy={migration.busy}
+                  canRedo={migration.canRedo}
+                  dryRunResult={migration.dryRunResult}
+                  lastFailure={migration.failure}
+                  onDryRun={migration.onDryRun}
+                  onApplyMigration={migration.onApplyMigration}
+                  onStartStaging={migration.onStartStaging}
+                  onApplyStaging={migration.onApplyStaging}
+                  onDiscardStaging={migration.onDiscardStaging}
+                  onInspectFiles={migration.onInspectFiles}
+                  onRequestRestore={migration.onRequestRestoreCheckpoint}
+                  onRevertToMatchedCode={migration.onRevertToMatchedCode}
+                  onRedo={migration.onRedo}
+                  onAskAgent={migration.onAskAgent}
                 />
               )}
-            {activeDrive && (
+            {host.activeDrive && (
               <div
                 className="app-drive-banner"
                 role="status"
@@ -408,8 +530,8 @@ function AppStage({
                   <span className="app-drive-banner-dot" aria-hidden="true" />
                   <strong className="app-drive-banner-title">Agent is driving this app</strong>
                   <span className="app-drive-banner-detail fm-mono">
-                    {formatActorLabel(activeDrive.actor)} · {activeDrive.tool}
-                    {activeDrive.windowId !== "main" ? ` (${activeDrive.windowId})` : ""}
+                    {formatActorLabel(host.activeDrive.actor)} · {host.activeDrive.tool}
+                    {host.activeDrive.windowId !== "main" ? ` (${host.activeDrive.windowId})` : ""}
                   </span>
                   <Button
                     size="xs"
@@ -417,12 +539,12 @@ function AppStage({
                     className="app-drive-stop-btn"
                     aria-label="Stop agent drive"
                     data-testid="app-live-drive-stop"
-                    onClick={onStopDrive}
+                    onClick={host.onStopDrive}
                   >
                     <Square aria-hidden="true" /> Stop
                   </Button>
                 </div>
-                {driveConfirmation && (
+                {host.driveConfirmation && (
                   <div
                     className="app-drive-confirm"
                     role="region"
@@ -432,12 +554,12 @@ function AppStage({
                     <div className="app-drive-confirm-copy">
                       <ShieldAlert size={14} aria-hidden="true" />
                       <span>
-                        <strong>Confirmation required:</strong> {driveConfirmation.confirm}
+                        <strong>Confirmation required:</strong> {host.driveConfirmation.confirm}
                       </span>
-                      {(driveConfirmation.label || driveConfirmation.ref) && (
+                      {(host.driveConfirmation.label || host.driveConfirmation.ref) && (
                         <span className="app-drive-confirm-target fm-mono">
-                          {driveConfirmation.action} →{" "}
-                          {driveConfirmation.label ?? driveConfirmation.ref}
+                          {host.driveConfirmation.action} →{" "}
+                          {host.driveConfirmation.label ?? host.driveConfirmation.ref}
                         </span>
                       )}
                     </div>
@@ -446,7 +568,9 @@ function AppStage({
                         size="xs"
                         variant="outline"
                         data-testid="app-drive-confirm-deny"
-                        onClick={() => onResolveDriveConfirmation(driveConfirmation.id, false)}
+                        onClick={() =>
+                          host.onResolveDriveConfirmation(host.driveConfirmation!.id, false)
+                        }
                       >
                         Deny
                       </Button>
@@ -454,7 +578,9 @@ function AppStage({
                         size="xs"
                         variant="default"
                         data-testid="app-drive-confirm-allow"
-                        onClick={() => onResolveDriveConfirmation(driveConfirmation.id, true)}
+                        onClick={() =>
+                          host.onResolveDriveConfirmation(host.driveConfirmation!.id, true)
+                        }
                       >
                         Allow
                       </Button>
@@ -464,30 +590,30 @@ function AppStage({
               </div>
             )}
             <div
-              className={`app-stage${size && !safeReadOnly ? " app-stage-framed" : ""}`}
-              data-viewport={activeViewport}
+              className={`app-stage${size && !migration.safeReadOnly ? " app-stage-framed" : ""}`}
+              data-viewport={frame.activeViewport}
             >
-              {safeReadOnly ? (
+              {migration.safeReadOnly ? (
                 <div
                   className="app-safe-state"
-                  role={migrationCheckError ? "alert" : "status"}
+                  role={migration.checkError ? "alert" : "status"}
                   data-testid="app-safe-state"
                 >
-                  {migrationCheckError ? (
+                  {migration.checkError ? (
                     <>
                       <OctagonAlert
                         className="app-safe-state-icon app-safe-state-icon--failure"
                         aria-hidden="true"
                       />
                       <p className="app-safe-state-title">Could not check app compatibility</p>
-                      <p className="app-safe-state-detail">{migrationCheckError.message}</p>
-                      {migrationCheckError.retryable && (
-                        <Button size="xs" variant="default" onClick={onRetryMigrationStatus}>
+                      <p className="app-safe-state-detail">{migration.checkError.message}</p>
+                      {migration.checkError.retryable && (
+                        <Button size="xs" variant="default" onClick={migration.onRetryStatus}>
                           Retry check
                         </Button>
                       )}
                     </>
-                  ) : migrationStatus === null && !apiUnsupported ? (
+                  ) : migration.status === null && !migration.apiUnsupported ? (
                     <>
                       <Working label="Checking app compatibility" />
                       <p className="app-safe-state-detail">Checking app compatibility…</p>
@@ -497,11 +623,11 @@ function AppStage({
                       <ShieldAlert className="app-safe-state-icon" aria-hidden="true" />
                       <p className="app-safe-state-title">App paused in read-only safe state</p>
                       <p className="app-safe-state-detail">
-                        {migrationStatus?.state === "unsupported-api" || apiUnsupported
-                          ? `This app targets unsupported Scope API v${migrationStatus?.codeApi ?? codeApi}. Use the banner above to upgrade it before running.`
-                          : migrationStatus?.state === "migration-needed"
-                            ? `Run the v${migrationStatus.hostDataVersion} → v${migrationStatus.codeDataVersion} migration (or inspect a dry run) above before booting the new app code.`
-                            : `Live app data (v${migrationStatus?.hostDataVersion}) is newer than app code (v${migrationStatus?.codeDataVersion}). Restore a matching checkpoint or update the code above.`}
+                        {migration.status?.state === "unsupported-api" || migration.apiUnsupported
+                          ? `This app targets unsupported Scope API v${migration.status?.codeApi ?? migration.codeApi}. Use the banner above to upgrade it before running.`
+                          : migration.status?.state === "migration-needed"
+                            ? `Run the v${migration.status.hostDataVersion} → v${migration.status.codeDataVersion} migration (or inspect a dry run) above before booting the new app code.`
+                            : `Live app data (v${migration.status?.hostDataVersion}) is newer than app code (v${migration.status?.codeDataVersion}). Restore a matching checkpoint or update the code above.`}
                       </p>
                     </>
                   )}
@@ -513,21 +639,21 @@ function AppStage({
                     style={size ? { width: size[0], height: size[1] } : undefined}
                   >
                     <iframe
-                      key={frameKey}
-                      ref={frame}
-                      name={frameName}
+                      key={frame.frameKey}
+                      ref={frame.frameRef}
+                      name={frame.frameName}
                       className="prototype-frame"
-                      title={title}
+                      title={identity.title}
                       sandbox={PROTOTYPE_SANDBOX}
                       {...{ csp: PROTOTYPE_FRAME_POLICY }}
-                      srcDoc={srcDoc}
-                      onLoad={onMainFrameLoad}
+                      srcDoc={frame.srcDoc}
+                      onLoad={frame.onMainFrameLoad}
                       style={size ? { width: size[0], height: size[1] } : undefined}
                     />
                   </div>
-                  {!hasScreens && (
+                  {!frame.hasScreens && (
                     <p className="prototype-empty content-notice" role="status">
-                      {editing
+                      {workspace.editing
                         ? "This app has no screens yet."
                         : "This app has no screens yet. Switch to Edit to build it."}
                     </p>
@@ -535,33 +661,35 @@ function AppStage({
                 </>
               )}
             </div>
-            {!safeReadOnly &&
-              floatingWindows.map((win) => (
+            {!migration.safeReadOnly &&
+              host.floatingWindows.map((win) => (
                 <AppFloatingWindowView
                   key={win.id}
                   win={win}
-                  content={content}
-                  capabilities={capabilityFlags}
-                  onAttach={onAttachWindow}
-                  onFocus={onFocusWindow}
-                  onCloseWindow={onCloseWindow}
+                  content={frame.content}
+                  capabilities={host.capabilityFlags}
+                  onAttach={host.onAttachWindow}
+                  onFocus={host.onFocusWindow}
+                  onCloseWindow={host.onCloseWindow}
                 />
               ))}
-            {!safeReadOnly && linkPreview && <AppLinkPreviewPill preview={linkPreview} />}
-            {linkToast && (
+            {!migration.safeReadOnly && host.linkPreview && (
+              <AppLinkPreviewPill preview={host.linkPreview} />
+            )}
+            {host.linkToast && (
               <div className="app-link-toast" role="status" aria-live="polite">
-                <span className="app-link-toast-text">{linkToast}</span>
+                <span className="app-link-toast-text">{host.linkToast}</span>
                 <Button
                   size="icon-xs"
                   variant="ghost"
                   aria-label="Dismiss link notice"
-                  onClick={onDismissLinkToast}
+                  onClick={host.onDismissLinkToast}
                 >
                   <X />
                 </Button>
               </div>
             )}
-            {!editing && !viewing && (
+            {!workspace.editing && !workspace.viewing && (
               <div className="app-use-controls">
                 <Button
                   size="xs"
@@ -569,7 +697,7 @@ function AppStage({
                   className="app-edit-trigger"
                   aria-label="Edit app"
                   title="Edit app"
-                  onClick={onEnterEdit}
+                  onClick={workspace.onEnterEdit}
                 >
                   <Pencil aria-hidden="true" /> Edit
                 </Button>
@@ -587,34 +715,35 @@ function AppStage({
                 maxSize="65%"
               >
                 <AppDebugConsole
-                  tabId={tabId}
-                  vfsGranted={Boolean(capabilityFlags.vfs)}
-                  currentScreen={currentScreen}
-                  frameKey={frameKey}
-                  frameReadyVersion={mainFrameReadyVersion}
-                  driveCompleteVersion={driveCompleteVersion}
-                  errors={runtimeErrors}
-                  driveTrace={driveTrace}
-                  requestedSection={requestedConsoleSection}
-                  migrationStatus={migrationStatus}
-                  dryRunResult={dryRunResult}
-                  migrationBusy={migrationBusy}
-                  onStartStaging={onStartStaging}
-                  onApplyStaging={onApplyStaging}
-                  onDiscardStaging={onDiscardStaging}
-                  onRequestRestoreCheckpoint={onRequestRestoreCheckpoint}
-                  onRequestDeleteCheckpoint={onRequestDeleteCheckpoint}
-                  onClearErrors={onClearErrors}
-                  onClearDriveTrace={onClearDriveTrace}
-                  onRequestSnapshot={onRequestSnapshot}
-                  onClose={onCloseConsole}
+                  tabId={identity.tabId}
+                  vfsGranted={Boolean(host.capabilityFlags.vfs)}
+                  currentScreen={frame.currentScreen}
+                  frameKey={frame.frameKey}
+                  frameReadyVersion={host.mainFrameReadyVersion}
+                  driveCompleteVersion={host.driveCompleteVersion}
+                  errors={host.runtimeErrors}
+                  driveTrace={host.driveTrace}
+                  section={consolePanel.section}
+                  onSectionChange={consolePanel.onSectionChange}
+                  migrationStatus={migration.status}
+                  dryRunResult={migration.dryRunResult}
+                  migrationBusy={migration.busy}
+                  onStartStaging={migration.onStartStaging}
+                  onApplyStaging={migration.onApplyStaging}
+                  onDiscardStaging={migration.onDiscardStaging}
+                  onRequestRestoreCheckpoint={migration.onRequestRestoreCheckpoint}
+                  onRequestDeleteCheckpoint={migration.onRequestDeleteCheckpoint}
+                  onClearErrors={host.onClearErrors}
+                  onClearDriveTrace={host.onClearDriveTrace}
+                  onRequestSnapshot={host.onRequestSnapshot}
+                  onClose={consolePanel.onClose}
                 />
               </ResizablePanel>
             </>
           )}
         </Resizable>
       </ResizablePanel>
-      {chatOpen && (
+      {workspace.chatOpen && (
         <>
           <ResizableHandle
             className="app-chat-resizer"
@@ -628,17 +757,21 @@ function AppStage({
                 bodyRef.current?.getBoundingClientRect().width || 1200,
               );
               resizable.resize("chat", `${width}px`);
-              onSaveChatPanel({ ...chatPanel, width });
+              workspace.onSaveChatPanel({ ...workspace.chatPanel, width });
             }}
           />
           <ResizablePanel
             id="chat"
             className="app-chat-panel"
-            defaultSize={`${chatPanel.width}px`}
+            defaultSize={`${workspace.chatPanel.width}px`}
             minSize={`${CHAT_PANEL_MIN_WIDTH}px`}
             maxSize={`${CHAT_PANEL_MAX_WIDTH}px`}
           >
-            <ChatSlot tabId={tabId} cardId={cardId} width={chatPanel.width} />
+            <ChatSlot
+              tabId={identity.tabId}
+              cardId={identity.cardId}
+              width={workspace.chatPanel.width}
+            />
           </ResizablePanel>
         </>
       )}
@@ -676,104 +809,79 @@ export function AppView({
   const [screen, setScreen] = useState<string>();
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
-  const [requestedConsoleSection, setRequestedConsoleSection] = useState<
-    { readonly section: DebugConsoleSection; readonly nonce: number } | undefined
-  >();
-  const [migrationEntry, setMigrationEntry] = useState<{
-    readonly status: AppMigrationStatus;
-    readonly signature: number;
-  } | null>(null);
-  const [migrationCheckError, setMigrationCheckError] = useState<{
-    readonly message: string;
-    readonly retryable: boolean;
-  } | null>(null);
-  const [dryRunResult, setDryRunResult] = useState<Extract<
-    MigrationDryRunResult,
-    { ok: true }
-  > | null>(null);
-  const [migrationFailure, setMigrationFailure] = useState<Extract<
-    MigrationDryRunResult | MigrationApplyResult,
-    { ok: false }
-  > | null>(null);
-  const [migrationBusy, setMigrationBusy] = useState(false);
-  const [pendingRestore, setPendingRestore] = useState<AppCheckpointSummary | null>(null);
-  const [pendingDeleteCheckpoint, setPendingDeleteCheckpoint] =
-    useState<AppCheckpointSummary | null>(null);
+  const [consoleSection, setConsoleSection] = useState<DebugConsoleSection>("activity");
   const openCapabilitiesFrameRef = useRef(0);
   const shownScreen = useRef<string>(undefined);
   const frame = useRef<HTMLIFrameElement>(null);
 
   const hasSnapshot = Boolean(records.snapshot);
   const contentSignature = useMemo(() => contentKey(content), [content]);
-  const contentSignatureRef = useRef(contentSignature);
-  contentSignatureRef.current = contentSignature;
-  const migrationReqRef = useRef(0);
-  const apiUnsupportedLocal = useMemo(
-    () => checkAppApiCompatibility(parts.meta.api) !== "supported",
-    [parts.meta.api],
+
+  const reloadFrame = useCallback(() => setReloads((count) => count + 1), []);
+
+  const show = useCallback((name: string) => {
+    shownScreen.current = name;
+    setScreen(name);
+  }, []);
+
+  const setMode = useCallback(
+    (next: AppMode) => {
+      if (next !== mode)
+        context.updateState({ version: 1, data: { ...appState.data, mode: next } });
+    },
+    [mode, context, appState.data],
   );
 
-  const migrationStatus =
-    hasSnapshot &&
-    migrationEntry !== null &&
-    migrationEntry.signature === contentSignature &&
-    migrationEntry.status.codeDataVersion === parts.meta.dataVersion &&
-    migrationEntry.status.codeApi === parts.meta.api
-      ? migrationEntry.status
-      : null;
-  const safeReadOnly =
-    apiUnsupportedLocal || migrationStatus === null || migrationStatus.state !== "ready";
+  const settingsContext = useContext(SettingsContext);
+  const cardChatAllowed = Boolean(settingsContext?.settings?.cardChatEnabled);
+  const chatEnabled = Boolean(cardChatAllowed && editing && active && !tab.hidden);
+  const { panel: chatPanel, save: saveChatPanel } = useChatPanel();
+  const chatOpen = chatEnabled && !chatPanel.hidden;
 
-  const refreshMigrationStatus = useCallback(async () => {
-    const reqId = ++migrationReqRef.current;
-    const reqSignature = contentSignatureRef.current;
-    if (!hasAppBridge()) {
-      setMigrationEntry(null);
-      setMigrationCheckError({
-        message:
-          "Compatibility check is unavailable right now. Reload or restart Scope to try again.",
-        retryable: false,
-      });
-      return;
-    }
-    setMigrationCheckError(null);
-    try {
-      const next = await appIpc.migrationStatus(context.tabId);
-      if (reqId !== migrationReqRef.current || reqSignature !== contentSignatureRef.current) {
-        return;
-      }
-      setMigrationEntry({ status: next, signature: reqSignature });
-      setMigrationCheckError(null);
-      if (next.state === "ready") {
-        setDryRunResult(null);
-        setMigrationFailure(null);
-      }
-    } catch {
-      if (reqId !== migrationReqRef.current || reqSignature !== contentSignatureRef.current) {
-        return;
-      }
-      setMigrationEntry(null);
-      setMigrationCheckError({
-        message:
-          "Could not check this app's compatibility right now. Try checking again or reload the tab.",
-        retryable: true,
-      });
-    }
-  }, [context.tabId]);
+  const openConsoleSection = useCallback(
+    (section: DebugConsoleSection) => {
+      if (viewing) return;
+      setConsoleOpen(true);
+      setConsoleSection(section);
+    },
+    [viewing],
+  );
 
-  useEffect(() => {
-    if (!hasSnapshot) return;
-    setDryRunResult(null);
-    setMigrationFailure(null);
-    void refreshMigrationStatus();
-  }, [hasSnapshot, refreshMigrationStatus, contentSignature]);
+  const openFilesConsole = useCallback(() => openConsoleSection("files"), [openConsoleSection]);
 
-  useEffect(() => {
-    if (!hasSnapshot) return;
-    return appIpc.onEvent("migration-changed", (event) => {
-      if (event.tabId === context.tabId) void refreshMigrationStatus();
-    });
-  }, [hasSnapshot, context.tabId, refreshMigrationStatus]);
+  const askAgent = useCallback(
+    (prompt: string) => {
+      const clampedPrompt =
+        prompt.length > MAX_MESSAGE - 200
+          ? `${prompt.slice(0, MAX_MESSAGE - 220)}… [truncated]`
+          : prompt;
+      setMode("edit");
+      if (cardChatAllowed) {
+        if (chatPanel.hidden) saveChatPanel({ ...chatPanel, hidden: false });
+        void window.scope
+          .chatPrefill({ target: { tabId: context.tabId, cardId }, text: clampedPrompt })
+          .catch(() => {});
+      } else {
+        setNotice(
+          `Card chat is off in Settings. Turn on Card chat in Settings or ask your agent: "${clampedPrompt}"`,
+        );
+      }
+    },
+    [setMode, cardChatAllowed, chatPanel, saveChatPanel, context.tabId, cardId],
+  );
+
+  const migration = useAppMigration({
+    tabId: context.tabId,
+    hasSnapshot,
+    contentSignature,
+    codeApi: parts.meta.api,
+    codeDataVersion: parts.meta.dataVersion,
+    onNotice: setNotice,
+    onReloadRecords: records.reload,
+    onReloadFrame: reloadFrame,
+    onOpenFilesConsole: openFilesConsole,
+    onAskAgent: askAgent,
+  });
 
   useEffect(() => {
     if (viewing) {
@@ -788,18 +896,13 @@ export function AppView({
     }
   }, [editing]);
 
-  const show = useCallback((name: string) => {
-    shownScreen.current = name;
-    setScreen(name);
-  }, []);
-
   useEffect(() => {
     if (!appState.data.viewport) setViewport(parts.meta.viewport);
   }, [parts.meta.viewport, appState.data.viewport]);
 
   // Remount the sandboxed frame whenever the saved records change or the person reloads;
   // updating srcDoc in place on a sandboxed iframe leaves Chromium's layout uninitialized.
-  const frameKey = `${reloads}:${contentKey(content)}`;
+  const frameKey = `${reloads}:${contentSignature}`;
   const initialGrantsRef = useRef<Record<string, boolean>>(grantBooleanMap(null));
   const { srcDoc, channel } = useMemo(() => {
     const channel = crypto.randomUUID();
@@ -819,7 +922,9 @@ export function AppView({
     tabId: context.tabId,
     mainFrame: frame,
     mainChannel: channel,
-    mainFrameMounted: !safeReadOnly,
+    mainFrameMounted: !migration.safeReadOnly,
+    active: active && !tab.hidden,
+    onScreenChange: show,
   });
   const capabilityFlags = useMemo(
     () => grantBooleanMap(capabilitiesHost.snapshot),
@@ -831,17 +936,6 @@ export function AppView({
   const githubWorkspaceEnabled = Boolean(
     capabilitiesHost.snapshot?.grants["github-workspace"]?.enabled,
   );
-  useEffect(() => {
-    if (!hasAppBridge()) return;
-    const isActive = active && !tab.hidden;
-    void appIpc.setTabActive({ tabId: context.tabId, active: isActive }).catch(() => {});
-    return () => {
-      if (isActive) {
-        void appIpc.setTabActive({ tabId: context.tabId, active: false }).catch(() => {});
-      }
-    };
-  }, [active, tab.hidden, context.tabId]);
-
   useEffect(() => {
     if (!githubWorkspaceEnabled) return;
     const isActive = active && !tab.hidden;
@@ -855,24 +949,8 @@ export function AppView({
     };
   }, [githubWorkspaceEnabled, active, tab.hidden, context.tabId]);
 
-  const reports = useFrameReports(frame, channel, show);
-  const clearAllErrors = useCallback(() => {
-    reports.clear();
-    capabilitiesHost.clearRuntimeErrors();
-  }, [reports.clear, capabilitiesHost.clearRuntimeErrors]);
-  useEffect(() => {
-    reports.restart();
-    capabilitiesHost.clearRuntimeErrors();
-  }, [frameKey]);
   const currentScreenName = startScreen(parts, screen);
 
-  const setMode = useCallback(
-    (next: AppMode) => {
-      if (next !== mode)
-        context.updateState({ version: 1, data: { ...appState.data, mode: next } });
-    },
-    [mode, context, appState.data],
-  );
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const viewingRef = useRef(viewing);
@@ -932,6 +1010,7 @@ export function AppView({
     },
     [],
   );
+
   const setViewportChoice = useCallback(
     (next: PrototypeViewport) => {
       setViewport(next);
@@ -939,20 +1018,16 @@ export function AppView({
     },
     [context, appState.data],
   );
+
   const navigate = useCallback(
     (name: string) => {
-      if (reports.ready.current) {
-        frame.current?.contentWindow?.postMessage(
-          { type: "prototype:screen", id: crypto.randomUUID(), input: name, channel },
-          "*",
-        );
-        return;
-      }
+      if (capabilitiesHost.navigateScreen(name)) return;
       show(name);
-      setReloads((count) => count + 1);
+      reloadFrame();
     },
-    [reports.ready, channel, show],
+    [capabilitiesHost.navigateScreen, show, reloadFrame],
   );
+
   const step = useCallback(
     (direction: "undo" | "redo") => {
       void records.step({ card: cardId }, direction).then((result: CanvasWriteResult) => {
@@ -981,221 +1056,6 @@ export function AppView({
         .catch(() => {});
     }
   }, [openChatCard, context.tabId]);
-
-  const settingsContext = useContext(SettingsContext);
-  const cardChatAllowed = Boolean(settingsContext?.settings?.cardChatEnabled);
-  const chatEnabled = Boolean(cardChatAllowed && editing && active && !tab.hidden);
-  const { panel: chatPanel, save: saveChatPanel } = useChatPanel();
-  const chatOpen = chatEnabled && !chatPanel.hidden;
-
-  const openConsoleSection = useCallback(
-    (section: DebugConsoleSection) => {
-      if (viewing) return;
-      setConsoleOpen(true);
-      setRequestedConsoleSection({ section, nonce: Date.now() });
-    },
-    [viewing],
-  );
-
-  const askAgent = useCallback(
-    (prompt: string) => {
-      const clampedPrompt =
-        prompt.length > MAX_MESSAGE - 200
-          ? `${prompt.slice(0, MAX_MESSAGE - 220)}… [truncated]`
-          : prompt;
-      setMode("edit");
-      if (cardChatAllowed) {
-        if (chatPanel.hidden) saveChatPanel({ ...chatPanel, hidden: false });
-        void window.scope
-          .chatPrefill({ target: { tabId: context.tabId, cardId }, text: clampedPrompt })
-          .catch(() => {});
-      } else {
-        setNotice(
-          `Card chat is off in Settings. Turn on Card chat in Settings or ask your agent: "${clampedPrompt}"`,
-        );
-      }
-    },
-    [setMode, cardChatAllowed, chatPanel, saveChatPanel, context.tabId, cardId],
-  );
-
-  const handleDryRun = useCallback(async () => {
-    setMigrationBusy(true);
-    setMigrationFailure(null);
-    try {
-      const result = await appIpc.migrationRun({ tabId: context.tabId, dryRun: true });
-      if (result.ok) {
-        setDryRunResult(result as Extract<MigrationDryRunResult, { ok: true }>);
-      } else {
-        setDryRunResult(null);
-        setMigrationFailure(result);
-      }
-    } catch (failure) {
-      setMigrationFailure({
-        ok: false,
-        fromVersion: migrationStatus?.hostDataVersion ?? 1,
-        toVersion: migrationStatus?.codeDataVersion ?? 1,
-        phase: "migrate",
-        failedStep: null,
-        error: failure instanceof Error ? failure.message : "Dry run failed.",
-        durationMs: 0,
-      });
-    } finally {
-      setMigrationBusy(false);
-    }
-  }, [context.tabId, migrationStatus?.hostDataVersion, migrationStatus?.codeDataVersion]);
-
-  const handleApplyMigration = useCallback(async () => {
-    setMigrationBusy(true);
-    setMigrationFailure(null);
-    try {
-      const result = await appIpc.migrationRun({ tabId: context.tabId, dryRun: false });
-      if (result.ok) {
-        setDryRunResult(null);
-        setMigrationFailure(null);
-        setNotice(
-          `Migrated data from v${result.fromVersion} to v${result.toVersion} and saved a rollback checkpoint.`,
-        );
-        await refreshMigrationStatus();
-        setReloads((count) => count + 1);
-      } else {
-        setMigrationFailure(result);
-      }
-    } catch (failure) {
-      setMigrationFailure({
-        ok: false,
-        fromVersion: migrationStatus?.hostDataVersion ?? 1,
-        toVersion: migrationStatus?.codeDataVersion ?? 1,
-        phase: "migrate",
-        failedStep: null,
-        error: failure instanceof Error ? failure.message : "Migration failed.",
-        durationMs: 0,
-      });
-    } finally {
-      setMigrationBusy(false);
-    }
-  }, [
-    context.tabId,
-    migrationStatus?.hostDataVersion,
-    migrationStatus?.codeDataVersion,
-    refreshMigrationStatus,
-  ]);
-
-  const handleStartStaging = useCallback(async () => {
-    setMigrationBusy(true);
-    try {
-      const res = await appIpc.migrationStagingStart(context.tabId);
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
-      setMigrationEntry({ status: res.status, signature: contentSignatureRef.current });
-      openConsoleSection("files");
-      askAgent(
-        `A staging copy of this app's VFS is active (live data is untouched). Use the vfs_* tools to migrate the staged files to match data v${res.status.codeDataVersion}, then summarize the changes so I can review and apply the copy.`,
-      );
-    } finally {
-      setMigrationBusy(false);
-    }
-  }, [context.tabId, openConsoleSection, askAgent]);
-
-  const handleApplyStaging = useCallback(async () => {
-    setMigrationBusy(true);
-    try {
-      const res = await appIpc.migrationStagingApply(context.tabId);
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
-      setMigrationEntry({ status: res.status, signature: contentSignatureRef.current });
-      setDryRunResult(null);
-      setMigrationFailure(null);
-      setNotice("Applied staging migration copy and saved a rollback checkpoint.");
-      setReloads((count) => count + 1);
-    } finally {
-      setMigrationBusy(false);
-    }
-  }, [context.tabId]);
-
-  const handleDiscardStaging = useCallback(async () => {
-    setMigrationBusy(true);
-    try {
-      const res = await appIpc.migrationStagingDiscard(context.tabId);
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
-      setMigrationEntry({ status: res.status, signature: contentSignatureRef.current });
-      setNotice("Discarded staging migration copy. Live VFS files were left untouched.");
-    } finally {
-      setMigrationBusy(false);
-    }
-  }, [context.tabId]);
-
-  const handleRevertToMatchedCode = useCallback(async () => {
-    setMigrationBusy(true);
-    try {
-      const res = await appIpc.migrationRevertCode(context.tabId);
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
-      setDryRunResult(null);
-      setMigrationFailure(null);
-      setNotice(
-        `Reverted app code to the previous version matching live data v${res.dataVersion}. Live app files were left untouched.`,
-      );
-      await records.reload();
-      await refreshMigrationStatus();
-      setReloads((count) => count + 1);
-    } finally {
-      setMigrationBusy(false);
-    }
-  }, [context.tabId, records, refreshMigrationStatus]);
-
-  const handleConfirmDeleteCheckpoint = useCallback(async () => {
-    if (!pendingDeleteCheckpoint) return;
-    const target = pendingDeleteCheckpoint;
-    setPendingDeleteCheckpoint(null);
-    setMigrationBusy(true);
-    try {
-      const res = await appIpc.migrationDeleteCheckpoint({
-        tabId: context.tabId,
-        checkpointId: target.id,
-      });
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
-      setMigrationEntry({ status: res.status, signature: contentSignatureRef.current });
-      setNotice(`Deleted checkpoint "${target.label}".`);
-    } finally {
-      setMigrationBusy(false);
-    }
-  }, [pendingDeleteCheckpoint, context.tabId]);
-
-  const handleConfirmRestore = useCallback(async () => {
-    if (!pendingRestore) return;
-    const target = pendingRestore;
-    setPendingRestore(null);
-    setMigrationBusy(true);
-    try {
-      const res = await appIpc.migrationRestoreCheckpoint({
-        tabId: context.tabId,
-        checkpointId: target.id,
-      });
-      if (!res.ok) {
-        setNotice(res.error);
-        return;
-      }
-      setDryRunResult(null);
-      setMigrationFailure(null);
-      setNotice(`Restored checkpoint "${res.checkpoint.label}" (data v${res.dataVersion}).`);
-      await Promise.all([refreshMigrationStatus(), records.reload()]);
-      setReloads((count) => count + 1);
-    } finally {
-      setMigrationBusy(false);
-    }
-  }, [pendingRestore, context.tabId, refreshMigrationStatus, records]);
 
   const cardHistory = records.snapshot?.history[cardId];
 
@@ -1249,8 +1109,8 @@ export function AppView({
           onStep={step}
           onNavigate={navigate}
           onViewportChange={setViewportChoice}
-          onReload={() => setReloads((count) => count + 1)}
-          onClearErrors={clearAllErrors}
+          onReload={reloadFrame}
+          onClearErrors={capabilitiesHost.clearRuntimeErrors}
           onConsoleOpenChange={setConsoleOpen}
           onChatOpenChange={(nextOpen) => saveChatPanel({ ...chatPanel, hidden: !nextOpen })}
         />
@@ -1269,200 +1129,89 @@ export function AppView({
         </div>
       )}
       <AppStage
-        tabId={context.tabId}
-        cardId={cardId}
-        title={tab.title}
-        frameKey={frameKey}
-        frameName={mainFrameName}
-        frame={frame}
-        srcDoc={srcDoc}
-        content={content}
-        capabilityFlags={capabilityFlags}
-        floatingWindows={capabilitiesHost.windows}
-        linkToast={capabilitiesHost.linkToast}
-        linkPreview={capabilitiesHost.linkPreview}
-        hasScreens={parts.screens.length > 0}
-        editing={editing}
-        viewing={viewing}
-        activeViewport={editing ? viewport : "fit"}
-        currentScreen={currentScreenName}
-        consoleOpen={consoleOpen}
-        requestedConsoleSection={requestedConsoleSection}
-        migrationStatus={migrationStatus}
-        migrationCheckError={migrationCheckError}
-        apiUnsupported={apiUnsupportedLocal}
-        codeApi={parts.meta.api}
-        dryRunResult={dryRunResult}
-        migrationFailure={migrationFailure}
-        migrationBusy={migrationBusy}
-        safeReadOnly={safeReadOnly}
-        canRedo={Boolean(cardHistory?.canRedo)}
-        runtimeErrors={capabilitiesHost.runtimeErrors}
-        activeDrive={capabilitiesHost.activeDrive}
-        driveConfirmation={capabilitiesHost.driveConfirmation}
-        driveTrace={capabilitiesHost.driveTrace}
-        driveCompleteVersion={capabilitiesHost.driveCompleteVersion}
-        mainFrameReadyVersion={capabilitiesHost.mainFrameReadyVersion}
-        chatOpen={chatOpen}
-        chatPanel={chatPanel}
-        onMainFrameLoad={capabilitiesHost.onMainFrameLoad}
-        onAttachWindow={capabilitiesHost.attachWindowFrame}
-        onFocusWindow={capabilitiesHost.focusWindow}
-        onCloseWindow={capabilitiesHost.closeWindow}
-        onDismissLinkToast={capabilitiesHost.dismissLinkToast}
-        onClearErrors={clearAllErrors}
-        onStopDrive={capabilitiesHost.stopDrive}
-        onResolveDriveConfirmation={capabilitiesHost.resolveDriveConfirmation}
-        onClearDriveTrace={capabilitiesHost.clearDriveTrace}
-        onRequestSnapshot={capabilitiesHost.requestSnapshot}
-        onCloseConsole={() => setConsoleOpen(false)}
-        onRetryMigrationStatus={() => void refreshMigrationStatus()}
-        onDryRun={() => void handleDryRun()}
-        onApplyMigration={() => void handleApplyMigration()}
-        onStartStaging={() => void handleStartStaging()}
-        onApplyStaging={() => void handleApplyStaging()}
-        onDiscardStaging={() => void handleDiscardStaging()}
-        onInspectFiles={() => openConsoleSection("files")}
-        onRequestRestoreCheckpoint={(cp) => setPendingRestore(cp)}
-        onRequestDeleteCheckpoint={(cp) => setPendingDeleteCheckpoint(cp)}
-        onRevertToMatchedCode={() => void handleRevertToMatchedCode()}
-        onRedo={() => step("redo")}
-        onAskAgent={askAgent}
-        onSaveChatPanel={saveChatPanel}
-        onEnterEdit={() => setMode("edit")}
+        identity={{ tabId: context.tabId, cardId, title: tab.title }}
+        frame={{
+          frameKey,
+          frameName: mainFrameName,
+          frameRef: frame,
+          srcDoc,
+          content,
+          hasScreens: parts.screens.length > 0,
+          activeViewport: editing ? viewport : "fit",
+          currentScreen: currentScreenName,
+          onMainFrameLoad: capabilitiesHost.onMainFrameLoad,
+        }}
+        host={{
+          capabilityFlags,
+          floatingWindows: capabilitiesHost.windows,
+          linkToast: capabilitiesHost.linkToast,
+          linkPreview: capabilitiesHost.linkPreview,
+          runtimeErrors: capabilitiesHost.runtimeErrors,
+          activeDrive: capabilitiesHost.activeDrive,
+          driveConfirmation: capabilitiesHost.driveConfirmation,
+          driveTrace: capabilitiesHost.driveTrace,
+          driveCompleteVersion: capabilitiesHost.driveCompleteVersion,
+          mainFrameReadyVersion: capabilitiesHost.mainFrameReadyVersion,
+          onAttachWindow: capabilitiesHost.attachWindowFrame,
+          onFocusWindow: capabilitiesHost.focusWindow,
+          onCloseWindow: capabilitiesHost.closeWindow,
+          onDismissLinkToast: capabilitiesHost.dismissLinkToast,
+          onClearErrors: capabilitiesHost.clearRuntimeErrors,
+          onStopDrive: capabilitiesHost.stopDrive,
+          onResolveDriveConfirmation: capabilitiesHost.resolveDriveConfirmation,
+          onClearDriveTrace: capabilitiesHost.clearDriveTrace,
+          onRequestSnapshot: capabilitiesHost.requestSnapshot,
+        }}
+        migration={{
+          status: migration.status,
+          checkError: migration.checkError,
+          apiUnsupported: migration.apiUnsupported,
+          codeApi: parts.meta.api,
+          dryRunResult: migration.dryRunResult,
+          failure: migration.failure,
+          busy: migration.busy,
+          safeReadOnly: migration.safeReadOnly,
+          canRedo: Boolean(cardHistory?.canRedo),
+          onRetryStatus: () => void migration.refreshStatus(),
+          onDryRun: () => void migration.dryRun(),
+          onApplyMigration: () => void migration.applyMigration(),
+          onStartStaging: () => void migration.startStaging(),
+          onApplyStaging: () => void migration.applyStaging(),
+          onDiscardStaging: () => void migration.discardStaging(),
+          onInspectFiles: openFilesConsole,
+          onRequestRestoreCheckpoint: migration.requestRestoreCheckpoint,
+          onRequestDeleteCheckpoint: migration.requestDeleteCheckpoint,
+          onRevertToMatchedCode: () => void migration.revertToMatchedCode(),
+          onRedo: () => step("redo"),
+          onAskAgent: askAgent,
+        }}
+        consolePanel={{
+          open: consoleOpen,
+          section: consoleSection,
+          onSectionChange: setConsoleSection,
+          onClose: () => setConsoleOpen(false),
+        }}
+        workspace={{
+          editing,
+          viewing,
+          chatOpen,
+          chatPanel,
+          onSaveChatPanel: saveChatPanel,
+          onEnterEdit: () => setMode("edit"),
+        }}
       />
-      <AlertDialog
-        open={pendingDeleteCheckpoint !== null}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) setPendingDeleteCheckpoint(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete checkpoint?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {pendingDeleteCheckpoint
-                ? `Deleting "${pendingDeleteCheckpoint.label}" (data v${pendingDeleteCheckpoint.dataVersion}, ${pendingDeleteCheckpoint.fileCount} ${pendingDeleteCheckpoint.fileCount === 1 ? "file" : "files"}) permanently removes this rollback snapshot and frees unused space. Live app files are not affected.`
-                : ""}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setPendingDeleteCheckpoint(null)}>
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction variant="stop" onClick={() => void handleConfirmDeleteCheckpoint()}>
-              Delete checkpoint
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog
-        open={pendingRestore !== null}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) setPendingRestore(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Restore paired checkpoint?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {pendingRestore
-                ? `Restoring "${pendingRestore.label}" (data v${pendingRestore.dataVersion}, ${pendingRestore.fileCount} ${pendingRestore.fileCount === 1 ? "file" : "files"}, saved ${new Date(pendingRestore.createdAt).toLocaleString()}) replaces both live VFS files and app code. Any file writes or code edits made since this checkpoint will be lost.`
-                : ""}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setPendingRestore(null)}>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void handleConfirmRestore()}>
-              Restore checkpoint
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog
-        open={capabilitiesHost.confirmation !== null}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen && capabilitiesHost.confirmation) {
-            void capabilitiesHost.resolveConfirmation(capabilitiesHost.confirmation.token, false);
-          }
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Open external link?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {capabilitiesHost.confirmation?.reason === "outside-allowlist"
-                ? "This link points to a domain outside this app's allowed domains list."
-                : capabilitiesHost.confirmation?.reason === "always-confirm"
-                  ? "This app is configured to always prompt before opening external links."
-                  : "An active agent turn or AI run in this app requested to open an external URL in your browser."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {capabilitiesHost.confirmation &&
-            (() => {
-              const confirmation = capabilitiesHost.confirmation;
-              const inspected = inspectExternalLinkUrl(confirmation.url);
-              if (!inspected) {
-                return <p className="app-confirm-url">{stripBidiControlChars(confirmation.url)}</p>;
-              }
-              return (
-                <div className="app-confirm-url-card" data-testid="app-confirm-url-card">
-                  <div className="app-confirm-origin-row">
-                    <span className="app-confirm-origin fm-mono" data-testid="app-confirm-origin">
-                      {inspected.origin}
-                    </span>
-                    {confirmation.outsideAllowlist && (
-                      <span
-                        className="app-confirm-badge"
-                        data-testid="app-confirm-outside-allowlist"
-                      >
-                        Outside allowlist
-                      </span>
-                    )}
-                  </div>
-                  <p className="app-confirm-url" data-testid="app-confirm-path">
-                    {inspected.pathAndQuery}
-                  </p>
-                  {(inspected.hasQuery || inspected.isLongUrl) && (
-                    <p className="app-confirm-warning" data-testid="app-confirm-url-warning">
-                      {inspected.hasQuery && inspected.isLongUrl
-                        ? "Long URL with query parameters. Check the full destination before opening."
-                        : inspected.hasQuery
-                          ? "This URL includes query parameters. Check the full destination before opening."
-                          : "This is a long URL. Check the full destination before opening."}
-                    </p>
-                  )}
-                </div>
-              );
-            })()}
-          <AlertDialogFooter>
-            <AlertDialogCancel
-              onClick={() => {
-                if (capabilitiesHost.confirmation) {
-                  void capabilitiesHost.resolveConfirmation(
-                    capabilitiesHost.confirmation.token,
-                    false,
-                  );
-                }
-              }}
-            >
-              Deny
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (capabilitiesHost.confirmation) {
-                  void capabilitiesHost.resolveConfirmation(
-                    capabilitiesHost.confirmation.token,
-                    true,
-                  );
-                }
-              }}
-            >
-              Allow
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <AppConfirmationDialogs
+        pendingDeleteCheckpoint={migration.pendingDeleteCheckpoint}
+        pendingRestore={migration.pendingRestore}
+        linkConfirmation={capabilitiesHost.confirmation}
+        onCancelDeleteCheckpoint={migration.cancelDeleteCheckpoint}
+        onConfirmDeleteCheckpoint={() => void migration.confirmDeleteCheckpoint()}
+        onCancelRestoreCheckpoint={migration.cancelRestoreCheckpoint}
+        onConfirmRestoreCheckpoint={() => void migration.confirmRestoreCheckpoint()}
+        onResolveLinkConfirmation={(token, allow) =>
+          void capabilitiesHost.resolveConfirmation(token, allow)
+        }
+      />
     </div>
   );
 }

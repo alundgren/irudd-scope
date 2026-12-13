@@ -42,10 +42,59 @@ export function invokeAppCapability(
   return window.scope.app.invokeCapability(input);
 }
 
+type RawAppEventSubscribe = (listener: (event: AppEvent) => void) => () => void;
+
+let activeEventSource: RawAppEventSubscribe | null = null;
+let activeEventUnsubscribe: (() => void) | null = null;
+const appEventListeners = new Set<(event: AppEvent) => void>();
+
+function detachAppEventSource(): void {
+  const unsubscribe = activeEventUnsubscribe;
+  activeEventSource = null;
+  activeEventUnsubscribe = null;
+  if (unsubscribe) {
+    try {
+      unsubscribe();
+    } catch {
+      // Ignore cleanup errors if tests replaced window.scope before unmounting.
+    }
+  }
+}
+
+function dispatchAppEvent(event: AppEvent): void {
+  for (const listener of [...appEventListeners]) {
+    try {
+      listener(event);
+    } catch (error) {
+      console.error(error);
+    }
+  }
+}
+
 export function subscribeAppEvents(listener: (event: AppEvent) => void): () => void {
   const subscribe = window.scope?.app?.onEvent;
   if (typeof subscribe !== "function") return () => {};
-  return subscribe(listener);
+  appEventListeners.add(listener);
+  if (activeEventSource !== subscribe) {
+    detachAppEventSource();
+    activeEventSource = subscribe;
+    try {
+      activeEventUnsubscribe = subscribe(dispatchAppEvent);
+    } catch (error) {
+      appEventListeners.delete(listener);
+      activeEventSource = null;
+      throw error;
+    }
+  }
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    appEventListeners.delete(listener);
+    if (appEventListeners.size === 0) {
+      detachAppEventSource();
+    }
+  };
 }
 
 export function onAppEvent<T extends AppEvent["type"]>(

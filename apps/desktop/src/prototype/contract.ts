@@ -24,6 +24,10 @@ export const SUPPORTED_API_MODULES: Readonly<Record<number, string>> = {
   1: "app.js",
 };
 
+export const SUPPORTED_PREVIEW_API_MODULES: Readonly<Record<number, string>> = {
+  1: "app-preview.js",
+};
+
 export type AppApiCompatibility = "supported" | "too-old" | "too-new";
 
 export function checkAppApiCompatibility(api?: number): AppApiCompatibility {
@@ -33,10 +37,14 @@ export function checkAppApiCompatibility(api?: number): AppApiCompatibility {
   return "supported";
 }
 
-export function resolveAppApiModule(api?: number): string | null {
+export function resolveAppApiModule(
+  api?: number,
+  options: { readonly preview?: boolean } = {},
+): string | null {
   const effective = api ?? DEFAULT_API;
   if (checkAppApiCompatibility(effective) !== "supported") return null;
-  return SUPPORTED_API_MODULES[effective] ?? null;
+  const table = options.preview ? SUPPORTED_PREVIEW_API_MODULES : SUPPORTED_API_MODULES;
+  return table[effective] ?? null;
 }
 
 /** Screen, style, script and data names; screens use theirs in `navigate(name)`. */

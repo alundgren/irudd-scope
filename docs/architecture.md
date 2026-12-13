@@ -782,7 +782,7 @@ every change. `app/` owns standalone `app` tabs (Edit and Use modes, creation,
 and promotion from Canvas prototype cards), registers `scope:create-app`,
 `scope:promote-prototype-to-app`, `scope:app-capability-invoke`, and the
 consolidated `scope:app-command` / `scope:app-event` IPC unions exposed through
-`window.scope.app` (with typed renderer helpers in `plugins/app/ipc-client.ts`),
+`window.scope.app` (with typed renderer helpers and multiplexed event subscription in `plugins/app/ipc-client.ts`, plain `AppFrameSession` iframe session management in `plugins/app/frame-session.ts` consumed via `useSyncExternalStore` in `plugins/app/frame-host.ts`, migration state in `plugins/app/use-app-migration.ts`, and decomposed console file panels in `plugins/app/console-file-{tree,editor,history}.tsx` and `console-checkpoints-panel.tsx`),
 and shares record contracts
 (`canvas-records/`), prototype assembly, tools, offscreen runs, ui-sdk runtime,
 and frame controls (`prototype/`),
@@ -792,8 +792,9 @@ without importing `plugins/canvas/`, `plugins/github-workspace/`, or
 (with transitive `requires` dependency enforcement), main-process enforcement and
 frame registration, shared HTTP(S) external-link validation and `will-frame-navigate`
 guards (reused by `github-workspace` and `pull-requests`), shared floating-window
-rendering and `windowJSON` validation, and the `@scope/app` SDK bundled at
-`scope://ui-sdk/app.js`. App `meta` may declare `api: 1` and requested capability
+rendering and `windowJSON` validation, and the modular `@scope/app` SDK (`capabilities/sdk/`)
+built into separate live (`scope://ui-sdk/app.js`, excluding preview stubs and `MemoryVfs`)
+and preview (`scope://ui-sdk/app-preview.js`) bundles selected at HTML assembly time. App `meta` may declare `api: 1` and requested capability
 names, while actual grants live in main-owned `app_capabilities` and are toggled
 only by the person in Edit mode. Default-on capabilities are `external-links`
 (capture-phase `#hash` scrolling and link/`window.open` interception in-frame,

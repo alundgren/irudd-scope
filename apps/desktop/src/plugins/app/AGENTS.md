@@ -19,11 +19,23 @@ and chat working folder when emptied or expired.
   `../../capabilities/migrations/service.ts`, `library/app-capability-store.ts`,
   `library/app-vfs-store.ts`, and `library/app-migration-store.ts`.
 - `ipc-client.ts` wraps `window.scope.app.{command, onEvent, invokeCapability}` in typed helpers
-  for renderer components under `plugins/app/`.
+  for renderer components under `plugins/app/`, multiplexing `window.scope.app.onEvent` across
+  renderer subscribers so opening many app tabs keeps one underlying IPC listener.
+- `frame-session.ts` owns the plain non-React `AppFrameSession` controller consumed by
+  `frame-host.ts` (`useAppCapabilitiesHost`) via `useSyncExternalStore`, registering a single
+  `window` `postMessage` listener per mounted `app` tab for both prototype lifecycle messages
+  (`prototype:ready`, `prototype:navigate`, `prototype:error`, `prototype:result`, and outgoing
+  `prototype:screen`) and capability / live-drive / link-preview traffic, plus `setTabActive`
+  reporting.
+- `use-app-migration.ts` owns migration status fetching (tagged by `contentSignature`),
+  `safeReadOnly` gating, dry-run/apply/staging actions, checkpoint restore/delete confirmation
+  state, and `revertToMatchedCode`.
 - `view.tsx`, `toolbar.tsx`, `capabilities-popover.tsx`, `migration-banner.tsx`,
-  `debug-console.tsx`, `console-activity-tab.tsx`, `console-files-tab.tsx`, `console-ui-tab.tsx`,
-  `debug-console-model.ts`, `ipc-client.ts`, and `frame-host.ts` import shared record hooks,
-  prototype HTML assembly, sandbox/CSP constants, frame reporting, `ChatSlot`,
+  `debug-console.tsx`, `console-activity-tab.tsx`, `console-files-tab.tsx`,
+  `console-file-tree.tsx`, `console-file-editor.tsx`, `console-file-history.tsx`,
+  `console-checkpoints-panel.tsx`, `console-ui-tab.tsx`, `debug-console-model.ts`,
+  `ipc-client.ts`, `frame-session.ts`, `frame-host.ts`, and `use-app-migration.ts` import shared
+  record hooks, prototype HTML assembly, sandbox/CSP constants, `ChatSlot`,
   `renderer/file-views.tsx`, and shared capability/window components from `../../canvas-records/`,
   `../../prototype/`, `../../card-chat/`, `../../renderer/`, and `../../capabilities/` — never
   from `../canvas/`, `../folder/`, `../github-workspace/`, or `../pull-requests/`.
