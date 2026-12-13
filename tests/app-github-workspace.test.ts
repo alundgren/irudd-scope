@@ -12,10 +12,14 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ElectronApplication, Page } from "@playwright/test";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { ScopeClient } from "@irudd-scope/protocol/client";
+import { appFrameName } from "../apps/desktop/src/capabilities/contract.ts";
+import { AppCapabilitiesService } from "../apps/desktop/src/capabilities/service.ts";
 import {
   buildAppGitHubWorkspaceAgentTools,
+  formatBoundedIssueDetail,
+  formatBoundedPrDetail,
   MAX_GITHUB_TOOL_OUTPUT_BYTES,
 } from "../apps/desktop/src/capabilities/github-workspace/agent-tools.ts";
 import {
@@ -823,6 +827,48 @@ test("github_* agent tools enforce 64 KiB output bounds, validate Codex schemas,
     );
     expect(JSON.parse(issueDetailRes.text).truncated).toBe(true);
 
+    // Regression: JSON-escaped control characters (\u0001 expands 1 byte -> 6 bytes) must still
+    // stay strictly <= 64 KiB UTF-8 bytes in both github_pr_detail and github_issue_detail.
+    const controlCharBody = "\u0001".repeat(30_000);
+    const prControlJson = formatBoundedPrDetail("PR_101", {
+      headOid: HEAD_OID,
+      fetchedAt: NOW_ISO,
+      body: controlCharBody,
+      files: [],
+      reviews: [
+        {
+          id: "R_1",
+          author: "reviewer",
+          state: "COMMENTED",
+          body: "\u0001".repeat(5_000),
+          submittedAt: NOW_ISO,
+          headOid: HEAD_OID,
+        },
+      ],
+      diff: "\u0001".repeat(30_000),
+    });
+    expect(Buffer.byteLength(prControlJson, "utf8")).toBeLessThanOrEqual(
+      MAX_GITHUB_TOOL_OUTPUT_BYTES,
+    );
+    expect(JSON.parse(prControlJson).truncated).toBe(true);
+
+    const issueControlJson = formatBoundedIssueDetail({
+      nodeId: "I_201",
+      fetchedAt: NOW_ISO,
+      body: controlCharBody,
+      comments: Array.from({ length: 10 }, (_, i) => ({
+        id: `IC_CTRL_${i}`,
+        author: "alice",
+        body: "\u0001".repeat(5_000),
+        createdAt: NOW_ISO,
+      })),
+      timeline: [],
+    });
+    expect(Buffer.byteLength(issueControlJson, "utf8")).toBeLessThanOrEqual(
+      MAX_GITHUB_TOOL_OUTPUT_BYTES,
+    );
+    expect(JSON.parse(issueControlJson).truncated).toBe(true);
+
     // Revoking github-workspace dynamically denies all three tools and logs actor: "agent:claude".
     await store.appCapabilities.setGrant({
       tabId: appTab.id,
@@ -849,6 +895,231 @@ test("github_* agent tools enforce 64 KiB output bounds, validate Codex schemas,
       expect(Buffer.byteLength(JSON.stringify(entry.args), "utf8")).toBeLessThanOrEqual(2048);
     }
   } finally {
+    sync.cancelPending();
+    store.githubWorkspaces.setHandlers(undefined);
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("github_pr_detail and github_issue_detail tools stay strictly <= 64 KiB with \\u0001-filled bodies", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scope-gh-tools-ctrl-"));
+  const store = await ArtifactStore.open(dir);
+  const controlBody = "\u0001".repeat(25_000);
+  const transport = makeFakeTransport({
+    prBody: controlBody,
+    prDiffText: "\u0001".repeat(25_000),
+    issueBody: controlBody,
+    issueComments: Array.from({ length: 10 }, (_, i) => ({
+      id: `IC_CTRL_${i}`,
+      author: { login: "alice" },
+      body: "\u0001".repeat(5_000),
+      createdAt: NOW_ISO,
+    })),
+  });
+  const sync = new GitHubWorkspaceSync(
+    store.githubWorkspaces,
+    new WorkspaceGitHubClient(transport),
+  );
+  store.githubWorkspaces.setHandlers({
+    sync: (tabId) => sync.sync(tabId),
+    prDetail: (tabId, nodeId, captured, signal) => sync.prDetail(tabId, nodeId, captured, signal),
+    issueDetail: (tabId, nodeId, signal) => sync.issueDetail(tabId, nodeId, signal),
+  });
+
+  try {
+    const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "Control Chars App" });
+    await store.appCapabilities.setGrant({
+      tabId: appTab.id,
+      capability: "github-workspace",
+      enabled: true,
+      config: { repository: { owner: "example", name: "project" } },
+    });
+    await store.githubWorkspaces.configureTab(appTab.id, {
+      repository: { owner: "example", name: "project" },
+    });
+    await store.githubWorkspaces.syncTab(appTab.id);
+
+    const tools = buildAppGitHubWorkspaceAgentTools({
+      artifacts: store,
+      tabId: appTab.id,
+      harness: "claude",
+      getTurnId: () => "turn-ctrl-1",
+    });
+    const byName = new Map(tools.map((t) => [t.name, t]));
+
+    const prRes = await byName.get("github_pr_detail")!.call({ nodeId: "PR_101" });
+    expect(prRes.ok).toBe(true);
+    expect(Buffer.byteLength(prRes.text, "utf8")).toBeLessThanOrEqual(MAX_GITHUB_TOOL_OUTPUT_BYTES);
+    expect(JSON.parse(prRes.text).truncated).toBe(true);
+
+    const issueRes = await byName.get("github_issue_detail")!.call({ nodeId: "I_201" });
+    expect(issueRes.ok).toBe(true);
+    expect(Buffer.byteLength(issueRes.text, "utf8")).toBeLessThanOrEqual(
+      MAX_GITHUB_TOOL_OUTPUT_BYTES,
+    );
+    expect(JSON.parse(issueRes.text).truncated).toBe(true);
+  } finally {
+    sync.cancelPending();
+    store.githubWorkspaces.setHandlers(undefined);
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AppCapabilitiesService enforces per-tab cooldown on rapid repeated githubWorkspace.sync() calls", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scope-gh-sync-cooldown-"));
+  const store = await ArtifactStore.open(dir);
+  const transport = makeFakeTransport();
+  const sync = new GitHubWorkspaceSync(
+    store.githubWorkspaces,
+    new WorkspaceGitHubClient(transport),
+  );
+  let syncInvocations: string[] = [];
+  store.githubWorkspaces.setHandlers({
+    sync: async (tabId) => {
+      syncInvocations.push(tabId);
+      return sync.sync(tabId);
+    },
+    prDetail: (tabId, nodeId, captured, signal) => sync.prDetail(tabId, nodeId, captured, signal),
+    issueDetail: (tabId, nodeId, signal) => sync.issueDetail(tabId, nodeId, signal),
+  });
+
+  let service: AppCapabilitiesService | undefined;
+  try {
+    const tab1 = await store.createAppTab({ groupId: GROUP_ID, title: "App One" });
+    const tab2 = await store.createAppTab({ groupId: GROUP_ID, title: "App Two" });
+    for (const tab of [tab1, tab2]) {
+      await store.appCapabilities.setGrant({
+        tabId: tab.id,
+        capability: "github-workspace",
+        enabled: true,
+        config: { repository: { owner: "example", name: "project" } },
+      });
+      await store.githubWorkspaces.configureTab(tab.id, {
+        repository: { owner: "example", name: "project" },
+      });
+    }
+
+    const chan1 = "chan-sync-1";
+    const chan2 = "chan-sync-2";
+    const mainFrame: Record<string, unknown> = {
+      frameTreeNodeId: 0,
+      url: "scope://app/index.html",
+      frames: [] as unknown[],
+    };
+    const frame1 = {
+      frameTreeNodeId: 11,
+      name: appFrameName(tab1.id, chan1),
+      url: "about:srcdoc",
+      isDestroyed: () => false,
+      parent: mainFrame,
+    };
+    const frame2 = {
+      frameTreeNodeId: 12,
+      name: appFrameName(tab2.id, chan2),
+      url: "about:srcdoc",
+      isDestroyed: () => false,
+      parent: mainFrame,
+    };
+    mainFrame.frames = [frame1, frame2];
+    const fakeWindow = {
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        send: vi.fn(),
+        on: vi.fn(),
+        once: vi.fn(),
+        removeListener: vi.fn(),
+        mainFrame,
+      },
+    };
+
+    let clock = 100_000;
+    const svc = new AppCapabilitiesService({
+      window: fakeWindow as never,
+      artifacts: store,
+      workspace: async () => ({
+        version: 3,
+        groups: [{ id: GROUP_ID, owner: { kind: "workspace", id: GROUP_ID } }],
+        tabs: [tab1, tab2],
+        selected: tab1.id,
+      }),
+      githubWorkspaceSync: sync,
+      openExternal: async () => {},
+      now: () => clock,
+      githubSyncCooldownMs: 30_000,
+    });
+    service = svc;
+
+    await svc.registerFrame({ tabId: tab1.id, channel: chan1, windowId: "main" });
+    await svc.registerFrame({ tabId: tab2.id, channel: chan2, windowId: "main" });
+
+    // Rapid repeated sync calls on tab1 only invoke GitHub sync once.
+    const first = await svc.invoke({
+      tabId: tab1.id,
+      channel: chan1,
+      capability: "github-workspace",
+      method: "sync",
+      args: {},
+    });
+    expect(first.ok).toBe(true);
+    expect(syncInvocations).toEqual([tab1.id]);
+
+    clock += 1_000;
+    const second = await svc.invoke({
+      tabId: tab1.id,
+      channel: chan1,
+      capability: "github-workspace",
+      method: "sync",
+      args: {},
+    });
+    clock += 5_000;
+    const third = await svc.invoke({
+      tabId: tab1.id,
+      channel: chan1,
+      capability: "github-workspace",
+      method: "sync",
+      args: {},
+    });
+    expect(second.ok).toBe(true);
+    expect(third.ok).toBe(true);
+    expect(syncInvocations).toEqual([tab1.id]);
+    if (first.ok && second.ok) {
+      expect(second.result).toEqual(first.result);
+    }
+
+    // Cooldown is per-tab: tab2 is allowed to sync immediately.
+    const tab2Sync = await svc.invoke({
+      tabId: tab2.id,
+      channel: chan2,
+      capability: "github-workspace",
+      method: "sync",
+      args: {},
+    });
+    expect(tab2Sync.ok).toBe(true);
+    expect(syncInvocations).toEqual([tab1.id, tab2.id]);
+
+    // Activity log clearly records the skipped cooldown calls.
+    const tab1Log = await store.appCapabilities.readLog(tab1.id, 20);
+    const cooldownEntries = tab1Log.filter(
+      (entry) => entry.method === "sync" && entry.detail?.includes("cooldown"),
+    );
+    expect(cooldownEntries).toHaveLength(2);
+
+    // Once the 30s cooldown elapses, tab1 can trigger a fresh sync again.
+    clock += 30_000;
+    const afterCooldown = await svc.invoke({
+      tabId: tab1.id,
+      channel: chan1,
+      capability: "github-workspace",
+      method: "sync",
+      args: {},
+    });
+    expect(afterCooldown.ok).toBe(true);
+    expect(syncInvocations).toEqual([tab1.id, tab2.id, tab1.id]);
+  } finally {
+    service?.dispose();
     sync.cancelPending();
     store.githubWorkspaces.setHandlers(undefined);
     await store.close();
@@ -1421,6 +1692,21 @@ test("Electron app tab enforces github-workspace dependencies, configures repo/b
 
     await frame.getByRole("button", { name: "Sync", exact: true }).click();
     await expect.poll(() => frame.locator("#status").textContent()).toBe("sync:1:1:Delivery Board");
+
+    // Rapid repeated Sync click stays inside the 30s per-tab cooldown and skips spawning gh.
+    const ghCallsAfterFirstSync = fakeGh.readCalls().length;
+    await frame.getByRole("button", { name: "Sync", exact: true }).click();
+    await expect
+      .poll(
+        () =>
+          queryDb<{ detail: string | null }>(
+            fixture.settingsDirectory,
+            "SELECT detail FROM app_capability_log WHERE tab_id = ? AND capability = 'github-workspace' AND method = 'sync' AND detail LIKE '%cooldown%'",
+            tabId,
+          ).length,
+      )
+      .toBe(1);
+    expect(fakeGh.readCalls().length).toBe(ghCallsAfterFirstSync);
 
     // 5. Card chat agent calls github_snapshot, github_pr_detail, github_issue_detail.
     const agentTurns: Record<string, ChatStep[]> = {

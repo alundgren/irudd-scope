@@ -32,6 +32,7 @@ import {
   createDirectChildFrameTracker,
   createFrameNavigationWatcher,
   validateExternalUrl,
+  type BurstRateLimiter,
   type DirectChildFrameTracker,
 } from "./external-links.ts";
 import {
@@ -216,6 +217,7 @@ function summarizeGitHubWorkspaceArgsForLog(method: string, args: unknown): unkn
   return {};
 }
 
+export const GITHUB_SYNC_COOLDOWN_MS = 30_000;
 const EXTERNAL_LINK_BURST_MAX = 5;
 const EXTERNAL_LINK_BURST_WINDOW_MS = 10_000;
 const FAILURE_LOG_BURST_MAX = 20;
@@ -259,6 +261,8 @@ export type AppCapabilitiesServiceDeps = {
   readonly workspace: () => Promise<Workspace>;
   readonly githubWorkspaceSync?: GitHubWorkspaceSync;
   readonly openExternal?: (url: string) => Promise<void>;
+  readonly now?: () => number;
+  readonly githubSyncCooldownMs?: number;
 };
 
 export class AppCapabilitiesService {
@@ -278,6 +282,9 @@ export class AppCapabilitiesService {
     maxBurst: OK_LOG_BURST_MAX,
     windowMs: OK_LOG_BURST_WINDOW_MS,
   });
+  private readonly now: () => number;
+  private readonly githubSyncCooldownMs: number;
+  private readonly githubSyncLimiter: BurstRateLimiter;
   private readonly frameTracker: DirectChildFrameTracker;
   private readonly navWatcher: { dispose: () => void };
   private readonly stopVfsWatch: () => void;
@@ -285,6 +292,12 @@ export class AppCapabilitiesService {
   private readonly openUrl: (url: string) => Promise<void>;
 
   constructor(private readonly deps: AppCapabilitiesServiceDeps) {
+    this.now = deps.now ?? (() => Date.now());
+    this.githubSyncCooldownMs = deps.githubSyncCooldownMs ?? GITHUB_SYNC_COOLDOWN_MS;
+    this.githubSyncLimiter = createBurstRateLimiter({
+      maxBurst: 1,
+      windowMs: this.githubSyncCooldownMs,
+    });
     this.openUrl = deps.openExternal ?? ((url) => shell.openExternal(url));
     this.frameTracker = createDirectChildFrameTracker(deps.window, APP_FRAME_PREFIX);
     this.navWatcher = createFrameNavigationWatcher(deps.window, this.frames, {
@@ -419,6 +432,7 @@ export class AppCapabilitiesService {
       const ghConfig = readAppGitHubWorkspaceConfig(ghGrant.config);
       if (ghGrant.enabled) {
         if (input.capability === "github-workspace") {
+          this.githubSyncLimiter.clear(input.tabId);
           await this.deps.artifacts.githubWorkspaces.configureTab(input.tabId, {
             repository: ghConfig.repository ?? null,
             board: ghConfig.board ?? null,
@@ -434,6 +448,7 @@ export class AppCapabilitiesService {
         input.capability === "github-workspace" ||
         result.disabled.includes("github-workspace")
       ) {
+        this.githubSyncLimiter.clear(input.tabId);
         this.deps.githubWorkspaceSync?.cancelTabs([input.tabId]);
       }
       const logArgs: Record<string, unknown> = {
@@ -618,6 +633,7 @@ export class AppCapabilitiesService {
 
     try {
       let result: unknown;
+      let detail: string | undefined;
       switch (input.method) {
         case "snapshot": {
           const snapshot = await store.snapshotByTab(input.tabId);
@@ -625,6 +641,12 @@ export class AppCapabilitiesService {
           break;
         }
         case "sync": {
+          if (!this.githubSyncLimiter.allow(input.tabId, this.now())) {
+            const snapshot = await store.snapshotByTab(input.tabId);
+            result = toAppGitHubWorkspaceSnapshot(snapshot);
+            detail = `Skipped sync during ${Math.ceil(this.githubSyncCooldownMs / 1000)}s cooldown; returned cached snapshot.`;
+            break;
+          }
           const snapshot = await store.syncTab(input.tabId);
           result = toAppGitHubWorkspaceSnapshot(snapshot);
           break;
@@ -678,6 +700,7 @@ export class AppCapabilitiesService {
         args: loggedArgs,
         durationMs: Date.now() - meta.started,
         status: "ok",
+        ...(detail ? { detail } : {}),
         causeId: meta.causeId,
       });
       return { ok: true, result };
@@ -1242,6 +1265,7 @@ export class AppCapabilitiesService {
       this.openWindows.delete(id);
       this.agentTurns.delete(id);
       this.linkLimiter.clear(id);
+      this.githubSyncLimiter.clear(id);
       this.failureLogLimiter.clear(id);
       for (const cap of CAPABILITIES) {
         this.okLogLimiter.clear(`${id}:${cap.id}`);
@@ -1261,6 +1285,7 @@ export class AppCapabilitiesService {
     this.agentTurns.clear();
     this.confirmations.clear();
     this.linkLimiter.clearAll();
+    this.githubSyncLimiter.clearAll();
     this.failureLogLimiter.clearAll();
     this.okLogLimiter.clearAll();
   }

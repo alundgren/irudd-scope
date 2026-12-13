@@ -428,6 +428,121 @@ describe("@scope/app SDK preview mode and in-frame hash scrolling", () => {
       if (originalParent) Object.defineProperty(window, "parent", originalParent);
     }
   });
+
+  test("ignores a slow githubWorkspace.snapshot() reply older than latestGitHubGeneration", async () => {
+    vi.resetModules();
+    const channelMeta = document.createElement("meta");
+    channelMeta.name = "scope-channel";
+    channelMeta.content = "live-chan";
+    const grantsScript = document.createElement("script");
+    grantsScript.id = "scope-capabilities-init";
+    grantsScript.type = "application/json";
+    grantsScript.textContent = JSON.stringify({ "github-workspace": true });
+    document.head.append(channelMeta, grantsScript);
+
+    const posted: Record<string, unknown>[] = [];
+    const fakeParent = {
+      postMessage: (msg: Record<string, unknown>) => posted.push(msg),
+    };
+    const originalParent = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", {
+      configurable: true,
+      value: fakeParent,
+    });
+
+    try {
+      const sdk = await import("../../apps/desktop/src/capabilities/app-sdk.ts");
+      expect(sdk.isPreview).toBe(false);
+
+      const seenGenerations: number[] = [];
+      const stop = sdk.githubWorkspace.watch((snap) => seenGenerations.push(snap.generation));
+
+      // watch() automatically requests an initial snapshot(); also start an explicit slow snapshot().
+      const slowCall = sdk.githubWorkspace.snapshot();
+      const snapshotCalls = posted.filter(
+        (msg) =>
+          msg.type === "scope:capability-call" &&
+          msg.capability === "github-workspace" &&
+          msg.method === "snapshot",
+      );
+      expect(snapshotCalls.length).toBeGreaterThanOrEqual(2);
+      const slowCallId = String(snapshotCalls[snapshotCalls.length - 1]!.id);
+
+      const makeSnap = (generation: number) => ({
+        preview: false as const,
+        generation,
+        repository: { owner: "example", name: "project" },
+        boardRef: null,
+        viewer: "octocat",
+        sync: {
+          state: "idle" as const,
+          lastAttemptAt: null,
+          lastSuccessAt: null,
+          nextPollAt: null,
+          backoffUntil: null,
+          error: null,
+        },
+        milestones: [],
+        issues: [],
+        pullRequests: [],
+        board: null,
+        transitions: [],
+      });
+
+      // Newer snapshot (generation 2) arrives over push channel before slow snapshot() resolves.
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: fakeParent as unknown as MessageEventSource,
+          data: {
+            type: "scope:github-workspace-snapshot",
+            channel: "live-chan",
+            snapshot: makeSnap(2),
+          },
+        }),
+      );
+      expect(seenGenerations).toEqual([2]);
+
+      // Now the slow snapshot() reply arrives with stale generation 1.
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: fakeParent as unknown as MessageEventSource,
+          data: {
+            type: "scope:capability-result",
+            channel: "live-chan",
+            id: slowCallId,
+            ok: true,
+            result: makeSnap(1),
+          },
+        }),
+      );
+
+      const resolved = await slowCall;
+      expect(resolved.generation).toBe(2);
+      expect(seenGenerations).toEqual([2]);
+
+      // Resolve the initial auto-snapshot call cleanly too with stale generation 1.
+      const autoCallId = String(snapshotCalls[0]!.id);
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: fakeParent as unknown as MessageEventSource,
+          data: {
+            type: "scope:capability-result",
+            channel: "live-chan",
+            id: autoCallId,
+            ok: true,
+            result: makeSnap(1),
+          },
+        }),
+      );
+      await settle();
+      expect(seenGenerations).toEqual([2]);
+      stop();
+    } finally {
+      channelMeta.remove();
+      grantsScript.remove();
+      if (originalParent) Object.defineProperty(window, "parent", originalParent);
+    }
+  });
 });
 
 describe("useAppCapabilitiesHost confirmation queue", () => {

@@ -39,24 +39,42 @@ function utf8Bytes(text: string): number {
   return Buffer.byteLength(text, "utf8");
 }
 
-function truncateUtf8(text: string, maxBytes: number): { value: string; truncated: boolean } {
-  if (maxBytes <= 0) return { value: "", truncated: text.length > 0 };
-  if (utf8Bytes(text) <= maxBytes) return { value: text, truncated: false };
+function jsonUtf8Bytes(value: unknown): number {
+  return utf8Bytes(JSON.stringify(value));
+}
+
+function safeSliceEnd(text: string, end: number): number {
+  if (end > 0 && end < text.length) {
+    const prev = text.charCodeAt(end - 1);
+    const next = text.charCodeAt(end);
+    if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      return end - 1;
+    }
+  }
+  return end;
+}
+
+/**
+ * Truncates `text` so that its JSON-encoded representation (including surrounding quotes
+ * and escape sequences such as `\u0001`) fits within `maxJsonBytes` UTF-8 bytes.
+ */
+function truncateJsonUtf8(
+  text: string,
+  maxJsonBytes: number,
+): { value: string; truncated: boolean } {
+  if (maxJsonBytes < 2) return { value: "", truncated: text.length > 0 };
+  if (jsonUtf8Bytes(text) <= maxJsonBytes) return { value: text, truncated: false };
   const suffix = "…";
-  const budget = Math.max(0, maxBytes - utf8Bytes(suffix));
+  if (jsonUtf8Bytes(suffix) > maxJsonBytes) return { value: "", truncated: text.length > 0 };
   let lo = 0;
   let hi = text.length;
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    if (utf8Bytes(text.slice(0, mid)) <= budget) lo = mid;
+    const end = safeSliceEnd(text, mid);
+    if (jsonUtf8Bytes(`${text.slice(0, end)}${suffix}`) <= maxJsonBytes) lo = mid;
     else hi = mid - 1;
   }
-  let end = lo;
-  if (end > 0) {
-    const code = text.charCodeAt(end - 1);
-    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
-  }
-  return { value: `${text.slice(0, end)}${suffix}`, truncated: true };
+  return { value: `${text.slice(0, safeSliceEnd(text, lo))}${suffix}`, truncated: true };
 }
 
 function matchesFilter(
@@ -319,7 +337,7 @@ export function formatBoundedPrDetail(
   includeDiff = true,
 ): string {
   let truncated = false;
-  const bodyCap = truncateUtf8(detail.body, 12 * 1024);
+  const bodyCap = truncateJsonUtf8(detail.body, 12 * 1024);
   if (bodyCap.truncated) truncated = true;
 
   const files: WorkspacePullRequestDetail["files"][number][] = [];
@@ -349,7 +367,7 @@ export function formatBoundedPrDetail(
   }
 
   for (const review of detail.reviews) {
-    const reviewBody = truncateUtf8(review.body, 2048);
+    const reviewBody = truncateJsonUtf8(review.body, 2048);
     if (reviewBody.truncated) truncated = true;
     const compact = {
       id: review.id,
@@ -369,36 +387,43 @@ export function formatBoundedPrDetail(
   }
 
   if (includeDiff) {
-    const overhead = utf8Bytes(JSON.stringify({ ...payload, diff: "", truncated: true })) + 256;
-    const remainingForDiff = Math.max(0, MAX_GITHUB_TOOL_OUTPUT_BYTES - overhead);
-    // JSON escaping of newlines/quotes can expand raw diff length, so fit on serialized bytes.
-    let diffSlice = truncateUtf8(detail.diff, remainingForDiff);
-    while (
-      diffSlice.value.length > 0 &&
-      utf8Bytes(
-        JSON.stringify({
-          ...payload,
-          diff: diffSlice.value,
-          ...(truncated || diffSlice.truncated ? { truncated: true } : {}),
-        }),
-      ) >
-        MAX_GITHUB_TOOL_OUTPUT_BYTES - 128
-    ) {
-      const nextBudget = Math.floor(utf8Bytes(diffSlice.value) * 0.75);
-      diffSlice = truncateUtf8(detail.diff, nextBudget);
-    }
+    const emptyDiffBytes = utf8Bytes(JSON.stringify({ ...payload, diff: "", truncated: true }));
+    // Subtract 2 for the empty `""` already counted so `truncateJsonUtf8` budgets the full JSON string.
+    const diffJsonBudget = Math.max(2, MAX_GITHUB_TOOL_OUTPUT_BYTES - (emptyDiffBytes - 2));
+    const diffSlice = truncateJsonUtf8(detail.diff, diffJsonBudget);
     if (diffSlice.truncated) truncated = true;
     payload.diff = diffSlice.value;
   }
 
   if (truncated) payload.truncated = true;
-  return JSON.stringify(payload);
+  const serialized = JSON.stringify(payload);
+  if (utf8Bytes(serialized) <= MAX_GITHUB_TOOL_OUTPUT_BYTES) return serialized;
+
+  const fallback = {
+    nodeId: truncateJsonUtf8(nodeId, 512).value,
+    headOid: truncateJsonUtf8(detail.headOid, 256).value,
+    fetchedAt: truncateJsonUtf8(detail.fetchedAt, 128).value,
+    body: "",
+    totalFiles: detail.files.length,
+    files: [],
+    totalReviews: detail.reviews.length,
+    reviews: [],
+    ...(includeDiff ? { diff: "" } : {}),
+    truncated: true,
+    note: "Pull request detail exceeded 64 KiB and was truncated.",
+  };
+  const fallbackOverhead = utf8Bytes(JSON.stringify(fallback)) - 2;
+  fallback.body = truncateJsonUtf8(
+    detail.body,
+    Math.max(2, MAX_GITHUB_TOOL_OUTPUT_BYTES - fallbackOverhead),
+  ).value;
+  return JSON.stringify(fallback);
 }
 
 /** Formats issue detail JSON strictly bounded to `MAX_GITHUB_TOOL_OUTPUT_BYTES` (64 KiB). */
 export function formatBoundedIssueDetail(detail: WorkspaceIssueDetail): string {
   let truncated = false;
-  const bodyCap = truncateUtf8(detail.body, 20 * 1024);
+  const bodyCap = truncateJsonUtf8(detail.body, 20 * 1024);
   if (bodyCap.truncated) truncated = true;
 
   const comments: Record<string, unknown>[] = [];
@@ -417,7 +442,7 @@ export function formatBoundedIssueDetail(detail: WorkspaceIssueDetail): string {
   let usedBytes = utf8Bytes(JSON.stringify(payload));
 
   for (const comment of detail.comments) {
-    const commentBody = truncateUtf8(comment.body, 4096);
+    const commentBody = truncateJsonUtf8(comment.body, 4096);
     if (commentBody.truncated) truncated = true;
     const compact = {
       id: comment.id,
@@ -445,7 +470,26 @@ export function formatBoundedIssueDetail(detail: WorkspaceIssueDetail): string {
   }
 
   if (truncated) payload.truncated = true;
-  return JSON.stringify(payload);
+  const serialized = JSON.stringify(payload);
+  if (utf8Bytes(serialized) <= MAX_GITHUB_TOOL_OUTPUT_BYTES) return serialized;
+
+  const fallback = {
+    nodeId: truncateJsonUtf8(detail.nodeId, 512).value,
+    fetchedAt: truncateJsonUtf8(detail.fetchedAt, 128).value,
+    body: "",
+    totalComments: detail.comments.length,
+    comments: [],
+    totalTimeline: detail.timeline.length,
+    timeline: [],
+    truncated: true,
+    note: "Issue detail exceeded 64 KiB and was truncated.",
+  };
+  const fallbackOverhead = utf8Bytes(JSON.stringify(fallback)) - 2;
+  fallback.body = truncateJsonUtf8(
+    detail.body,
+    Math.max(2, MAX_GITHUB_TOOL_OUTPUT_BYTES - fallbackOverhead),
+  ).value;
+  return JSON.stringify(fallback);
 }
 
 function parseInput<T extends z.ZodRawShape>(

@@ -165,16 +165,13 @@ const githubWatchers = new Set<(snapshot: AppGitHubWorkspaceSnapshot) => void>()
 let latestGitHubSnapshot: AppGitHubWorkspaceSnapshot | null = null;
 let latestGitHubGeneration = -1;
 
-function deliverGitHubSnapshot(
-  raw: AppGitHubWorkspaceSnapshot,
-  fromCall = false,
-): AppGitHubWorkspaceSnapshot {
+function deliverGitHubSnapshot(raw: AppGitHubWorkspaceSnapshot): AppGitHubWorkspaceSnapshot {
   const frozen = deepFreeze(raw);
-  if (!fromCall && frozen.generation < latestGitHubGeneration) {
+  if (frozen.generation < latestGitHubGeneration) {
     return latestGitHubSnapshot ?? frozen;
   }
   const changed = latestGitHubSnapshot === null || frozen.generation !== latestGitHubGeneration;
-  latestGitHubGeneration = Math.max(latestGitHubGeneration, frozen.generation);
+  latestGitHubGeneration = frozen.generation;
   latestGitHubSnapshot = frozen;
   if (changed) {
     for (const watcher of githubWatchers) {
@@ -592,7 +589,7 @@ export const githubWorkspace = Object.freeze({
       "snapshot",
       {},
     );
-    return deliverGitHubSnapshot(res, true);
+    return deliverGitHubSnapshot(res);
   },
   watch(listener: (snapshot: AppGitHubWorkspaceSnapshot) => void): () => void {
     if (isPreview) {
@@ -620,7 +617,7 @@ export const githubWorkspace = Object.freeze({
   async sync(): Promise<AppGitHubWorkspaceSnapshot> {
     if (isPreview) throw new Error(PREVIEW_GITHUB_ERROR);
     const res = await callCapability<AppGitHubWorkspaceSnapshot>("github-workspace", "sync", {});
-    return deliverGitHubSnapshot(res, true);
+    return deliverGitHubSnapshot(res);
   },
   async prDetail(
     nodeId: string,
