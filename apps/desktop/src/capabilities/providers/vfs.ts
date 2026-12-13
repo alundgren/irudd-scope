@@ -1,6 +1,7 @@
 import type { BrowserWindow } from "electron";
 import type { ArtifactStore } from "../../library/store.ts";
 import type { Workspace } from "../../workspace/contract.ts";
+import { sendAppEvent } from "../app-events.ts";
 import { checkAppVfsPauseReason } from "../app-state.ts";
 import type { InvokeAppCapabilityRequest, InvokeAppCapabilityResult } from "../contract.ts";
 import type { CapabilityInvokeMeta, CapabilityLogInput, CapabilityProvider } from "../provider.ts";
@@ -17,12 +18,10 @@ export type VfsProviderDeps = {
 
 export function createVfsProvider(deps: VfsProviderDeps): CapabilityProvider {
   const stopVfsWatch = deps.artifacts.appVfs.onAnyChange((tabId, event) => {
-    if (deps.window.isDestroyed()) return;
-    deps.window.webContents.send("scope:app-vfs-changed", { tabId, event });
+    sendAppEvent(deps.window, { type: "vfs-changed", tabId, event });
   });
   const stopVfsDeletedWatch = deps.artifacts.appVfs.onAnyDeleted((tabId) => {
-    if (deps.window.isDestroyed()) return;
-    deps.window.webContents.send("scope:app-vfs-deleted-changed", { tabId });
+    sendAppEvent(deps.window, { type: "vfs-deleted-changed", tabId });
   });
 
   return {

@@ -31,6 +31,7 @@ import {
   type AppRuntimeError,
   type AppUiSnapshotItem,
 } from "./debug-console-model.ts";
+import { appIpc, hasAppBridge } from "./ipc-client.ts";
 
 const RUNTIME_ERROR_LIMIT = 100;
 const SNAPSHOT_TIMEOUT_MS = 5_000;
@@ -241,11 +242,13 @@ export function useAppCapabilitiesHost({
 
   const clearDriveTrace = useCallback(() => {
     setDriveTrace([]);
-    void window.scope.clearAppDriveTrace?.(tabId).catch(() => {});
+    if (!hasAppBridge()) return;
+    void appIpc.clearDriveTrace(tabId).catch(() => {});
   }, [tabId]);
 
   const stopDrive = useCallback(() => {
-    void window.scope.stopAppDrive?.(tabId).catch(() => {});
+    if (!hasAppBridge()) return;
+    void appIpc.stopDrive(tabId).catch(() => {});
   }, [tabId]);
 
   const resolveDriveConfirmation = useCallback(
@@ -259,9 +262,9 @@ export function useAppCapabilitiesHost({
       ];
       driveConfirmationsRef.current = nextQueue;
       setDriveConfirmations(nextQueue);
-      if (nextQueue.length === 0) {
-        void window.scope
-          .setAppDriveConfirmState?.({
+      if (nextQueue.length === 0 && hasAppBridge()) {
+        void appIpc
+          .setDriveConfirmState({
             tabId,
             driveId: prompt.driveId,
             channel: prompt.channel,
@@ -300,16 +303,16 @@ export function useAppCapabilitiesHost({
   const ensureRegistered = useCallback(
     (entry: FrameEntry): Promise<void> => {
       if (entry.registration) return entry.registration;
-      const promise = window.scope
-        .registerAppFrame({
+      const promise = appIpc
+        .registerFrame({
           tabId,
           channel: entry.channel,
           windowId: entry.windowId,
         })
         .then(() => {
           if (entry.latestWebMcpTools) {
-            return window.scope
-              .reportAppWebMcpTools?.({
+            return appIpc
+              .reportWebMcpTools({
                 tabId,
                 channel: entry.channel,
                 uiTools: entry.latestWebMcpTools.uiTools,
@@ -332,9 +335,11 @@ export function useAppCapabilitiesHost({
     if (current.length === 0) return;
     for (const win of current) {
       framesRef.current.delete(win.id);
-      void window.scope
-        .unregisterAppFrame({ tabId, channel: win.channel, windowId: win.id })
-        .catch(() => {});
+      if (hasAppBridge()) {
+        void appIpc
+          .unregisterFrame({ tabId, channel: win.channel, windowId: win.id })
+          .catch(() => {});
+      }
     }
     setWindows([]);
   }, [tabId]);
@@ -372,156 +377,167 @@ export function useAppCapabilitiesHost({
 
   useEffect(() => {
     let active = true;
-    void window.scope
-      .appCapabilities(tabId)
-      .then((initial) => {
-        if (active) applySnapshot(initial);
-      })
-      .catch(() => {});
-    const unsubscribe = window.scope.onAppCapabilitiesChanged((event) => {
-      if (event.tabId === tabId) applySnapshot(event.snapshot);
-    });
-    const unsubscribeVfs = window.scope.onAppVfsChanged((payload) => {
-      if (payload.tabId !== tabId) return;
-      if (!snapshotRef.current?.grants.vfs.enabled) return;
-      for (const entry of framesRef.current.values()) {
-        entry.element?.contentWindow?.postMessage(
-          { type: "scope:vfs-change", channel: entry.channel, event: payload.event },
-          "*",
-        );
-      }
-    });
-    const unsubscribeGitHub = window.scope.onAppGitHubWorkspaceChanged?.((payload) => {
-      if (payload.tabId !== tabId) return;
-      if (!snapshotRef.current?.grants["github-workspace"].enabled) return;
-      for (const entry of framesRef.current.values()) {
-        entry.element?.contentWindow?.postMessage(
-          {
-            type: "scope:github-workspace-snapshot",
-            channel: entry.channel,
-            snapshot: payload.snapshot,
-          },
-          "*",
-        );
-      }
-    });
-    const unsubscribeDriveState = window.scope.onAppDriveState?.((payload) => {
-      if (payload.tabId !== tabId) return;
-      activeDriveRef.current = payload.active;
-      setActiveDrive(payload.active);
-      if (payload.active === null && driveConfirmationsRef.current.length > 0) {
-        driveConfirmationsRef.current = [];
-        setDriveConfirmations([]);
-      }
-    });
-    const unsubscribeDriveCommand = window.scope.onAppDriveCommand?.((payload) => {
-      if (payload.tabId !== tabId) return;
-      const entry = framesRef.current.get(payload.windowId);
-      const targetWindow = entry?.element?.contentWindow;
-      if (!entry || entry.channel !== payload.channel || !targetWindow) {
-        void window.scope
-          .sendAppDriveResult?.({
-            tabId,
-            driveId: payload.driveId,
-            channel: payload.channel,
-            ok: false,
-            error: "The target app frame is not currently mounted.",
-          })
-          .catch(() => {});
-        return;
-      }
-      targetWindow.postMessage(
-        {
-          type: "scope:drive-run",
-          channel: entry.channel,
-          driveId: payload.driveId,
-          causeId: payload.causeId,
-          action: payload.action,
-          ...(payload.screen !== undefined ? { screen: payload.screen } : {}),
-          ...(payload.steps !== undefined ? { steps: payload.steps } : {}),
-          ...(payload.query !== undefined ? { query: payload.query } : {}),
-          ...(payload.tool !== undefined ? { tool: payload.tool } : {}),
-          ...(payload.args !== undefined ? { args: payload.args } : {}),
-        },
-        "*",
-      );
-    });
-    const unsubscribeDriveAbort = window.scope.onAppDriveAbort?.((payload) => {
-      if (payload.tabId !== tabId) return;
-      const entry = framesRef.current.get(payload.windowId);
-      if (entry && entry.channel === payload.channel) {
-        entry.element?.contentWindow?.postMessage(
-          { type: "scope:drive-abort", channel: entry.channel, driveId: payload.driveId },
-          "*",
-        );
-      }
-      const remainingDriveConfirms = driveConfirmationsRef.current.filter(
-        (item) => item.driveId !== payload.driveId,
-      );
-      if (remainingDriveConfirms.length !== driveConfirmationsRef.current.length) {
-        driveConfirmationsRef.current = remainingDriveConfirms;
-        setDriveConfirmations(remainingDriveConfirms);
-      }
-      const abortedCauseId =
-        activeDriveRef.current?.driveId === payload.driveId ? activeDriveRef.current.causeId : null;
-      if (abortedCauseId) {
-        const keep: ConfirmationPrompt[] = [];
-        const cancelled: ConfirmationPrompt[] = [];
-        for (const item of confirmationsRef.current) {
-          if (item.causeId === abortedCauseId) cancelled.push(item);
-          else keep.push(item);
-        }
-        if (cancelled.length > 0) {
-          confirmationsRef.current = keep;
-          setConfirmations(keep);
-          for (const item of cancelled) {
-            item.resolve({ ok: false, denied: true, error: "Stopped by person." });
+    if (hasAppBridge()) {
+      void appIpc
+        .readCapabilities(tabId)
+        .then((initial) => {
+          if (active) applySnapshot(initial);
+        })
+        .catch(() => {});
+      void appIpc
+        .readDriveTrace(tabId)
+        .then((initial) => {
+          if (active && Array.isArray(initial)) {
+            setDriveTrace((prev) => mergeDriveTraceEntries(prev, initial));
           }
+        })
+        .catch(() => {});
+    }
+    const unsubscribe = appIpc.subscribeEvents((event) => {
+      switch (event.type) {
+        case "capabilities-changed": {
+          if (event.tabId === tabId) applySnapshot(event.snapshot);
+          return;
         }
-      }
-    });
-    const unsubscribeDriveTrace = window.scope.onAppDriveTrace?.((entry) => {
-      if (entry.tabId !== tabId) return;
-      setDriveTrace((prev) => mergeDriveTraceEntries(prev, [entry]));
-      if (entry.status !== "running") {
-        setDriveCompleteVersion((version) => version + 1);
-      }
-    });
-    const unsubscribeAiEvent = window.scope.onAppAiEvent?.((envelope) => {
-      if (envelope.tabId !== tabId) return;
-      for (const entry of framesRef.current.values()) {
-        if (entry.channel === envelope.channel) {
-          entry.element?.contentWindow?.postMessage(
+        case "vfs-changed": {
+          if (event.tabId !== tabId) return;
+          if (!snapshotRef.current?.grants.vfs.enabled) return;
+          for (const entry of framesRef.current.values()) {
+            entry.element?.contentWindow?.postMessage(
+              { type: "scope:vfs-change", channel: entry.channel, event: event.event },
+              "*",
+            );
+          }
+          return;
+        }
+        case "github-workspace-changed": {
+          if (event.tabId !== tabId) return;
+          if (!snapshotRef.current?.grants["github-workspace"].enabled) return;
+          for (const entry of framesRef.current.values()) {
+            entry.element?.contentWindow?.postMessage(
+              {
+                type: "scope:github-workspace-snapshot",
+                channel: entry.channel,
+                snapshot: event.snapshot,
+              },
+              "*",
+            );
+          }
+          return;
+        }
+        case "drive-state": {
+          if (event.tabId !== tabId) return;
+          activeDriveRef.current = event.active;
+          setActiveDrive(event.active);
+          if (event.active === null && driveConfirmationsRef.current.length > 0) {
+            driveConfirmationsRef.current = [];
+            setDriveConfirmations([]);
+          }
+          return;
+        }
+        case "drive-command": {
+          if (event.tabId !== tabId) return;
+          const entry = framesRef.current.get(event.windowId);
+          const targetWindow = entry?.element?.contentWindow;
+          if (!entry || entry.channel !== event.channel || !targetWindow) {
+            if (hasAppBridge()) {
+              void appIpc
+                .sendDriveResult({
+                  tabId,
+                  driveId: event.driveId,
+                  channel: event.channel,
+                  ok: false,
+                  error: "The target app frame is not currently mounted.",
+                })
+                .catch(() => {});
+            }
+            return;
+          }
+          targetWindow.postMessage(
             {
-              type: "scope:ai-event",
+              type: "scope:drive-run",
               channel: entry.channel,
-              runId: envelope.runId,
-              event: envelope.event,
+              driveId: event.driveId,
+              causeId: event.causeId,
+              action: event.action,
+              ...(event.screen !== undefined ? { screen: event.screen } : {}),
+              ...(event.steps !== undefined ? { steps: event.steps } : {}),
+              ...(event.query !== undefined ? { query: event.query } : {}),
+              ...(event.tool !== undefined ? { tool: event.tool } : {}),
+              ...(event.args !== undefined ? { args: event.args } : {}),
             },
             "*",
           );
-          break;
+          return;
+        }
+        case "drive-abort": {
+          if (event.tabId !== tabId) return;
+          const entry = framesRef.current.get(event.windowId);
+          if (entry && entry.channel === event.channel) {
+            entry.element?.contentWindow?.postMessage(
+              { type: "scope:drive-abort", channel: entry.channel, driveId: event.driveId },
+              "*",
+            );
+          }
+          const remainingDriveConfirms = driveConfirmationsRef.current.filter(
+            (item) => item.driveId !== event.driveId,
+          );
+          if (remainingDriveConfirms.length !== driveConfirmationsRef.current.length) {
+            driveConfirmationsRef.current = remainingDriveConfirms;
+            setDriveConfirmations(remainingDriveConfirms);
+          }
+          const abortedCauseId =
+            activeDriveRef.current?.driveId === event.driveId
+              ? activeDriveRef.current.causeId
+              : null;
+          if (abortedCauseId) {
+            const keep: ConfirmationPrompt[] = [];
+            const cancelled: ConfirmationPrompt[] = [];
+            for (const item of confirmationsRef.current) {
+              if (item.causeId === abortedCauseId) cancelled.push(item);
+              else keep.push(item);
+            }
+            if (cancelled.length > 0) {
+              confirmationsRef.current = keep;
+              setConfirmations(keep);
+              for (const item of cancelled) {
+                item.resolve({ ok: false, denied: true, error: "Stopped by person." });
+              }
+            }
+          }
+          return;
+        }
+        case "drive-trace": {
+          if (event.entry.tabId !== tabId) return;
+          setDriveTrace((prev) => mergeDriveTraceEntries(prev, [event.entry]));
+          if (event.entry.status !== "running") {
+            setDriveCompleteVersion((version) => version + 1);
+          }
+          return;
+        }
+        case "ai-stream": {
+          if (event.tabId !== tabId) return;
+          for (const entry of framesRef.current.values()) {
+            if (entry.channel === event.channel) {
+              entry.element?.contentWindow?.postMessage(
+                {
+                  type: "scope:ai-event",
+                  channel: entry.channel,
+                  runId: event.runId,
+                  event: event.event,
+                },
+                "*",
+              );
+              break;
+            }
+          }
+          return;
         }
       }
     });
-    void window.scope
-      .appDriveTrace?.(tabId)
-      .then((initial) => {
-        if (active && Array.isArray(initial)) {
-          setDriveTrace((prev) => mergeDriveTraceEntries(prev, initial));
-        }
-      })
-      .catch(() => {});
     return () => {
       active = false;
       unsubscribe();
-      unsubscribeVfs();
-      unsubscribeGitHub?.();
-      unsubscribeDriveState?.();
-      unsubscribeDriveCommand?.();
-      unsubscribeDriveAbort?.();
-      unsubscribeDriveTrace?.();
-      unsubscribeAiEvent?.();
     };
   }, [tabId, applySnapshot]);
 
@@ -546,7 +562,9 @@ export function useAppCapabilitiesHost({
         pending.reject(new Error("App frame reloaded."));
       }
       pendingSnapshotsRef.current.clear();
-      void window.scope.unregisterAppFrame({ tabId, channel: mainChannel }).catch(() => {});
+      if (hasAppBridge()) {
+        void appIpc.unregisterFrame({ tabId, channel: mainChannel }).catch(() => {});
+      }
     };
   }, [tabId, mainChannel, mainFrame, mainFrameMounted, closeAllWindows]);
 
@@ -613,9 +631,11 @@ export function useAppCapabilitiesHost({
       framesRef.current.delete(windowId);
       if (entry) {
         setLinkPreviewState((prev) => (prev?.channel === entry.channel ? null : prev));
-        void window.scope
-          .unregisterAppFrame({ tabId, channel: entry.channel, windowId: entry.windowId })
-          .catch(() => {});
+        if (hasAppBridge()) {
+          void appIpc
+            .unregisterFrame({ tabId, channel: entry.channel, windowId: entry.windowId })
+            .catch(() => {});
+        }
       }
       setWindows((prev) => prev.filter((item) => item.id !== windowId));
     },
@@ -634,7 +654,7 @@ export function useAppCapabilitiesHost({
       confirmationsRef.current = nextQueue;
       setConfirmations(nextQueue);
       try {
-        const finalResult = await window.scope.confirmAppCapability({
+        const finalResult = await appIpc.confirmCapability({
           tabId,
           token: activePrompt.token,
           allow,
@@ -701,7 +721,7 @@ export function useAppCapabilitiesHost({
       await ensureRegistered(entry);
       let response: InvokeAppCapabilityResult;
       try {
-        response = await window.scope.invokeAppCapability({
+        response = await appIpc.invokeCapability({
           tabId,
           channel: entry.channel,
           capability,
@@ -840,7 +860,7 @@ export function useAppCapabilitiesHost({
         entry.latestWebMcpTools = { uiTools, appTools };
         void ensureRegistered(entry)
           .then(() =>
-            window.scope.reportAppWebMcpTools?.({
+            appIpc.reportWebMcpTools({
               tabId,
               channel: entry.channel,
               uiTools,
@@ -853,22 +873,24 @@ export function useAppCapabilitiesHost({
       if (data.type === "scope:drive-result" && typeof data.driveId === "string") {
         const ok = Boolean(data.ok);
         const boundedResult = ok ? boundDriveResultValue(data.result) : undefined;
-        void window.scope
-          .sendAppDriveResult?.({
-            tabId,
-            driveId: data.driveId,
-            channel: entry.channel,
-            ok,
-            ...(ok
-              ? { result: boundedResult }
-              : {
-                  error:
-                    typeof data.error === "string"
-                      ? data.error.slice(0, 2000)
-                      : "Live drive failed.",
-                }),
-          })
-          .catch(() => {});
+        if (hasAppBridge()) {
+          void appIpc
+            .sendDriveResult({
+              tabId,
+              driveId: data.driveId,
+              channel: entry.channel,
+              ok,
+              ...(ok
+                ? { result: boundedResult }
+                : {
+                    error:
+                      typeof data.error === "string"
+                        ? data.error.slice(0, 2000)
+                        : "Live drive failed.",
+                  }),
+            })
+            .catch(() => {});
+        }
         return;
       }
       if (
@@ -918,9 +940,9 @@ export function useAppCapabilitiesHost({
         const nextQueue = [...driveConfirmationsRef.current, prompt];
         driveConfirmationsRef.current = nextQueue;
         setDriveConfirmations(nextQueue);
-        if (wasEmpty) {
-          void window.scope
-            .setAppDriveConfirmState?.({
+        if (wasEmpty && hasAppBridge()) {
+          void appIpc
+            .setDriveConfirmState({
               tabId,
               driveId: active.driveId,
               channel: entry.channel,
@@ -938,9 +960,9 @@ export function useAppCapabilitiesHost({
         const nextQueue = driveConfirmationsRef.current.filter((item) => item.id !== data.id);
         driveConfirmationsRef.current = nextQueue;
         setDriveConfirmations(nextQueue);
-        if (nextQueue.length === 0) {
-          void window.scope
-            .setAppDriveConfirmState?.({
+        if (nextQueue.length === 0 && hasAppBridge()) {
+          void appIpc
+            .setDriveConfirmState({
               tabId,
               driveId: removed.driveId,
               channel: removed.channel,
@@ -951,13 +973,15 @@ export function useAppCapabilitiesHost({
         return;
       }
       if (data.type === "scope:ai-abort" && typeof data.runId === "string") {
-        void window.scope
-          .abortAppAiRun?.({
-            tabId,
-            channel: entry.channel,
-            runId: data.runId,
-          })
-          .catch(() => {});
+        if (hasAppBridge()) {
+          void appIpc
+            .abortAiRun({
+              tabId,
+              channel: entry.channel,
+              runId: data.runId,
+            })
+            .catch(() => {});
+        }
         return;
       }
       if (

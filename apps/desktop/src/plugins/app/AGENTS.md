@@ -8,27 +8,29 @@ and chat working folder when emptied or expired.
 
 - `contract.ts` defines `AppTabState` (`cardId`, `mode: "edit" | "use"`, optional `viewport`),
   `appTabContract`, `CreateAppRequest`, and `PromotePrototypeRequest`.
-- `main.ts` registers `scope:create-app`, `scope:promote-prototype-to-app`, the capability
-  IPC handlers, `ai` run abort and active-tab tracking handlers (`scope:app-ai-abort`,
-  `scope:app-set-active-tab`), live WebMCP/drive IPC handlers (`scope:app-webmcp-tools`,
-  `scope:app-drive-result`, `scope:app-drive-confirm-state`, `scope:app-drive-stop`,
-  `scope:app-drive-trace-read`, `scope:app-drive-trace-clear`), the person-only VFS IPC handlers (`scope:app-vfs-snapshot`,
-  `scope:app-vfs-recent-deletes`, `scope:app-vfs-read`, `scope:app-vfs-history`,
-  `scope:app-vfs-apply`, `scope:app-vfs-export`), and the migration, checkpoint, and staging-copy
-  IPC handlers (`scope:app-migration-status`, `scope:app-migration-run`,
-  `scope:app-migration-restore-checkpoint`, `scope:app-migration-delete-checkpoint`,
-  `scope:app-migration-revert-code`, `scope:app-migration-staging-start`,
-  `scope:app-migration-staging-read`, `scope:app-migration-staging-apply`,
-  `scope:app-migration-staging-discard`) backed by `../../capabilities/service.ts`,
+- `main.ts` registers `scope:create-app`, `scope:promote-prototype-to-app`,
+  `scope:app-capability-invoke` (kept separate for untrusted app frame capability calls with
+  synchronous slot reservation before `await`), and `scope:app-command` (decoded through the
+  typed `AppCommand` Effect Schema discriminated union covering capabilities read/set/log/confirm,
+  frame registration, active-tab tracking, person-only VFS operations, migration/checkpoint/staging
+  actions, WebMCP tool reporting, live-drive results/confirm state/stop/trace, and AI run abort).
+  Main pushes app updates to the renderer through one `scope:app-event` channel (`AppEvent` union).
+  All handlers are backed by `../../capabilities/service.ts`,
   `../../capabilities/migrations/service.ts`, `library/app-capability-store.ts`,
   `library/app-vfs-store.ts`, and `library/app-migration-store.ts`.
+- `ipc-client.ts` wraps `window.scope.app.{command, onEvent, invokeCapability}` in typed helpers
+  for renderer components under `plugins/app/`.
 - `view.tsx`, `toolbar.tsx`, `capabilities-popover.tsx`, `migration-banner.tsx`,
   `debug-console.tsx`, `console-activity-tab.tsx`, `console-files-tab.tsx`, `console-ui-tab.tsx`,
-  `debug-console-model.ts`, and `frame-host.ts` import shared record hooks, prototype HTML
-  assembly, sandbox/CSP constants, frame reporting, `ChatSlot`, `renderer/file-views.tsx`, and
-  shared capability/window components from `../../canvas-records/`, `../../prototype/`,
-  `../../card-chat/`, `../../renderer/`, and `../../capabilities/` — never from `../canvas/`,
-  `../folder/`, `../github-workspace/`, or `../pull-requests/`.
+  `debug-console-model.ts`, `ipc-client.ts`, and `frame-host.ts` import shared record hooks,
+  prototype HTML assembly, sandbox/CSP constants, frame reporting, `ChatSlot`,
+  `renderer/file-views.tsx`, and shared capability/window components from `../../canvas-records/`,
+  `../../prototype/`, `../../card-chat/`, `../../renderer/`, and `../../capabilities/` — never
+  from `../canvas/`, `../folder/`, `../github-workspace/`, or `../pull-requests/`.
+- `view.tsx` registers its `Cmd+K` Current tab commands (`Edit app` / `Use app`, `App capabilities`,
+  and `Open Console` / `Close Console`) through `TabContext.setTabCommands` (omitting capabilities
+  and console while in fullscreen View/Present mode, and switching Use to Edit before opening
+  Capabilities).
 - The collapsible Debug Console docks at the bottom of the left app column (clear of `ChatSlot`),
   toggles from the Edit-mode toolbar or `Cmd+K` (`Open Console` / `Close Console`) in Edit and
   Use modes, and closes automatically when entering fullscreen View/Present. Its Files tab stays

@@ -5,6 +5,8 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type {
   AppCapabilityLogEntry,
+  AppCommand,
+  AppEvent,
   AppVfsChangedEvent,
   AppVfsDeletedChangedEvent,
 } from "../../apps/desktop/src/capabilities/contract.ts";
@@ -34,7 +36,7 @@ import {
 } from "../../apps/desktop/src/plugins/app/debug-console-model.ts";
 import { appTabState, type AppTabState } from "../../apps/desktop/src/plugins/app/contract.ts";
 import { AppView } from "../../apps/desktop/src/plugins/app/view.tsx";
-import type { TabContext } from "../../apps/desktop/src/plugins/api.ts";
+import type { TabCommand, TabContext } from "../../apps/desktop/src/plugins/api.ts";
 import { SettingsContext } from "../../apps/desktop/src/renderer/settings-context.tsx";
 import type { Tab, TabState } from "../../apps/desktop/src/workspace/contract.ts";
 
@@ -342,15 +344,23 @@ describe("AppDebugConsole component tabs", () => {
       }),
     ];
 
+    let appEventListener: ((event: AppEvent) => void) | null = null;
+    logListener = (entry) => appEventListener?.({ type: "capability-log-entry", entry });
     Object.assign(window, {
       scope: {
-        appCapabilityLog: vi.fn().mockResolvedValue(initialLogs),
-        onAppCapabilityLogEntry: vi.fn((cb: (entry: AppCapabilityLogEntry) => void) => {
-          logListener = cb;
-          return () => {
-            logListener = null;
-          };
-        }),
+        app: {
+          command: vi.fn(async (cmd: AppCommand) => {
+            if (cmd.action === "capability-log") return initialLogs;
+            return undefined;
+          }),
+          onEvent: vi.fn((cb: (event: AppEvent) => void) => {
+            appEventListener = cb;
+            return () => {
+              appEventListener = null;
+            };
+          }),
+          invokeCapability: vi.fn(),
+        },
       },
     });
 
@@ -563,34 +573,58 @@ describe("AppDebugConsole component tabs", () => {
       },
     );
 
+    const appEventListeners = new Set<(event: AppEvent) => void>();
+    vfsChangeListener = (payload) => {
+      for (const listener of appEventListeners) {
+        listener({ type: "vfs-changed", ...payload });
+      }
+    };
+    vfsDeleteListener = (payload) => {
+      for (const listener of appEventListeners) {
+        listener({ type: "vfs-deleted-changed", ...payload });
+      }
+    };
     Object.assign(window, {
       scope: {
-        appCapabilityLog: vi.fn().mockResolvedValue([]),
-        onAppCapabilityLogEntry: vi.fn(() => () => {}),
-        appVfsSnapshot: vi.fn(async () => ({ ok: true, result: { seq: snapshotSeq, entries } })),
-        appVfsRecentDeletes: vi.fn(async () => ({ ok: true, result: deletes })),
-        appVfsRead: vi.fn(async ({ ref }: { ref: { id: number } }) => {
-          const entry = entries.find((item) => item.id === ref.id)!;
-          return {
-            ok: true,
-            result: { entry, bytes: contents.get(entry.id) ?? new Uint8Array(0) },
-          };
-        }),
-        appVfsHistory: vi.fn(async () => ({ ok: true, result: revisions })),
-        appVfsApply,
-        appVfsExport: vi.fn().mockResolvedValue({ ok: true, exported: true }),
-        onAppVfsChanged: vi.fn((cb: (event: AppVfsChangedEvent) => void) => {
-          vfsChangeListener = cb;
-          return () => {
-            vfsChangeListener = null;
-          };
-        }),
-        onAppVfsDeletedChanged: vi.fn((cb: (event: AppVfsDeletedChangedEvent) => void) => {
-          vfsDeleteListener = cb;
-          return () => {
-            vfsDeleteListener = null;
-          };
-        }),
+        app: {
+          command: vi.fn(async (cmd: AppCommand) => {
+            switch (cmd.action) {
+              case "capability-log":
+              case "drive-trace-read":
+                return [];
+              case "vfs-snapshot":
+                return { ok: true, result: { seq: snapshotSeq, entries } };
+              case "vfs-recent-deletes":
+                return { ok: true, result: deletes };
+              case "vfs-read": {
+                const ref = cmd.ref as { id: number };
+                const entry = entries.find((item) => item.id === ref.id)!;
+                return {
+                  ok: true,
+                  result: { entry, bytes: contents.get(entry.id) ?? new Uint8Array(0) },
+                };
+              }
+              case "vfs-history":
+                return { ok: true, result: revisions };
+              case "vfs-apply":
+                return appVfsApply({
+                  tabId: cmd.tabId,
+                  ops: cmd.ops as Record<string, unknown>[],
+                });
+              case "vfs-export":
+                return { ok: true, exported: true };
+              default:
+                return undefined;
+            }
+          }),
+          onEvent: vi.fn((cb: (event: AppEvent) => void) => {
+            appEventListeners.add(cb);
+            return () => {
+              appEventListeners.delete(cb);
+            };
+          }),
+          invokeCapability: vi.fn(),
+        },
       },
     });
 
@@ -789,23 +823,46 @@ describe("AppDebugConsole component tabs", () => {
       },
     }));
 
+    const appEventListeners2 = new Set<(event: AppEvent) => void>();
+    vfsChangeListener = (payload) => {
+      for (const listener of appEventListeners2) {
+        listener({ type: "vfs-changed", ...payload });
+      }
+    };
     Object.assign(window, {
       scope: {
-        appCapabilityLog: vi.fn().mockResolvedValue([]),
-        onAppCapabilityLogEntry: vi.fn(() => () => {}),
-        appVfsSnapshot,
-        appVfsRecentDeletes: vi.fn().mockResolvedValue({ ok: true, result: [] }),
-        appVfsRead,
-        appVfsHistory: vi.fn().mockResolvedValue({ ok: true, result: [] }),
-        appVfsApply,
-        appVfsExport: vi.fn().mockResolvedValue({ ok: true, exported: true }),
-        onAppVfsChanged: vi.fn((cb: (event: AppVfsChangedEvent) => void) => {
-          vfsChangeListener = cb;
-          return () => {
-            vfsChangeListener = null;
-          };
-        }),
-        onAppVfsDeletedChanged: vi.fn(() => () => {}),
+        app: {
+          command: vi.fn(async (cmd: AppCommand) => {
+            switch (cmd.action) {
+              case "capability-log":
+              case "drive-trace-read":
+                return [];
+              case "vfs-snapshot":
+                return appVfsSnapshot();
+              case "vfs-recent-deletes":
+                return { ok: true, result: [] };
+              case "vfs-read": {
+                const { action: _action, ...rest } = cmd;
+                return appVfsRead(rest as { ref: { id: number }; limit?: number });
+              }
+              case "vfs-history":
+                return { ok: true, result: [] };
+              case "vfs-apply":
+                return appVfsApply();
+              case "vfs-export":
+                return { ok: true, exported: true };
+              default:
+                return undefined;
+            }
+          }),
+          onEvent: vi.fn((cb: (event: AppEvent) => void) => {
+            appEventListeners2.add(cb);
+            return () => {
+              appEventListeners2.delete(cb);
+            };
+          }),
+          invokeCapability: vi.fn(),
+        },
       },
     });
 
@@ -1060,8 +1117,11 @@ describe("AppDebugConsole component tabs", () => {
 
     Object.assign(window, {
       scope: {
-        appCapabilityLog: vi.fn().mockResolvedValue([]),
-        onAppCapabilityLogEntry: vi.fn(() => () => {}),
+        app: {
+          command: vi.fn().mockResolvedValue([]),
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn(),
+        },
       },
     });
 
@@ -1189,44 +1249,51 @@ describe("AppDebugConsole component tabs", () => {
         onCanvasChatPanel: vi.fn(() => () => {}),
         onCanvasChanged: vi.fn(() => () => {}),
         chatLayout: vi.fn().mockResolvedValue(undefined),
-        appCapabilities: vi.fn().mockResolvedValue({
-          tabId: TAB_ID,
-          grants: {
-            "external-links": { enabled: true, config: {}, updatedAt: null },
-            windows: { enabled: true, config: {}, updatedAt: null },
-            vfs: { enabled: false, config: {}, updatedAt: null },
-          },
-        }),
-        setAppCapability: vi.fn(),
-        appCapabilityLog: vi.fn().mockResolvedValue([]),
-        onAppCapabilityLogEntry: vi.fn(() => () => {}),
-        registerAppFrame: vi.fn().mockResolvedValue(undefined),
-        unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
-        invokeAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
-        confirmAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
-        onAppCapabilitiesChanged: vi.fn(() => () => {}),
-        onAppVfsChanged: vi.fn(() => () => {}),
-        onAppVfsDeletedChanged: vi.fn(() => () => {}),
-        appMigrationStatus: vi.fn(async (tabId: string) => ({
-          tabId,
-          apiStatus: "supported",
-          codeApi: 1,
-          minSupportedApi: 1,
-          currentApi: 1,
-          codeDataVersion: 1,
-          hostDataVersion: 1,
-          state: "ready",
-          pendingSteps: [],
-          missingSteps: [],
-          checkpoints: [],
-          matchingCheckpointId: null,
-          canRevertToMatchedCode: true,
-          staging: null,
-        })),
-        onAppMigrationChanged: vi.fn(() => () => {}),
+        app: {
+          command: vi.fn(async (cmd: AppCommand) => {
+            switch (cmd.action) {
+              case "capabilities-read":
+                return {
+                  tabId: TAB_ID,
+                  grants: {
+                    "external-links": { enabled: true, config: {}, updatedAt: null },
+                    windows: { enabled: true, config: {}, updatedAt: null },
+                    vfs: { enabled: false, config: {}, updatedAt: null },
+                  },
+                };
+              case "capability-log":
+              case "drive-trace-read":
+                return [];
+              case "capability-confirm":
+                return { ok: true, result: null };
+              case "migration-status":
+                return {
+                  tabId: cmd.tabId,
+                  apiStatus: "supported",
+                  codeApi: 1,
+                  minSupportedApi: 1,
+                  currentApi: 1,
+                  codeDataVersion: 1,
+                  hostDataVersion: 1,
+                  state: "ready",
+                  pendingSteps: [],
+                  missingSteps: [],
+                  checkpoints: [],
+                  matchingCheckpointId: null,
+                  canRevertToMatchedCode: true,
+                  staging: null,
+                };
+              default:
+                return undefined;
+            }
+          }),
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
+        },
       },
     });
 
+    let latestCommands: readonly TabCommand[] = [];
     function Harness({ viewing = false }: { viewing?: boolean }) {
       const [state, setState] = useState<AppTabState>(() => appTabState(cardId, "edit"));
       const tab: Tab = { id: TAB_ID, groupId: GROUP_ID, type: "app", title: "Demo", state };
@@ -1240,6 +1307,9 @@ describe("AppDebugConsole component tabs", () => {
         rename: () => {},
         close: () => {},
         onEscape: () => () => {},
+        setTabCommands: (commands) => {
+          latestCommands = commands;
+        },
       };
       return (
         <SettingsContext.Provider
@@ -1257,21 +1327,23 @@ describe("AppDebugConsole component tabs", () => {
     await user.click(screen.getByRole("button", { name: "Console" }));
     await settle();
     expect(screen.getByLabelText("Debug Console")).toBeTruthy();
+    expect(latestCommands.find((cmd) => cmd.id === "app-console")?.title).toBe("Close Console");
 
-    // Entering fullscreen View/Present closes Console automatically.
+    // Entering fullscreen View/Present closes Console automatically and omits capabilities/console commands.
     rerender(<Harness viewing />);
     await settle();
     expect(screen.queryByLabelText("Debug Console")).toBeNull();
+    expect(latestCommands.map((cmd) => cmd.id)).toEqual(["app-mode"]);
 
-    // Exiting fullscreen keeps Console closed until toggled again; Cmd+K toggle opens it even in Use mode.
+    // Exiting fullscreen keeps Console closed until toggled again; Cmd+K tab command opens it.
     rerender(<Harness viewing={false} />);
     await settle();
     expect(screen.queryByLabelText("Debug Console")).toBeNull();
+    const openConsoleCommand = latestCommands.find((cmd) => cmd.id === "app-console");
+    expect(openConsoleCommand?.title).toBe("Open Console");
 
     await act(async () => {
-      window.dispatchEvent(
-        new CustomEvent("scope:app-toggle-console", { detail: { tabId: TAB_ID, open: true } }),
-      );
+      openConsoleCommand?.onSelect();
     });
     await settle();
     expect(screen.getByLabelText("Debug Console")).toBeTruthy();
@@ -1280,6 +1352,19 @@ describe("AppDebugConsole component tabs", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close Console" }));
     await settle();
     expect(screen.queryByLabelText("Debug Console")).toBeNull();
+
+    // Switching to Use mode and choosing "App capabilities" switches back to Edit and opens Capabilities.
+    await act(async () => {
+      latestCommands.find((cmd) => cmd.id === "app-mode")?.onSelect();
+    });
+    await settle();
+    expect(latestCommands.find((cmd) => cmd.id === "app-mode")?.title).toBe("Edit app");
+    await act(async () => {
+      latestCommands.find((cmd) => cmd.id === "app-capabilities")?.onSelect();
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+    await settle();
+    expect(screen.getByLabelText("App capabilities")).toBeTruthy();
   });
 
   test("Activity tab renders grouped ai.run details with model, tokens, cost, and linked calls by causeId", async () => {
@@ -1325,8 +1410,14 @@ describe("AppDebugConsole component tabs", () => {
     ];
     Object.assign(window, {
       scope: {
-        appCapabilityLog: vi.fn().mockResolvedValue(entries),
-        onAppCapabilityLogEntry: vi.fn(() => () => {}),
+        app: {
+          command: vi.fn(async (cmd: AppCommand) => {
+            if (cmd.action === "capability-log") return entries;
+            return undefined;
+          }),
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn(),
+        },
       },
     });
 

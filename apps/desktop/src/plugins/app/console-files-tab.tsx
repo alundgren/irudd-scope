@@ -44,6 +44,7 @@ import {
   vfsPreviewKind,
   vfsPreviewReadLimit,
 } from "./debug-console-model.ts";
+import { appIpc } from "./ipc-client.ts";
 import { DiffPathList, formatDiffSummary } from "./migration-banner.tsx";
 
 const textEncoder = new TextEncoder();
@@ -167,7 +168,7 @@ export function ConsoleFilesTab({
 
   const loadSnapshot = useCallback(async () => {
     setTreeError("");
-    const result = await window.scope.appVfsSnapshot(tabId);
+    const result = await appIpc.vfsSnapshot(tabId);
     if (activeTabIdRef.current !== tabId) return;
     if (!result.ok) {
       setTreeError(result.error);
@@ -184,7 +185,7 @@ export function ConsoleFilesTab({
   }, [tabId]);
 
   const loadDeletes = useCallback(async () => {
-    const result = await window.scope.appVfsRecentDeletes(tabId);
+    const result = await appIpc.vfsRecentDeletes(tabId);
     if (activeTabIdRef.current !== tabId) return;
     if (result.ok) setRecentDeletes(result.result);
   }, [tabId]);
@@ -203,8 +204,8 @@ export function ConsoleFilesTab({
       }
       setPreview({ status: "loading" });
       const result = showingStaging
-        ? await window.scope.appMigrationStagingRead({ tabId, ref: { id: entry.id }, limit })
-        : await window.scope.appVfsRead({ tabId, ref: { id: entry.id }, limit });
+        ? await appIpc.migrationStagingRead({ tabId, ref: { id: entry.id }, limit })
+        : await appIpc.vfsRead({ tabId, ref: { id: entry.id }, limit });
       if (gen !== loadGenRef.current || activeTabIdRef.current !== tabId) return;
       if (!result.ok) {
         if (result.code === "FileTooLarge") {
@@ -238,7 +239,7 @@ export function ConsoleFilesTab({
     async (entryId: number) => {
       const gen = ++historyGenRef.current;
       setHistoryLoading(true);
-      const result = await window.scope.appVfsHistory({ tabId, ref: { id: entryId } });
+      const result = await appIpc.vfsHistory({ tabId, ref: { id: entryId } });
       if (gen !== historyGenRef.current || activeTabIdRef.current !== tabId) return;
       setHistoryLoading(false);
       if (result.ok) setHistoryItems([...result.result].reverse());
@@ -285,8 +286,13 @@ export function ConsoleFilesTab({
     setHistoryItems([]);
     setActionNotice(null);
 
-    const stopChanges = window.scope.onAppVfsChanged((payload) => {
-      if (!active || payload.tabId !== tabId) return;
+    const stopEvents = appIpc.subscribeEvents((payload) => {
+      if (!active) return;
+      if (payload.type === "vfs-deleted-changed") {
+        if (payload.tabId === tabId) void loadDeletes();
+        return;
+      }
+      if (payload.type !== "vfs-changed" || payload.tabId !== tabId) return;
       const applied = applyVfsChangeEvent(snapshotRef.current, payload.event);
       const nextSnapshot: VfsSnapshot = { seq: applied.seq, entries: applied.entries };
       snapshotRef.current = nextSnapshot;
@@ -328,11 +334,6 @@ export function ConsoleFilesTab({
       }
     });
 
-    const stopDeleted = window.scope.onAppVfsDeletedChanged((payload) => {
-      if (!active || payload.tabId !== tabId) return;
-      void loadDeletes();
-    });
-
     void Promise.all([loadSnapshot(), loadDeletes()]);
 
     return () => {
@@ -340,8 +341,7 @@ export function ConsoleFilesTab({
       cancelLiveReload();
       loadGenRef.current += 1;
       historyGenRef.current += 1;
-      stopChanges();
-      stopDeleted();
+      stopEvents();
     };
   }, [tabId, cancelLiveReload, loadSnapshot, loadDeletes, loadHistory, scheduleLiveReload]);
 
@@ -433,7 +433,7 @@ export function ConsoleFilesTab({
               ifVersion: null,
               parents: true,
             };
-      const result = await window.scope.appVfsApply({ tabId, ops: [op] });
+      const result = await appIpc.vfsApply({ tabId, ops: [op] });
       if (!result.ok) {
         setActionNotice({ kind: "failure", text: result.error });
         return;
@@ -503,7 +503,7 @@ export function ConsoleFilesTab({
     setBusy(true);
     setActionNotice(null);
     try {
-      const result = await window.scope.appVfsApply({
+      const result = await appIpc.vfsApply({
         tabId,
         ops: [
           {
@@ -568,7 +568,7 @@ export function ConsoleFilesTab({
     setBusy(true);
     setActionNotice(null);
     try {
-      const result = await window.scope.appVfsApply({
+      const result = await appIpc.vfsApply({
         tabId,
         ops: [{ op: "rename", ref: { id: selectedEntry.id }, name: nextName }],
       });
@@ -598,7 +598,7 @@ export function ConsoleFilesTab({
     setBusy(true);
     setActionNotice(null);
     try {
-      const result = await window.scope.appVfsApply({
+      const result = await appIpc.vfsApply({
         tabId,
         ops: [
           {
@@ -636,7 +636,7 @@ export function ConsoleFilesTab({
     setBusy(true);
     setActionNotice(null);
     try {
-      const result = await window.scope.appVfsExport({ tabId, ref: { id: selectedEntry.id } });
+      const result = await appIpc.vfsExport({ tabId, ref: { id: selectedEntry.id } });
       if (!result.ok) {
         setActionNotice({ kind: "failure", text: result.error });
       }
@@ -654,7 +654,7 @@ export function ConsoleFilesTab({
     setBusy(true);
     setActionNotice(null);
     try {
-      const result = await window.scope.appVfsApply({
+      const result = await appIpc.vfsApply({
         tabId,
         ops: [{ op: "restore", id: item.id }],
       });

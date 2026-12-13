@@ -13,6 +13,7 @@ import {
 import type { OpenRouterAiClient } from "../ai/openrouter.ts";
 import { AppAiRunner, INTERRUPTED_DETAIL } from "../ai/runner.ts";
 import type { AppVfsToolCaller } from "../ai/tool-dispatch.ts";
+import { sendAppEvent } from "../app-events.ts";
 import type { AbortAppAiRunRequest } from "../contract.ts";
 import type { LiveDriveExecuteInput, LiveDriveExecuteResult } from "../live-drive.ts";
 import { asPlainObject, type CapabilityLogInput, type CapabilityProvider } from "../provider.ts";
@@ -68,9 +69,7 @@ export function createAiProvider(deps: AiProviderDeps): AiProviderHandle {
     listWindowWebMcpTools: deps.listWindowWebMcpTools,
     executeWebMcpTool: deps.executeWebMcpTool,
     sendStreamEvent: (payload) => {
-      if (!deps.window.isDestroyed()) {
-        deps.window.webContents.send("scope:app-ai-event", payload);
-      }
+      sendAppEvent(deps.window, { type: "ai-stream", ...payload });
     },
     recordLog: (entry) => {
       const steps =

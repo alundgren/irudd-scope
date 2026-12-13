@@ -1,39 +1,95 @@
 import { decode } from "@irudd-scope/protocol";
 import { AppAgentTurnTracker } from "../../capabilities/app-state.ts";
 import {
-  AbortAppAiRunRequest,
-  type AppAgentTurnUpdate,
-  AppDriveTabRequest,
-  AppLiveDriveConfirmStateRequest,
-  AppLiveDriveResultRequest,
-  AppVfsApplyRequest,
-  AppVfsExportRequest,
-  AppVfsHistoryRequest,
-  AppVfsReadRequest,
-  AppVfsTabRequest,
-  ConfirmAppCapabilityRequest,
+  APP_CAPABILITY_INVOKE_CHANNEL,
+  APP_COMMAND_CHANNEL,
+  AppCommand,
   InvokeAppCapabilityRequest,
-  ReadAppCapabilitiesRequest,
-  ReadAppCapabilityLogRequest,
-  RegisterAppFrameRequest,
-  ReportAppWebMcpToolsRequest,
-  SetAppCapabilityRequest,
-  SetAppTabActiveRequest,
-  UnregisterAppFrameRequest,
+  type AppAgentTurnUpdate,
 } from "../../capabilities/contract.ts";
 import type { GitHubWorkspaceSync } from "../../capabilities/github-workspace/sync.ts";
-import {
-  AppDeleteCheckpointRequest,
-  AppMigrationRunRequest,
-  AppMigrationTabRequest,
-  AppRestoreCheckpointRequest,
-  AppStagingReadRequest,
-} from "../../capabilities/migrations/contract.ts";
 import { createElectronMigrationExecutor } from "../../capabilities/migrations/runner.ts";
 import { AppMigrationService } from "../../capabilities/migrations/service.ts";
 import { AppCapabilitiesService } from "../../capabilities/service.ts";
 import type { MainPluginContext } from "../main-api.ts";
 import { CreateAppRequest, PromotePrototypeRequest } from "./contract.ts";
+
+function dispatchAppCommand(
+  command: AppCommand,
+  capabilities: AppCapabilitiesService,
+  migrations: AppMigrationService,
+): unknown {
+  switch (command.action) {
+    case "capabilities-read":
+      return capabilities.readGrants(command.tabId);
+    case "capabilities-set":
+      return capabilities.setGrant(command);
+    case "capability-log":
+      return capabilities.readLog(command.tabId, command.limit);
+    case "capability-confirm":
+      return capabilities.confirmExternalLink(command);
+    case "register-frame":
+      return capabilities.registerFrame(command);
+    case "unregister-frame":
+      capabilities.unregisterFrame(command);
+      return;
+    case "set-active-tab":
+      capabilities.setTabActive(command.tabId, command.active);
+      return;
+    case "vfs-snapshot":
+      return capabilities.personVfsSnapshot(command.tabId);
+    case "vfs-recent-deletes":
+      return capabilities.personVfsRecentDeletes(command.tabId);
+    case "vfs-read":
+      return capabilities.personVfsRead(command);
+    case "vfs-history":
+      return capabilities.personVfsHistory(command);
+    case "vfs-apply":
+      return capabilities.personVfsApply(command);
+    case "vfs-export":
+      return capabilities.personVfsExport(command);
+    case "migration-status":
+      return migrations.getStatus(command.tabId);
+    case "migration-run":
+      return migrations.runMigration(command.tabId, { dryRun: command.dryRun });
+    case "migration-restore-checkpoint":
+      return migrations.restoreCheckpoint(command.tabId, command.checkpointId);
+    case "migration-delete-checkpoint":
+      return migrations.deleteCheckpoint(command.tabId, command.checkpointId);
+    case "migration-revert-code":
+      return migrations.revertToMatchedCode(command.tabId);
+    case "migration-staging-start":
+      return migrations.startStagingCopy(command.tabId);
+    case "migration-staging-read":
+      return migrations.stagingRead(command.tabId, command.ref, command.limit);
+    case "migration-staging-apply":
+      return migrations.applyStagingCopy(command.tabId);
+    case "migration-staging-discard":
+      return migrations.discardStagingCopy(command.tabId);
+    case "webmcp-tools":
+      capabilities.reportWebMcpTools(command);
+      return;
+    case "drive-result":
+      capabilities.receiveDriveResult(command);
+      return;
+    case "drive-confirm-state":
+      capabilities.setDriveConfirmPending(command);
+      return;
+    case "drive-stop":
+      return capabilities.stopDrive(command.tabId);
+    case "drive-trace-read":
+      return capabilities.readDriveTrace(command.tabId);
+    case "drive-trace-clear":
+      capabilities.clearDriveTrace(command.tabId);
+      return;
+    case "ai-abort":
+      return capabilities.abortAiRun(command);
+    default: {
+      const unexpected: never = command;
+      throw new Error(`Unsupported app command: ${String(unexpected)}`);
+    }
+  }
+}
 
 export function registerAppIpc(
   { window, handle, store, lifecycle, artifacts, workspace }: MainPluginContext,
@@ -60,102 +116,12 @@ export function registerAppIpc(
   handle("scope:promote-prototype-to-app", (input) =>
     lifecycle.promotePrototypeToApp(decode(PromotePrototypeRequest, input)),
   );
-  handle("scope:app-capabilities-read", (input) =>
-    capabilities.readGrants(decode(ReadAppCapabilitiesRequest, input).tabId),
-  );
-  handle("scope:app-capabilities-set", (input) =>
-    capabilities.setGrant(decode(SetAppCapabilityRequest, input)),
-  );
-  handle("scope:app-capability-log", (input) => {
-    const parsed = decode(ReadAppCapabilityLogRequest, input);
-    return capabilities.readLog(parsed.tabId, parsed.limit);
-  });
-  handle("scope:app-register-frame", (input) =>
-    capabilities.registerFrame(decode(RegisterAppFrameRequest, input)),
-  );
-  handle("scope:app-unregister-frame", (input) => {
-    capabilities.unregisterFrame(decode(UnregisterAppFrameRequest, input));
-  });
-  handle("scope:app-capability-invoke", (input) =>
+  handle(APP_CAPABILITY_INVOKE_CHANNEL, (input) =>
     capabilities.invoke(decode(InvokeAppCapabilityRequest, input)),
   );
-  handle("scope:app-capability-confirm", (input) =>
-    capabilities.confirmExternalLink(decode(ConfirmAppCapabilityRequest, input)),
+  handle(APP_COMMAND_CHANNEL, (input) =>
+    dispatchAppCommand(decode(AppCommand, input), capabilities, migrations),
   );
-  handle("scope:app-vfs-snapshot", (input) =>
-    capabilities.personVfsSnapshot(decode(AppVfsTabRequest, input).tabId),
-  );
-  handle("scope:app-vfs-recent-deletes", (input) =>
-    capabilities.personVfsRecentDeletes(decode(AppVfsTabRequest, input).tabId),
-  );
-  handle("scope:app-vfs-read", (input) =>
-    capabilities.personVfsRead(decode(AppVfsReadRequest, input)),
-  );
-  handle("scope:app-vfs-history", (input) =>
-    capabilities.personVfsHistory(decode(AppVfsHistoryRequest, input)),
-  );
-  handle("scope:app-vfs-apply", (input) =>
-    capabilities.personVfsApply(decode(AppVfsApplyRequest, input)),
-  );
-  handle("scope:app-vfs-export", (input) =>
-    capabilities.personVfsExport(decode(AppVfsExportRequest, input)),
-  );
-  handle("scope:app-migration-status", (input) =>
-    migrations.getStatus(decode(AppMigrationTabRequest, input).tabId),
-  );
-  handle("scope:app-migration-run", (input) => {
-    const parsed = decode(AppMigrationRunRequest, input);
-    return migrations.runMigration(parsed.tabId, { dryRun: parsed.dryRun });
-  });
-  handle("scope:app-migration-restore-checkpoint", (input) => {
-    const parsed = decode(AppRestoreCheckpointRequest, input);
-    return migrations.restoreCheckpoint(parsed.tabId, parsed.checkpointId);
-  });
-  handle("scope:app-migration-delete-checkpoint", (input) => {
-    const parsed = decode(AppDeleteCheckpointRequest, input);
-    return migrations.deleteCheckpoint(parsed.tabId, parsed.checkpointId);
-  });
-  handle("scope:app-migration-revert-code", (input) =>
-    migrations.revertToMatchedCode(decode(AppMigrationTabRequest, input).tabId),
-  );
-  handle("scope:app-migration-staging-start", (input) =>
-    migrations.startStagingCopy(decode(AppMigrationTabRequest, input).tabId),
-  );
-  handle("scope:app-migration-staging-read", (input) => {
-    const parsed = decode(AppStagingReadRequest, input);
-    return migrations.stagingRead(parsed.tabId, parsed.ref, parsed.limit);
-  });
-  handle("scope:app-migration-staging-apply", (input) =>
-    migrations.applyStagingCopy(decode(AppMigrationTabRequest, input).tabId),
-  );
-  handle("scope:app-migration-staging-discard", (input) =>
-    migrations.discardStagingCopy(decode(AppMigrationTabRequest, input).tabId),
-  );
-  handle("scope:app-webmcp-tools", (input) => {
-    capabilities.reportWebMcpTools(decode(ReportAppWebMcpToolsRequest, input));
-  });
-  handle("scope:app-drive-result", (input) => {
-    capabilities.receiveDriveResult(decode(AppLiveDriveResultRequest, input));
-  });
-  handle("scope:app-drive-confirm-state", (input) => {
-    capabilities.setDriveConfirmPending(decode(AppLiveDriveConfirmStateRequest, input));
-  });
-  handle("scope:app-drive-stop", (input) =>
-    capabilities.stopDrive(decode(AppDriveTabRequest, input).tabId),
-  );
-  handle("scope:app-drive-trace-read", (input) =>
-    capabilities.readDriveTrace(decode(AppDriveTabRequest, input).tabId),
-  );
-  handle("scope:app-drive-trace-clear", (input) => {
-    capabilities.clearDriveTrace(decode(AppDriveTabRequest, input).tabId);
-  });
-  handle("scope:app-ai-abort", (input) =>
-    capabilities.abortAiRun(decode(AbortAppAiRunRequest, input)),
-  );
-  handle("scope:app-set-active-tab", (input) => {
-    const parsed = decode(SetAppTabActiveRequest, input);
-    capabilities.setTabActive(parsed.tabId, parsed.active);
-  });
 
   return {
     capabilities,

@@ -8,7 +8,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { OctagonAlert, Pencil, ShieldAlert, Square, X } from "lucide-react";
+import { OctagonAlert, Pencil, Play, Shield, ShieldAlert, Square, Terminal, X } from "lucide-react";
 import { Schema } from "effect";
 import { ContentWindow } from "../../capabilities/content-window.tsx";
 import type {
@@ -72,7 +72,7 @@ import {
 } from "../../renderer/components/ui/resizable.tsx";
 import { SettingsContext } from "../../renderer/settings-context.tsx";
 import type { Tab } from "../../workspace/contract.ts";
-import type { TabContext } from "../api.ts";
+import type { TabCommand, TabContext } from "../api.ts";
 import { AppTabState, type AppMode } from "./contract.ts";
 import { AppCapabilitiesPopover } from "./capabilities-popover.tsx";
 import { AppDebugConsole, type DebugConsoleSection } from "./debug-console.tsx";
@@ -88,6 +88,7 @@ import {
   type AppFloatingWindow,
   type AppLinkPreview,
 } from "./frame-host.ts";
+import { appIpc, hasAppBridge } from "./ipc-client.ts";
 import { AppMigrationBanners } from "./migration-banner.tsx";
 import { AppToolbar } from "./toolbar.tsx";
 import "./style.css";
@@ -698,7 +699,7 @@ export function AppView({
   const [pendingRestore, setPendingRestore] = useState<AppCheckpointSummary | null>(null);
   const [pendingDeleteCheckpoint, setPendingDeleteCheckpoint] =
     useState<AppCheckpointSummary | null>(null);
-  const pendingCapabilitiesOpen = useRef(false);
+  const openCapabilitiesFrameRef = useRef(0);
   const shownScreen = useRef<string>(undefined);
   const frame = useRef<HTMLIFrameElement>(null);
 
@@ -724,10 +725,9 @@ export function AppView({
     apiUnsupportedLocal || migrationStatus === null || migrationStatus.state !== "ready";
 
   const refreshMigrationStatus = useCallback(async () => {
-    const readStatus = window.scope.appMigrationStatus;
     const reqId = ++migrationReqRef.current;
     const reqSignature = contentSignatureRef.current;
-    if (!readStatus) {
+    if (!hasAppBridge()) {
       setMigrationEntry(null);
       setMigrationCheckError({
         message:
@@ -738,7 +738,7 @@ export function AppView({
     }
     setMigrationCheckError(null);
     try {
-      const next = await readStatus(context.tabId);
+      const next = await appIpc.migrationStatus(context.tabId);
       if (reqId !== migrationReqRef.current || reqSignature !== contentSignatureRef.current) {
         return;
       }
@@ -770,69 +770,23 @@ export function AppView({
 
   useEffect(() => {
     if (!hasSnapshot) return;
-    return window.scope.onAppMigrationChanged?.((event) => {
+    return appIpc.onEvent("migration-changed", (event) => {
       if (event.tabId === context.tabId) void refreshMigrationStatus();
     });
   }, [hasSnapshot, context.tabId, refreshMigrationStatus]);
 
   useEffect(() => {
-    const onOpenCapabilities = (event: Event) => {
-      const detail = (event as CustomEvent<{ tabId?: string }>).detail;
-      if (detail?.tabId !== context.tabId) return;
-      if (viewing) {
-        pendingCapabilitiesOpen.current = false;
-        return;
-      }
-      if (editing) setCapabilitiesOpen(true);
-      else pendingCapabilitiesOpen.current = true;
-    };
-    const onToggleConsole = (event: Event) => {
-      const detail = (event as CustomEvent<{ tabId?: string; open?: boolean }>).detail;
-      if (detail?.tabId !== context.tabId || viewing) return;
-      setConsoleOpen((prev) => (typeof detail.open === "boolean" ? detail.open : !prev));
-    };
-    window.addEventListener("scope:app-open-capabilities", onOpenCapabilities);
-    window.addEventListener("scope:app-toggle-console", onToggleConsole);
-    return () => {
-      window.removeEventListener("scope:app-open-capabilities", onOpenCapabilities);
-      window.removeEventListener("scope:app-toggle-console", onToggleConsole);
-    };
-  }, [context.tabId, editing, viewing]);
-
-  useEffect(() => {
-    if (viewing) setConsoleOpen(false);
+    if (viewing) {
+      cancelAnimationFrame(openCapabilitiesFrameRef.current);
+      setConsoleOpen(false);
+    }
   }, [viewing]);
-
-  useEffect(() => {
-    window.dispatchEvent(
-      new CustomEvent("scope:app-console-state", {
-        detail: { tabId: context.tabId, open: consoleOpen && !viewing },
-      }),
-    );
-  }, [context.tabId, consoleOpen, viewing]);
-
-  useEffect(
-    () => () => {
-      window.dispatchEvent(
-        new CustomEvent("scope:app-console-state", {
-          detail: { tabId: context.tabId, open: false },
-        }),
-      );
-    },
-    [context.tabId],
-  );
 
   useEffect(() => {
     if (!editing) {
       setCapabilitiesOpen(false);
-      if (viewing) pendingCapabilitiesOpen.current = false;
-      return;
     }
-    if (pendingCapabilitiesOpen.current) {
-      pendingCapabilitiesOpen.current = false;
-      setCapabilitiesOpen(true);
-    }
-  }, [editing, viewing]);
+  }, [editing]);
 
   const show = useCallback((name: string) => {
     shownScreen.current = name;
@@ -878,13 +832,12 @@ export function AppView({
     capabilitiesHost.snapshot?.grants["github-workspace"]?.enabled,
   );
   useEffect(() => {
+    if (!hasAppBridge()) return;
     const isActive = active && !tab.hidden;
-    void window.scope.setAppTabActive?.({ tabId: context.tabId, active: isActive }).catch(() => {});
+    void appIpc.setTabActive({ tabId: context.tabId, active: isActive }).catch(() => {});
     return () => {
       if (isActive) {
-        void window.scope
-          .setAppTabActive?.({ tabId: context.tabId, active: false })
-          .catch(() => {});
+        void appIpc.setTabActive({ tabId: context.tabId, active: false }).catch(() => {});
       }
     };
   }, [active, tab.hidden, context.tabId]);
@@ -919,6 +872,65 @@ export function AppView({
         context.updateState({ version: 1, data: { ...appState.data, mode: next } });
     },
     [mode, context, appState.data],
+  );
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const viewingRef = useRef(viewing);
+  viewingRef.current = viewing;
+  const setModeRef = useRef(setMode);
+  setModeRef.current = setMode;
+  const setTabCommandsRef = useRef(context.setTabCommands);
+  setTabCommandsRef.current = context.setTabCommands;
+  useEffect(() => {
+    const commands: TabCommand[] = [
+      {
+        id: "app-mode",
+        title: mode === "edit" ? "Use app" : "Edit app",
+        keywords: "app mode edit use build preview chat",
+        icon: mode === "edit" ? Play : Pencil,
+        onSelect: () => {
+          setModeRef.current(modeRef.current === "edit" ? "use" : "edit");
+        },
+      },
+      ...(!viewing
+        ? [
+            {
+              id: "app-capabilities",
+              title: "App capabilities",
+              keywords: "app capabilities permissions external links windows grants",
+              icon: Shield,
+              onSelect: () => {
+                if (viewingRef.current) return;
+                if (modeRef.current !== "edit") {
+                  setModeRef.current("edit");
+                }
+                cancelAnimationFrame(openCapabilitiesFrameRef.current);
+                openCapabilitiesFrameRef.current = requestAnimationFrame(() => {
+                  if (!viewingRef.current) setCapabilitiesOpen(true);
+                });
+              },
+            },
+            {
+              id: "app-console",
+              title: consoleOpen ? "Close Console" : "Open Console",
+              keywords: "app debug console activity ledger logs vfs files errors inspector ui",
+              icon: Terminal,
+              pressed: consoleOpen,
+              onSelect: () => {
+                setConsoleOpen((prev) => !prev);
+              },
+            },
+          ]
+        : []),
+    ];
+    setTabCommandsRef.current(commands);
+  }, [mode, viewing, consoleOpen]);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(openCapabilitiesFrameRef.current);
+      setTabCommandsRef.current([]);
+    },
+    [],
   );
   const setViewportChoice = useCallback(
     (next: PrototypeViewport) => {
@@ -1010,7 +1022,7 @@ export function AppView({
     setMigrationBusy(true);
     setMigrationFailure(null);
     try {
-      const result = await window.scope.appMigrationRun({ tabId: context.tabId, dryRun: true });
+      const result = await appIpc.migrationRun({ tabId: context.tabId, dryRun: true });
       if (result.ok) {
         setDryRunResult(result as Extract<MigrationDryRunResult, { ok: true }>);
       } else {
@@ -1036,7 +1048,7 @@ export function AppView({
     setMigrationBusy(true);
     setMigrationFailure(null);
     try {
-      const result = await window.scope.appMigrationRun({ tabId: context.tabId, dryRun: false });
+      const result = await appIpc.migrationRun({ tabId: context.tabId, dryRun: false });
       if (result.ok) {
         setDryRunResult(null);
         setMigrationFailure(null);
@@ -1071,7 +1083,7 @@ export function AppView({
   const handleStartStaging = useCallback(async () => {
     setMigrationBusy(true);
     try {
-      const res = await window.scope.appMigrationStagingStart(context.tabId);
+      const res = await appIpc.migrationStagingStart(context.tabId);
       if (!res.ok) {
         setNotice(res.error);
         return;
@@ -1089,7 +1101,7 @@ export function AppView({
   const handleApplyStaging = useCallback(async () => {
     setMigrationBusy(true);
     try {
-      const res = await window.scope.appMigrationStagingApply(context.tabId);
+      const res = await appIpc.migrationStagingApply(context.tabId);
       if (!res.ok) {
         setNotice(res.error);
         return;
@@ -1107,7 +1119,7 @@ export function AppView({
   const handleDiscardStaging = useCallback(async () => {
     setMigrationBusy(true);
     try {
-      const res = await window.scope.appMigrationStagingDiscard(context.tabId);
+      const res = await appIpc.migrationStagingDiscard(context.tabId);
       if (!res.ok) {
         setNotice(res.error);
         return;
@@ -1122,7 +1134,7 @@ export function AppView({
   const handleRevertToMatchedCode = useCallback(async () => {
     setMigrationBusy(true);
     try {
-      const res = await window.scope.appMigrationRevertCode(context.tabId);
+      const res = await appIpc.migrationRevertCode(context.tabId);
       if (!res.ok) {
         setNotice(res.error);
         return;
@@ -1146,7 +1158,7 @@ export function AppView({
     setPendingDeleteCheckpoint(null);
     setMigrationBusy(true);
     try {
-      const res = await window.scope.appMigrationDeleteCheckpoint({
+      const res = await appIpc.migrationDeleteCheckpoint({
         tabId: context.tabId,
         checkpointId: target.id,
       });
@@ -1167,7 +1179,7 @@ export function AppView({
     setPendingRestore(null);
     setMigrationBusy(true);
     try {
-      const res = await window.scope.appMigrationRestoreCheckpoint({
+      const res = await appIpc.migrationRestoreCheckpoint({
         tabId: context.tabId,
         checkpointId: target.id,
       });

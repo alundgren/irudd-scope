@@ -765,7 +765,9 @@ one local workspace group. Group indicators and agent-facing group selection
 are not exposed. `source.sessionId` remains publication provenance.
 
 `workspace/` owns navigation, selection, closing, saved records, and event
-routing. `workspace/tab-host.tsx` supplies `TabContext`. File views load on first
+routing. `workspace/tab-host.tsx` supplies `TabContext`, including
+`setTabCommands` so active tabs contribute typed commands to the Current tab
+section of `Cmd+K` without workspace-level plugin special-casing. File views load on first
 selection and remain mounted across tab switches. The Sketchpad loads the same
 way and stays mounted while hidden. The error boundary in `tab-host.tsx` contains a
 failed view. Unknown plugin types and unsupported saved state remain stored and
@@ -777,7 +779,11 @@ together. `sketchpad/` owns the built-in Excalidraw editor, its Reset and
 undo window, and its draft contract. `canvas/` owns canvas tabs: the board,
 card types, thumbnails, and card chat main handlers; main writes
 every change. `app/` owns standalone `app` tabs (Edit and Use modes, creation,
-and promotion from Canvas prototype cards) and shares record contracts
+and promotion from Canvas prototype cards), registers `scope:create-app`,
+`scope:promote-prototype-to-app`, `scope:app-capability-invoke`, and the
+consolidated `scope:app-command` / `scope:app-event` IPC unions exposed through
+`window.scope.app` (with typed renderer helpers in `plugins/app/ipc-client.ts`),
+and shares record contracts
 (`canvas-records/`), prototype assembly, tools, offscreen runs, ui-sdk runtime,
 and frame controls (`prototype/`),
 the chat slot (`card-chat/`), and capability/window plumbing (`capabilities/`)

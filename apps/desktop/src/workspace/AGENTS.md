@@ -6,8 +6,11 @@ group UUID; the owner reference does not depend on an open tab.
 
 `use-workspace.ts` owns opening, selection, closing, groups, and state
 updates. `workspace.tsx` composes navigation, library search, and registered
-plugin tools. `tab-host.tsx` mounts registered views and contains tab errors.
-Keep views mounted through tab switches, focus, and dialogs.
+plugin tools. `tab-host.tsx` mounts registered views, contains tab errors, and
+supplies `TabContext` (including `setTabCommands` so active views contribute
+typed commands to the Current tab section of Cmd+K without plugin special-casing
+or window custom events). Keep views mounted through tab switches, focus, and
+dialogs.
 
 `events.ts` routes validated events to other open tabs in the same group and
 to host subscribers. Derive membership from the workspace, clean up closed

@@ -3,7 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { settle } from "@ui-sdk/core/testing";
 import { useRef } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
-import type { AppCapabilitiesSnapshot } from "../../apps/desktop/src/capabilities/contract.ts";
+import type {
+  AppCapabilitiesSnapshot,
+  AppCommand,
+} from "../../apps/desktop/src/capabilities/contract.ts";
 import {
   createBurstRateLimiter,
   evaluateExternalLinkPolicy,
@@ -367,7 +370,21 @@ describe("AppCapabilitiesPopover UI", () => {
         autoEnabled: [],
         disabled: ["windows", "external-links"],
       });
-    Object.assign(window, { scope: { setAppCapability } });
+    Object.assign(window, {
+      scope: {
+        app: {
+          command: (cmd: AppCommand) => {
+            if (cmd.action === "capabilities-set") {
+              const { action: _action, ...rest } = cmd;
+              return setAppCapability(rest);
+            }
+            return Promise.resolve(undefined);
+          },
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn(),
+        },
+      },
+    });
 
     const onSnapshot = vi.fn();
     render(
@@ -434,7 +451,21 @@ describe("AppCapabilitiesPopover UI", () => {
       autoEnabled: [],
       disabled: [],
     });
-    Object.assign(window, { scope: { setAppCapability } });
+    Object.assign(window, {
+      scope: {
+        app: {
+          command: (cmd: AppCommand) => {
+            if (cmd.action === "capabilities-set") {
+              const { action: _action, ...rest } = cmd;
+              return setAppCapability(rest);
+            }
+            return Promise.resolve(undefined);
+          },
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn(),
+        },
+      },
+    });
 
     const onSnapshot = vi.fn();
     render(
@@ -509,7 +540,21 @@ describe("AppCapabilitiesPopover UI", () => {
       autoEnabled: [],
       disabled: [],
     });
-    Object.assign(window, { scope: { setAppCapability } });
+    Object.assign(window, {
+      scope: {
+        app: {
+          command: (cmd: AppCommand) => {
+            if (cmd.action === "capabilities-set") {
+              const { action: _action, ...rest } = cmd;
+              return setAppCapability(rest);
+            }
+            return Promise.resolve(undefined);
+          },
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn(),
+        },
+      },
+    });
 
     render(
       <AppCapabilitiesPopover
@@ -602,7 +647,21 @@ describe("AppCapabilitiesPopover UI", () => {
         autoEnabled: [],
         disabled: [],
       });
-    Object.assign(window, { scope: { setAppCapability } });
+    Object.assign(window, {
+      scope: {
+        app: {
+          command: (cmd: AppCommand) => {
+            if (cmd.action === "capabilities-set") {
+              const { action: _action, ...rest } = cmd;
+              return setAppCapability(rest);
+            }
+            return Promise.resolve(undefined);
+          },
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn(),
+        },
+      },
+    });
 
     const onSnapshot = vi.fn();
     const { rerender } = render(
@@ -974,24 +1033,34 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
 
     Object.assign(window, {
       scope: {
-        appCapabilities: vi.fn(async () => ({
-          tabId,
-          grants: {
-            "external-links": { enabled: true, config: {}, updatedAt: null },
-            windows: { enabled: true, config: {}, updatedAt: null },
-            vfs: { enabled: false, config: {}, updatedAt: null },
-            "github-workspace": { enabled: false, config: {}, updatedAt: null },
-            ai: { enabled: false, config: {}, updatedAt: null },
-            "web-search": { enabled: false, config: {}, updatedAt: null },
-          },
-        })),
-        onAppCapabilitiesChanged: vi.fn(() => () => {}),
-        onAppVfsChanged: vi.fn(() => () => {}),
-        onAppGitHubWorkspaceChanged: vi.fn(() => () => {}),
-        registerAppFrame: vi.fn().mockResolvedValue(undefined),
-        unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
-        invokeAppCapability,
-        confirmAppCapability,
+        app: {
+          command: vi.fn((cmd: AppCommand) => {
+            switch (cmd.action) {
+              case "capabilities-read":
+                return Promise.resolve({
+                  tabId,
+                  grants: {
+                    "external-links": { enabled: true, config: {}, updatedAt: null },
+                    windows: { enabled: true, config: {}, updatedAt: null },
+                    vfs: { enabled: false, config: {}, updatedAt: null },
+                    "github-workspace": { enabled: false, config: {}, updatedAt: null },
+                    ai: { enabled: false, config: {}, updatedAt: null },
+                    "web-search": { enabled: false, config: {}, updatedAt: null },
+                  },
+                });
+              case "drive-trace-read":
+                return Promise.resolve([]);
+              case "capability-confirm": {
+                const { action: _action, ...rest } = cmd;
+                return confirmAppCapability(rest);
+              }
+              default:
+                return Promise.resolve(undefined);
+            }
+          }),
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: invokeAppCapability,
+        },
       },
     });
 
@@ -1100,28 +1169,34 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
 
     Object.assign(window, {
       scope: {
-        appCapabilities: vi.fn(async () => ({
-          tabId,
-          grants: {
-            "external-links": {
-              enabled: true,
-              config: { allowedDomains: ["github.com"] },
-              updatedAt: 1000,
-            },
-            windows: { enabled: true, config: {}, updatedAt: null },
-            vfs: { enabled: false, config: {}, updatedAt: null },
-            "github-workspace": { enabled: false, config: {}, updatedAt: null },
-            ai: { enabled: false, config: {}, updatedAt: null },
-            "web-search": { enabled: false, config: {}, updatedAt: null },
-          },
-        })),
-        onAppCapabilitiesChanged: vi.fn(() => () => {}),
-        onAppVfsChanged: vi.fn(() => () => {}),
-        onAppGitHubWorkspaceChanged: vi.fn(() => () => {}),
-        registerAppFrame: vi.fn().mockResolvedValue(undefined),
-        unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
-        invokeAppCapability: vi.fn(),
-        confirmAppCapability: vi.fn(),
+        app: {
+          command: vi.fn((cmd: AppCommand) => {
+            switch (cmd.action) {
+              case "capabilities-read":
+                return Promise.resolve({
+                  tabId,
+                  grants: {
+                    "external-links": {
+                      enabled: true,
+                      config: { allowedDomains: ["github.com"] },
+                      updatedAt: 1000,
+                    },
+                    windows: { enabled: true, config: {}, updatedAt: null },
+                    vfs: { enabled: false, config: {}, updatedAt: null },
+                    "github-workspace": { enabled: false, config: {}, updatedAt: null },
+                    ai: { enabled: false, config: {}, updatedAt: null },
+                    "web-search": { enabled: false, config: {}, updatedAt: null },
+                  },
+                });
+              case "drive-trace-read":
+                return Promise.resolve([]);
+              default:
+                return Promise.resolve(undefined);
+            }
+          }),
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn(),
+        },
       },
     });
 
@@ -1251,10 +1326,9 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
     const tabId = "00000000-0000-4000-8000-000000000057";
     const mainChannel = "chan-preview-disabled";
     const fakeFrameWindow = { postMessage: vi.fn() };
-
-    Object.assign(window, {
-      scope: {
-        appCapabilities: vi.fn(async () => ({
+    const command = vi.fn(async (input: { action: string }) => {
+      if (input.action === "capabilities-read") {
+        return {
           tabId,
           grants: {
             "external-links": { enabled: false, config: {}, updatedAt: 1000 },
@@ -1264,20 +1338,27 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
             ai: { enabled: false, config: {}, updatedAt: null },
             "web-search": { enabled: false, config: {}, updatedAt: null },
           },
-        })),
-        onAppCapabilitiesChanged: vi.fn(() => () => {}),
-        onAppVfsChanged: vi.fn(() => () => {}),
-        onAppGitHubWorkspaceChanged: vi.fn(() => () => {}),
-        registerAppFrame: vi.fn().mockResolvedValue(undefined),
-        unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
-        invokeAppCapability: vi.fn(),
-        confirmAppCapability: vi.fn(),
+        };
+      }
+      if (input.action === "drive-trace-read") return [];
+      return undefined;
+    });
+
+    Object.assign(window, {
+      scope: {
+        app: {
+          command,
+          onEvent: vi.fn(() => () => {}),
+          invokeCapability: vi.fn(),
+        },
       },
     });
 
+    let loadedSnapshot: unknown = null;
     function DisabledPreviewHarness() {
       const frameRef = useRef<HTMLIFrameElement | null>(null);
       const host = useAppCapabilitiesHost({ tabId, mainFrame: frameRef, mainChannel });
+      loadedSnapshot = host.snapshot;
       return (
         <div>
           <iframe
@@ -1299,6 +1380,11 @@ describe("useAppCapabilitiesHost confirmation queue", () => {
 
     render(<DisabledPreviewHarness />);
     await act(settle);
+    expect(command).toHaveBeenCalledWith({ action: "capabilities-read", tabId });
+    expect(
+      (loadedSnapshot as { grants?: { "external-links"?: { enabled?: boolean } } } | null)
+        ?.grants?.["external-links"]?.enabled,
+    ).toBe(false);
 
     await act(async () => {
       window.dispatchEvent(
