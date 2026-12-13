@@ -29,6 +29,7 @@ function AppName({ name, onRename }: { name: string; onRename: (name: string) =>
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur();
         if (event.key === "Escape") {
+          event.preventDefault();
           event.currentTarget.value = name;
           event.currentTarget.blur();
         }

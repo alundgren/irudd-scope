@@ -242,8 +242,8 @@ export function AppView({
     appState.data.viewport ?? parts.meta.viewport,
   );
   const [reloads, setReloads] = useState(0);
-  const [screen, setScreen] = useState<string | undefined>(appState.data.screen);
-  const shownScreen = useRef<string | undefined>(appState.data.screen);
+  const [screen, setScreen] = useState<string>();
+  const shownScreen = useRef<string>(undefined);
   const frame = useRef<HTMLIFrameElement>(null);
 
   const show = useCallback((name: string) => {
@@ -314,8 +314,26 @@ export function AppView({
 
   useEffect(() => context.onBeforeClose(() => records.flush()), [context, records.flush]);
 
+  // Leaving Edit mode or hiding the app tab stops its chat program; switching to another tab
+  // or previewing fullscreen View/Present hides the panel without stopping a running turn.
+  const openChatCard = mode === "edit" && !tab.hidden ? cardId : null;
+  const shownChatCard = useRef(openChatCard);
+  useEffect(() => {
+    const before = shownChatCard.current;
+    shownChatCard.current = openChatCard;
+    if (before && before !== openChatCard) {
+      void window.scope
+        .chatLayout({
+          target: { tabId: context.tabId, cardId: before },
+          bounds: null,
+          closed: true,
+        })
+        .catch(() => {});
+    }
+  }, [openChatCard, context.tabId]);
+
   const chatEnabled = Boolean(
-    useContext(SettingsContext)?.settings?.cardChatEnabled && editing && active,
+    useContext(SettingsContext)?.settings?.cardChatEnabled && editing && active && !tab.hidden,
   );
   const { panel: chatPanel, save: saveChatPanel } = useChatPanel();
   const chatOpen = chatEnabled && !chatPanel.hidden;

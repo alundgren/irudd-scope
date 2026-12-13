@@ -33,7 +33,6 @@ import {
   touches,
   type HistoryRow,
 } from "../canvas-records/changes.ts";
-import { PROTOTYPE_CARD_TYPE } from "../prototype/contract.ts";
 import { findCardType } from "../plugins/canvas/cards/registry.ts";
 
 type Database = {
@@ -139,24 +138,13 @@ function ensureBoard(sql: Sql, tabId: string) {
     }>`SELECT document FROM live_tabs WHERE id = ${tabId}`;
     const tab = row?.document ? (JSON.parse(row.document) as TabMeta) : null;
     if (tab?.type !== CANVAS_TAB_TYPE && tab?.type !== APP_TAB_TYPE) return null;
-    yield* sql`INSERT INTO canvas_boards(tab_id, version, document) VALUES (${tabId}, 0, '{}') ON CONFLICT(tab_id) DO NOTHING`;
-    if (tab.type === APP_TAB_TYPE) {
-      const cardId = tab.state?.data?.cardId;
-      if (cardId && /^[a-z0-9]{8}$/.test(cardId)) {
-        const contract = findCardType(PROTOTYPE_CARD_TYPE)!;
-        const boardCard: BoardCard = {
-          type: PROTOTYPE_CARD_TYPE,
-          title: tab.title || "Untitled app",
-          x: 0,
-          y: 0,
-          w: 480,
-          h: 320,
-          z: "a",
-        };
-        yield* sql`INSERT INTO canvas_ids(id, tab_id, scope) VALUES (${cardId}, ${tabId}, '') ON CONFLICT(id) DO NOTHING`;
-        yield* sql`UPDATE canvas_boards SET document = ${JSON.stringify({ [cardId]: boardCard })} WHERE tab_id = ${tabId} AND document = '{}'`;
-        yield* sql`INSERT INTO canvas_cards(tab_id, card_id, type, type_version, version, content) VALUES (${tabId}, ${cardId}, ${PROTOTYPE_CARD_TYPE}, ${contract.version}, 0, ${JSON.stringify(contract.empty())}) ON CONFLICT(tab_id, card_id) DO NOTHING`;
-      }
+    if (tab.type === CANVAS_TAB_TYPE) {
+      yield* sql`INSERT INTO canvas_boards(tab_id, version, document) VALUES (${tabId}, 0, '{}') ON CONFLICT(tab_id) DO NOTHING`;
+    } else {
+      const [board] = yield* sql<{
+        tab_id: string;
+      }>`SELECT tab_id FROM canvas_boards WHERE tab_id = ${tabId}`;
+      if (!board) return null;
     }
     return tab;
   });

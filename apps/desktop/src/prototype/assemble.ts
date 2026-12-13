@@ -61,9 +61,9 @@ const SCHEMES = { system: "light dark", light: "light", dark: "dark" } as const;
 /**
  * The whole prototype or app as one HTML document. Scripts import `@ui-sdk/core`, `@ui-sdk/web`
  * and `@scope/prototype` through an import map, so the saved records name no Scope URLs and the
- * same document works wherever `assetBaseUrl` serves the ui-sdk bundle. When `channel` is
- * supplied, the runtime stamps outgoing messages with that nonce and ignores host commands
- * without it.
+ * same document works wherever `assetBaseUrl` serves the ui-sdk bundle. The runtime stamps
+ * outgoing messages with `channel` and ignores host commands without it. Pass `camera: true`
+ * only for frames hosted inside a pannable/zoomable Canvas editor.
  */
 export function assemblePrototypeHtml(
   content: CardContent,
@@ -71,7 +71,8 @@ export function assemblePrototypeHtml(
     assetBaseUrl,
     activeScreen,
     channel,
-  }: { assetBaseUrl: string; activeScreen?: string; channel?: string },
+    camera = false,
+  }: { assetBaseUrl: string; activeScreen?: string; channel: string; camera?: boolean },
 ): string {
   const parts = prototypeParts(content);
   const shown = startScreen(parts, activeScreen);
@@ -83,7 +84,8 @@ export function assemblePrototypeHtml(
   const head = [
     '<meta charset="utf-8" />',
     '<meta name="viewport" content="width=device-width, initial-scale=1" />',
-    ...(channel ? [`<meta name="scope-channel" content="${attribute(channel)}" />`] : []),
+    `<meta name="scope-channel" content="${attribute(channel)}" />`,
+    ...(camera ? ['<meta name="scope-camera" content="1" />'] : []),
     `<script type="importmap">${jsonText({ imports })}</script>`,
     "<style>[data-prototype-screen][hidden] { display: none !important; }</style>",
     ...(parts.meta.useDefaultStyles

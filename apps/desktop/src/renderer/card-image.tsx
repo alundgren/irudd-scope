@@ -61,6 +61,7 @@ async function runFrame(run: FrameRun): Promise<Omit<FrameRunResult, "png">> {
     if (event.source !== element.contentWindow) return;
     const data = event.data as Record<string, unknown> | null;
     if (!data || typeof data !== "object") return;
+    if (data.channel !== run.channel) return;
     const answers = typeof data.id === "string" ? waiting.get(data.id) : undefined;
     if (answers && typeof data.ok === "boolean") return answers(reply(data));
     if (data.type === run.ready) return said();
@@ -81,7 +82,10 @@ async function runFrame(run: FrameRun): Promise<Omit<FrameRunResult, "png">> {
     for (const command of started ? run.commands : []) {
       const id = crypto.randomUUID();
       const answered = new Promise<FrameReply>((resolve) => waiting.set(id, resolve));
-      element.contentWindow?.postMessage({ type: command.type, id, input: command.input }, "*");
+      element.contentWindow?.postMessage(
+        { type: command.type, id, input: command.input, channel: run.channel },
+        "*",
+      );
       replies.push(
         await within(answered, COMMAND_WAIT, {
           ok: false,

@@ -246,6 +246,7 @@ export function PrototypeEditor({
         assetBaseUrl: PROTOTYPE_ASSETS,
         activeScreen: shownScreen.current,
         channel,
+        camera: true,
       }),
     };
   }, [content, reloads]);

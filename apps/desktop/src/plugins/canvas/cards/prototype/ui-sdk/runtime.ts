@@ -151,7 +151,7 @@ window.addEventListener("message", async (event) => {
     input?: unknown;
     channel?: unknown;
   };
-  if (channel && incoming !== channel) return;
+  if (!channel || incoming !== channel) return;
   const command = typeof type === "string" ? commands.get(type) : undefined;
   if (!command) return;
   try {
@@ -182,40 +182,6 @@ function takesSpace(target: EventTarget | null): boolean {
   return target.closest(SPACE_INTERACTIVE) !== null;
 }
 
-let spaceArmed = false;
-let stopMiddlePan: (() => void) | null = null;
-
-function releaseCamera() {
-  if (spaceArmed) {
-    spaceArmed = false;
-    post({ type: "prototype:camera", kind: "arm", armed: false });
-  }
-  if (stopMiddlePan) {
-    const stop = stopMiddlePan;
-    stopMiddlePan = null;
-    stop();
-    post({ type: "prototype:camera", kind: "pan-end" });
-  }
-}
-
-window.addEventListener(
-  "wheel",
-  (event) => {
-    if (!(event.ctrlKey || event.metaKey)) return;
-    event.preventDefault();
-    post({
-      type: "prototype:camera",
-      kind: "wheel",
-      deltaY: event.deltaY,
-      x: event.clientX,
-      y: event.clientY,
-      width: window.innerWidth,
-      height: window.innerHeight,
-    });
-  },
-  { passive: false },
-);
-
 const CAMERA_ZOOM_KEYS = new Set(["+", "=", "-", "_", "0"]);
 
 function isCameraZoomShortcut(event: KeyboardEvent): boolean {
@@ -241,63 +207,102 @@ function isArmSpaceShortcut(event: KeyboardEvent): boolean {
   );
 }
 
-window.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented) return;
-  if (isCameraZoomShortcut(event)) {
-    event.preventDefault();
-    post({ type: "prototype:camera", kind: "key", key: event.key });
-    return;
-  }
-  if (isArmSpaceShortcut(event)) {
-    event.preventDefault();
-    if (!spaceArmed) {
-      spaceArmed = true;
-      post({ type: "prototype:camera", kind: "arm", armed: true });
+const cameraBridge =
+  document.querySelector<HTMLMetaElement>('meta[name="scope-camera"]')?.content === "1";
+
+if (cameraBridge) {
+  let spaceArmed = false;
+  let stopMiddlePan: (() => void) | null = null;
+
+  const releaseCamera = () => {
+    if (spaceArmed) {
+      spaceArmed = false;
+      post({ type: "prototype:camera", kind: "arm", armed: false });
     }
-  }
-});
-
-window.addEventListener("keyup", (event) => {
-  if (isSpaceKey(event) && spaceArmed) {
-    spaceArmed = false;
-    post({ type: "prototype:camera", kind: "arm", armed: false });
-  }
-});
-
-window.addEventListener(
-  "pointerdown",
-  (event) => {
-    if (event.button !== 1 || !event.isPrimary) return;
-    event.preventDefault();
     if (stopMiddlePan) {
-      stopMiddlePan();
+      const stop = stopMiddlePan;
       stopMiddlePan = null;
+      stop();
+      post({ type: "prototype:camera", kind: "pan-end" });
     }
-    let lastX = event.screenX;
-    let lastY = event.screenY;
-    stopMiddlePan = bindDrag(document.documentElement, event, {
-      onMove({ event: moveEvent }) {
-        // Use screen deltas because the scaled iframe moves under the pointer during pan.
-        const dx = moveEvent.screenX - lastX;
-        const dy = moveEvent.screenY - lastY;
-        lastX = moveEvent.screenX;
-        lastY = moveEvent.screenY;
-        if (dx !== 0 || dy !== 0) {
-          post({ type: "prototype:camera", kind: "pan", dx, dy });
-        }
-      },
-      onEnd() {
-        stopMiddlePan = null;
-        post({ type: "prototype:camera", kind: "pan-end" });
-      },
-    });
-  },
-  { capture: true },
-);
+  };
 
-window.addEventListener("blur", releaseCamera);
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") releaseCamera();
-});
+  window.addEventListener(
+    "wheel",
+    (event) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      post({
+        type: "prototype:camera",
+        kind: "wheel",
+        deltaY: event.deltaY,
+        x: event.clientX,
+        y: event.clientY,
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+    },
+    { passive: false },
+  );
+
+  window.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented) return;
+    if (isCameraZoomShortcut(event)) {
+      event.preventDefault();
+      post({ type: "prototype:camera", kind: "key", key: event.key });
+      return;
+    }
+    if (isArmSpaceShortcut(event)) {
+      event.preventDefault();
+      if (!spaceArmed) {
+        spaceArmed = true;
+        post({ type: "prototype:camera", kind: "arm", armed: true });
+      }
+    }
+  });
+
+  window.addEventListener("keyup", (event) => {
+    if (isSpaceKey(event) && spaceArmed) {
+      spaceArmed = false;
+      post({ type: "prototype:camera", kind: "arm", armed: false });
+    }
+  });
+
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.button !== 1 || !event.isPrimary) return;
+      event.preventDefault();
+      if (stopMiddlePan) {
+        stopMiddlePan();
+        stopMiddlePan = null;
+      }
+      let lastX = event.screenX;
+      let lastY = event.screenY;
+      stopMiddlePan = bindDrag(document.documentElement, event, {
+        onMove({ event: moveEvent }) {
+          // Use screen deltas because the scaled iframe moves under the pointer during pan.
+          const dx = moveEvent.screenX - lastX;
+          const dy = moveEvent.screenY - lastY;
+          lastX = moveEvent.screenX;
+          lastY = moveEvent.screenY;
+          if (dx !== 0 || dy !== 0) {
+            post({ type: "prototype:camera", kind: "pan", dx, dy });
+          }
+        },
+        onEnd() {
+          stopMiddlePan = null;
+          post({ type: "prototype:camera", kind: "pan-end" });
+        },
+      });
+    },
+    { capture: true },
+  );
+
+  window.addEventListener("blur", releaseCamera);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") releaseCamera();
+  });
+}
 
 post({ type: "prototype:ready" });

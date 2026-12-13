@@ -6,6 +6,7 @@ import type { Tab } from "../../workspace/contract.ts";
 import { WorkspaceNavigationContext } from "../../workspace/navigation-context.ts";
 import { PROTOTYPE_CARD_TYPE } from "../../prototype/contract.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
+import { operationError } from "../../renderer/operation-error.ts";
 import { Board, defaultCamera } from "./board.tsx";
 import { CardEditor, useIdPool } from "./card-editor.tsx";
 import { findCardView } from "./cards/views.ts";
@@ -144,9 +145,7 @@ export function CanvasView({
         });
         await nav?.openCreatedTab(created);
       } catch (error) {
-        setNotice(
-          error instanceof Error ? error.message : "Could not promote this prototype to an app.",
-        );
+        setNotice(operationError(error, "Could not promote this prototype to an app."));
       } finally {
         setPromoting(false);
       }

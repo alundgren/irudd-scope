@@ -11,6 +11,7 @@ import { AppView } from "../../apps/desktop/src/plugins/app/view.tsx";
 import { appTabState, type AppTabState } from "../../apps/desktop/src/plugins/app/contract.ts";
 import { BoardToolbar } from "../../apps/desktop/src/plugins/canvas/board-toolbar.tsx";
 import { CardEditor } from "../../apps/desktop/src/plugins/canvas/card-editor.tsx";
+import { prototypeThumbnail } from "../../apps/desktop/src/plugins/canvas/cards/prototype/run.ts";
 import { saveCanvasToolbarState } from "../../apps/desktop/src/plugins/canvas/toolbar-state.ts";
 import { SettingsContext } from "../../apps/desktop/src/renderer/settings-context.tsx";
 import type { Tab, TabState } from "../../apps/desktop/src/workspace/contract.ts";
@@ -120,10 +121,22 @@ describe("AppView Edit/Use mode, Escape handling, and channel-nonce filtering", 
     const user = userEvent.setup();
     const cardId = "app00001";
     const tabId = "00000000-0000-4000-8000-000000000010";
-    const { canvasStep } = stubScope(makeAppSnapshot(cardId, makeTwoScreenContent(), true));
+    const { canvasStep, chatLayout } = stubScope(
+      makeAppSnapshot(cardId, makeTwoScreenContent(), true),
+    );
     const onRename = vi.fn();
 
-    function Harness({ initialMode }: { initialMode: "edit" | "use" }) {
+    function Harness({
+      initialMode,
+      active = true,
+      hidden = false,
+      viewing = false,
+    }: {
+      initialMode: "edit" | "use";
+      active?: boolean;
+      hidden?: boolean;
+      viewing?: boolean;
+    }) {
       const [state, setState] = useState<AppTabState>(() => appTabState(cardId, initialMode));
       const [title, setTitle] = useState("Demo App");
       const tab: Tab = {
@@ -132,6 +145,7 @@ describe("AppView Edit/Use mode, Escape handling, and channel-nonce filtering", 
         type: "app",
         title,
         state,
+        ...(hidden ? { hidden: true } : {}),
       };
       return (
         <SettingsContext.Provider
@@ -139,8 +153,8 @@ describe("AppView Edit/Use mode, Escape handling, and channel-nonce filtering", 
         >
           <AppView
             tab={tab}
-            active
-            viewing={false}
+            active={active}
+            viewing={viewing}
             context={makeTabContext(
               tabId,
               (next) => setState(next as AppTabState),
@@ -154,15 +168,27 @@ describe("AppView Edit/Use mode, Escape handling, and channel-nonce filtering", 
       );
     }
 
-    const { container } = render(<Harness initialMode="edit" />);
+    const { container, rerender } = render(<Harness initialMode="edit" />);
     const toolbar = await screen.findByRole("toolbar", { name: "App" });
     expect(within(toolbar).getByLabelText("App name")).toBeTruthy();
     expect(within(toolbar).getByRole("combobox", { name: "Screen" })).toBeTruthy();
     expect(within(toolbar).getByRole("combobox", { name: "Viewport" })).toBeTruthy();
     expect(container.querySelector(".canvas-chat-slot")).toBeTruthy();
 
+    // Escape in the app name field prevents default (so fullscreen does not also exit) and reverts.
+    const nameInput = within(toolbar).getByLabelText<HTMLInputElement>("App name");
+    await user.click(nameInput);
+    await user.type(nameInput, " unsaved");
+    const escapeEvent = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    nameInput.dispatchEvent(escapeEvent);
+    expect(escapeEvent.defaultPrevented).toBe(true);
+    expect(nameInput.value).toBe("Demo App");
+
     // Rename syncs through TabContext.rename.
-    const nameInput = within(toolbar).getByLabelText("App name");
     await user.clear(nameInput);
     await user.type(nameInput, "Budget Tracker{Enter}");
     expect(onRename).toHaveBeenCalledWith("Budget Tracker");
@@ -179,7 +205,9 @@ describe("AppView Edit/Use mode, Escape handling, and channel-nonce filtering", 
     expect(screen.getByRole("toolbar", { name: "App" })).toBeTruthy();
 
     // Channel-nonce validation: reject missing/wrong channel, accept matching channel.
+    // Standalone app frames also omit the Canvas camera meta tag.
     const frame = container.querySelector<HTMLIFrameElement>("iframe.prototype-frame")!;
+    expect(frame.srcdoc).not.toContain('name="scope-camera"');
     const channel1 = frameChannel(frame);
     const postSpy = vi.fn();
     Object.defineProperty(frame, "contentWindow", {
@@ -233,15 +261,46 @@ describe("AppView Edit/Use mode, Escape handling, and channel-nonce filtering", 
     });
     expect(within(toolbar).queryByRole("button", { name: /error/ })).toBeNull();
 
-    // Switching to Use mode hides toolbar and chat slot, showing quiet Edit control.
-    await user.click(within(toolbar).getByRole("radio", { name: "Use" }));
+    // Switching to another tab or fullscreen View keeps chat open (bounds: null without closed: true).
+    chatLayout.mockClear();
+    rerender(<Harness initialMode="edit" active={false} />);
+    await act(settle);
+    expect(chatLayout).not.toHaveBeenCalledWith(expect.objectContaining({ closed: true }));
+    rerender(<Harness initialMode="edit" active viewing />);
     await act(settle);
     expect(screen.queryByRole("toolbar", { name: "App" })).toBeNull();
     expect(container.querySelector(".canvas-chat-slot")).toBeNull();
+    expect(chatLayout).not.toHaveBeenCalledWith(expect.objectContaining({ closed: true }));
+    rerender(<Harness initialMode="edit" active viewing={false} />);
+    await act(settle);
+
+    // Switching to Use mode hides toolbar and chat slot, and closes the chat session.
+    chatLayout.mockClear();
+    await user.click(
+      within(screen.getByRole("toolbar", { name: "App" })).getByRole("radio", { name: "Use" }),
+    );
+    await act(settle);
+    expect(screen.queryByRole("toolbar", { name: "App" })).toBeNull();
+    expect(container.querySelector(".canvas-chat-slot")).toBeNull();
+    expect(chatLayout).toHaveBeenCalledWith({
+      target: { tabId, cardId },
+      bounds: null,
+      closed: true,
+    });
     const editTrigger = screen.getByRole("button", { name: "Edit app" });
     await user.click(editTrigger);
     await act(settle);
     expect(screen.getByRole("toolbar", { name: "App" })).toBeTruthy();
+
+    // Hiding the app tab to the drawer also closes its chat session.
+    chatLayout.mockClear();
+    rerender(<Harness initialMode="edit" active={false} hidden />);
+    await act(settle);
+    expect(chatLayout).toHaveBeenCalledWith({
+      target: { tabId, cardId },
+      bounds: null,
+      closed: true,
+    });
   });
 
   test("Promote to App appears only for prototype cards in BoardToolbar and CardEditor", () => {
@@ -357,8 +416,71 @@ describe("prototype runtime channel nonce enforcement", () => {
         result: [],
         channel: "nonce-test-123",
       });
+
+      // Without scope-camera meta (app and offscreen frames), Space, Ctrl+wheel, and Ctrl+± are not swallowed.
+      posted.length = 0;
+      const spaceKey = new KeyboardEvent("keydown", {
+        key: " ",
+        code: "Space",
+        bubbles: true,
+        cancelable: true,
+      });
+      document.body.dispatchEvent(spaceKey);
+      expect(spaceKey.defaultPrevented).toBe(false);
+
+      const ctrlWheel = new WheelEvent("wheel", {
+        deltaY: -120,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(ctrlWheel);
+      expect(ctrlWheel.defaultPrevented).toBe(false);
+
+      const ctrlPlus = new KeyboardEvent("keydown", {
+        key: "+",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      document.body.dispatchEvent(ctrlPlus);
+      expect(ctrlPlus.defaultPrevented).toBe(false);
+      expect(posted).toEqual([]);
     } finally {
       meta.remove();
+      if (originalParent) Object.defineProperty(window, "parent", originalParent);
+    }
+  });
+
+  test("ignores commands when no scope-channel meta is present and stamps offscreen FrameRun with channel", async () => {
+    const run = prototypeThumbnail(makeTwoScreenContent());
+    expect(run).not.toBeNull();
+    expect(run!.channel).toBeTruthy();
+    expect(run!.html).toContain(`<meta name="scope-channel" content="${run!.channel}" />`);
+    expect(run!.html).not.toContain('name="scope-camera"');
+
+    vi.resetModules();
+    const posted: Record<string, unknown>[] = [];
+    const fakeParent = {
+      postMessage: vi.fn((msg: Record<string, unknown>) => {
+        posted.push(msg);
+      }),
+    };
+    const originalParent = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", { configurable: true, value: fakeParent });
+
+    try {
+      await import("../../apps/desktop/src/plugins/canvas/cards/prototype/ui-sdk/runtime.ts");
+      posted.length = 0;
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "prototype:errors", id: "req-no-meta" },
+          source: fakeParent as unknown as MessageEventSource,
+        }),
+      );
+      await settle();
+      expect(posted).toEqual([]);
+    } finally {
       if (originalParent) Object.defineProperty(window, "parent", originalParent);
     }
   });

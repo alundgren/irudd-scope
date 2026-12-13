@@ -183,10 +183,15 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   const html = ["html", "plan", "pull-requests", "github-workspace"].includes(
     activeArtifact?.kind ?? "",
   );
-  const editsInFullscreen = active?.type === "sketchpad" || active?.type === "canvas";
-  const hasModes = editsInFullscreen || html;
+  const appInUseMode = active?.type === "app" && active.state.data.mode === "use";
+  const editsInFullscreen =
+    active?.type === "sketchpad" ||
+    active?.type === "canvas" ||
+    (active?.type === "app" && !appInUseMode);
+  const viewOnlyFullscreen = html || appInUseMode;
+  const hasModes = editsInFullscreen || viewOnlyFullscreen;
   const returnFocus = focus && hasModes ? modeSelect : controlsButton;
-  const viewing = focus && editsInFullscreen && fullscreenMode !== "edit";
+  const viewing = focus && (viewOnlyFullscreen || (editsInFullscreen && fullscreenMode !== "edit"));
   const presentation = focus && hasModes && fullscreenMode === "present";
   const trashedArtifacts = new Set(
     retention.tabs
@@ -404,9 +409,12 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   }
   function toggleFocus() {
     setOverflow(false);
-    setFullscreenMode(!focus && html ? "view" : "edit");
+    setFullscreenMode(!focus && viewOnlyFullscreen ? "view" : "edit");
     setFocus(!focus);
   }
+  useEffect(() => {
+    if (focus && viewOnlyFullscreen && fullscreenMode === "edit") setFullscreenMode("view");
+  }, [focus, viewOnlyFullscreen, fullscreenMode]);
   async function download() {
     if (!activeArtifact) return;
     setSearch(false);
@@ -428,10 +436,10 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
         event.preventDefault();
         openSettings();
       } else if (search || settings || details || overflow) return;
-      else if (event.key === "Escape" && html && presentation) {
+      else if (event.key === "Escape" && viewOnlyFullscreen && presentation) {
         event.preventDefault();
         setFullscreenMode("view");
-      } else if (event.key === "Escape" && viewing) {
+      } else if (event.key === "Escape" && !viewOnlyFullscreen && viewing) {
         event.preventDefault();
         setFullscreenMode("edit");
       } else if (event.key === "Escape" && active && escapes.current.get(active.id)?.()) {
@@ -496,12 +504,12 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
           {hasModes ? (
             <Select
               items={[
-                ...(!html ? [{ value: "edit", label: "Edit" }] : []),
+                ...(!viewOnlyFullscreen ? [{ value: "edit", label: "Edit" }] : []),
                 { value: "view", label: "View" },
                 { value: "present", label: "Present" },
                 { value: "tabs", label: "Back to tabs" },
               ]}
-              value={html && fullscreenMode === "edit" ? "view" : fullscreenMode}
+              value={viewOnlyFullscreen && fullscreenMode === "edit" ? "view" : fullscreenMode}
               onValueChange={(next) => {
                 if (!next) return;
                 if (next === "tabs") toggleFocus();
@@ -517,13 +525,15 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                     ? "Fullscreen HTML mode"
                     : active.type === "canvas"
                       ? "Fullscreen canvas mode"
-                      : "Fullscreen Sketchpad mode"
+                      : active.type === "app"
+                        ? "Fullscreen app mode"
+                        : "Fullscreen Sketchpad mode"
                 }
               >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {!html && <SelectItem value="edit">Edit</SelectItem>}
+                {!viewOnlyFullscreen && <SelectItem value="edit">Edit</SelectItem>}
                 <SelectItem value="view">View</SelectItem>
                 <SelectItem value="present">Present</SelectItem>
                 <SelectItem value="tabs">Back to tabs</SelectItem>

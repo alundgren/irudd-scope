@@ -122,13 +122,16 @@ function prototypeRun(
     input.screen,
   );
   if (refused) return { refused };
+  const channel = crypto.randomUUID();
   return {
     parts,
     run: {
       html: assemblePrototypeHtml(content, {
         assetBaseUrl: PROTOTYPE_ASSETS,
         activeScreen: input.screen,
+        channel,
       }),
+      channel,
       sandbox: PROTOTYPE_SANDBOX,
       policy: PROTOTYPE_FRAME_POLICY,
       ...frameSize(parts, input),

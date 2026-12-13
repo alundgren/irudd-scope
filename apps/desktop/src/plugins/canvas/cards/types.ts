@@ -19,11 +19,13 @@ export type CardTypeContract = {
 
 /**
  * A document to run offscreen in a sandboxed frame of a fixed size, and the commands to send
- * it once it is ready. Each command goes to the frame as `{ type, id, input }` and waits for
- * the frame to answer `{ id, ok, result }` or `{ id, ok: false, error }`.
+ * it once it is ready. Each command goes to the frame as `{ type, id, input, channel }` and
+ * waits for the frame to answer `{ id, ok, result, channel }` or `{ id, ok: false, error, channel }`.
  */
 export type FrameRun = {
   html: string;
+  /** Per-run channel nonce stamped on commands and validated on incoming frame messages. */
+  channel: string;
   /** The frame's `sandbox` and `csp` attributes. */
   sandbox: string;
   policy: string;

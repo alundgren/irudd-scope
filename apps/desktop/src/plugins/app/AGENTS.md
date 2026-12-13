@@ -6,8 +6,8 @@ Normal close (`Cmd+W` / `×`) hides it to the drawer; explicit trash actions mov
 Trashcan, stop any active chat session, and cascade deletion of its records, history, chat rows,
 and chat working folder when emptied or expired.
 
-- `contract.ts` defines `AppTabState` (`cardId`, `mode: "edit" | "use"`, optional `viewport` and
-  `screen`), `appTabContract`, `CreateAppRequest`, and `PromotePrototypeRequest`.
+- `contract.ts` defines `AppTabState` (`cardId`, `mode: "edit" | "use"`, optional `viewport`),
+  `appTabContract`, `CreateAppRequest`, and `PromotePrototypeRequest`.
 - `main.ts` registers `scope:create-app` and `scope:promote-prototype-to-app`, which commit
   atomically through `library/app-tab-store.ts` and `DesktopLifecycle`.
 - `view.tsx` and `toolbar.tsx` import shared record hooks, prototype HTML assembly, sandbox/CSP

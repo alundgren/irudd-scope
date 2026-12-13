@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
 import { decode } from "@irudd-scope/protocol";
 import { APP_TAB_TYPE, BoardCard, type CardContent } from "../canvas-records/contract.ts";
+import type { ChatItem } from "../card-chat/contract.ts";
 import { PROTOTYPE_CARD_TYPE } from "../prototype/contract.ts";
 import { Tab } from "../workspace/contract.ts";
 import { findCardType } from "../plugins/canvas/cards/registry.ts";
@@ -102,6 +103,21 @@ function resolveBoardTitle(boardJson: string | undefined, cardId: string): strin
 }
 
 /**
+ * Clears history-bound turn changes (Promote does not copy `canvas_history`) and settles any
+ * lingering in-flight items so the promoted app's copied chat starts clean.
+ */
+function sanitizePromotedChatItems(itemsJson: string): string {
+  const items = JSON.parse(itemsJson) as ChatItem[];
+  const sanitized: ChatItem[] = items.map((item) => {
+    if (item.kind === "turn") return { ...item, changes: [] };
+    if (item.kind === "approval" && item.state === "pending") return { ...item, state: "denied" };
+    if (item.kind === "tool" && item.state === "running") return { ...item, state: "failed" };
+    return item;
+  });
+  return JSON.stringify(sanitized);
+}
+
+/**
  * Copies a Canvas prototype card's title, records, and visible chat history into a new permanent
  * app tab in one atomic transaction. The source Canvas card remains untouched.
  */
@@ -132,15 +148,20 @@ export function promotePrototypeToApp(
       const hasScreen = Object.values(content).some((record) => record.type === "screen");
       const [chatRow] = yield* sql<{
         harness: string | null;
+        running: number;
         items: string;
-      }>`SELECT harness, items FROM canvas_chat WHERE tab_id = ${sourceTabId} AND card_id = ${sourceCardId}`;
+      }>`SELECT harness, running, items FROM canvas_chat WHERE tab_id = ${sourceTabId} AND card_id = ${sourceCardId}`;
+      if (chatRow?.running === 1)
+        return yield* Effect.fail(new Error("Wait for the current turn to finish."));
       return yield* insertAppTab(sql, {
         groupId: sourceTab.groupId,
         title: resolveBoardTitle(boardRow?.document, sourceCardId),
         typeVersion: cardRow.type_version,
         content,
         mode: hasScreen ? "use" : "edit",
-        chat: chatRow ?? null,
+        chat: chatRow
+          ? { harness: chatRow.harness, items: sanitizePromotedChatItems(chatRow.items) }
+          : null,
       });
     }),
   );

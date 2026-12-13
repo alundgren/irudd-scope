@@ -42,6 +42,16 @@ function queryDb<T>(settingsDirectory: string, sql: string, ...params: unknown[]
   }
 }
 
+function execDb(settingsDirectory: string, sql: string, ...params: unknown[]): void {
+  const db = new DatabaseSync(join(settingsDirectory, "artifacts/scope.db"));
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.prepare(sql).run(...(params as never[]));
+  } finally {
+    db.close();
+  }
+}
+
 async function enableCardChat(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByLabel("Search settings").waitFor();
@@ -224,6 +234,20 @@ async function verifyAppLifecycleAndChat(
   await toolbar.waitFor();
   expect(await showing(application, page)).toEqual({ frame: true, chat: true });
 
+  // Fullscreen supports View mode for app tabs, hiding Edit toolbar/chat and the Use-mode Edit button.
+  await page.keyboard.press("ControlOrMeta+Shift+f");
+  const fullscreenSelect = page.getByRole("combobox", { name: "Fullscreen app mode", exact: true });
+  await fullscreenSelect.waitFor();
+  await fullscreenSelect.click();
+  await page.getByRole("option", { name: "View", exact: true }).click();
+  await toolbar.waitFor({ state: "detached" });
+  expect(await showing(application, page)).toEqual({ frame: true, chat: false });
+  expect(await appPane.getByRole("button", { name: "Edit app", exact: true }).count()).toBe(0);
+  await page.keyboard.press("Escape");
+  await toolbar.waitFor();
+  await page.keyboard.press("Escape");
+  await fullscreenSelect.waitFor({ state: "detached" });
+
   // Closing an always-permanent app tab hides it to the drawer without trashing it.
   const chatDir = chatFolderPath(cardId, settingsDir);
   expect(existsSync(chatDir)).toBe(true);
@@ -320,8 +344,7 @@ async function verifyPromoteFromCanvas(
   expect(await showing(application, page)).toEqual({ frame: true, chat: true });
   const chat = application.windows().find((w) => w.url() === "scope://app/chat.html")!;
   await scriptChat(application, {
-    "sketch note": [{ say: "Noted on the canvas sketch." }],
-    "evolve app": [
+    "sketch edit": [
       { call: "read_prototype" },
       {
         call: "edit_prototype",
@@ -332,6 +355,24 @@ async function verifyPromoteFromCanvas(
               kind: "screen",
               name: "home",
               find: "Sketch Home",
+              replace: "Sketch Home v2",
+            },
+          ],
+        },
+      },
+      { say: "Noted on the canvas sketch." },
+    ],
+    "evolve app": [
+      { call: "read_prototype" },
+      {
+        call: "edit_prototype",
+        input: {
+          changes: [
+            {
+              action: "patch",
+              kind: "screen",
+              name: "home",
+              find: "Sketch Home v2",
               replace: "Standalone App Home",
             },
           ],
@@ -340,7 +381,34 @@ async function verifyPromoteFromCanvas(
       { say: "Updated the standalone app." },
     ],
   });
-  await chatTurn(chat, "sketch note");
+  const sourceTurn = await chatTurn(chat, "sketch edit");
+  await sourceTurn.getByRole("button", { name: "Undo turn", exact: true }).waitFor();
+
+  // Promote is refused while the source chat has a running turn.
+  execDb(
+    settingsDir,
+    "UPDATE canvas_chat SET running = 1 WHERE tab_id = ? AND card_id = ?",
+    canvasTabId,
+    sourceCardId,
+  );
+  const runningError = await page.evaluate(
+    async ({ sourceTabId, sourceCardId }) => {
+      try {
+        await window.scope.promotePrototypeToApp({ sourceTabId, sourceCardId });
+        return null;
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    },
+    { sourceTabId: canvasTabId, sourceCardId },
+  );
+  expect(runningError).toContain("Wait for the current turn to finish.");
+  execDb(
+    settingsDir,
+    "UPDATE canvas_chat SET running = 0 WHERE tab_id = ? AND card_id = ?",
+    canvasTabId,
+    sourceCardId,
+  );
 
   // Promote from the prototype card editor: opens in Use mode because it has a screen.
   const cardTools = pane(page).getByRole("toolbar", { name: "Card" });
@@ -354,10 +422,10 @@ async function verifyPromoteFromCanvas(
   expect(promotedState.cardId).not.toBe(sourceCardId);
   await pane(page)
     .frameLocator("iframe.prototype-frame")
-    .getByRole("heading", { name: "Sketch Home" })
+    .getByRole("heading", { name: "Sketch Home v2" })
     .waitFor();
 
-  // Verify copied chat row has preserved items and reset harness_session, running, and turn.
+  // Verify copied chat row has preserved items, cleared turn changes, and reset harness_session/running/turn.
   const [copiedChat] = queryDb<{
     harness_session: string | null;
     running: number;
@@ -374,14 +442,20 @@ async function verifyPromoteFromCanvas(
   expect(copiedChat.running).toBe(0);
   expect(copiedChat.turn).toBeNull();
   expect(copiedChat.items).toContain("Noted on the canvas sketch.");
+  const copiedItems = JSON.parse(copiedChat.items) as Array<{ kind: string; changes?: string[] }>;
+  const copiedTurns = copiedItems.filter((item) => item.kind === "turn");
+  expect(copiedTurns.length).toBeGreaterThan(0);
+  for (const turn of copiedTurns) expect(turn.changes).toEqual([]);
 
-  // Switch promoted app to Edit mode: visible chat history appears and edits stay independent of source card.
+  // Switch promoted app to Edit mode: visible chat history appears without "Undo turn" on the copied turn,
+  // and new edits stay independent of the source card.
   await pane(page).getByRole("button", { name: "Edit app", exact: true }).click();
   expect(await showing(application, page)).toEqual({ frame: true, chat: true });
   await chat
     .locator(".chat-message-agent")
     .filter({ hasText: "Noted on the canvas sketch." })
     .waitFor();
+  expect(await chat.getByRole("button", { name: "Undo turn", exact: true }).count()).toBe(0);
   await chatTurn(chat, "evolve app");
   await pane(page)
     .frameLocator("iframe.prototype-frame")
@@ -390,8 +464,49 @@ async function verifyPromoteFromCanvas(
 
   // Source canvas card still has the untouched original content!
   const sourceContent = await cardContent(page, canvasTabId, sourceCardId);
-  expect(JSON.stringify(sourceContent)).toContain("Sketch Home");
+  expect(JSON.stringify(sourceContent)).toContain("Sketch Home v2");
   expect(JSON.stringify(sourceContent)).not.toContain("Standalone App Home");
+
+  // Defensively sanitize lingering pending approvals and running tool items on Promote.
+  execDb(
+    settingsDir,
+    "UPDATE canvas_chat SET items = ? WHERE tab_id = ? AND card_id = ?",
+    JSON.stringify([
+      { kind: "tool", id: "tool-1", name: "edit_prototype", state: "running" },
+      {
+        kind: "approval",
+        id: "approval-1",
+        title: "Run command",
+        detail: "echo hi",
+        state: "pending",
+      },
+      { kind: "turn", id: "turn-1", state: "done", changes: ["Edited home"] },
+    ]),
+    canvasTabId,
+    sourceCardId,
+  );
+  const sanitizedTab = await page.evaluate((input) => window.scope.promotePrototypeToApp(input), {
+    sourceTabId: canvasTabId,
+    sourceCardId,
+  });
+  const sanitizedCardId = (sanitizedTab.state.data as { cardId: string }).cardId;
+  const [sanitizedRow] = queryDb<{ items: string }>(
+    settingsDir,
+    "SELECT items FROM canvas_chat WHERE tab_id = ? AND card_id = ?",
+    sanitizedTab.id,
+    sanitizedCardId,
+  );
+  expect(JSON.parse(sanitizedRow.items)).toEqual([
+    { kind: "tool", id: "tool-1", name: "edit_prototype", state: "failed" },
+    {
+      kind: "approval",
+      id: "approval-1",
+      title: "Run command",
+      detail: "echo hi",
+      state: "denied",
+    },
+    { kind: "turn", id: "turn-1", state: "done", changes: [] },
+  ]);
 
   // Promoting an empty prototype card from the Canvas board opens in Edit mode.
   await page.getByRole("tab", { name: "Sketches" }).click();

@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { APP_TAB_TYPE, CanvasId, CardTitle } from "../../canvas-records/contract.ts";
-import { PROTOTYPE_VIEWPORTS, PrototypeName } from "../../prototype/contract.ts";
+import { PROTOTYPE_VIEWPORTS } from "../../prototype/contract.ts";
 import { Uuid } from "../../workspace/contract.ts";
 
 export { APP_TAB_TYPE };
@@ -14,7 +14,6 @@ export const AppTabState = Schema.Struct({
     cardId: CanvasId,
     mode: Schema.Literals(APP_MODES),
     viewport: Schema.optionalKey(Schema.Literals(PROTOTYPE_VIEWPORTS)),
-    screen: Schema.optionalKey(PrototypeName),
   }),
 });
 export type AppTabState = typeof AppTabState.Type;
