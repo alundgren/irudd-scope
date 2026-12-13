@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { CapabilityIdSchema } from "../capabilities/registry.ts";
 import {
   CardTitle,
   MAX_CARD_BYTES,
@@ -25,6 +26,8 @@ const MetaRecord = Schema.Struct({
   viewport: Schema.optionalKey(Schema.Literals(PROTOTYPE_VIEWPORTS)),
   colorScheme: Schema.optionalKey(Schema.Literals(["system", "light", "dark"])),
   useDefaultStyles: Schema.optionalKey(Schema.Boolean),
+  api: Schema.optionalKey(Schema.Literal(1)),
+  capabilities: Schema.optionalKey(Schema.Array(CapabilityIdSchema).check(Schema.isMaxLength(32))),
 });
 /** One screen's markup. Only one screen shows at a time. */
 const ScreenRecord = Schema.Struct({
@@ -93,8 +96,11 @@ export function checkPrototypeContent(content: CardContent): string[] {
   const screens = new Set(
     records.flatMap((record) => (record.type === "screen" ? [record.name] : [])),
   );
-  for (const meta of metas)
+  for (const meta of metas) {
     if (meta.defaultScreen !== undefined && !screens.has(meta.defaultScreen))
       problems.push(`The default screen ${meta.defaultScreen} is not a screen.`);
+    if (meta.capabilities && new Set(meta.capabilities).size !== meta.capabilities.length)
+      problems.push("The meta capabilities list must not repeat a capability.");
+  }
   return problems;
 }

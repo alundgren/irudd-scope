@@ -198,7 +198,7 @@ token. The library and preferences remain intact.
 
 ## Supported data imports
 
-Scope reads artifact schema version 21, desktop schema version 7, and hub schema
+Scope reads artifact schema version 22, desktop schema version 7, and hub schema
 version 4. It rejects
 newer schema versions. Back up the complete data directories before an upgrade
 when you need the option to return to an older desktop.
@@ -486,6 +486,19 @@ and versioned app and per-node JSON state survive restarts and HTML revisions.
 Deleting the artifact cascades removal of all GitHub workspace records for that
 tab. On-demand PR diffs, files, reviews, and issue detail timelines stay in
 main-process memory and are not persisted. Older builds reject schema 21;
+restore a complete pre-upgrade backup to downgrade.
+
+## App capabilities and activity ledger
+
+Artifact schema 22 adds `app_capabilities` (keyed by `(tab_id, capability)` with
+`enabled`, JSON `config`, and `updated_at`) and `app_capability_log` (recording
+`created_at`, `actor`, `capability`, `method`, sanitized/bounded JSON `args`,
+`duration_ms`, `status`, `detail`, and optional `cause_id`) in `scope.db`. Both
+tables reference `live_tabs(id) ON DELETE CASCADE`, so trashed app tabs retain
+their grants and activity log until Trashcan is emptied or expires. Each tab's
+log is ring-buffered to its newest 1,000 entries on write. Offscreen prototype
+runs (thumbnails, `read_prototype`, `inspect_prototype`) never register frames
+with main and never write to `app_capability_log`. Older builds reject schema 22;
 restore a complete pre-upgrade backup to downgrade.
 
 ## Retained external publication records

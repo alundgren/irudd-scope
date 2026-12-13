@@ -28,6 +28,7 @@ async function buildUiSdk() {
           web: resolve(uiSdk, "web.ts"),
           core: resolve(uiSdk, "core.ts"),
           runtime: resolve(uiSdk, "runtime.ts"),
+          app: resolve(directory, "src/capabilities/app-sdk.ts"),
         },
         formats: ["es"],
       },

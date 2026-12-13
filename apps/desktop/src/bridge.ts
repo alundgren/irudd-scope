@@ -20,6 +20,19 @@ import type { Tab, Workspace } from "./workspace/contract.ts";
 import type { SketchpadDraft } from "./plugins/sketchpad/contract.ts";
 import type { CreateAppRequest, PromotePrototypeRequest } from "./plugins/app/contract.ts";
 import type {
+  AppCapabilitiesSnapshot,
+  AppCapabilityChangedEvent,
+  AppCapabilityLogEntry,
+  ConfirmAppCapabilityRequest,
+  InvokeAppCapabilityRequest,
+  InvokeAppCapabilityResult,
+  ReadAppCapabilityLogRequest,
+  RegisterAppFrameRequest,
+  SetAppCapabilityRequest,
+  SetAppCapabilityResult,
+  UnregisterAppFrameRequest,
+} from "./capabilities/contract.ts";
+import type {
   CanvasChange,
   CanvasChanged,
   CanvasSnapshot,
@@ -292,6 +305,14 @@ export type ScopeBridge = {
   createApp: (input: CreateAppRequest) => Promise<Tab>;
   /** Atomically copies a Canvas prototype card and its visible chat history into a new app tab. */
   promotePrototypeToApp: (input: PromotePrototypeRequest) => Promise<Tab>;
+  appCapabilities: (tabId: string) => Promise<AppCapabilitiesSnapshot>;
+  setAppCapability: (input: SetAppCapabilityRequest) => Promise<SetAppCapabilityResult>;
+  appCapabilityLog: (input: ReadAppCapabilityLogRequest) => Promise<AppCapabilityLogEntry[]>;
+  registerAppFrame: (input: RegisterAppFrameRequest) => Promise<void>;
+  unregisterAppFrame: (input: UnregisterAppFrameRequest) => Promise<void>;
+  invokeAppCapability: (input: InvokeAppCapabilityRequest) => Promise<InvokeAppCapabilityResult>;
+  confirmAppCapability: (input: ConfirmAppCapabilityRequest) => Promise<InvokeAppCapabilityResult>;
+  onAppCapabilitiesChanged: (listener: (event: AppCapabilityChangedEvent) => void) => () => void;
   canvasRead: (tabId: string) => Promise<CanvasSnapshot | null>;
   canvasChange: (change: CanvasChange) => Promise<CanvasWriteResult>;
   /** Undoes or redoes the person's own latest step on the board or in one card. */

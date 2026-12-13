@@ -1,3 +1,5 @@
+import type { CapabilityId } from "../capabilities/registry.ts";
+import type { WindowContext } from "../capabilities/window-content.ts";
 import type { CardContent } from "../canvas-records/contract.ts";
 import { byOrder } from "../canvas-records/order.ts";
 import type {
@@ -10,7 +12,11 @@ import type {
 } from "./contract.ts";
 
 export type PrototypeParts = {
-  meta: Required<Omit<MetaRecord, "type" | "defaultScreen">> & { defaultScreen?: string };
+  meta: Required<Omit<MetaRecord, "type" | "defaultScreen" | "api" | "capabilities">> & {
+    defaultScreen?: string;
+    api?: 1;
+    capabilities: readonly CapabilityId[];
+  };
   screens: ScreenRecord[];
   styles: StyleRecord[];
   scripts: ScriptRecord[];
@@ -34,6 +40,8 @@ export function prototypeParts(content: CardContent): PrototypeParts {
       viewport: meta?.viewport ?? "fit",
       colorScheme: meta?.colorScheme ?? "system",
       useDefaultStyles: meta?.useDefaultStyles ?? true,
+      api: meta?.api,
+      capabilities: meta?.capabilities ? [...new Set(meta.capabilities)] : [],
     },
     screens: ordered(of("screen")),
     styles: ordered(of("style")),
@@ -72,7 +80,18 @@ export function assemblePrototypeHtml(
     activeScreen,
     channel,
     camera = false,
-  }: { assetBaseUrl: string; activeScreen?: string; channel: string; camera?: boolean },
+    preview = false,
+    windowContext = { id: "main", openerId: null, context: null },
+    capabilities = {},
+  }: {
+    assetBaseUrl: string;
+    activeScreen?: string;
+    channel: string;
+    camera?: boolean;
+    preview?: boolean;
+    windowContext?: WindowContext;
+    capabilities?: Record<string, boolean>;
+  },
 ): string {
   const parts = prototypeParts(content);
   const shown = startScreen(parts, activeScreen);
@@ -80,13 +99,17 @@ export function assemblePrototypeHtml(
     "@ui-sdk/core": `${assetBaseUrl}core.js`,
     "@ui-sdk/web": `${assetBaseUrl}core.js`,
     "@scope/prototype": `${assetBaseUrl}runtime.js`,
+    "@scope/app": `${assetBaseUrl}app.js`,
   };
   const head = [
     '<meta charset="utf-8" />',
     '<meta name="viewport" content="width=device-width, initial-scale=1" />',
     `<meta name="scope-channel" content="${attribute(channel)}" />`,
     ...(camera ? ['<meta name="scope-camera" content="1" />'] : []),
+    ...(preview ? ['<meta name="scope-preview" content="1" />'] : []),
     `<script type="importmap">${jsonText({ imports })}</script>`,
+    `<script type="application/json" id="scope-window-context">${jsonText(windowContext)}</script>`,
+    `<script type="application/json" id="scope-capabilities-init">${jsonText(capabilities)}</script>`,
     "<style>[data-prototype-screen][hidden] { display: none !important; }</style>",
     ...(parts.meta.useDefaultStyles
       ? [`<link rel="stylesheet" href="${attribute(`${assetBaseUrl}web.css`)}" />`]
@@ -96,6 +119,7 @@ export function assemblePrototypeHtml(
     ),
     `<script type="module" src="${attribute(`${assetBaseUrl}web.js`)}"></script>`,
     `<script type="module" src="${attribute(`${assetBaseUrl}runtime.js`)}"></script>`,
+    `<script type="module" src="${attribute(`${assetBaseUrl}app.js`)}"></script>`,
   ];
   const body = [
     ...parts.screens.map(

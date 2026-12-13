@@ -1,9 +1,8 @@
 import { useMemo } from "react";
-import { ContentWindow } from "../../renderer/components/ui/content-window.tsx";
+import { ContentWindow } from "../../capabilities/content-window.tsx";
 import { pullRequestsDocument } from "./frame-sdk.ts";
 import type { ContentWindow as ContentWindowData } from "./window-content.ts";
 import type { PullRequestsFrameHost } from "./frame-host.ts";
-import "./content-window.css";
 
 export function ContentWindowView({
   content,
@@ -29,11 +28,6 @@ export function ContentWindowView({
       onClose={() => host.close(content.environment.id)}
       onError={onError}
       label="content window"
-      className="scope-content-window"
-      maximizedClassName="scope-content-maximized"
-      toolbarClassName="scope-content-toolbar"
-      documentClassName="scope-content-document"
-      resizeClassName="scope-content-resize"
     />
   );
 }

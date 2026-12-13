@@ -8,14 +8,21 @@ and chat working folder when emptied or expired.
 
 - `contract.ts` defines `AppTabState` (`cardId`, `mode: "edit" | "use"`, optional `viewport`),
   `appTabContract`, `CreateAppRequest`, and `PromotePrototypeRequest`.
-- `main.ts` registers `scope:create-app` and `scope:promote-prototype-to-app`, which commit
-  atomically through `library/app-tab-store.ts` and `DesktopLifecycle`.
-- `view.tsx` and `toolbar.tsx` import shared record hooks, prototype HTML assembly, sandbox/CSP
-  constants, frame reporting, and `ChatSlot` from `../../canvas-records/`, `../../prototype/`, and
-  `../../card-chat/` — never from `../canvas/`.
-- Every mounted app frame gets a fresh per-mount `channel` nonce in `assemblePrototypeHtml` and
-  validates it on every `postMessage` in both directions.
+- `main.ts` registers `scope:create-app`, `scope:promote-prototype-to-app`, and the capability
+  IPC handlers backed by `../../capabilities/service.ts` and `library/app-capability-store.ts`.
+- `view.tsx`, `toolbar.tsx`, `capabilities-popover.tsx`, and `frame-host.ts` import shared record
+  hooks, prototype HTML assembly, sandbox/CSP constants, frame reporting, `ChatSlot`, and shared
+  capability/window components from `../../canvas-records/`, `../../prototype/`, `../../card-chat/`,
+  and `../../capabilities/` — never from `../canvas/`, `../github-workspace/`, or `../pull-requests/`.
+- Every mounted main or floating app frame gets a fresh per-mount `channel` nonce in
+  `assemblePrototypeHtml`, registers its `about:srcdoc` frame with main under a `will-frame-navigate`
+  backstop, and validates `channel` on every `postMessage` in both directions.
+- `meta.api` and `meta.capabilities` are requests only; actual grants live in `app_capabilities`
+  and are toggled only by the person through the Edit-mode Capabilities popover (also reachable via
+  `Cmd+K` → `App capabilities`).
 - `Escape` stays reserved for the app's own dialogs and menus and never leaves Edit mode.
 
 Test through real Electron with synthetic apps and scripted chat, covering creation, Edit/Use
-switching, promotion from Canvas, channel-nonce filtering, and Trashcan cascade.
+switching, promotion from Canvas, channel-nonce filtering, capability grants/denials/logging,
+links and `#hash` scrolling, Option A confirmation, floating windows, preview isolation, and
+Trashcan cascade.

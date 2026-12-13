@@ -19,8 +19,17 @@ export function registerMainPlugins(context: MainPluginContext) {
   registerPlanIpc(context);
   const retros = registerRetroIpc(context);
   registerSketchpadIpc(context);
-  const canvases = registerCanvasIpc(context);
-  registerAppIpc(context);
+  const apps = registerAppIpc(context);
+  const canvases = registerCanvasIpc(context, {
+    onTurnChange: (event) => {
+      apps.setAgentTurn({
+        tabId: event.tabId,
+        active: event.active,
+        ...(event.turnId ? { causeId: event.turnId } : {}),
+        ...(event.harness ? { actor: `agent:${event.harness}` } : {}),
+      });
+    },
+  });
   registerHarnessesIpc(context);
   const sessions = registerSessionsIpc(context);
   const pullRequests = registerPullRequestsIpc(context);
@@ -40,11 +49,13 @@ export function registerMainPlugins(context: MainPluginContext) {
       pullRequests.cancelTabs(ids);
       githubWorkspaces.cancelTabs(ids);
       canvases.removed(ids);
+      apps.cancelTabs(ids);
       folders.cancelTabs(ids);
     },
     hiddenTabs: (ids: string[]) => folders.tabsClosed(ids),
     dispose: () => {
       folders.dispose();
+      apps.dispose();
       canvases.dispose();
       retros.dispose();
       sessions.dispose();

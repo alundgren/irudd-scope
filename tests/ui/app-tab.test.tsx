@@ -78,6 +78,39 @@ function stubScope(snapshot: CanvasSnapshot) {
       onCanvasChatPanel: vi.fn(() => () => {}),
       onCanvasChanged: vi.fn(() => () => {}),
       chatLayout,
+      appCapabilities: vi.fn(async (tabId: string) => ({
+        tabId,
+        grants: {
+          "external-links": { enabled: true, config: {}, updatedAt: null },
+          windows: { enabled: true, config: {}, updatedAt: null },
+        },
+      })),
+      setAppCapability: vi.fn(async ({ tabId, capability, enabled }) => ({
+        ok: true,
+        snapshot: {
+          tabId,
+          grants: {
+            "external-links": {
+              enabled: capability === "external-links" ? enabled : true,
+              config: {},
+              updatedAt: Date.now(),
+            },
+            windows: {
+              enabled: capability === "windows" ? enabled : true,
+              config: {},
+              updatedAt: Date.now(),
+            },
+          },
+        },
+        autoEnabled: [],
+        disabled: enabled ? [] : [capability],
+      })),
+      appCapabilityLog: vi.fn().mockResolvedValue([]),
+      registerAppFrame: vi.fn().mockResolvedValue(undefined),
+      unregisterAppFrame: vi.fn().mockResolvedValue(undefined),
+      invokeAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
+      confirmAppCapability: vi.fn().mockResolvedValue({ ok: true, result: null }),
+      onAppCapabilitiesChanged: vi.fn(() => () => {}),
     },
   });
   return { canvasStep, chatLayout };

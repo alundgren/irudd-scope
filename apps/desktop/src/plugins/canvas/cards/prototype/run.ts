@@ -130,6 +130,7 @@ function prototypeRun(
         assetBaseUrl: PROTOTYPE_ASSETS,
         activeScreen: input.screen,
         channel,
+        preview: true,
       }),
       channel,
       sandbox: PROTOTYPE_SANDBOX,

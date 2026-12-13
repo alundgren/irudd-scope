@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { z } from "zod";
+import { CapabilityIdSchema } from "../../../../capabilities/registry.ts";
 import { OrderKey, type CanvasOp, type CardContent } from "../../contract.ts";
 import { byOrder, keyBetween } from "../../order.ts";
 import type { CardTools, ExtraCardTool } from "../types.ts";
@@ -12,7 +13,14 @@ type Kind = (typeof KINDS)[number];
 type Named = Exclude<Kind, "meta">;
 /** The text field `patch` edits in each kind of record that has one. */
 const TEXT_FIELD = { screen: "html", style: "css", script: "js" } as const;
-const META_FIELDS = ["defaultScreen", "viewport", "colorScheme", "useDefaultStyles"] as const;
+const META_FIELDS = [
+  "defaultScreen",
+  "viewport",
+  "colorScheme",
+  "useDefaultStyles",
+  "api",
+  "capabilities",
+] as const;
 
 const Ref = Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/));
 /** A record ID from read_prototype, or `$name` for a record added earlier in the same call. */
@@ -35,6 +43,10 @@ const Fields = {
   viewport: Schema.optionalKey(Schema.NullOr(Schema.Literals(PROTOTYPE_VIEWPORTS))),
   colorScheme: Schema.optionalKey(Schema.NullOr(Schema.Literals(["system", "light", "dark"]))),
   useDefaultStyles: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  api: Schema.optionalKey(Schema.NullOr(Schema.Literal(1))),
+  capabilities: Schema.optionalKey(
+    Schema.NullOr(Schema.Array(CapabilityIdSchema).check(Schema.isMaxLength(32))),
+  ),
 };
 const Add = Schema.Struct({
   action: Schema.Literals(["add", "upsert"]),
@@ -470,7 +482,8 @@ const docsTool: ExtraCardTool = {
 
 const GUIDE = [
   'How a prototype runs: one page. Each screen\'s html sits in <div data-prototype-screen="name">, and one screen shows at a time. Styles become <style> tags in order, data records <script type="application/json">, and scripts are ES modules that run in order after every <ui-*> element is registered.',
-  'Scripts import from "@scope/prototype": navigate(screen), getData(name), createStore(initial) giving get/set/subscribe, and on(root, event, selector, handler). From "@ui-sdk/core": definePrimitive, createReorder, createTransfer. From "@ui-sdk/web": createParts, toast. Never import scope:// URLs. The sandboxed frame has no network access (CSP blocks remote scripts, stylesheets, Google Fonts and external images); use system fonts, CSS, and inline SVG or data URLs.',
+  'Scripts import from "@scope/prototype": navigate(screen), getData(name), createStore(initial) giving get/set/subscribe, and on(root, event, selector, handler). From "@scope/app": openExternal(url), windows ({ open({ screen, title, context }), close(id?), broadcast(value), watch(fn), window }), isPreview, and capabilities ({ has(id), list(), watch(fn) }). From "@ui-sdk/core": definePrimitive, createReorder, createTransfer. From "@ui-sdk/web": createParts, toast. Never import scope:// URLs. The sandboxed frame has no network access (CSP blocks remote scripts, stylesheets, Google Fonts and external images); use system fonts, CSS, and inline SVG or data URLs.',
+  "App capabilities: meta may request api: 1 and capabilities (such as external-links or windows) as declarations only; actual grants live in Scope and are toggled by the person in Edit mode's Capabilities menu. In Canvas preview and offscreen inspection, isPreview is true and @scope/app calls return preview stubs. Floating windows open saved app screens by name with JSON context (no raw HTML).",
   "Core components: button, input, textarea, field, checkbox, switch, radio, segmented-control, select, combobox, dialog, alert-dialog, drawer, popover, menu, tabs, accordion, toast, slider, progress. read_ui_sdk_docs gives exact markup for these and the rest of the catalog; read a component's page before using it.",
   'Wrap native elements: <ui-button><button>Save</button></ui-button>, <ui-input><input aria-label="Email" /></ui-input>. Composite components use their parts, such as <ui-dialog-trigger> and <ui-dialog-content>.',
   'Events are lowercase and do not bubble: valuechange, checkedchange, openchange. Listen on the element itself, on an ancestor with { capture: true }, or with on(document, "checkedchange", "ui-switch", handler). event.detail.value is the new value.',
@@ -494,7 +507,7 @@ export const prototypeTools: CardTools = {
     label: "Read prototype",
     run: readPrototypePicture,
     description: [
-      "Read the open card: a UI prototype that Scope runs live in a sandboxed frame. Returns its title, version, meta (defaultScreen, viewport fit, desktop or mobile, colorScheme system, light or dark, useDefaultStyles) and its records in order: screens (id, name, title, order, html), styles (id, name, order, css), scripts (id, name, order, js) and data (id, name, json).",
+      "Read the open card: a UI prototype that Scope runs live in a sandboxed frame. Returns its title, version, meta (defaultScreen, viewport fit, desktop or mobile, colorScheme system, light or dark, useDefaultStyles, api, capabilities) and its records in order: screens (id, name, title, order, html), styles (id, name, order, css), scripts (id, name, order, js) and data (id, name, json).",
       "When it has a screen, the read also runs the saved prototype offscreen and returns a PNG picture of its default screen at its viewport (desktop for fit), with `picture` naming the screen and size, and the uncaught `errors` its scripts threw while starting.",
       "edit_prototype explains how a prototype runs and how to change it. inspect_prototype runs it on any screen and viewport, takes steps in it and shows a picture.",
     ].join("\n"),
@@ -506,7 +519,7 @@ export const prototypeTools: CardTools = {
       "Change the open card. Each call is saved at once and the person's editor runs the new prototype; the person can undo your whole turn. A call applies all its changes or none.",
       "`changes` is a list applied in order:",
       '- {"action":"add","kind":"screen","name":"home","title":"Home","html":"<h1>Home</h1>","ref":"home"} adds a record. Kinds: screen (html, title), style (css), script (js) and data (json), each with a name of letters, digits, - and _. A screen, style or script goes last unless you give "before" or "after" with the id, $ref or name of one of the same kind, or an "order" key.',
-      '- The meta record holds defaultScreen, viewport, colorScheme and useDefaultStyles. A card has at most one, and it has no name: {"action":"upsert","kind":"meta","defaultScreen":"home","colorScheme":"dark"}. defaultScreen must name a screen that exists once the whole call has run, so add that screen in the same call.',
+      '- The meta record holds defaultScreen, viewport, colorScheme, useDefaultStyles, api (1) and capabilities (requested capability names such as ["external-links", "windows"]). A card has at most one, and it has no name: {"action":"upsert","kind":"meta","defaultScreen":"home","colorScheme":"dark"}. defaultScreen must name a screen that exists once the whole call has run, so add that screen in the same call.',
       '- {"action":"upsert",...} takes the same fields: it adds the record, or changes the given fields of the one with that kind and name.',
       '- {"action":"update","id":"<id>","css":"..."} sets fields of a record named by id, or by "kind" and "name". With an id, "name" renames it. null removes a title or a meta field; before and after move it.',
       '- {"action":"patch","id":"<id>","find":"exact old text","replace":"new text"} replaces text in a screen\'s html, a style\'s css or a script\'s js. Name the record by "id", or by "kind" and "name" (leaving "id" out). find must occur exactly once, or the call changes nothing and says why. Prefer patch for small edits to long records.',
