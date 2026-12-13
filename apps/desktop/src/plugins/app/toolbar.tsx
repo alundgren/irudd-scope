@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { MessageSquare, Redo2, RotateCw, Undo2 } from "lucide-react";
+import { MessageSquare, Redo2, RotateCw, Terminal, Undo2 } from "lucide-react";
 import type { CanvasHistoryState } from "../../canvas-records/contract.ts";
 import type { PrototypeParts } from "../../prototype/assemble.ts";
 import type { PrototypeViewport } from "../../prototype/contract.ts";
@@ -166,6 +166,7 @@ export function AppToolbar({
   errors,
   chatEnabled,
   chatOpen,
+  consoleOpen,
   capabilitiesControl,
   onRename,
   onModeChange,
@@ -174,6 +175,7 @@ export function AppToolbar({
   onViewportChange,
   onReload,
   onClearErrors,
+  onConsoleOpenChange,
   onChatOpenChange,
 }: {
   name: string;
@@ -185,6 +187,7 @@ export function AppToolbar({
   errors: string[];
   chatEnabled: boolean;
   chatOpen: boolean;
+  consoleOpen: boolean;
   capabilitiesControl?: ReactNode;
   onRename: (name: string) => void;
   onModeChange: (mode: AppMode) => void;
@@ -193,6 +196,7 @@ export function AppToolbar({
   onViewportChange: (viewport: PrototypeViewport) => void;
   onReload: () => void;
   onClearErrors: () => void;
+  onConsoleOpenChange: (open: boolean) => void;
   onChatOpenChange: (open: boolean) => void;
 }) {
   return (
@@ -222,9 +226,18 @@ export function AppToolbar({
         onReload={onReload}
         onClearErrors={onClearErrors}
       />
-      {/* Extension controls in the Edit-mode toolbar (Capabilities, and Debug Console in follow-up). */}
       <div className="app-toolbar-slots" data-slot="app-extensions">
         {capabilitiesControl}
+        <Button
+          size="xs"
+          variant="ghost"
+          className="app-console-trigger"
+          aria-expanded={consoleOpen}
+          title={consoleOpen ? "Close Console" : "Open Console"}
+          onClick={() => onConsoleOpenChange(!consoleOpen)}
+        >
+          <Terminal aria-hidden="true" /> Console
+        </Button>
       </div>
       {chatEnabled && (
         <Button

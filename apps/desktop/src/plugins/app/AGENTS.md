@@ -8,15 +8,28 @@ and chat working folder when emptied or expired.
 
 - `contract.ts` defines `AppTabState` (`cardId`, `mode: "edit" | "use"`, optional `viewport`),
   `appTabContract`, `CreateAppRequest`, and `PromotePrototypeRequest`.
-- `main.ts` registers `scope:create-app`, `scope:promote-prototype-to-app`, and the capability
-  IPC handlers backed by `../../capabilities/service.ts` and `library/app-capability-store.ts`.
-- `view.tsx`, `toolbar.tsx`, `capabilities-popover.tsx`, and `frame-host.ts` import shared record
-  hooks, prototype HTML assembly, sandbox/CSP constants, frame reporting, `ChatSlot`, and shared
-  capability/window components from `../../canvas-records/`, `../../prototype/`, `../../card-chat/`,
-  and `../../capabilities/` — never from `../canvas/`, `../github-workspace/`, or `../pull-requests/`.
+- `main.ts` registers `scope:create-app`, `scope:promote-prototype-to-app`, the capability
+  IPC handlers, and the person-only VFS IPC handlers (`scope:app-vfs-snapshot`,
+  `scope:app-vfs-recent-deletes`, `scope:app-vfs-read`, `scope:app-vfs-history`,
+  `scope:app-vfs-apply`, `scope:app-vfs-export`) backed by `../../capabilities/service.ts`,
+  `library/app-capability-store.ts`, and `library/app-vfs-store.ts`.
+- `view.tsx`, `toolbar.tsx`, `capabilities-popover.tsx`, `debug-console.tsx`,
+  `console-activity-tab.tsx`, `console-files-tab.tsx`, `console-ui-tab.tsx`,
+  `debug-console-model.ts`, and `frame-host.ts` import shared record hooks, prototype HTML
+  assembly, sandbox/CSP constants, frame reporting, `ChatSlot`, `renderer/file-views.tsx`, and
+  shared capability/window components from `../../canvas-records/`, `../../prototype/`,
+  `../../card-chat/`, `../../renderer/`, and `../../capabilities/` — never from `../canvas/`,
+  `../folder/`, `../github-workspace/`, or `../pull-requests/`.
+- The collapsible Debug Console docks at the bottom of the left app column (clear of `ChatSlot`),
+  toggles from the Edit-mode toolbar or `Cmd+K` (`Open Console` / `Close Console`) in Edit and
+  Use modes, and closes automatically when entering fullscreen View/Present. Its Files tab stays
+  hidden unless `vfs` is granted, always previews HTML/SVG as source text (never unsandboxed HTML),
+  and routes all writes, deletes, exports, and restores through person-scoped main IPCs recording
+  `author: "person"` in both `app_vfs_revisions` and `app_capability_log`.
 - Every mounted main or floating app frame gets a fresh per-mount `channel` nonce in
   `assemblePrototypeHtml`, registers its `about:srcdoc` frame with main under a `will-frame-navigate`
-  backstop, and validates `channel` on every `postMessage` in both directions.
+  backstop, and validates `channel` on every `postMessage` in both directions (including live
+  `prototype:snapshot` inspection and runtime error reporting).
 - `meta.api` and `meta.capabilities` are requests only; actual grants live in `app_capabilities`
   and are toggled only by the person through the Edit-mode Capabilities popover (also reachable via
   `Cmd+K` → `App capabilities`). Enabling `vfs` grants the app frame `@scope/app`'s `vfs` client

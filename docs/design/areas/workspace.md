@@ -112,7 +112,7 @@ keep, trash and recover tabs.
 - **Search (Ctrl+K, Command-K) opens a light dialog over the work.** It opens with the
   workspace controls (Librarian, Prompts, New canvas, New app, Sketchpad, Harnesses, Agent sessions,
   Settings and Fullscreen) and a separate current-tab area holding the title, Download,
-  Artifact details, app mode switching (Edit app or Use app) and App capabilities, the permanence action (omitted for always-permanent tabs) and Move to
+  Artifact details, app mode switching (Edit app or Use app), App capabilities and Open/Close Console, the permanence action (omitted for always-permanent tabs) and Move to
   Trashcan, or Close tab for a singleton workspace tab. Unavailable actions are omitted.
 - **Results appear only after typing:** artifacts, tools and specific settings. Plans and PR
   inboxes have no manual creation controls; agents create them.

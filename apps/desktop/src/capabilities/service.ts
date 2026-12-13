@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { shell, type BrowserWindow } from "electron";
+import { writeFile } from "node:fs/promises";
+import { dialog, shell, type BrowserWindow } from "electron";
 import { Schema } from "effect";
 import { APP_TAB_TYPE } from "../canvas-records/contract.ts";
 import { sanitizeUrlForLog } from "../library/app-capability-store.ts";
@@ -12,6 +13,12 @@ import {
   type AppAgentTurnUpdate,
   type AppCapabilitiesSnapshot,
   type AppCapabilityLogEntry,
+  type AppVfsApplyRequest,
+  type AppVfsExportRequest,
+  type AppVfsExportResult,
+  type AppVfsHistoryRequest,
+  type AppVfsPersonResult,
+  type AppVfsReadRequest,
   type CapabilityLogStatus,
   type ConfirmAppCapabilityRequest,
   type InvokeAppCapabilityRequest,
@@ -30,7 +37,15 @@ import {
 } from "./external-links.ts";
 import { CAPABILITIES } from "./registry.ts";
 import { FileError, MAX_VFS_BATCH_BYTES } from "./vfs/paths.ts";
-import type { VfsOp, VfsRef } from "./vfs/types.ts";
+import type {
+  VfsApplyResult,
+  VfsDeletedEntry,
+  VfsOp,
+  VfsReadResult,
+  VfsRef,
+  VfsRevision,
+  VfsSnapshot,
+} from "./vfs/types.ts";
 import { appWindowRequest, MAX_FLOATING_WINDOWS, windowJSON } from "./window-content.ts";
 
 const MAX_VFS_BATCH_OPS = 200;
@@ -149,6 +164,45 @@ function parseAppVfsOp(raw: unknown): VfsOp {
   }
 }
 
+function parsePersonVfsOp(raw: unknown): VfsOp {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if (obj.op === "restore") {
+      if (typeof obj.id !== "number" || !Number.isInteger(obj.id) || obj.id < 1) {
+        throw new FileError("InvalidOperation", "/", "restore requires a positive integer id.");
+      }
+      return { op: "restore", id: obj.id };
+    }
+  }
+  return parseAppVfsOp(raw);
+}
+
+function summarizePersonVfsOpsForLog(ops: readonly VfsOp[]): { method: string; args: unknown } {
+  if (ops.length === 1) {
+    const single = ops[0]!;
+    if (single.op === "write") {
+      return {
+        method: "write",
+        args: {
+          ref: single.ref,
+          byteLength: single.bytes.byteLength,
+          ...(single.ifVersion !== undefined ? { ifVersion: single.ifVersion } : {}),
+          ...(single.parents ? { parents: true } : {}),
+        },
+      };
+    }
+    const { op, ...rest } = single;
+    return { method: op, args: rest };
+  }
+  return {
+    method: "apply",
+    args: {
+      opCount: ops.length,
+      ops: ops.slice(0, 10).map((item) => item.op),
+    },
+  };
+}
+
 function summarizeVfsArgsForLog(method: string, args: unknown): unknown {
   if (!args || typeof args !== "object" || Array.isArray(args)) return args;
   const obj = args as Record<string, unknown>;
@@ -243,6 +297,8 @@ export class AppCapabilitiesService {
   private readonly frameTracker: DirectChildFrameTracker;
   private readonly navWatcher: { dispose: () => void };
   private readonly stopVfsWatch: () => void;
+  private readonly stopVfsDeletedWatch: () => void;
+  private readonly stopLogWatch: () => void;
   private readonly openUrl: (url: string) => Promise<void>;
 
   constructor(private readonly deps: AppCapabilitiesServiceDeps) {
@@ -261,16 +317,16 @@ export class AppCapabilitiesService {
     });
     this.stopVfsWatch = deps.artifacts.appVfs.onAnyChange((tabId, event) => {
       if (this.deps.window.isDestroyed()) return;
-      if (!this.hasRegisteredTabFrame(tabId)) return;
       this.deps.window.webContents.send("scope:app-vfs-changed", { tabId, event });
     });
-  }
-
-  private hasRegisteredTabFrame(tabId: string): boolean {
-    for (const frame of this.frames.values()) {
-      if (frame.tabId === tabId) return true;
-    }
-    return false;
+    this.stopVfsDeletedWatch = deps.artifacts.appVfs.onAnyDeleted((tabId) => {
+      if (this.deps.window.isDestroyed()) return;
+      this.deps.window.webContents.send("scope:app-vfs-deleted-changed", { tabId });
+    });
+    this.stopLogWatch = deps.artifacts.appCapabilities.onLog((entry) => {
+      if (this.deps.window.isDestroyed()) return;
+      this.deps.window.webContents.send("scope:app-capability-log-entry", entry);
+    });
   }
 
   private logBlockedNavigation(tabId: string, rawUrl: string): void {
@@ -381,6 +437,189 @@ export class AppCapabilitiesService {
   async readLog(tabId: string, limit?: number): Promise<AppCapabilityLogEntry[]> {
     await this.requireAppTab(tabId);
     return this.deps.artifacts.appCapabilities.readLog(tabId, limit);
+  }
+
+  private async requireVfsGrant(tabId: string): Promise<string | null> {
+    await this.requireAppTab(tabId);
+    const enabled = await this.deps.artifacts.appCapabilities.isEnabled(tabId, "vfs");
+    return enabled ? null : 'Capability "vfs" is turned off for this app.';
+  }
+
+  async personVfsSnapshot(tabId: string): Promise<AppVfsPersonResult<VfsSnapshot>> {
+    const deniedError = await this.requireVfsGrant(tabId);
+    if (deniedError) return { ok: false, denied: true, error: deniedError };
+    try {
+      const result = await this.deps.artifacts.appVfs.snapshot(tabId);
+      return { ok: true, result };
+    } catch (failure) {
+      return toVfsErrorResult(failure, "Could not read app files.");
+    }
+  }
+
+  async personVfsRecentDeletes(tabId: string): Promise<AppVfsPersonResult<VfsDeletedEntry[]>> {
+    const deniedError = await this.requireVfsGrant(tabId);
+    if (deniedError) return { ok: false, denied: true, error: deniedError };
+    try {
+      const result = await this.deps.artifacts.appVfs.recentDeletes(tabId);
+      return { ok: true, result };
+    } catch (failure) {
+      return toVfsErrorResult(failure, "Could not read recently deleted files.");
+    }
+  }
+
+  async personVfsRead(input: AppVfsReadRequest): Promise<AppVfsPersonResult<VfsReadResult>> {
+    const deniedError = await this.requireVfsGrant(input.tabId);
+    if (deniedError) return { ok: false, denied: true, error: deniedError };
+    try {
+      const result = await this.deps.artifacts.appVfs.read(
+        input.tabId,
+        parseVfsRef(input.ref),
+        input.limit,
+      );
+      return { ok: true, result };
+    } catch (failure) {
+      return toVfsErrorResult(failure, "Could not read file.");
+    }
+  }
+
+  async personVfsHistory(input: AppVfsHistoryRequest): Promise<AppVfsPersonResult<VfsRevision[]>> {
+    const deniedError = await this.requireVfsGrant(input.tabId);
+    if (deniedError) return { ok: false, denied: true, error: deniedError };
+    try {
+      const result = await this.deps.artifacts.appVfs.history(input.tabId, parseVfsRef(input.ref));
+      return { ok: true, result };
+    } catch (failure) {
+      return toVfsErrorResult(failure, "Could not read file history.");
+    }
+  }
+
+  async personVfsApply(input: AppVfsApplyRequest): Promise<AppVfsPersonResult<VfsApplyResult>> {
+    const started = Date.now();
+    const deniedError = await this.requireVfsGrant(input.tabId);
+    if (deniedError) {
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: "person",
+        capability: "vfs",
+        method: "apply",
+        args: { opCount: input.ops.length },
+        durationMs: Date.now() - started,
+        status: "denied",
+        detail: deniedError,
+      });
+      return { ok: false, denied: true, error: deniedError };
+    }
+
+    let method = "apply";
+    let loggedArgs: unknown = { opCount: input.ops.length };
+    try {
+      if (input.ops.length === 0 || input.ops.length > MAX_VFS_BATCH_OPS) {
+        throw new FileError(
+          "InvalidOperation",
+          "/",
+          `apply requires between 1 and ${MAX_VFS_BATCH_OPS} operations.`,
+        );
+      }
+      const ops = input.ops.map(parsePersonVfsOp);
+      const summary = summarizePersonVfsOpsForLog(ops);
+      method = summary.method;
+      loggedArgs = summary.args;
+
+      let totalBytes = 0;
+      for (const op of ops) {
+        if (op.op === "write") {
+          totalBytes += op.bytes.byteLength;
+          if (totalBytes > MAX_VFS_BATCH_BYTES) {
+            throw new FileError(
+              "FileTooLarge",
+              "/",
+              `Batch payload (${totalBytes} bytes) exceeds max batch size of ${MAX_VFS_BATCH_BYTES} bytes.`,
+            );
+          }
+        }
+      }
+
+      const result = await this.deps.artifacts.appVfs.apply(input.tabId, ops, "person");
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: "person",
+        capability: "vfs",
+        method,
+        args: loggedArgs,
+        durationMs: Date.now() - started,
+        status: "ok",
+      });
+      return { ok: true, result };
+    } catch (failure) {
+      const errResult = toVfsErrorResult(failure, "VFS operation failed.");
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: "person",
+        capability: "vfs",
+        method,
+        args: loggedArgs,
+        durationMs: Date.now() - started,
+        status: "error",
+        detail: errResult.code ? `${errResult.code}: ${errResult.error}` : errResult.error,
+      });
+      return errResult;
+    }
+  }
+
+  async personVfsExport(input: AppVfsExportRequest): Promise<AppVfsExportResult> {
+    const started = Date.now();
+    const deniedError = await this.requireVfsGrant(input.tabId);
+    if (deniedError) {
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: "person",
+        capability: "vfs",
+        method: "export",
+        args: { ref: input.ref },
+        durationMs: Date.now() - started,
+        status: "denied",
+        detail: deniedError,
+      });
+      return { ok: false, denied: true, error: deniedError };
+    }
+
+    try {
+      const { entry, bytes } = await this.deps.artifacts.appVfs.read(
+        input.tabId,
+        parseVfsRef(input.ref),
+      );
+      const selection = await dialog.showSaveDialog(this.deps.window, {
+        title: "Export app file",
+        defaultPath: entry.name,
+      });
+      if (selection.canceled || !selection.filePath) {
+        return { ok: true, exported: false };
+      }
+      await writeFile(selection.filePath, bytes);
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: "person",
+        capability: "vfs",
+        method: "export",
+        args: { path: entry.path, size: entry.size },
+        durationMs: Date.now() - started,
+        status: "ok",
+      });
+      return { ok: true, exported: true };
+    } catch (failure) {
+      const errResult = toVfsErrorResult(failure, "Could not export file.");
+      await this.recordLog({
+        tabId: input.tabId,
+        actor: "person",
+        capability: "vfs",
+        method: "export",
+        args: { ref: input.ref },
+        durationMs: Date.now() - started,
+        status: "error",
+        detail: errResult.code ? `${errResult.code}: ${errResult.error}` : errResult.error,
+      });
+      return errResult;
+    }
   }
 
   async registerFrame(input: RegisterAppFrameRequest): Promise<void> {
@@ -1050,6 +1289,8 @@ export class AppCapabilitiesService {
   }
 
   dispose(): void {
+    this.stopLogWatch();
+    this.stopVfsDeletedWatch();
     this.stopVfsWatch();
     this.navWatcher.dispose();
     this.frameTracker.dispose();
@@ -1061,4 +1302,19 @@ export class AppCapabilitiesService {
     this.failureLogLimiter.clearAll();
     this.okLogLimiter.clearAll();
   }
+}
+
+function toVfsErrorResult(
+  failure: unknown,
+  fallback: string,
+): { readonly ok: false; readonly error: string; readonly code?: string; readonly path?: string } {
+  const error = failure instanceof Error ? failure.message : fallback;
+  const code = failure instanceof FileError ? failure.reason : undefined;
+  const path = failure instanceof FileError ? failure.path : undefined;
+  return {
+    ok: false,
+    error,
+    ...(code ? { code } : {}),
+    ...(path !== undefined ? { path } : {}),
+  };
 }

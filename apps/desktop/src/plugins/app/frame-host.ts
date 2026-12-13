@@ -11,6 +11,11 @@ import {
   isCapabilityId,
 } from "../../capabilities/registry.ts";
 import { MAX_VFS_BATCH_BYTES } from "../../capabilities/vfs/paths.ts";
+import type { AppRuntimeError, AppUiDriveEvent, AppUiSnapshotItem } from "./debug-console-model.ts";
+
+const RUNTIME_ERROR_LIMIT = 100;
+const DRIVE_EVENT_LIMIT = 200;
+const SNAPSHOT_TIMEOUT_MS = 5_000;
 
 export { appFrameName };
 
@@ -150,11 +155,23 @@ export function useAppCapabilitiesHost({
   const [windows, setWindows] = useState<AppFloatingWindow[]>([]);
   const [linkToast, setLinkToast] = useState("");
   const [confirmations, setConfirmations] = useState<ConfirmationPrompt[]>([]);
+  const [runtimeErrors, setRuntimeErrors] = useState<AppRuntimeError[]>([]);
+  const [driveEvents, setDriveEvents] = useState<AppUiDriveEvent[]>([]);
 
   const framesRef = useRef(new Map<string, FrameEntry>());
   const windowsRef = useRef<AppFloatingWindow[]>([]);
   const snapshotRef = useRef<AppCapabilitiesSnapshot | null>(null);
   const confirmationsRef = useRef<ConfirmationPrompt[]>([]);
+  const pendingSnapshotsRef = useRef(
+    new Map<
+      string,
+      {
+        readonly resolve: (items: AppUiSnapshotItem[]) => void;
+        readonly reject: (error: Error) => void;
+        readonly timer: ReturnType<typeof setTimeout>;
+      }
+    >(),
+  );
   const toastTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const zCounterRef = useRef(20);
   windowsRef.current = windows;
@@ -169,6 +186,27 @@ export function useAppCapabilitiesHost({
   const dismissLinkToast = useCallback(() => {
     clearTimeout(toastTimerRef.current);
     setLinkToast("");
+  }, []);
+
+  const clearRuntimeErrors = useCallback(() => {
+    setRuntimeErrors([]);
+  }, []);
+
+  const requestSnapshot = useCallback((): Promise<AppUiSnapshotItem[]> => {
+    const mainEntry = framesRef.current.get("main");
+    const target = mainEntry?.element?.contentWindow;
+    if (!mainEntry || !target) {
+      return Promise.reject(new Error("The app frame is not ready yet."));
+    }
+    return new Promise<AppUiSnapshotItem[]>((resolve, reject) => {
+      const id = crypto.randomUUID();
+      const timer = setTimeout(() => {
+        pendingSnapshotsRef.current.delete(id);
+        reject(new Error("Timed out waiting for UI snapshot from the app frame."));
+      }, SNAPSHOT_TIMEOUT_MS);
+      pendingSnapshotsRef.current.set(id, { resolve, reject, timer });
+      target.postMessage({ type: "prototype:snapshot", id, channel: mainEntry.channel }, "*");
+    });
   }, []);
 
   const ensureRegistered = useCallback(
@@ -257,6 +295,11 @@ export function useAppCapabilitiesHost({
   useEffect(() => {
     return () => {
       clearTimeout(toastTimerRef.current);
+      for (const pending of pendingSnapshotsRef.current.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error("App tab closed."));
+      }
+      pendingSnapshotsRef.current.clear();
       const pending = confirmationsRef.current;
       confirmationsRef.current = [];
       for (const item of pending) {
@@ -265,6 +308,17 @@ export function useAppCapabilitiesHost({
       closeAllWindows();
     };
   }, [closeAllWindows]);
+
+  useEffect(() => {
+    const onDriveEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ tabId?: string; event?: AppUiDriveEvent }>).detail;
+      if (detail?.tabId !== tabId || !detail.event) return;
+      const item = detail.event;
+      setDriveEvents((prev) => [item, ...prev].slice(0, DRIVE_EVENT_LIMIT));
+    };
+    window.addEventListener("scope:app-drive-event", onDriveEvent);
+    return () => window.removeEventListener("scope:app-drive-event", onDriveEvent);
+  }, [tabId]);
 
   const onMainFrameLoad = useCallback(() => {
     const entry = framesRef.current.get("main");
@@ -451,6 +505,42 @@ export function useAppCapabilitiesHost({
         void ensureRegistered(entry);
         return;
       }
+      if (data.type === "prototype:error") {
+        const winTitle =
+          entry.windowId === "main"
+            ? "Main frame"
+            : (windowsRef.current.find((w) => w.id === entry.windowId)?.title ??
+              `Window ${entry.windowId.slice(0, 8)}`);
+        const message =
+          typeof data.message === "string"
+            ? data.message
+            : data.message === undefined
+              ? "Unknown error"
+              : JSON.stringify(data.message);
+        const nextError: AppRuntimeError = {
+          id: crypto.randomUUID(),
+          timestamp: Date.now(),
+          source: winTitle,
+          message,
+        };
+        setRuntimeErrors((prev) => [...prev, nextError].slice(-RUNTIME_ERROR_LIMIT));
+        return;
+      }
+      if (data.type === "prototype:result" && typeof data.id === "string") {
+        const pending = pendingSnapshotsRef.current.get(data.id);
+        if (!pending) return;
+        pendingSnapshotsRef.current.delete(data.id);
+        clearTimeout(pending.timer);
+        if (data.ok === true) {
+          const items = Array.isArray(data.result) ? (data.result as AppUiSnapshotItem[]) : [];
+          pending.resolve(items);
+        } else {
+          pending.reject(
+            new Error(typeof data.error === "string" ? data.error : "UI snapshot request failed."),
+          );
+        }
+        return;
+      }
       if (data.type === "scope:window-focus") {
         focusWindow(entry.windowId);
         return;
@@ -475,6 +565,10 @@ export function useAppCapabilitiesHost({
     windows,
     linkToast,
     dismissLinkToast,
+    runtimeErrors,
+    clearRuntimeErrors,
+    driveEvents,
+    requestSnapshot,
     confirmation: confirmations[0] ?? null,
     resolveConfirmation,
     onMainFrameLoad,
