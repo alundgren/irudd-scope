@@ -34,6 +34,9 @@ import { createApplicationMenu } from "./menu.ts";
 import { registerExternalLinks } from "./external-links.ts";
 
 app.setName("irudd-scope");
+const hideTestWindow = !app.isPackaged && process.env.SCOPE_TEST_HIDE_WINDOW === "1";
+// Hide the macOS Dock icon before ready so test launches never flash in the Dock or steal focus.
+if (hideTestWindow) app.dock?.hide();
 if (process.platform === "win32") app.setAppUserModelId(WINDOWS_APP_ID);
 if (process.env.SCOPE_DESKTOP_DATA_DIR)
   app.setPath("userData", resolve(process.env.SCOPE_DESKTOP_DATA_DIR));
@@ -45,8 +48,6 @@ protocol.registerSchemesAsPrivileged([
 ]);
 async function main() {
   await app.whenReady();
-  const hideTestWindow = !app.isPackaged && process.env.SCOPE_TEST_HIDE_WINDOW === "1";
-  if (hideTestWindow) app.dock?.hide();
   // Windows scales one large picture badly for the title bar; the .ico carries drawn small sizes.
   const icon = fileURLToPath(
     new URL(
@@ -54,7 +55,7 @@ async function main() {
       import.meta.url,
     ),
   );
-  app.dock?.setIcon(icon);
+  if (!hideTestWindow) app.dock?.setIcon(icon);
 
   const installation =
     app.isPackaged && (process.platform === "darwin" || process.platform === "win32")
@@ -161,6 +162,8 @@ async function main() {
     backgroundColor: "#1e4f40",
     titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
     autoHideMenuBar: true,
+    // macOS keeps a window inside the screen, and ui:inspect needs 1920×1080 on a smaller one.
+    enableLargerThanScreen: !app.isPackaged,
     icon,
     show: false,
     webPreferences: {
@@ -231,6 +234,7 @@ async function main() {
     library,
     client,
     lifecycle: lifecycle!,
+    hideTestWindow,
     onCloseReady: (saved) => closeReady?.(saved),
     updates,
     agentTools,
@@ -344,7 +348,7 @@ async function main() {
   }
   app.on("before-quit", requestClose);
   app.on("second-instance", () => {
-    if (window.isDestroyed()) return;
+    if (hideTestWindow || window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
     window.show();
     window.focus();

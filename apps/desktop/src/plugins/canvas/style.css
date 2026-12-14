@@ -34,6 +34,9 @@
     inset 1px 1px 0 rgb(255 255 255 / 0.1),
     -2px 3px 8px rgb(0 0 0 / 0.5);
 }
+.canvas-card-area[data-header-offset="true"] > .canvas-chat-latch {
+  top: 50px;
+}
 .canvas-chat-plunger {
   display: flex;
   flex-direction: column;

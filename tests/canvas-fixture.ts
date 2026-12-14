@@ -8,6 +8,7 @@ export type CardFrame = { title: string; x: number; y: number; w: number; h: num
 export type Camera = { x: number; y: number; zoom: number };
 
 export async function newCanvas(page: Page, name: string) {
+  await page.getByRole("main").waitFor();
   await page.keyboard.press("ControlOrMeta+k");
   await page.getByLabel("Search artifacts", { exact: true }).fill("canvas");
   await page.getByRole("option", { name: "New canvas", exact: true }).click();

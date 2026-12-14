@@ -7,13 +7,17 @@ import {
   BoardCard,
   CANVAS_TAB_TYPE,
   MAX_BOARD_CARDS,
+  MAX_CANVAS_BLOB_BYTES,
   MAX_CARD_BYTES,
   MAX_HISTORY_BYTES,
   MAX_HISTORY_ENTRIES,
   targetScope,
   type CanvasActor,
+  type CanvasBlobData,
+  type CanvasBlobInfo,
   type CanvasChange,
   type CanvasHistoryState,
+  type CanvasImageMime,
   type CanvasOp,
   type CanvasSnapshot,
   type CanvasStep,
@@ -35,6 +39,8 @@ import {
   type HistoryRow,
 } from "../canvas-records/changes.ts";
 import { findCardType } from "../plugins/registry.ts";
+import { releaseUnusedTabBlobs } from "./blob-references.ts";
+import { validateImageBytes } from "./image-validation.ts";
 
 export type CardCommittedEvent = {
   readonly tabId: string;
@@ -89,9 +95,25 @@ type Commit = {
 
 export const CANVAS_SCHEMA_VERSION = 19;
 export const CANVAS_TAB_FK_SCHEMA_VERSION = 25;
+export const CANVAS_BLOBS_SCHEMA_VERSION = 27;
+const BLOB_STAGING_MS = 5 * 60_000;
+const MAX_IMAGE_DIMENSION = 16_384;
+const BLOB_ID_PATTERN = /[a-f0-9]{64}/g;
 const ID_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
 const refused = (code: Extract<CanvasWriteResult, { ok: false }>["code"], message: string) =>
   ({ ok: false, code, message }) as const;
+
+function validateCanvasImage(bytes: Uint8Array, mime: CanvasImageMime): { w: number; h: number } {
+  try {
+    const { width, height } = validateImageBytes(bytes, mime, {
+      maxBytes: MAX_CANVAS_BLOB_BYTES,
+      maxDimension: MAX_IMAGE_DIMENSION,
+    });
+    return { w: width, h: height };
+  } catch (error) {
+    throw new ChangeError(error instanceof Error ? error.message : "Image is not valid.");
+  }
+}
 
 function stableHash(value: unknown): string {
   return createHash("sha256")
@@ -291,8 +313,78 @@ function saveTarget(sql: Sql, commit: Commit, before: Target, after: CardContent
   });
 }
 
+/** Creates the canvas blob ownership table and advances schema version to 27. */
+export function createCanvasBlobsTable(sql: Sql) {
+  return sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`CREATE TABLE IF NOT EXISTS canvas_blobs (
+        tab_id TEXT NOT NULL,
+        card_id TEXT NOT NULL,
+        blob_id TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        width INTEGER NOT NULL CHECK(width > 0),
+        height INTEGER NOT NULL CHECK(height > 0),
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY(tab_id, card_id, blob_id),
+        FOREIGN KEY(tab_id, card_id) REFERENCES canvas_cards(tab_id, card_id) ON DELETE CASCADE,
+        FOREIGN KEY(tab_id, blob_id) REFERENCES tab_blobs(tab_id, blob_id) ON DELETE CASCADE
+      ) STRICT`;
+      yield* sql`CREATE INDEX IF NOT EXISTS canvas_blobs_tab_blob ON canvas_blobs(tab_id, blob_id)`;
+      const [{ user_version }] = yield* sql<{ user_version: number }>`PRAGMA user_version`;
+      if (user_version < CANVAS_BLOBS_SCHEMA_VERSION)
+        yield* sql`PRAGMA user_version = ${sql.literal(String(CANVAS_BLOBS_SCHEMA_VERSION))}`;
+    }),
+  );
+}
+
+function collectBlobIds(texts: readonly string[]): Set<string> {
+  const refs = new Set<string>();
+  for (const text of texts) {
+    for (const match of text.matchAll(BLOB_ID_PATTERN)) refs.add(match[0]);
+  }
+  return refs;
+}
+
+function sweepCardBlobs(sql: Sql, tabId: string, cardId: string, now: number) {
+  return Effect.gen(function* () {
+    const candidates = yield* sql<{
+      blob_id: string;
+    }>`SELECT blob_id FROM canvas_blobs WHERE tab_id = ${tabId} AND card_id = ${cardId} AND created_at <= ${now - BLOB_STAGING_MS}`;
+    if (!candidates.length) return 0;
+    const [card] = yield* sql<{
+      content: string;
+    }>`SELECT content FROM canvas_cards WHERE tab_id = ${tabId} AND card_id = ${cardId}`;
+    const history = yield* sql<{
+      ops: string;
+      inverse: string;
+    }>`SELECT ops, inverse FROM canvas_history WHERE tab_id = ${tabId} AND scope = ${cardId}`;
+    const live = collectBlobIds([
+      ...(card ? [card.content] : []),
+      ...history.flatMap((row) => [row.ops, row.inverse]),
+    ]);
+    const dead = candidates.map((row) => row.blob_id).filter((id) => !live.has(id));
+    if (!dead.length) return 0;
+    yield* sql`DELETE FROM canvas_blobs WHERE tab_id = ${tabId} AND card_id = ${cardId} AND ${sql.in("blob_id", dead)}`;
+    yield* releaseUnusedTabBlobs(sql, now, tabId);
+    return dead.length;
+  });
+}
+
+/** Sweeps unreferenced canvas blobs older than the staging window across all cards. */
+export function sweepExpiredCanvasBlobs(sql: Sql, now: number) {
+  return Effect.gen(function* () {
+    const pairs = yield* sql<{
+      tab_id: string;
+      card_id: string;
+    }>`SELECT DISTINCT tab_id, card_id FROM canvas_blobs WHERE created_at <= ${now - BLOB_STAGING_MS}`;
+    for (const pair of pairs) {
+      yield* sweepCardBlobs(sql, pair.tab_id, pair.card_id, now);
+    }
+  });
+}
+
 /** Keeps the newest steps per scope and removes deleted cards whose delete step is gone. */
-function trimHistory(sql: Sql, tabId: string, scope: string) {
+function trimHistory(sql: Sql, tabId: string, scope: string, now: number) {
   return Effect.gen(function* () {
     const rows = yield* sql<{
       seq: number;
@@ -303,7 +395,10 @@ function trimHistory(sql: Sql, tabId: string, scope: string) {
       total += row.bytes;
       return index >= MAX_HISTORY_ENTRIES || total > MAX_HISTORY_BYTES;
     });
-    if (cut < 0) return;
+    if (cut < 0) {
+      if (scope !== "") yield* sweepCardBlobs(sql, tabId, scope, now);
+      return;
+    }
     const trimmed = yield* sql<{
       turn_id: string | null;
     }>`DELETE FROM canvas_history WHERE tab_id = ${tabId} AND scope = ${scope} AND seq <= ${rows[cut].seq} RETURNING turn_id`;
@@ -311,15 +406,20 @@ function trimHistory(sql: Sql, tabId: string, scope: string) {
     const turns = [...new Set(trimmed.flatMap((row) => (row.turn_id ? [row.turn_id] : [])))];
     if (turns.length)
       yield* sql`DELETE FROM canvas_history WHERE tab_id = ${tabId} AND scope = ${scope} AND ${sql.in("turn_id", turns)}`;
-    if (scope !== "") return;
+    if (scope !== "") {
+      yield* sweepCardBlobs(sql, tabId, scope, now);
+      return;
+    }
     const gone = yield* sql<{
       card_id: string;
     }>`DELETE FROM canvas_cards WHERE tab_id = ${tabId} AND deleted_at IS NOT NULL AND deleted_at < coalesce((SELECT min(created_at) FROM canvas_history WHERE tab_id = ${tabId} AND scope = ''), 9223372036854775807) RETURNING card_id`;
-    if (gone.length)
+    if (gone.length) {
       yield* sql`DELETE FROM canvas_history WHERE tab_id = ${tabId} AND ${sql.in(
         "scope",
         gone.map((row) => row.card_id),
       )}`;
+      yield* releaseUnusedTabBlobs(sql, now, tabId);
+    }
   });
 }
 
@@ -386,6 +486,73 @@ export class CanvasStore {
 
   initialize(): Promise<void> {
     return this.database.run(createCanvasTables(this.database.sql));
+  }
+
+  initializeBlobs(): Promise<void> {
+    return this.database.run(createCanvasBlobsTable(this.database.sql));
+  }
+
+  /** Stores a validated image blob in SQLite and links it to a live canvas card. */
+  async storeBlob(
+    tabId: string,
+    cardId: string,
+    bytes: Uint8Array,
+    mime: CanvasImageMime,
+    now = Date.now(),
+  ): Promise<CanvasBlobInfo> {
+    const { w, h } = validateCanvasImage(bytes, mime);
+    const blobId = createHash("sha256").update(bytes).digest("hex");
+    const { sql, mutate } = this.database;
+    return mutate(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const [card] = yield* sql<{
+            card_id: string;
+          }>`SELECT card_id FROM canvas_cards WHERE tab_id = ${tabId} AND card_id = ${cardId} AND deleted_at IS NULL`;
+          if (!card) return yield* Effect.fail(new ChangeError("This card is gone."));
+          yield* sql`INSERT INTO blobs(id, content) VALUES (${blobId}, ${bytes}) ON CONFLICT(id) DO NOTHING`;
+          yield* sql`INSERT INTO tab_blobs(tab_id, blob_id, staged_until) VALUES (${tabId}, ${blobId}, 0) ON CONFLICT(tab_id, blob_id) DO NOTHING`;
+          yield* sql`INSERT INTO canvas_blobs(tab_id, card_id, blob_id, mime, width, height, created_at)
+            VALUES (${tabId}, ${cardId}, ${blobId}, ${mime}, ${w}, ${h}, ${now})
+            ON CONFLICT(tab_id, card_id, blob_id) DO UPDATE SET created_at = excluded.created_at`;
+          return { blobId, mime, w, h } satisfies CanvasBlobInfo;
+        }),
+      ),
+      () => [],
+    );
+  }
+
+  /** Reads an image blob owned by a live canvas card, or null if missing. */
+  async readBlob(tabId: string, cardId: string, blobId: string): Promise<CanvasBlobData | null> {
+    const { sql, run } = this.database;
+    const [row] = await run(
+      sql<{
+        content: Uint8Array;
+        mime: string;
+        width: number;
+        height: number;
+      }>`SELECT blobs.content, canvas_blobs.mime, canvas_blobs.width, canvas_blobs.height
+        FROM canvas_blobs
+        JOIN blobs ON blobs.id = canvas_blobs.blob_id
+        JOIN canvas_cards ON canvas_cards.tab_id = canvas_blobs.tab_id AND canvas_cards.card_id = canvas_blobs.card_id
+        WHERE canvas_blobs.tab_id = ${tabId}
+          AND canvas_blobs.card_id = ${cardId}
+          AND canvas_blobs.blob_id = ${blobId}
+          AND canvas_cards.deleted_at IS NULL`,
+    );
+    if (!row) return null;
+    return {
+      bytes: new Uint8Array(row.content),
+      mime: row.mime as CanvasImageMime,
+      w: row.width,
+      h: row.height,
+    };
+  }
+
+  /** Reclaims unreferenced card blobs older than the staging window. */
+  reclaimCardBlobs(tabId: string, cardId: string, now = Date.now()): Promise<number> {
+    const { sql, mutate } = this.database;
+    return mutate(sql.withTransaction(sweepCardBlobs(sql, tabId, cardId, now)), () => []);
   }
 
   /**
@@ -668,7 +835,7 @@ export class CanvasStore {
         ops,
       };
       yield* record(sql, commit, applied.inverse, writtenResult, now);
-      yield* trimHistory(sql, tabId, cardId);
+      yield* trimHistory(sql, tabId, cardId, now);
       return {
         version: nextVersion,
         changed: true,
@@ -894,7 +1061,7 @@ export class CanvasStore {
           ...(planned.warnings ? { warnings: planned.warnings } : {}),
         };
         yield* record(sql, commit, applied.inverse, result, now);
-        yield* trimHistory(sql, tabId, targetScope(target));
+        yield* trimHistory(sql, tabId, targetScope(target), now);
         if (!("board" in target) && onCardCommittedInTx && current.type) {
           yield* onCardCommittedInTx(sql, {
             tabId,

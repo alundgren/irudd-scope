@@ -4,9 +4,11 @@ import { prototypeThumbnail } from "../../../prototype/run.ts";
 import { prototypeTools } from "../../../prototype/tools.ts";
 import { boxesCard } from "./boxes/contract.ts";
 import { boxesTools } from "./boxes/tools.ts";
+import { notebookCard } from "./notebook/contract.ts";
+import { notebookTools } from "./notebook/tools.ts";
 import { prototypeCard } from "./prototype/contract.ts";
 
-export const cardTypes = [boxesCard, prototypeCard];
+export const cardTypes = [boxesCard, notebookCard, prototypeCard];
 export const findCardType = (type: string) => cardTypes.find((entry) => entry.type === type);
 
 /** Names Claude's MCP tools and Codex's dynamic tools both accept. */
@@ -27,6 +29,7 @@ function checked(type: string, cardTools: CardTools): CardTools {
 
 const tools: Record<string, CardTools> = {
   boxes: checked("boxes", boxesTools),
+  notebook: checked("notebook", notebookTools),
   prototype: checked("prototype", prototypeTools),
 };
 /** The agent tools for a card type, if it has them. */

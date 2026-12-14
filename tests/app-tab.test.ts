@@ -300,7 +300,7 @@ async function verifyAppLifecycleAndChat(
   await page.keyboard.press("ControlOrMeta+k");
   await page.getByRole("option", { name: "Edit app", exact: true }).click();
   await toolbar.waitFor();
-  expect(await showing(application, page)).toEqual({ frame: true, chat: true });
+  await expect.poll(() => showing(application, page)).toEqual({ frame: true, chat: true });
 
   // Fullscreen supports View mode for app tabs, hiding Edit toolbar/chat and the Use-mode Edit button.
   await page.keyboard.press("ControlOrMeta+Shift+f");
@@ -611,7 +611,9 @@ async function verifyPromoteFromCanvas(
     .click();
   await board.getByRole("button", { name: "Add card" }).click();
   await board.getByRole("menuitem", { name: "UI prototype" }).click();
-  const emptyCard = board.getByRole("group", { name: "UI prototype", exact: true }).last();
+  const emptyCard = board
+    .getByRole("group", { name: "UI prototype", exact: true })
+    .filter({ hasText: "Empty prototype" });
   await emptyCard.click();
   await board.getByRole("button", { name: "Promote to App", exact: true }).click();
   await pane(page).getByRole("toolbar", { name: "App" }).waitFor();
@@ -745,7 +747,7 @@ test("SQLite schema v24 -> v25 rebuilds canvas FKs onto live_tabs, drops app can
     store = await ArtifactStore.open(dir);
     const verify = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(26);
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(27);
       expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       for (const table of ["canvas_cards", "canvas_history", "canvas_requests"]) {
         const fks = verify.prepare(`PRAGMA foreign_key_list(${table})`).all() as {

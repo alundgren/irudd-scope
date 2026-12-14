@@ -50,6 +50,22 @@ and stacking order; a card's editor changes only that card's content.
   and the offscreen runs in `../../prototype/run.ts` share. The
   `scope` scheme cannot tell which frame asked for a file, so that policy is
   what keeps a prototype from reading the application's renderer files.
+- A `notebook` card stores page, block and image records. What a page says is
+  its block records: one per paragraph, heading, list item, code block, divider
+  or image, each naming its page and its `order` on it. No record holds
+  Markdown or HTML. `cards/notebook/blocks.ts` reads a page's blocks and works
+  out the ops that save them, without React or Electron; the editor, the tree
+  view, search and the card tools all go through it, so agents read and write
+  the same blocks the person edits.
+- The Notebook page editor in `cards/notebook/editor/` has four parts that
+  stay apart. `lines.ts` and `commands.ts` are the page as data and the edits
+  on it. `editor.ts` is a ui-sdk primitive that holds the selection and open
+  menus and reports every edit as one `value` change with a reason.
+  `binding.ts` is the only code that knows the page is a `contentEditable`
+  element: it turns browser events into edits and puts the selection back.
+  `surface.tsx` and `menus.tsx` draw the state and never read text back from
+  the page. Copy and cut put plain text on the system clipboard; the copied
+  lines stay in the card, so pasting them back keeps formatting and images.
 - The tab type is `canvas`. Never use `diagram`: startup deletes old diagram
   tabs. Canvases start permanent.
 - Card chat lives in `../../card-chat/` (see `../../card-chat/AGENTS.md` for

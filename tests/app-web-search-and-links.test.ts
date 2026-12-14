@@ -1298,6 +1298,7 @@ test("external-links host policy enforces agent-confirm, always-confirm, and all
 });
 
 async function enableCardChatAndAppModels(page: Page) {
+  await page.getByRole("main").waitFor();
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByLabel("Search settings").waitFor();
 

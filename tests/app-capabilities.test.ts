@@ -623,7 +623,7 @@ test("SQLite schema upgrades cleanly from v21 to v22 while preserving existing a
     store = await ArtifactStore.open(dir);
     const verifyDb = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verifyDb.prepare("PRAGMA user_version").get()?.user_version).toBe(26);
+      expect(verifyDb.prepare("PRAGMA user_version").get()?.user_version).toBe(27);
       expect(verifyDb.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       const tables = verifyDb
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")

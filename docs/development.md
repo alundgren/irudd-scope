@@ -49,6 +49,12 @@ temporary directory when that is unset. It adds a screenshot when the window
 was still open. Read those files before changing code or rerunning the test.
 Validation does not rewrite source or the lockfile. Do not install validation hooks.
 
+Some `ui` tests make up their input from numbered seeds: the Notebook's
+`canvas-notebook-properties` test makes up pages and edits, and
+`canvas-notebook-save-timing` makes up orders of typing, saving and answers from main.
+A failure names its seed and the same seed fails again. Set `SCOPE_PROPERTY_RUNS=5000`
+to try that many seeds instead of the few a normal run tries.
+
 `vp run test` runs the `standard` (Node / Electron Playwright) and `ui` (jsdom)
 Vitest projects, which exclude the dedicated remote-update suite. That suite also
 stays out of `ready`. Shared desktop, workspace, UI primitive, and publication
@@ -134,13 +140,16 @@ persistence journeys.
 
 `vp run design:check` validates design-doc references and contrast pairs alongside
 universal static CSS and JSX checks (`var(--fm-*)` resolution, `transition: all`,
-`prefers-reduced-motion` coverage, and `data-autofocus` alongside JSX `autoFocus`).
+`prefers-reduced-motion` coverage, `data-autofocus` alongside JSX `autoFocus`, and no
+`opacity` on a disabled control). In the Notebook card folder it also fails on a control
+with a browser `title`: hover text there comes from the shared `Tooltip`, so every hint
+shows after the same wait.
 `vp run ui:inspect` launches an isolated synthetic Scope session across workspace,
 drawer, trashcan, search, settings, prompts, harnesses, sessions, canvas, boxes,
-and folder states; by default it auto-discovers distinct visible interactive controls
+notebook page, notebook tree, and folder states; by default it auto-discovers distinct visible interactive controls
 on each screen and runs hover/leave round-trips, keyboard `:focus-visible`/blur
 round-trips, open-dialog focus checks, and slider track-bounds checks (`--no-probes`
-skips them). For large UI refactors, `vp run ui:diff -- --base=main` captures idle,
+skips them). `--hidden` runs it without showing the window. For large UI refactors, `vp run ui:diff -- --base=main` captures idle,
 hover, and hover-leave screenshots against a cached worktree of `--base` and writes
 side-by-side diff composites under `.scope-dev/ui-diff/` (use `--clean-cache` to
 remove cached base worktrees).

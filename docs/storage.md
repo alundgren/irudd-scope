@@ -104,6 +104,14 @@ snapshots are released immediately. External uploads still receive their
 fifteen-minute staging protection, including an initial native-file import or
 an upload that shares bytes with an editor snapshot.
 
+Canvas image blobs (such as screenshots pasted into Notebook cards, up to 16 MiB each)
+are stored content-addressed in `blobs`, linked to their tab in `tab_blobs`, and tracked
+per card in `canvas_blobs` (schema version 27). Removing an image deletes its card record
+while keeping its blob readable as long as an undo step in `canvas_history` still references
+it; once unreferenced by both current card content and history past a five-minute staging
+window (or when the card or tab is permanently deleted), maintenance reclaims the
+`canvas_blobs`, `tab_blobs`, and unused `blobs` rows.
+
 Automatic shrinking applies independently to `scope.db`, `desktop.db`, and a
 paired hub's `hub.db`. A database is eligible when its main file plus WAL is
 strictly above 100,000,000 bytes and at least 24 hours have passed since its last
@@ -198,7 +206,7 @@ token. The library and preferences remain intact.
 
 ## Supported data imports
 
-Scope reads artifact schema version 26, desktop schema version 8, and hub schema
+Scope reads artifact schema version 27, desktop schema version 8, and hub schema
 version 4. It rejects
 newer schema versions. Back up the complete data directories before an upgrade
 when you need the option to return to an older desktop.

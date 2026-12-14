@@ -55,6 +55,10 @@ import type {
   InvokeAppCapabilityResult,
 } from "./capabilities/contract.ts";
 import type {
+  CanvasBlobData,
+  CanvasBlobInfo,
+  CanvasBlobPutRequest,
+  CanvasBlobReadRequest,
   CanvasChange,
   CanvasChanged,
   CanvasSnapshot,
@@ -306,6 +310,12 @@ export type ScopeBridge = {
    * null when its type has none or it shows nothing.
    */
   canvasThumbnail: (input: CanvasThumbnailRequest) => Promise<CanvasThumbnail | null>;
+  /** Stores an image blob in SQLite linked to one canvas card and returns its hash and size. */
+  canvasBlobPut: (input: CanvasBlobPutRequest) => Promise<CanvasBlobInfo>;
+  /** Reads an image blob owned by one canvas card, or null if missing. */
+  canvasBlobRead: (input: CanvasBlobReadRequest) => Promise<CanvasBlobData | null>;
+  /** Opens a validated http, https, or mailto link from a canvas card in the default browser. */
+  canvasOpenLink: (url: string) => Promise<void>;
   /** Whether the unified canvas toolbar is stowed, or null for the default (expanded). */
   canvasToolbar: () => Promise<CanvasToolbarState | null>;
   saveCanvasToolbar: (toolbar: CanvasToolbarState | null) => Promise<void>;

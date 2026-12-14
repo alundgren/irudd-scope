@@ -10,7 +10,9 @@ import { WorkspaceSearch } from "../../apps/desktop/src/workspace/search.tsx";
 import {
   checkAutoFocusJsx,
   checkCssTokens,
+  checkDisabledCss,
   checkInteractionCss,
+  checkNativeTitleJsx,
 } from "../../tools/design-state-checks.ts";
 import {
   assertDialogFocusRoundTrip,
@@ -110,6 +112,29 @@ describe("design-state-checks static rules", () => {
     expect(
       checkAutoFocusJsx("view.tsx", '<Input type="search" autoFocus data-autofocus="" />'),
     ).toEqual([]);
+  });
+});
+
+describe("design-state-checks disabled and hover text rules", () => {
+  test("flags a disabled control that fades, and leaves enabled controls and sliders alone", () => {
+    expect(checkDisabledCss("a.css", ".btn:disabled { opacity: 0.4; }")).toHaveLength(1);
+    expect(
+      checkDisabledCss("a.css", `.btn[aria-disabled="true"],\n.x { color: red; opacity: .5 }`),
+    ).toHaveLength(1);
+    expect(
+      checkDisabledCss("a.css", ".btn:disabled { opacity: 1; border-style: dashed; }"),
+    ).toEqual([]);
+    expect(checkDisabledCss("a.css", ".btn:not(:disabled):hover { opacity: 0.8; }")).toEqual([]);
+    expect(checkDisabledCss("a.css", `input[type="range"]:disabled { opacity: 0.6; }`)).toEqual([]);
+  });
+
+  test("flags browser hover text on a control, and leaves other titles alone", () => {
+    expect(
+      checkNativeTitleJsx("a.tsx", `<Button\n  onClick={() => go()}\n  title="Remove image"\n/>`),
+    ).toEqual([expect.stringContaining("a.tsx:3: native title on <Button>")]);
+    expect(checkNativeTitleJsx("a.tsx", "<button title={label}>x</button>")).toHaveLength(1);
+    expect(checkNativeTitleJsx("a.tsx", "<h3 title={page.title}>{page.title}</h3>")).toEqual([]);
+    expect(checkNativeTitleJsx("a.tsx", `<DropCaret at={drop} title={dragged} />`)).toEqual([]);
   });
 });
 

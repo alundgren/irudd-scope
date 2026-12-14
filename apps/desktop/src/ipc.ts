@@ -35,6 +35,7 @@ export function registerDesktopIpc({
   memory,
   librarian,
   harnesses,
+  hideTestWindow = false,
   onRestartToUpdate,
   setSketchpadMenu,
 }: {
@@ -50,6 +51,7 @@ export function registerDesktopIpc({
   memory: MemoryService;
   librarian: LibrarianService;
   harnesses: HarnessesService;
+  hideTestWindow?: boolean;
   onRestartToUpdate: () => Promise<void>;
   setSketchpadMenu: (state: SketchpadMenuState) => void;
 }) {
@@ -78,7 +80,13 @@ export function registerDesktopIpc({
     setSketchpadMenu(decode(SketchpadMenuState, input)),
   );
   handle("scope:set-fullscreen", (input) => {
-    window.setFullScreen(decode(Schema.Boolean, input));
+    const fullscreen = decode(Schema.Boolean, input);
+    // setFullScreen() on a hidden macOS window forces it visible into a Space.
+    if (hideTestWindow) {
+      if (!window.isDestroyed()) window.webContents.send("scope:fullscreen-changed", fullscreen);
+      return;
+    }
+    window.setFullScreen(fullscreen);
   });
   const enteredFullscreen = () => window.webContents.send("scope:fullscreen-changed", true);
   const leftFullscreen = () => window.webContents.send("scope:fullscreen-changed", false);

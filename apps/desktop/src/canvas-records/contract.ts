@@ -20,7 +20,8 @@ export const MAX_CARD_RECORDS = 5000;
 export const MAX_CARD_BYTES = 2 * 1024 * 1024;
 export const MAX_HISTORY_ENTRIES = 500;
 export const MAX_HISTORY_BYTES = 8 * 1024 * 1024;
-export const MAX_CHANGE_OPS = 2000;
+/** One change can touch every record of a card, as deleting a long notebook page does. */
+export const MAX_CHANGE_OPS = MAX_CARD_RECORDS;
 
 const Coordinate = Schema.Int.check(
   Schema.isBetween({ minimum: -10_000_000, maximum: 10_000_000 }),
@@ -99,6 +100,47 @@ export const CanvasIdRequest = Schema.Struct({
   tabId: Uuid,
   count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })),
 });
+
+export const MAX_CANVAS_BLOB_BYTES = 16 * 1024 * 1024;
+export const CANVAS_IMAGE_MIMES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+] as const;
+export const CanvasImageMime = Schema.Literals(CANVAS_IMAGE_MIMES);
+export type CanvasImageMime = typeof CanvasImageMime.Type;
+export const CanvasBlobId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+export const CanvasBlobPutMeta = Schema.Struct({
+  tabId: Uuid,
+  cardId: CanvasId,
+  mime: CanvasImageMime,
+});
+export const CanvasBlobReadRequest = Schema.Struct({
+  tabId: Uuid,
+  cardId: CanvasId,
+  blobId: CanvasBlobId,
+});
+export type CanvasBlobPutRequest = {
+  tabId: string;
+  cardId: string;
+  bytes: Uint8Array;
+  mime: CanvasImageMime;
+};
+export type CanvasBlobReadRequest = typeof CanvasBlobReadRequest.Type;
+export type CanvasBlobInfo = {
+  blobId: string;
+  mime: CanvasImageMime;
+  w: number;
+  h: number;
+};
+export type CanvasBlobData = {
+  bytes: Uint8Array;
+  mime: CanvasImageMime;
+  w: number;
+  h: number;
+};
 
 export type CanvasActor = "person" | "agent";
 /** A field an undo left alone because someone changed it after the undone step. */

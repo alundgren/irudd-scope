@@ -79,7 +79,7 @@ alone.
 | Selected           | Black iron, bone lettering | None         | A black-iron plate under the selected tab, drawer row, open Settings section or held-down key on a light surface. On iron, a lighter key with a bone bar at its foot |
 | Open page          | Bone                       | None         | The bone bar under the lettering of the open page in `.fm-tabs`, on bench green                                                                                      |
 | Chosen option      | Bone plate, ink lettering  | None         | The held key in `.fm-choice`, on bench green                                                                                                                         |
-| Typing goes here   | Bone; ink on light         | None         | A ring, `--fm-focus`, around a field a person types into: inputs, textareas, search fields and editable text                                                         |
+| Typing goes here   | Bone; ink on light         | None         | A ring, `--fm-focus`, around a field a person types into: inputs, textareas, search fields and short editable text. A page that is all text shows no ring            |
 | Keyboard's place   | None: light                | None         | Stronger light on the control's own surface. No ring                                                                                                                 |
 | Success            | Green, `--fm-success`      | Tick         | The glyph before words on a `.fm-notice--success`                                                                                                                    |
 | Failure            | Red, `--fm-failure`        | Octagon      | The glyph before words that say what to do, with a hazard edge, on a `.fm-notice--failure`                                                                           |
@@ -95,13 +95,17 @@ alone.
 | Kind of artifact   | The kind's enamel          | The kind's   | An enamel tile leading a drawer row, and the kind's name under the title in a cut of the same colour                                                                 |
 | Remote machine     | None: black tape           | None         | Label tape, `.fm-dymo`: after a tab's title, on a drawer row's second line, in a Folder tab's toolbar and beside a remote in Settings                                |
 | Grip               | Brass                      | None         | A brass part that is dragged or thrown: lever knob, slider knob, scroll thumb, divider, resize grip                                                                  |
+| Search match       | Brass                      | None         | In a notebook's tree view only: a found page's border, the connector trail to it, a collapsed branch's hit badge and the line under matching words                   |
 
 Yellow is the primary action and nothing else, apart from the presentation pointer, which lies
 over borrowed content of any colour. Blue is unread and nothing else. Red covers loss, told
-apart by form: a failure that happened, or an action that deletes. A kind enamel appears only
-on a kind tile and the kind's name, never as a state.
+apart by form: a failure that happened, or an action that deletes. Brass is a grip everywhere
+but a notebook's tree view, where it also marks what a search found. A kind enamel appears
+only on a kind tile and the kind's name, never as a state.
 
-Only a field a person types into shows a focus ring. Buttons, tabs, toggles, checks and keys
+Only a field a person types into shows a focus ring. The ring tells the field apart from the
+controls around it. A page that is all text to write on, such as an open notebook page, is not
+a field: the caret marks the place and there is no ring. Buttons, tabs, toggles, checks and keys
 show keyboard focus as light on their own surface.
 
 ## Emphasis ladder
@@ -291,7 +295,8 @@ No tool checks these well. Review judges them, so build to them.
   in text Scope generates. Artifact IDs and paths appear only where the person asked for them.
   Copy talks about the person's task, never about how Scope is built.
 - **The focus ring marks typing.** A field a person types into shows the ring when it
-  has focus. Nothing else does.
+  has focus, so it stands apart from the controls around it. Nothing else does. A page that
+  is all text shows the caret alone.
 - **What the screen says is true now.** Counts, statuses and offered actions come from current
   state, and two places showing the same thing agree. Unavailable actions are omitted, not
   disabled, unless the person can make them available from the same view.

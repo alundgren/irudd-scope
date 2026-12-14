@@ -1,12 +1,20 @@
 import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import { checkAutoFocusJsx, checkCssTokens, checkInteractionCss } from "./design-state-checks.ts";
+import {
+  checkAutoFocusJsx,
+  checkCssTokens,
+  checkDisabledCss,
+  checkInteractionCss,
+  checkNativeTitleJsx,
+} from "./design-state-checks.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const designDir = path.join(root, "docs", "design");
 const rendererDir = path.join(root, "apps", "desktop", "src", "renderer");
 const uiDir = path.join(rendererDir, "components", "ui");
+// Folders whose controls all show their hover text with the shared Tooltip.
+const TOOLTIP_ONLY_DIRS = ["apps/desktop/src/plugins/canvas/cards/notebook/"];
 
 function slugifyHeading(text: string): string {
   return text
@@ -356,11 +364,14 @@ export async function runDesignCheck() {
     const css = cssTexts[i]!;
     failures.push(...checkCssTokens(rel, css, definedTokens));
     failures.push(...checkInteractionCss(rel, css));
+    failures.push(...checkDisabledCss(rel, css));
   }
   for (const file of tsxFiles) {
     const rel = path.relative(root, file).split(path.sep).join("/");
     const source = await readFile(file, "utf8");
     failures.push(...checkAutoFocusJsx(rel, source));
+    if (TOOLTIP_ONLY_DIRS.some((dir) => rel.startsWith(dir)))
+      failures.push(...checkNativeTitleJsx(rel, source));
   }
 
   return {

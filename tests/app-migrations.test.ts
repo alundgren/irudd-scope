@@ -242,7 +242,7 @@ test("SQLite v23 -> v24 upgrade, checkpoint chunk GC protection, bounded retenti
     store = await ArtifactStore.open(dir);
     const verify = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(26);
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(27);
       expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       const tables = verify
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -2325,6 +2325,7 @@ test("Paused-app VFS truth table across app frame, built-in chat (live vs stagin
     const token = "synthetic-paused-truth-table-token";
     server = await startArtifactServer({
       directory: dir,
+      port: 0,
       token,
       apps: (command, signal) => capabilities!.handleAppsCommand(command, signal),
     });
@@ -2754,7 +2755,7 @@ test("SQLite v25 -> v26 migration preserves live VFS/revisions, migrates app_che
     store = await ArtifactStore.open(dir);
     const verify = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(26);
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(27);
       expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       const tables = verify
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")

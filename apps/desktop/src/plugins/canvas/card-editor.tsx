@@ -33,6 +33,7 @@ import { HistoryButtons } from "./board-toolbar.tsx";
 import { CanvasDock, ChatLatch } from "./canvas-dock.tsx";
 import { findCardType } from "./cards/registry.ts";
 import { findCardView } from "./cards/views.ts";
+import type { NotebookViewState } from "./contract.ts";
 import { useToolbarState } from "./toolbar-state.ts";
 
 /** Hands out IDs main reserved for the canvas, and asks for more before they run out. */
@@ -80,6 +81,9 @@ export function CardEditor({
   step,
   newId,
   onFlush,
+  onEscape,
+  notebookState,
+  onNotebookState,
   promoting = false,
   onPromote,
 }: {
@@ -98,6 +102,9 @@ export function CardEditor({
   step: (direction: "undo" | "redo") => void;
   newId: () => string;
   onFlush: (flush: () => void) => () => void;
+  onEscape?: (handler: () => boolean) => () => void;
+  notebookState?: NotebookViewState;
+  onNotebookState?: (next: NotebookViewState) => void;
   promoting?: boolean;
   onPromote?: () => void;
 }) {
@@ -115,7 +122,7 @@ export function CardEditor({
   const view = known ? findCardView(row.type) : undefined;
   const target = { card: cardId };
   const save = useCallback(
-    (label: string, ops: CanvasOp[]) => void write({ card: cardId }, label, ops),
+    (label: string, ops: CanvasOp[]) => write({ card: cardId }, label, ops),
     [write, cardId],
   );
   const {
@@ -126,6 +133,11 @@ export function CardEditor({
   } = useToolbarState();
   const [tools, setTools] = useState<HTMLDivElement | null>(null);
   const [viewTools, setViewTools] = useState<HTMLDivElement | null>(null);
+  const [dockVisible, setDockVisible] = useState(true);
+
+  useEffect(() => {
+    setDockVisible(true);
+  }, [cardId]);
 
   useEffect(() => {
     if (!chatOpen) return;
@@ -152,24 +164,37 @@ export function CardEditor({
         }
       }}
     >
-      <ResizablePanel id="card" minSize={`${MIN_EDITOR_WIDTH}px`} className="canvas-card-area">
+      <ResizablePanel
+        id="card"
+        minSize={`${MIN_EDITOR_WIDTH}px`}
+        className="canvas-card-area"
+        data-header-offset={!dockVisible ? "true" : undefined}
+      >
         {view ? (
           <view.Editor
             key={cardId}
+            tabId={tabId}
             cardId={target.card}
+            cardTitle={card.title}
             content={row.content}
+            history={history}
             highlighted={highlighted}
             editable={editable}
             active={active}
             camera={camera}
             onCamera={onCamera}
+            onBack={onBack}
             write={save}
             step={step}
             newId={newId}
             onFlush={onFlush}
+            onEscape={onEscape}
             tools={tools}
             viewTools={viewTools}
             onOpenToolbar={openToolbar}
+            onDockVisible={setDockVisible}
+            notebookState={notebookState}
+            onNotebookState={onNotebookState}
           />
         ) : (
           <p className="content-notice" role="status">
@@ -182,42 +207,44 @@ export function CardEditor({
             onOpenChange={(nextOpen) => saveChatPanel({ ...chatPanel, hidden: !nextOpen })}
           />
         )}
-        <CanvasDock
-          label="Card"
-          stowed={toolbar.stowed}
-          ready={toolbarLoaded}
-          onStowedChange={(stowed) => saveToolbar({ stowed })}
-        >
-          <Button
-            size="xs"
-            variant="ghost"
-            title={view?.keepsEscape ? "Back to board" : "Back to board · Escape"}
-            onClick={onBack}
+        {dockVisible && (
+          <CanvasDock
+            label="Card"
+            stowed={toolbar.stowed}
+            ready={toolbarLoaded}
+            onStowedChange={(stowed) => saveToolbar({ stowed })}
           >
-            <ArrowLeft /> Board
-          </Button>
-          {editable && onPromote && (
             <Button
               size="xs"
               variant="ghost"
-              title="Promote to standalone app tab"
-              disabled={promoting}
-              onClick={onPromote}
+              title={view?.keepsEscape ? "Back to board" : "Back to board · Escape"}
+              onClick={onBack}
             >
-              <ArrowUpRight /> Promote to App
+              <ArrowLeft /> Board
             </Button>
-          )}
-          {view?.directEdits !== false && (
-            <>
-              <h2 className="canvas-card-heading" title={card.title}>
-                {card.title}
-              </h2>
-              {editable && <HistoryButtons history={history} onStep={step} />}
-            </>
-          )}
-          <div ref={setTools} className="canvas-card-type-tools" />
-          <div ref={setViewTools} className="canvas-card-type-tools" />
-        </CanvasDock>
+            {editable && onPromote && (
+              <Button
+                size="xs"
+                variant="ghost"
+                title="Promote to standalone app tab"
+                disabled={promoting}
+                onClick={onPromote}
+              >
+                <ArrowUpRight /> Promote to App
+              </Button>
+            )}
+            {view?.directEdits !== false && (
+              <>
+                <h2 className="canvas-card-heading" title={card.title}>
+                  {card.title}
+                </h2>
+                {editable && <HistoryButtons history={history} onStep={step} />}
+              </>
+            )}
+            <div ref={setTools} className="canvas-card-type-tools" />
+            <div ref={setViewTools} className="canvas-card-type-tools" />
+          </CanvasDock>
+        )}
       </ResizablePanel>
       {chatOpen && (
         <>

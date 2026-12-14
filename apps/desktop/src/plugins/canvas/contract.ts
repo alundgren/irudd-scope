@@ -3,6 +3,12 @@ import { Camera, CANVAS_TAB_TYPE, CanvasId } from "../../canvas-records/contract
 
 export { CANVAS_TAB_TYPE };
 
+export const NotebookViewState = Schema.Struct({
+  openPage: Schema.optionalKey(CanvasId),
+  collapsed: Schema.optionalKey(Schema.Array(CanvasId)),
+  sidebarHidden: Schema.optionalKey(Schema.Boolean),
+});
+export type NotebookViewState = typeof NotebookViewState.Type;
 export const CanvasTabState = Schema.Struct({
   version: Schema.Literal(1),
   data: Schema.Struct({
@@ -11,6 +17,8 @@ export const CanvasTabState = Schema.Struct({
     open: Schema.optionalKey(CanvasId),
     /** Each card editor's own pan and zoom. */
     cameras: Schema.optionalKey(Schema.Record(CanvasId, Camera)),
+    /** Per-notebook UI state (open page, collapsed branches, sidebar visibility); never enters undo. */
+    notebooks: Schema.optionalKey(Schema.Record(CanvasId, NotebookViewState)),
   }),
 });
 export type CanvasTabState = typeof CanvasTabState.Type;

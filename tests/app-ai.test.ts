@@ -1717,6 +1717,7 @@ const e2eScript = `
 `;
 
 async function enableCardChatAndAppModels(page: Page) {
+  await page.getByRole("main").waitFor();
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByLabel("Search settings").waitFor();
 

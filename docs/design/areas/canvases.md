@@ -37,11 +37,11 @@
 
 ### Card editor
 
-- **The board, boxes editor and UI prototype editor share one single-row telescoping toolbar**
-  docked at bottom right, mated flush to a full-height solid brass end-cap against the right edge
-  (or the left face of the Card chat divider when chat is open). Clicking or horizontally dragging
-  the brass end-cap stows or reveals the toolbar; it starts expanded and its open or stowed state
-  persists across boards, cards and restarts.
+- **The board, boxes editor, notebook tree view and UI prototype editor share one single-row
+  telescoping toolbar** docked at bottom right, mated flush to a full-height solid brass end-cap
+  against the right edge (or the left face of the Card chat divider when chat is open). Clicking or
+  horizontally dragging the brass end-cap stows or reveals the toolbar; it starts expanded and its
+  open or stowed state persists across boards, cards and restarts.
 - **Boxes cards:** drag on empty space draws a box; Section makes the next drag a section.
   Boxes snap to a 20-unit grid. Dragging from an edge strip connects boxes or creates a
   connected box. Its unified toolbar holds Board, the title, the card's own Undo and Redo, Section,
@@ -56,9 +56,30 @@
 - **Plain wheel over a live prototype frame scrolls inside the prototype,** while
   Ctrl/Command+wheel, Ctrl/Command+±/0, Space+drag, and middle-button drag drive the canvas
   camera.
+- **Notebook cards (Tree view):** Open on a zoomable left-to-right tidy tree sharing the unified
+  bottom-right stowable toolbar (Board, title, card Undo and Redo, Search, and zoom and Fit).
+  Pressing Ctrl/Command+F opens a stowed toolbar to focus Search. Nodes adapt across three zoom
+  tiers: Bird's-eye (below 38%: large title, child count, prominent image thumbnail strip), Skim
+  (38% to 82%: title, heading chips, excerpt or matched snippet, image thumbnails), and
+  Read-in-place (82% and above: full formatted prose and inline images in fixed-envelope scrollable
+  cards). Plain wheel scrolls inside a hovered Read-in-place card while Ctrl/Command+wheel,
+  Space+drag and middle-button drag drive the tree camera. Each tree card header carries one Open
+  action. Search dims non-matching pages and uses brass (`--fm-brass-hi`) for match borders,
+  ancestor connector trails and collapsed-branch hit badges, with warm paper highlights
+  (`--fm-paper-shade` and `--fm-brass-lo`) on `<mark>` text.
+- **Notebook cards (Open page view):** Always editable directly with no Read/Edit toggle. Opening a
+  page hides the bottom-right dock, displays a full-width 40 px brushed-aluminium header (Tree,
+  collapsible Pages toggle via Ctrl/Command+\, centered 1.8 px formatting controls, Undo and Redo,
+  and quiet `Esc · Tree`), and shifts the top-right Card chat latch below the header. A collapsible
+  putty Pages cabinet supports adding top-level pages and subpages, deleting the open page together
+  with its subpages (a notice offers Undo for six seconds, and the last page cannot be deleted),
+  dragging within the list to reorder or reparent,
+  and dragging a page onto the document sheet to drop an atomic clickable page-link chip at the
+  insertion caret. Pasting an image with Ctrl/Command+V inserts it directly inline at the caret.
 - **Escape goes back one step at a time:** typing or a drag, then View or Present to Edit, then
-  editor to board, then fullscreen. A prototype card keeps Escape for its own dialogs; Board
-  returns.
+  editor to board, then fullscreen. A notebook steps from lightbox or popovers, to Open page to
+  Tree, to clearing Tree search, to Tree to Board. A prototype card keeps Escape for its own
+  dialogs; Board returns.
 
 ### Card chat
 
@@ -85,3 +106,6 @@
 - **Shift+number shortcuts.** They collide with typing.
 - **Model menus in the chat header.** Settings holds them once for every card.
 - **Hand editing of prototype cards.** The agent edits; the person steers.
+- **Notebook image filters, contact sheets, Read/Edit mode toggles, and third-party WYSIWYG
+  editors.** Skimming the tree surfaces images directly; open pages are always editable through
+  Scope's own schema-driven editor.
