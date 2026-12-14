@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { STANDARD_SPEED } from "./contract.ts";
-import type { ChatHarness } from "./harness.ts";
+import type { ChatHarness, HarnessImage } from "./harness.ts";
 
 /** One thing the scripted agent does in a turn: say text, call a tool, or wait for a test release. */
 export type ScriptedStep =
@@ -16,6 +16,8 @@ export type ScriptedChat = {
   tools: string[];
   /** Every tool answer so far, as the agent received it. */
   answers: { tool: string; ok: boolean; text: string; png?: string }[];
+  /** Every user message delivered to the harness, including attached images. */
+  messages: { text: string; images: readonly HarnessImage[] }[];
   /** Releases any scripted turn paused at `{ wait: name }`. */
   release: (name: string) => void;
 };
@@ -31,6 +33,7 @@ export function scriptedHarness(): ChatHarness {
     turns: {},
     tools: [],
     answers: [],
+    messages: [],
     release(name: string) {
       const waiting = pendingWaits.get(name);
       if (!waiting) return;
@@ -119,10 +122,12 @@ export function scriptedHarness(): ChatHarness {
       };
       return {
         // Like a real program, the turn runs after the message is accepted.
-        send: async (message) =>
+        send: async (message, _run, images) => {
+          script.messages.push({ text: message, images: images ?? [] });
           void play(message).catch((error: Error) =>
             onEvent({ type: "turn-end", state: "failed", error: error.message }),
-          ),
+          );
+        },
         approve: () => {},
         stop,
         close,

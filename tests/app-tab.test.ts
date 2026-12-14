@@ -747,7 +747,7 @@ test("SQLite schema v24 -> v25 rebuilds canvas FKs onto live_tabs, drops app can
     store = await ArtifactStore.open(dir);
     const verify = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(27);
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(28);
       expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       for (const table of ["canvas_cards", "canvas_history", "canvas_requests"]) {
         const fks = verify.prepare(`PRAGMA foreign_key_list(${table})`).all() as {

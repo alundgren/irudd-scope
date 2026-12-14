@@ -1,5 +1,19 @@
 import type { z } from "zod";
-import type { ChatHarnessId, ChatModel, ChatTarget, ToolAnswer } from "./contract.ts";
+import type {
+  ChatHarnessId,
+  ChatImageMediaType,
+  ChatModel,
+  ChatTarget,
+  ToolAnswer,
+} from "./contract.ts";
+
+/** One validated image attachment handed to a running harness turn. */
+export type HarnessImage = {
+  id: string;
+  mediaType: ChatImageMediaType;
+  bytes: Uint8Array;
+  name?: string;
+};
 
 /** What a running harness tells the panel. Text arrives in pieces and is joined per turn. */
 export type HarnessEvent =
@@ -52,7 +66,7 @@ export type HarnessStart = {
 
 /** One running conversation with the person's own claude or codex program. */
 export type HarnessSession = {
-  send: (text: string, run: HarnessRun) => Promise<void>;
+  send: (text: string, run: HarnessRun, images?: readonly HarnessImage[]) => Promise<void>;
   approve: (id: string, allow: boolean) => void;
   stop: () => void;
   close: () => void;

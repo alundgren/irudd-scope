@@ -107,9 +107,9 @@ export function SettingsViewPanel({
                 onCheckedChange={(enabled) => void save({ cardChatEnabled: enabled })}
               />
               <p className="secondary" id="card-chat-description">
-                Shows a chat beside each card's editor. It runs your own installed Claude Code or
-                Codex with your login, settings and tools, and can change the open card. Chat uses
-                your plan, never an API key.
+                Shows a chat beside each card's or app's editor. It runs your own installed Claude
+                Code or Codex with your login, settings and tools, and can change the open card or
+                app. Chat uses your plan, never an API key.
               </p>
               <CardChatSettings active={active} settings={settings} busy={busy} onSave={save} />
             </>

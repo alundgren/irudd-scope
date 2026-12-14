@@ -12,6 +12,7 @@ function subscribe<T>(channel: string, listener: (value: T) => void) {
 const bridge: ScopeChatBridge = {
   state: () => ipcRenderer.invoke("scope-chat:state"),
   send: (input) => ipcRenderer.invoke("scope-chat:send", input),
+  image: (input) => ipcRenderer.invoke("scope-chat:image", input),
   approve: (input) => ipcRenderer.invoke("scope-chat:approve", input),
   stop: () => ipcRenderer.invoke("scope-chat:stop"),
   undoTurn: (input) => ipcRenderer.invoke("scope-chat:undo-turn", input),

@@ -242,7 +242,7 @@ test("SQLite v23 -> v24 upgrade, checkpoint chunk GC protection, bounded retenti
     store = await ArtifactStore.open(dir);
     const verify = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(27);
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(28);
       expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       const tables = verify
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -2753,7 +2753,7 @@ test("SQLite v25 -> v26 migration preserves live VFS/revisions, migrates app_che
     store = await ArtifactStore.open(dir);
     const verify = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(27);
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(28);
       expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       const tables = verify
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")

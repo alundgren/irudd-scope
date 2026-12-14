@@ -7,7 +7,11 @@ import {
   sweepExpiredCanvasBlobs,
 } from "./canvas-store.ts";
 import { releaseUnusedTabBlobs, unusedBlobBytes } from "./blob-references.ts";
-import { CHAT_SCHEMA_VERSION, CardChatStore } from "./card-chat-store.ts";
+import {
+  CHAT_IMAGES_SCHEMA_VERSION,
+  CHAT_SCHEMA_VERSION,
+  CardChatStore,
+} from "./card-chat-store.ts";
 import { RetroStore, initializeRetroTab } from "./retro-store.ts";
 import { PullRequestStore, initializePullRequestsTab } from "./pull-request-store.ts";
 import {
@@ -200,6 +204,7 @@ export class ArtifactStore {
       await store.canvases.migrateForeignKeys();
       await store.appVfs.migrateToVolumes();
       await store.canvases.initializeBlobs();
+      await store.chats.initializeImages();
       store.maintenance = new DatabaseMaintenance(filename, "scope.db", () => store.reclaim());
       return store;
     } catch (error) {
@@ -293,6 +298,7 @@ export class ArtifactStore {
         APP_MIGRATIONS_SCHEMA_VERSION,
         CANVAS_TAB_FK_SCHEMA_VERSION,
         CANVAS_BLOBS_SCHEMA_VERSION,
+        CHAT_IMAGES_SCHEMA_VERSION,
       )
     )
       throw new Error("The artifact database requires a newer Scope version.");
