@@ -37,7 +37,7 @@ import { DesktopStore } from "../apps/desktop/src/desktop-store.ts";
 import { memoryCredentials } from "../apps/desktop/src/credentials.ts";
 import { startArtifactServer } from "../apps/desktop/src/library/server.ts";
 import { ArtifactStore } from "../apps/desktop/src/library/store.ts";
-import { codexSchema } from "../apps/desktop/src/plugins/canvas/chat/codex.ts";
+import { codexSchema } from "../apps/desktop/src/card-chat/codex.ts";
 import { pane } from "./canvas-fixture.ts";
 import { chatTurn, scriptChat, showing, type ChatStep } from "./canvas-prototype-fixture.ts";
 import { desktopFixture } from "./desktop-fixture.ts";

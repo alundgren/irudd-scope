@@ -26,7 +26,7 @@ import {
   compileGlobMatcher,
 } from "../apps/desktop/src/capabilities/vfs/agent-tools.ts";
 import type { VfsChangeEvent } from "../apps/desktop/src/capabilities/vfs/types.ts";
-import { codexSchema } from "../apps/desktop/src/plugins/canvas/chat/codex.ts";
+import { codexSchema } from "../apps/desktop/src/card-chat/codex.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
 import { pane } from "./canvas-fixture.ts";
 import { chatTurn, scriptChat, showing, type ChatStep } from "./canvas-prototype-fixture.ts";

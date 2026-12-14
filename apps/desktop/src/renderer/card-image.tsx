@@ -2,7 +2,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { FrameReply, FrameRun, FrameRunResult } from "../canvas-records/card-types.ts";
 import type { CardContent } from "../canvas-records/contract.ts";
-import type { DrawnCard } from "../plugins/canvas/chat/card-image.ts";
+import type { DrawnCard } from "../card-chat/card-image.ts";
 import { findCardView } from "../plugins/canvas/cards/views.ts";
 import "./style.css";
 import "./card-image.css";

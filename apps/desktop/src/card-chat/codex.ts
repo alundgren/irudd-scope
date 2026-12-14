@@ -1,12 +1,7 @@
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import {
-  effortLabel,
-  STANDARD_SPEED,
-  type ChatModel,
-  type ToolAnswer,
-} from "../../../card-chat/contract.ts";
+import { effortLabel, STANDARD_SPEED, type ChatModel, type ToolAnswer } from "./contract.ts";
 import {
   BILLED_TO_KEY,
   type ChatHarness,

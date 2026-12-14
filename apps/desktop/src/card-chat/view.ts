@@ -1,11 +1,23 @@
 import { app, ipcMain, WebContentsView, type IpcMainInvokeEvent } from "electron";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { Schema } from "effect";
+import { findProgram } from "@irudd-scope/harnesses";
 import { decode } from "@irudd-scope/protocol";
-import { leaveFullscreenOnShortcut } from "../../../fullscreen-shortcut.ts";
-import type { MainPluginContext } from "../../main-api.ts";
+import type { CardTools } from "../canvas-records/card-types.ts";
+import type {
+  CanvasActor,
+  CanvasChanged,
+  CanvasTarget,
+  CanvasWriteResult,
+} from "../canvas-records/contract.ts";
+import { leaveFullscreenOnShortcut } from "../fullscreen-shortcut.ts";
+import { harnessPath } from "../harnesses.ts";
+import type { MainPluginContext } from "../plugins/main-api.ts";
 import {
   ChatApprove,
   ChatLayout,
+  ChatPanelState,
   ChatPrefill,
   ChatProgramsRequest,
   ChatSend,
@@ -13,9 +25,13 @@ import {
   defaultChatPanel,
   type ChatBounds,
   type ChatTarget,
-} from "../../../card-chat/contract.ts";
-import type { CardToolService } from "./card-tools.ts";
+} from "./contract.ts";
+import type { CardImages } from "./card-image.ts";
+import { cardToolService } from "./card-tools.ts";
+import { claudeHarness } from "./claude.ts";
+import { codexHarness } from "./codex.ts";
 import type { ChatHarness } from "./harness.ts";
+import { scriptedHarness } from "./scripted.ts";
 import {
   CardChats,
   LIST_TIMING,
@@ -39,6 +55,27 @@ function testTiming(): ListTiming {
   };
 }
 
+function defaultHarnesses(): ChatHarness[] {
+  const path = harnessPath();
+  // Tests chat with a scripted agent, so the person's own programs are never looked for or started.
+  const scripted = !app.isPackaged && process.env.SCOPE_TEST_SCRIPTED_CHAT === "1";
+  return scripted
+    ? [scriptedHarness()]
+    : [
+        claudeHarness({ program: () => findProgram("claude", homedir(), path), path }),
+        codexHarness({ program: () => findProgram("codex", homedir(), path), path }),
+      ];
+}
+
+export type CardChatOptions = {
+  harnesses?: ChatHarness[];
+  images?: CardImages;
+  findCardTools?: (type: string) => CardTools | undefined;
+  onTurnChange?: (event: CardChatTurnEvent) => void;
+  beforeEdit?: (target: ChatTarget) => string | null;
+  extraTools?: ExtraChatToolsProvider;
+};
+
 /**
  * The chat panel runs in its own web view beside the card editor. Published pages share the
  * workspace page, so they can call anything its bridge offers; chat operations are therefore
@@ -46,10 +83,7 @@ function testTiming(): ListTiming {
  */
 export function registerCardChat(
   { window, handle, store, artifacts }: MainPluginContext,
-  harnesses: ChatHarness[],
-  tools?: CardToolService,
-  onTurnChange?: (event: CardChatTurnEvent) => void,
-  extraTools?: ExtraChatToolsProvider,
+  options: CardChatOptions = {},
 ) {
   let view: WebContentsView | undefined;
   let chatReady = false;
@@ -57,8 +91,37 @@ export function registerCardChat(
   const pendingDrafts = new Map<string, string>();
   const draftKey = (item: ChatTarget) => `${item.tabId}/${item.cardId}`;
   const saved = artifacts.chats;
+  // Trimming board history can remove a deleted card for good, and with it its chat folder.
+  let swept = 0;
+  const sweepLater = () => {
+    if (Date.now() - swept < 60_000) return;
+    swept = Date.now();
+    void chats.sweep();
+  };
+  const announce = (
+    tabId: string,
+    canvasTarget: CanvasTarget,
+    actor: CanvasActor,
+    result: CanvasWriteResult,
+  ) => {
+    if (!result.ok || window.isDestroyed()) return result;
+    sweepLater();
+    window.webContents.send("scope:canvas-changed", {
+      tabId,
+      target: canvasTarget,
+      version: result.version,
+      actor,
+    } satisfies CanvasChanged);
+    return result;
+  };
+  const tools = options.findCardTools
+    ? cardToolService(artifacts.canvases, announce, options.images, {
+        findCardTools: options.findCardTools,
+        beforeEdit: options.beforeEdit,
+      })
+    : undefined;
   const chats = new CardChats(
-    harnesses,
+    options.harnesses ?? defaultHarnesses(),
     (changed) => {
       if (sameTarget(changed, target)) publish();
     },
@@ -73,8 +136,8 @@ export function registerCardChat(
     () => store.settings().cardChatProgram,
     tools,
     testTiming(),
-    onTurnChange,
-    extraTools,
+    options.onTurnChange,
+    options.extraTools,
   );
   void chats.sweep();
 
@@ -143,6 +206,10 @@ export function registerCardChat(
     else flushDraft();
   }
 
+  handle("scope:canvas-chat-panel", () => store.canvasChatPanel());
+  handle("scope:save-canvas-chat-panel", (input) =>
+    store.saveCanvasChatPanel(decode(Schema.NullOr(ChatPanelState), input)),
+  );
   handle("scope:chat-prefill", (input) => {
     const prefill = decode(ChatPrefill, input);
     pendingDrafts.set(draftKey(prefill.target), prefill.text);
@@ -246,6 +313,7 @@ export function registerCardChat(
 
   return {
     chats,
+    sweepLater,
     removed: (tabIds: readonly string[]) => chats.removed(tabIds),
     dispose() {
       for (const name of CHANNELS) ipcMain.removeHandler(`scope-chat:${name}`);

@@ -145,7 +145,7 @@ export default defineConfig({
       outExtensions: () => ({ js: ".cjs" }),
     },
     {
-      entry: { "chat-preload": "src/plugins/canvas/chat/preload.ts" },
+      entry: { "chat-preload": "src/card-chat/preload.ts" },
       outDir: "dist",
       clean: false,
       format: "cjs",

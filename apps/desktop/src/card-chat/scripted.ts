@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { STANDARD_SPEED } from "../../../card-chat/contract.ts";
+import { STANDARD_SPEED } from "./contract.ts";
 import type { ChatHarness } from "./harness.ts";
 
 /** One thing the scripted agent does in a turn: say text, call a tool, or wait for a test release. */

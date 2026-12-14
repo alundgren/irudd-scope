@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ChatProgramModels } from "../../../card-chat/contract.ts";
+import type { ChatProgramModels } from "./contract.ts";
 import type { ChatHarness } from "./harness.ts";
 
 /**
