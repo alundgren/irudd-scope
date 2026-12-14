@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
 import { decode } from "@irudd-scope/protocol";
-import { APP_TAB_TYPE, BoardCard, type CardContent } from "../canvas-records/contract.ts";
+import {
+  APP_CARD_ID,
+  APP_TAB_TYPE,
+  type BoardCard,
+  type CardContent,
+} from "../canvas-records/contract.ts";
 import type { ChatItem } from "../card-chat/contract.ts";
 import { PROTOTYPE_CARD_TYPE } from "../prototype/contract.ts";
 import { Tab } from "../workspace/contract.ts";
@@ -12,18 +17,6 @@ import { initAppDataStateInTx } from "./app-migration-store.ts";
 import { newIds } from "./canvas-store.ts";
 
 type Sql = SqliteClient.SqliteClient;
-
-function appBoardCard(title: string): BoardCard {
-  return {
-    type: PROTOTYPE_CARD_TYPE,
-    title,
-    x: 0,
-    y: 0,
-    w: 480,
-    h: 320,
-    z: "a",
-  };
-}
 
 function insertAppTab(
   sql: Sql,
@@ -48,8 +41,6 @@ function insertAppTab(
     const tabId = randomUUID();
     yield* sql`INSERT INTO live_tabs(id, artifact_id, opened, document, position, permanent, last_visible_at, trashed_at, created_at)
       VALUES (${tabId}, NULL, 1, NULL, (SELECT coalesce(max(position), -1) + 1 FROM live_tabs WHERE opened = 1), 1, ${now}, NULL, ${now})`;
-    const [cardId] = yield* newIds(sql, tabId, 1);
-    yield* sql`UPDATE canvas_ids SET scope = '' WHERE tab_id = ${tabId} AND id = ${cardId}`;
 
     // Re-key copied prototype records with fresh IDs owned by the new app tab so later undo/redo
     // of deletes can re-put those IDs without colliding with the source canvas card.
@@ -57,7 +48,7 @@ function insertAppTab(
     const copiedContent: CardContent = {};
     if (entries.length) {
       const recordIds = yield* newIds(sql, tabId, entries.length);
-      yield* sql`UPDATE canvas_ids SET scope = ${cardId} WHERE tab_id = ${tabId} AND ${sql.in("id", recordIds)}`;
+      yield* sql`UPDATE canvas_ids SET scope = ${APP_CARD_ID} WHERE tab_id = ${tabId} AND ${sql.in("id", recordIds)}`;
       for (let i = 0; i < entries.length; i++) {
         copiedContent[recordIds[i]!] = entries[i]![1];
       }
@@ -68,12 +59,11 @@ function insertAppTab(
       groupId,
       type: APP_TAB_TYPE,
       title,
-      state: appTabState(cardId, mode),
+      state: appTabState(mode),
     };
     const serializedContent = JSON.stringify(copiedContent);
     yield* sql`UPDATE live_tabs SET document = ${JSON.stringify(tab)} WHERE id = ${tabId}`;
-    yield* sql`INSERT INTO canvas_boards(tab_id, version, document) VALUES (${tabId}, 0, ${JSON.stringify({ [cardId]: appBoardCard(title) })})`;
-    yield* sql`INSERT INTO canvas_cards(tab_id, card_id, type, type_version, version, content) VALUES (${tabId}, ${cardId}, ${PROTOTYPE_CARD_TYPE}, ${typeVersion}, 0, ${serializedContent})`;
+    yield* sql`INSERT INTO canvas_cards(tab_id, card_id, type, type_version, version, content) VALUES (${tabId}, ${APP_CARD_ID}, ${PROTOTYPE_CARD_TYPE}, ${typeVersion}, 0, ${serializedContent})`;
     yield* initAppDataStateInTx(sql, {
       tabId,
       content: copiedContent,
@@ -82,7 +72,7 @@ function insertAppTab(
     });
     if (chat) {
       yield* sql`INSERT INTO canvas_chat(tab_id, card_id, harness, harness_session, running, items, turn, updated_at)
-        VALUES (${tabId}, ${cardId}, ${chat.harness}, NULL, 0, ${chat.items}, NULL, ${now})`;
+        VALUES (${tabId}, ${APP_CARD_ID}, ${chat.harness}, NULL, 0, ${chat.items}, NULL, ${now})`;
     }
     return tab;
   });

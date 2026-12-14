@@ -26,7 +26,11 @@ import type {
   AppCheckpointSummary,
   AppMigrationStatus,
 } from "../../capabilities/migrations/contract.ts";
-import type { CardContent, CanvasWriteResult } from "../../canvas-records/contract.ts";
+import {
+  APP_CARD_ID,
+  type CardContent,
+  type CanvasWriteResult,
+} from "../../canvas-records/contract.ts";
 import { useCanvas } from "../../canvas-records/use-records.ts";
 import {
   CHAT_PANEL_DEFAULT_WIDTH,
@@ -361,7 +365,6 @@ function AppConfirmationDialogs({
 
 type AppStageIdentity = {
   readonly tabId: string;
-  readonly cardId: string;
   readonly title: string;
 };
 
@@ -769,7 +772,7 @@ function AppStage({
           >
             <ChatSlot
               tabId={identity.tabId}
-              cardId={identity.cardId}
+              cardId={APP_CARD_ID}
               width={workspace.chatPanel.width}
             />
           </ResizablePanel>
@@ -795,11 +798,11 @@ export function AppView({
   viewing: boolean;
 }) {
   const appState = decodeAppState(tab);
-  const { cardId, mode } = appState.data;
+  const { mode } = appState.data;
   const editing = mode === "edit" && !viewing;
   const [notice, setNotice] = useState("");
   const records = useCanvas(context.tabId, setNotice);
-  const content = records.snapshot?.cards[cardId]?.content ?? EMPTY_CONTENT;
+  const content = records.snapshot?.cards[APP_CARD_ID]?.content ?? EMPTY_CONTENT;
   const parts = useMemo(() => prototypeParts(content), [content]);
 
   const [viewport, setViewport] = useState<PrototypeViewport>(
@@ -859,7 +862,10 @@ export function AppView({
       if (cardChatAllowed) {
         if (chatPanel.hidden) saveChatPanel({ ...chatPanel, hidden: false });
         void window.scope
-          .chatPrefill({ target: { tabId: context.tabId, cardId }, text: clampedPrompt })
+          .chatPrefill({
+            target: { tabId: context.tabId, cardId: APP_CARD_ID },
+            text: clampedPrompt,
+          })
           .catch(() => {});
       } else {
         setNotice(
@@ -867,7 +873,7 @@ export function AppView({
         );
       }
     },
-    [setMode, cardChatAllowed, chatPanel, saveChatPanel, context.tabId, cardId],
+    [setMode, cardChatAllowed, chatPanel, saveChatPanel, context.tabId],
   );
 
   const migration = useAppMigration({
@@ -1030,34 +1036,34 @@ export function AppView({
 
   const step = useCallback(
     (direction: "undo" | "redo") => {
-      void records.step({ card: cardId }, direction).then((result: CanvasWriteResult) => {
+      void records.step({ card: APP_CARD_ID }, direction).then((result: CanvasWriteResult) => {
         if (result.ok && result.kept.length) setNotice("Kept newer changes as they are now.");
       });
     },
-    [records.step, cardId],
+    [records.step],
   );
 
   useEffect(() => context.onBeforeClose(() => records.flush()), [context, records.flush]);
 
   // Leaving Edit mode or hiding the app tab stops its chat program; switching to another tab
   // or previewing fullscreen View/Present hides the panel without stopping a running turn.
-  const openChatCard = mode === "edit" && !tab.hidden ? cardId : null;
-  const shownChatCard = useRef(openChatCard);
+  const chatOpenTarget = mode === "edit" && !tab.hidden;
+  const shownChat = useRef(chatOpenTarget);
   useEffect(() => {
-    const before = shownChatCard.current;
-    shownChatCard.current = openChatCard;
-    if (before && before !== openChatCard) {
+    const before = shownChat.current;
+    shownChat.current = chatOpenTarget;
+    if (before && !chatOpenTarget) {
       void window.scope
         .chatLayout({
-          target: { tabId: context.tabId, cardId: before },
+          target: { tabId: context.tabId, cardId: APP_CARD_ID },
           bounds: null,
           closed: true,
         })
         .catch(() => {});
     }
-  }, [openChatCard, context.tabId]);
+  }, [chatOpenTarget, context.tabId]);
 
-  const cardHistory = records.snapshot?.history[cardId];
+  const cardHistory = records.snapshot?.history[APP_CARD_ID];
 
   if (!records.snapshot) {
     return (
@@ -1089,7 +1095,7 @@ export function AppView({
           parts={parts}
           currentScreen={currentScreenName}
           viewport={viewport}
-          history={records.snapshot.history[cardId]}
+          history={records.snapshot.history[APP_CARD_ID]}
           errors={capabilitiesHost.runtimeErrors.map((err) => err.message)}
           chatEnabled={chatEnabled}
           chatOpen={chatOpen}
@@ -1129,7 +1135,7 @@ export function AppView({
         </div>
       )}
       <AppStage
-        identity={{ tabId: context.tabId, cardId, title: tab.title }}
+        identity={{ tabId: context.tabId, title: tab.title }}
         frame={{
           frameKey,
           frameName: mainFrameName,

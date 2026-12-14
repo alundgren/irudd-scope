@@ -3,6 +3,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { APP_CARD_ID } from "../canvas-records/contract.ts";
 import {
   MAX_ITEMS,
   resolveChoice,
@@ -69,14 +70,19 @@ type Chat = {
 };
 
 /**
- * The folder a card's chat runs in. Scope never shows it or reads what is inside. The name
+ * The folder a card's or app's chat runs in. Scope never shows it or reads what is inside. The name
  * includes the profile, so two Scope profiles with a copy of the same board never share one.
  */
-export function chatFolder(cardId: string, profile: string): string {
-  const tag = createHash("sha256").update(profile).digest("hex").slice(0, 8);
-  return join(tmpdir(), "scope-card-chats", `${cardId}-${tag}`);
+export function chatFolderKey(target: ChatTarget): string {
+  return target.cardId === APP_CARD_ID ? `${APP_CARD_ID}-${target.tabId}` : target.cardId;
 }
-const CARD_ID = /^[a-z0-9]{8}$/;
+
+export function chatFolder(folderKey: string, profile: string): string {
+  const tag = createHash("sha256").update(profile).digest("hex").slice(0, 8);
+  return join(tmpdir(), "scope-card-chats", `${folderKey}-${tag}`);
+}
+const FOLDER_KEY =
+  /^(?:[a-z0-9]{8}|app-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 /** How long streamed text and tool lines wait before the chat is saved. */
 const SAVE_DELAY = 500;
@@ -399,9 +405,10 @@ export class CardChats {
   private async start(chat: Chat, { harness, run }: Run): Promise<HarnessSession> {
     chat.generation += 1;
     const generation = chat.generation;
-    const folder = chatFolder(chat.target.cardId, this.profile);
+    const folderKey = chatFolderKey(chat.target);
+    const folder = chatFolder(folderKey, this.profile);
     // The folder may have been removed since the last turn; the harness keeps its own history.
-    await this.saved.folderMade(chat.target.cardId);
+    await this.saved.folderMade(folderKey);
     await mkdir(folder, { recursive: true, mode: 0o700 });
     chat.resuming = Boolean(chat.sessionId);
     const tools = await this.cardTools(chat, harness.id);
@@ -655,9 +662,9 @@ export class CardChats {
     return run;
   }
 
-  private isRunning(cardId: string): boolean {
+  private isRunning(folderKey: string): boolean {
     for (const chat of this.chats.values())
-      if (chat.session && chat.target.cardId === cardId) return true;
+      if (chat.session && chatFolderKey(chat.target) === folderKey) return true;
     return false;
   }
 
@@ -669,17 +676,17 @@ export class CardChats {
       console.error("Scope could not remove a card chat folder.");
       return;
     }
-    for (const cardId of gone) {
+    for (const folderKey of gone) {
       if (this.closed) return;
-      if (!CARD_ID.test(cardId) || this.isRunning(cardId)) continue;
+      if (!FOLDER_KEY.test(folderKey) || this.isRunning(folderKey)) continue;
       try {
-        await rm(chatFolder(cardId, this.profile), {
+        await rm(chatFolder(folderKey, this.profile), {
           recursive: true,
           force: true,
           maxRetries: 3,
           retryDelay: 50,
         });
-        await this.saved.forgetFolder(cardId);
+        await this.saved.forgetFolder(folderKey);
       } catch {
         console.error("Scope could not remove a card chat folder.");
       }

@@ -15,9 +15,10 @@ import type {
   VfsEntry,
   VfsRevision,
 } from "../../apps/desktop/src/capabilities/vfs/types.ts";
-import type {
-  CanvasSnapshot,
-  CardContent,
+import {
+  APP_CARD_ID,
+  type CanvasSnapshot,
+  type CardContent,
 } from "../../apps/desktop/src/canvas-records/contract.ts";
 import { ConsoleActivityTab } from "../../apps/desktop/src/plugins/app/console-activity-tab.tsx";
 import { AppDebugConsole } from "../../apps/desktop/src/plugins/app/debug-console.tsx";
@@ -1221,7 +1222,7 @@ describe("AppDebugConsole component tabs", () => {
 
   test("AppView toggles Console via toolbar and Cmd+K event and closes it automatically in fullscreen viewing", async () => {
     const user = userEvent.setup();
-    const cardId = "app00009";
+    const cardId = APP_CARD_ID;
     const content: CardContent = {
       m1: { type: "meta", defaultScreen: "home", viewport: "fit" },
       s1: { type: "screen", name: "home", title: "Home", order: "a", html: "<h1>Home</h1>" },
@@ -1229,9 +1230,7 @@ describe("AppDebugConsole component tabs", () => {
     const snapshot: CanvasSnapshot = {
       board: {
         version: 0,
-        cards: {
-          [cardId]: { type: "prototype", title: "Demo", x: 0, y: 0, w: 400, h: 300, z: "a" },
-        },
+        cards: {},
       },
       cards: { [cardId]: { type: "prototype", typeVersion: 1, version: 1, content } },
       history: { [cardId]: { canUndo: false, canRedo: false } },
@@ -1295,7 +1294,7 @@ describe("AppDebugConsole component tabs", () => {
 
     let latestCommands: readonly TabCommand[] = [];
     function Harness({ viewing = false }: { viewing?: boolean }) {
-      const [state, setState] = useState<AppTabState>(() => appTabState(cardId, "edit"));
+      const [state, setState] = useState<AppTabState>(() => appTabState("edit"));
       const tab: Tab = { id: TAB_ID, groupId: GROUP_ID, type: "app", title: "Demo", state };
       const ctx: TabContext = {
         tabId: TAB_ID,

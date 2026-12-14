@@ -50,11 +50,11 @@ export function cardToolService(
   },
 ) {
   async function card({ tabId, cardId }: ChatTarget) {
-    const snapshot = await canvases.snapshot(tabId);
-    const row = snapshot?.cards[cardId];
+    const row = await canvases.card(tabId, cardId);
     const tools = row && options.findCardTools(row.type);
     if (!row || !tools) return null;
-    return { row, tools, title: snapshot.board.cards[cardId]?.title ?? "" };
+    const title = await canvases.cardTitle(tabId, cardId);
+    return { row, tools, title };
   }
 
   const runFrame = (run: FrameRun) =>

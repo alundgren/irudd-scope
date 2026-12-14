@@ -1,6 +1,7 @@
 import type { BrowserWindow } from "electron";
 import { ScopeError } from "@irudd-scope/protocol";
 import type { AppsCommand, AppsReply, AppSummary } from "@irudd-scope/protocol/apps";
+import { APP_CARD_ID } from "../canvas-records/contract.ts";
 import type { DesktopStore } from "../desktop-store.ts";
 import { sanitizeUrlForLog } from "../library/app-capability-store.ts";
 import type { ArtifactStore } from "../library/store.ts";
@@ -524,12 +525,12 @@ export class AppCapabilitiesService {
   async driveApp(
     input: Omit<LiveDriveExecuteInput, "availableScreens">,
   ): Promise<LiveDriveExecuteResult> {
-    const { cardId } = await requireAppTab(this.deps.workspace, input.tabId).catch(() => {
+    await requireAppTab(this.deps.workspace, input.tabId).catch(() => {
       throw new ScopeError(404, "App tab not found.");
     });
     let availableScreens: string[] | undefined;
     if (input.action === "navigate") {
-      const card = await this.deps.artifacts.canvases.card(input.tabId, cardId);
+      const card = await this.deps.artifacts.canvases.card(input.tabId, APP_CARD_ID);
       const parts = card ? prototypeParts(card.content) : null;
       availableScreens = parts?.screens.map((screen) => screen.name) ?? [];
     }
@@ -545,7 +546,6 @@ export class AppCapabilitiesService {
    */
   async callAppTool(input: {
     readonly tabId: string;
-    readonly cardId?: string;
     readonly actor: VfsAuthor;
     readonly tool: string;
     readonly input: Record<string, unknown>;
@@ -561,7 +561,7 @@ export class AppCapabilitiesService {
       causeId: input.causeId ?? null,
       pausePolicy: input.pausePolicy,
       checkPaused: () =>
-        checkAppVfsPauseReason(this.deps.workspace, this.deps.artifacts, input.tabId, input.cardId),
+        checkAppVfsPauseReason(this.deps.workspace, this.deps.artifacts, input.tabId),
     });
   }
 
@@ -635,7 +635,7 @@ export class AppCapabilitiesService {
     }
 
     try {
-      const { tab, cardId } = await requireAppTab(this.deps.workspace, input.tabId);
+      const { tab } = await requireAppTab(this.deps.workspace, input.tabId);
       const registered = provider?.checkGrantInProvider
         ? registeredSync
         : this.findRegisteredFrame(input.tabId, input.channel);
@@ -684,7 +684,6 @@ export class AppCapabilitiesService {
 
       return await provider.invoke(input, {
         tab,
-        cardId,
         frame: registered,
         started,
         actor: ctx.actor,

@@ -4,10 +4,11 @@ import { settle } from "@ui-sdk/core/testing";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AppCommand } from "../../apps/desktop/src/capabilities/contract.ts";
 import type { AppMigrationStatus } from "../../apps/desktop/src/capabilities/migrations/contract.ts";
-import type {
-  CanvasChanged,
-  CanvasSnapshot,
-  CardContent,
+import {
+  APP_CARD_ID,
+  type CanvasChanged,
+  type CanvasSnapshot,
+  type CardContent,
 } from "../../apps/desktop/src/canvas-records/contract.ts";
 import { MAX_MESSAGE, type ChatState } from "../../apps/desktop/src/card-chat/contract.ts";
 import { appTabState } from "../../apps/desktop/src/plugins/app/contract.ts";
@@ -19,7 +20,7 @@ import type { TabContext } from "../../apps/desktop/src/plugins/api.ts";
 
 const TAB_ID = "00000000-0000-4000-8000-000000000088";
 const GROUP_ID = "00000000-0000-4000-8000-000000000001";
-const CARD_ID = "appmig01";
+const CARD_ID = APP_CARD_ID;
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -35,17 +36,7 @@ function makeSnapshot(content: CardContent, version = 1): CanvasSnapshot {
   return {
     board: {
       version: 0,
-      cards: {
-        [CARD_ID]: {
-          type: "prototype",
-          title: "Migration App",
-          x: 0,
-          y: 0,
-          w: 480,
-          h: 320,
-          z: "a",
-        },
-      },
+      cards: {},
     },
     cards: {
       [CARD_ID]: { type: "prototype", typeVersion: 1, version, content },
@@ -97,7 +88,7 @@ function makeTab(): Tab {
     groupId: GROUP_ID,
     type: "app",
     title: "Migration App",
-    state: appTabState(CARD_ID, "edit"),
+    state: appTabState("edit"),
   };
 }
 
