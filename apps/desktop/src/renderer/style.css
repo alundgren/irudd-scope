@@ -36,7 +36,6 @@
 .fm-notice,
 .connection-notice,
 .content-notice,
-.memory-notice,
 .error-bar,
 .artifact-tab.selected,
 .tab-drawer-row.selected,
@@ -1443,7 +1442,6 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .fm-notice,
 .connection-notice,
 .content-notice,
-.memory-notice,
 .error-bar {
   --tone-glyph: var(--fm-glyph-info);
   position: relative;
@@ -1466,7 +1464,7 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 .fm-notice--warning,
 .fm-notice--failure,
-:is(.content-notice, .memory-notice)[role="alert"],
+.content-notice[role="alert"],
 .error-bar {
   --tone: var(--fm-warning);
   --tone-glyph: var(--fm-glyph-warning);
@@ -1476,17 +1474,12 @@ progress:not(.excalidraw *)::-webkit-progress-value {
     0 0;
 }
 .fm-notice--failure,
-:is(.content-notice, .memory-notice)[role="alert"],
+.content-notice[role="alert"],
 .error-bar {
   --tone: var(--fm-failure);
   --tone-glyph: var(--fm-glyph-failure);
 }
-:is(
-  .fm-notice--warning,
-  .fm-notice--failure,
-  :is(.content-notice, .memory-notice)[role="alert"],
-  .error-bar
-)::before {
+:is(.fm-notice--warning, .fm-notice--failure, .content-notice[role="alert"], .error-bar)::before {
   content: "";
   position: absolute;
   top: 0;
@@ -1540,6 +1533,11 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 }
 .fm-dialog[data-starting-style] {
   transform: translateY(-40px);
+}
+/* Dialogs drop in but close immediately; cancel in-flight enter and child transitions on exit. */
+.fm-dialog[data-ending-style],
+.fm-dialog[data-ending-style] * {
+  transition: none;
 }
 .fm-dialog-head {
   display: flex;
@@ -2941,19 +2939,6 @@ progress:not(.excalidraw *)::-webkit-progress-value {
 .settings-form [role="alert"] {
   color: var(--fm-text-danger);
 }
-.provider-details {
-  display: grid;
-  gap: var(--fm-space-2);
-}
-.provider-details > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--fm-space-2);
-}
-.provider-details dt {
-  width: 5em;
-  color: var(--fm-text-dim);
-}
 .settings-form > button {
   justify-self: start;
 }
@@ -3008,23 +2993,6 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   margin: var(--fm-space-3) 0;
   padding-left: var(--fm-space-6);
   list-style: decimal;
-}
-.memory-machines {
-  display: grid;
-  gap: var(--fm-space-3);
-}
-.memory-machines li {
-  display: grid;
-  gap: var(--fm-space-1);
-  justify-items: start;
-}
-.memory-machines li[data-phase="error"] strong {
-  color: var(--fm-text-danger);
-}
-.memory-setup {
-  display: grid;
-  gap: var(--fm-space-2);
-  justify-items: start;
 }
 
 /* ---------- Documents ---------- */

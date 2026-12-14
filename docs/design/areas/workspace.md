@@ -51,7 +51,7 @@ keep, trash and recover tabs.
   retros start permanent. Toggling never reorders. Turning it off starts a fresh one-day
   allowance. _Why:_ bolted down against the sweep fits the material; the words stay plain.
 - **Always-permanent tabs show a lock and no bolt.** Built-in workspace-control tabs
-  (Librarian, Prompts, Sketchpad, Harnesses, Agent sessions) are always permanent and excluded
+  (Sketchpad, Harnesses, Agent sessions) are always permanent and excluded
   from the drawer; Close, Delete and dropping on Trashcan hide them, and they never enter
   Trashcan. Multi-instance always-permanent tabs (PR inboxes, GitHub workspaces and apps) also show
   a lock and no bolt: Close hides them to the drawer, while Delete, dropping on Trashcan and
@@ -110,7 +110,7 @@ keep, trash and recover tabs.
 ### Search dialog
 
 - **Search (Ctrl+K, Command-K) opens a light dialog over the work.** It opens with the
-  workspace controls (Librarian, Prompts, New canvas, New app, Sketchpad, Harnesses, Agent sessions,
+  workspace controls (New canvas, New app, Sketchpad, Harnesses, Agent sessions,
   Settings and Fullscreen) and a separate current-tab area holding the title, Download,
   Artifact details, app mode switching (Edit app or Use app), App capabilities and Open/Close Console, the permanence action (omitted for always-permanent tabs) and Move to
   Trashcan, or Close tab for a built-in workspace tab. Unavailable actions are omitted.

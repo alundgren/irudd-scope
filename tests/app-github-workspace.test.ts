@@ -1572,7 +1572,6 @@ test("Electron app tab enforces github-workspace dependencies, configures repo/b
   const ghLogPath = join(fakeBinDir, "gh-calls.jsonl");
   const fakeGh = createFakeGhExecutable(fakeBinDir, ghLogPath);
   const fixture = await desktopFixture({
-    hideInitialPrompts: true,
     env: { PATH: `${fakeBinDir}${delimiter}${process.env.PATH ?? ""}` },
   });
   let app: ElectronApplication | undefined;

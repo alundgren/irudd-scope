@@ -51,7 +51,7 @@ test(
   "Folder tab files are edited in place on the folder's machine without replacing newer changes, and previews expand to fill the tab",
   { timeout: 240_000 },
   async () => {
-    const f = await desktopFixture({ hideInitialPrompts: true });
+    const f = await desktopFixture();
     const local = join(f.directory, "work", "app");
     await makeFolder(local);
     const application = await f.launch();

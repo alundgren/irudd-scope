@@ -624,7 +624,7 @@ test(
   "standalone app tabs support New app, Edit/Use mode, scripted chat, Promote from Canvas, channel nonces, and Trashcan cascade",
   { timeout: 180_000 },
   async () => {
-    const f = await desktopFixture({ hideInitialPrompts: true });
+    const f = await desktopFixture();
     const application = await f.launch();
     try {
       const page = await application.firstWindow();

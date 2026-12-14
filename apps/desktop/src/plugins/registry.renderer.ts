@@ -1,5 +1,3 @@
-import { promptsPlugin } from "./prompts/renderer.tsx";
-import { memoryPlugin } from "./memory/renderer.tsx";
 import type { Artifact } from "@irudd-scope/protocol";
 import type { Tab } from "../workspace/contract.ts";
 import type { TabLabel, TabLabelContext } from "./api.ts";
@@ -17,8 +15,6 @@ import { canvasPlugin } from "./canvas/renderer.tsx";
 import { appPlugin } from "./app/renderer.tsx";
 
 export const tabPlugins = [
-  promptsPlugin,
-  memoryPlugin,
   sketchpadPlugin,
   planPlugin,
   pullRequestsPlugin,

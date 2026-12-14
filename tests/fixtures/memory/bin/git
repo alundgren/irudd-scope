@@ -1,5 +1,0 @@
-#!/bin/sh
-if [ -n "$FAKE_MEMORY_LOG" ] || [ -n "$FAKE_MEMORY_GATE" ]; then
-  exec node "$(dirname "$0")/../git-gated.mjs" "$@"
-fi
-exec "$FAKE_REAL_GIT" "$@"

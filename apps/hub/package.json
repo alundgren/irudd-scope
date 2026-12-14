@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "@irudd-scope/folder": "workspace:*",
-    "@irudd-scope/memory-sync": "workspace:*",
     "@irudd-scope/protocol": "workspace:*",
     "@irudd-scope/sqlite": "workspace:*",
     "effect": "catalog:"

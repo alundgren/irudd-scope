@@ -274,12 +274,12 @@ describe("WorkspaceSearch", () => {
     }
     const run = await agent.act({
       steps: [
-        { ref: "Search artifacts", action: "setQuery", args: ["voice"] },
-        { ref: "Search artifacts", action: "run", args: ["setting:voice"] },
+        { ref: "Search artifacts", action: "setQuery", args: ["chat"] },
+        { ref: "Search artifacts", action: "run", args: ["setting:chat"] },
       ],
     });
     expect(run.ok, run.error?.message).toBe(true);
-    expect(onOpenSettings).toHaveBeenCalledWith("voice");
+    expect(onOpenSettings).toHaveBeenCalledWith("chat");
 
     // Single Escape closes the dialog even when query is non-empty.
     await user.keyboard("{Escape}");
@@ -465,11 +465,11 @@ describe("TabOverflow and TabBar", () => {
       const controlsButton = useRef<HTMLButtonElement>(null);
       const tabs: Tab[] = [
         {
-          id: "tab-memory",
+          id: "tab-sketchpad",
           groupId: "g1",
-          type: "memory",
-          title: "Librarian",
-          state: { version: 2, data: {} },
+          type: "sketchpad",
+          title: "Sketchpad",
+          state: { version: 1, data: {} },
         },
         {
           id: "tab-pr",
@@ -521,10 +521,10 @@ describe("TabOverflow and TabBar", () => {
     }
 
     render(<PermanentTabsHarness />);
-    // Drawer excludes built-in Librarian, so count is 2 (PR inbox + GitHub workspace).
+    // Drawer excludes built-in Sketchpad, so count is 2 (PR inbox + GitHub workspace).
     expect(screen.getByRole("button", { name: "Tabs and Trashcan, 2 active tabs" })).toBeTruthy();
     const dialog = screen.getByRole("dialog", { name: "Active tabs" });
-    expect(within(dialog).queryByRole("button", { name: /^Librarian/ })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /^Sketchpad/ })).toBeNull();
     const prRowButton = within(dialog).getByRole("button", { name: /^Scope PRs/ });
     const wsRowButton = within(dialog).getByRole("button", { name: /^Scope Board/ });
     expect(prRowButton.getAttribute("aria-description")).toContain("Delete moves to Trashcan");

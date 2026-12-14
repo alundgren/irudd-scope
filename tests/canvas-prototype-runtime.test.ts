@@ -254,7 +254,7 @@ test(
   "a UI prototype card runs live in a sandboxed frame, card chat inspects it offscreen, and the board shows its thumbnail",
   { timeout: 180_000 },
   async () => {
-    const f = await desktopFixture({ hideInitialPrompts: true });
+    const f = await desktopFixture();
     const application = await f.launch();
     try {
       await application.evaluate(({ shell }) => {

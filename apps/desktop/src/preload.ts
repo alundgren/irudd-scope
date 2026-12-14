@@ -1,11 +1,9 @@
-import type { PromptEvent } from "@irudd-scope/protocol";
 import type { RetroEvent } from "@irudd-scope/protocol";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { ScopeBridge, ArtifactLibrarySnapshot } from "./bridge.ts";
 import type { AgentToolStatus, UpdateStatus } from "./installation-contract.ts";
 import type { RetentionSnapshot } from "./workspace/retention.ts";
 import type { RemoteStatus } from "./remote-contract.ts";
-import type { MemoryStatus } from "@irudd-scope/protocol/memory";
 import type { SketchpadMenuAction } from "./menu-contract.ts";
 
 import type { PullRequestsEvent } from "@irudd-scope/protocol/pull-requests";
@@ -71,23 +69,6 @@ const bridge: ScopeBridge = {
   cancelFolderTransfer: (id) => ipcRenderer.invoke("scope:folder-transfer-cancel", id),
   showFolderFileMenu: (input) => ipcRenderer.invoke("scope:folder-file-menu", input),
   onFolderTransfer: (listener) => subscribe("scope:folder-transfer", listener),
-  promptCommand: (input) => ipcRenderer.invoke("scope:prompt-command", input),
-  promptImage: (input) => ipcRenderer.invoke("scope:prompt-image", input),
-  loadPromptDraft: (tabId) => ipcRenderer.invoke("scope:load-prompt-draft", tabId),
-  savePromptDraft: (tabId, draft) =>
-    ipcRenderer.invoke("scope:save-prompt-draft", { tabId, draft }),
-  copyPrompt: (text) => ipcRenderer.invoke("scope:copy-prompt", text),
-  exportPromptLibrary: () => ipcRenderer.invoke("scope:export-prompt-library"),
-  onPromptsChanged: (listener) => {
-    const receive = (_event: unknown, event: PromptEvent) => listener(event);
-    ipcRenderer.on("scope:prompts-changed", receive);
-    return () => ipcRenderer.removeListener("scope:prompts-changed", receive);
-  },
-  onPromptsReconnected: (listener) => {
-    const receive = () => listener();
-    ipcRenderer.on("scope:prompts-reconnected", receive);
-    return () => ipcRenderer.removeListener("scope:prompts-reconnected", receive);
-  },
   onRetroFinishFlush: (listener) => {
     retroFinishListeners.add(listener);
     return () => {
@@ -176,16 +157,6 @@ const bridge: ScopeBridge = {
     return () => ipcRenderer.removeListener("scope:fullscreen-changed", receive);
   },
   remotes: () => ipcRenderer.invoke("scope:remotes"),
-  copyMemoryDraft: (raw) => ipcRenderer.invoke("scope:copy-memory-draft", raw),
-  openMemoryLink: (url) => ipcRenderer.invoke("scope:open-memory-link", url),
-  librarianRead: () => ipcRenderer.invoke("scope:librarian-read"),
-  librarianHuman: (command) => ipcRenderer.invoke("scope:librarian-human", command),
-  onLibrarianChange: (listener) => {
-    const receive = (_event: Electron.IpcRendererEvent, state: Parameters<typeof listener>[0]) =>
-      listener(state);
-    ipcRenderer.on("scope:librarian-changed", receive);
-    return () => ipcRenderer.removeListener("scope:librarian-changed", receive);
-  },
   harnesses: () => ipcRenderer.invoke("scope:harnesses"),
   scanHarnesses: () => ipcRenderer.invoke("scope:scan-harnesses"),
   copyHarnessesRequest: () => ipcRenderer.invoke("scope:copy-harnesses-request"),
@@ -194,17 +165,6 @@ const bridge: ScopeBridge = {
   copyHarnessFile: (request) => ipcRenderer.invoke("scope:copy-harness-file", request),
   onHarnessesChange: (listener) => subscribe("scope:harnesses-changed", listener),
   readSessions: (request) => ipcRenderer.invoke("scope:sessions-read", request),
-  memory: () => ipcRenderer.invoke("scope:memory"),
-  setMemorySyncEnabled: (enabled) => ipcRenderer.invoke("scope:set-memory-sync-enabled", enabled),
-  chooseMemoryFolder: () => ipcRenderer.invoke("scope:choose-memory-folder"),
-  setMemoryEnabled: (enabled) => ipcRenderer.invoke("scope:set-memory-enabled", enabled),
-  retryMemory: () => ipcRenderer.invoke("scope:retry-memory"),
-  copyMemoryRequest: (kind) => ipcRenderer.invoke("scope:copy-memory-request", kind),
-  onMemoryChange: (listener) => {
-    const receive = (_event: unknown, status: MemoryStatus) => listener(status);
-    ipcRenderer.on("scope:memory-changed", receive);
-    return () => ipcRenderer.removeListener("scope:memory-changed", receive);
-  },
   pairRemote: (url) => ipcRenderer.invoke("scope:pair-remote", url),
   setRemoteEnabled: (id, enabled) =>
     ipcRenderer.invoke("scope:set-remote-enabled", { id, enabled }),

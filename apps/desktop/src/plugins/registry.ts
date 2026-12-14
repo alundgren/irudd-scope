@@ -1,5 +1,3 @@
-import { promptsTabContract } from "./prompts/contract.ts";
-import { memoryTabContract } from "./memory/contract.ts";
 import { decode } from "@irudd-scope/protocol";
 import type { Tab } from "../workspace/contract.ts";
 import { fileContract } from "./file/contract.ts";
@@ -16,8 +14,6 @@ import { canvasTabContract } from "./canvas/contract.ts";
 import { appTabContract } from "./app/contract.ts";
 
 const contracts = [
-  promptsTabContract,
-  memoryTabContract,
   fileContract,
   sketchpadTabContract,
   planTabContract,
@@ -107,30 +103,6 @@ export {
   type HarnessJsonRequest,
   type HarnessesState,
 } from "./harnesses/contract.ts";
-export {
-  LegacyMemoryTabState,
-  MemoryConcept,
-  MemoryGraph,
-  MemoryList,
-  MemorySearch,
-  memoryFields,
-  memoryTabState,
-  type MemoryActivity,
-  type MemoryChangeSummary,
-  type MemoryChanges,
-  type MemoryConnections,
-  type MemoryFacets,
-  type MemoryListPage,
-  type MemoryStageName,
-  type MemoryStages,
-  type MemorySummary,
-} from "./memory/contract.ts";
-export {
-  PromptDraft,
-  promptsTabState,
-  type PromptDesktopCommand,
-  type PromptResult,
-} from "./prompts/contract.ts";
 export {
   type PullRequestsExternalLink,
   type PullRequestsFrame,

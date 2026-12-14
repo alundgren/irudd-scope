@@ -4,15 +4,14 @@ Electron main owns Scope's persistent data. The first table gives macOS defaults
 Use the [development environment variables](development.md#isolated-development)
 to select separate directories for development.
 
-| Data                | Location                                                       | Contents                                                                                                                                                                                                                                                                                            |
-| ------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Artifact library    | `~/Library/Application Support/irudd-scope/artifacts/scope.db` | Active, queued, and trashed tabs, retention timestamps, published metadata, content references, bytes, the Sketchpad drawing, canvases, retro reports and independent session tracking.                                                                                                             |
-| Desktop preferences | `~/Library/Application Support/irudd-scope/desktop.db`         | Provider settings, app AI model roles and spend ledger, the card chat switch and its program choice, whether the unified canvas toolbar is stowed, workspace groups and selection, remote, retro and memory configuration, retained speech receipts/audio, and the latest harness scan per machine. |
-| Provider API key    | macOS Keychain                                                 | One credential entry per desktop profile.                                                                                                                                                                                                                                                           |
-| Remote credentials  | macOS Keychain                                                 | Connection tokens keyed by hub ID, in the desktop profile's credential entry.                                                                                                                                                                                                                       |
-| CLI discovery       | `~/.config/irudd-scope/desktop.json`                           | Versioned loopback endpoint and publishing token, mode `0600`.                                                                                                                                                                                                                                      |
-| Hub settings        | `~/.local/share/irudd-scope/hub/hub.db` on the remote          | Hub identity, listener configuration, credential hashes, pairing expiry, remote update status, memory configuration, buffered publication bytes/metadata, and recently observed artifact metadata.                                                                                                  |
-| Memory clone        | `~/.local/share/irudd-scope/memory/NAME` on macOS and Linux    | The user's git working copy of their personal irudd-okf repository. GitHub holds the shared copy.                                                                                                                                                                                                   |
+| Data                | Location                                                       | Contents                                                                                                                                                                                                                                                    |
+| ------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Artifact library    | `~/Library/Application Support/irudd-scope/artifacts/scope.db` | Active, queued, and trashed tabs, retention timestamps, published metadata, content references, bytes, the Sketchpad drawing, canvases, retro reports and independent session tracking.                                                                     |
+| Desktop preferences | `~/Library/Application Support/irudd-scope/desktop.db`         | Provider settings, app AI model roles and spend ledger, the card chat switch and its program choice, whether the unified canvas toolbar is stowed, workspace groups and selection, remote and retro configuration, and the latest harness scan per machine. |
+| Provider API key    | macOS Keychain                                                 | One credential entry per desktop profile.                                                                                                                                                                                                                   |
+| Remote credentials  | macOS Keychain                                                 | Connection tokens keyed by hub ID, in the desktop profile's credential entry.                                                                                                                                                                               |
+| CLI discovery       | `~/.config/irudd-scope/desktop.json`                           | Versioned loopback endpoint and publishing token, mode `0600`.                                                                                                                                                                                              |
+| Hub settings        | `~/.local/share/irudd-scope/hub/hub.db` on the remote          | Hub identity, listener configuration, credential hashes, pairing expiry, remote update status, buffered publication bytes/metadata, and recently observed artifact metadata.                                                                                |
 
 Windows 11 x64 uses an independent profile with these defaults:
 
@@ -22,7 +21,6 @@ Windows 11 x64 uses an independent profile with these defaults:
 | Desktop preferences                       | `%APPDATA%\irudd-scope\desktop.db`         |
 | Provider, remote, and pairing credentials | DPAPI-encrypted record in `desktop.db`     |
 | CLI discovery                             | `%LOCALAPPDATA%\irudd-scope\desktop.json`  |
-| Memory clone                              | `%LOCALAPPDATA%\irudd-scope\memory\NAME`   |
 
 The `windows-credentials` preference row stores a version 1 document containing
 only encrypted base64 ciphertext. Electron's `safeStorage` protects it with
@@ -324,37 +322,6 @@ next scan. The desktop scans at every start, so deleting the table or its rows
 loses nothing that a scan cannot rebuild. Scope never writes in the harness
 folders it reads.
 
-## Speech requests
-
-The desktop-main `voice/` module owns `voice_requests` in `desktop.db`. Each row
-contains a caller request ID, a versioned SHA-256 of normalized narration and speech settings,
-expiration time, validated JSON receipt, and optional WAV bytes. Narration itself
-is not retained. The receipt retains OpenRouter's generation ID when returned.
-Credentials use the desktop credential store: Keychain on macOS, DPAPI-encrypted
-SQLite on Windows, and process memory on Linux or explicit session overrides.
-
-New payload hashes have a `v2:` prefix and include the effective Aoede voice
-and conversational instructions when callers omit settings. Existing unprefixed
-Kore hashes still match their original requests for recovery without generation.
-No table migration is required. Receipts now accept Aoede and Leda as well as
-Kore; a desktop that only accepts Kore cannot open those new receipts. Restore
-a backup from before generating with the added voices when downgrading to it.
-
-Requests, receipts, and audio expire 24 hours after submission. Scope has no
-retained request count limit or separate database byte quota. Provider responses and downloads are bounded to
-16 MiB each. Expired rows are deleted on startup, submission, and once a minute
-while running. The normal desktop database maintenance reclaims deleted bytes;
-expiry is logical deletion, not secure erasure. Backups can retain expired data.
-Audio and receipt files written by the CLI are explicit agent exports.
-
-Completed requests survive restart. A saved generating request becomes
-`interrupted` at startup, preserving its ID and known generation metadata without
-resubmitting to OpenRouter. A crash after provider acceptance can leave the charge
-unknown and the audio unavailable. Scope never automatically regenerates.
-Schema version 7 adds the table and the optional, default-off
-`voiceGenerationEnabled` setting without changing existing preference fields.
-Older desktops reject this newer database; restore a compatible backup to downgrade.
-
 ## App AI model settings and spend ledger
 
 Desktop schema version 8 adds `app_ai_spend` in `desktop.db` (keyed by autoincrement `id`
@@ -645,76 +612,6 @@ and optional memory destinations are desktop preferences in `desktop.db`.
 They contain no SSH credentials. Back up both desktop databases to retain
 configuration and tracking. Restoring an older backup can repeat a review.
 Tracking is owned by one Scope desktop and is not replicated through paired hubs.
-
-## Memory library
-
-The `memory` preference row in `desktop.db` retains the enablement switch,
-optional local bundle root, optional `OWNER/NAME` repository and Git sync switch,
-and each machine's last observed personal bundle location. Existing rows retain
-their fields and default to their previous repository sync behavior. A
-`librarian-memory-recovery` preference preserves the original memory settings
-before Librarian initializes. Local bundle locations need no Git or remote.
-Scope never deletes or migrates their files when connecting or disabling memory.
-
-The `librarian` preference stores the selected view and full dreaming run queue,
-completed history, evidence and weekly reminder dates. `librarian_receipts`
-stores a request ID, payload hash and bounded response in one transaction with
-the state for agent commands and human decisions; view navigation stores none.
-Session capabilities remain in process memory; neither receipts nor payload
-hashes restore authority after restart. An active persisted run becomes
-interrupted at startup and requires an explicit user-requested resume.
-
-The `librarian` preference also keeps each Librarian view's place: Browse
-filters and page, the shared selected memory, the back trail, the result page
-beside the reader, filter facets and the Connections, Stages and Activity
-settings. Older builds reject a document with these fields and quit at startup;
-restore a complete pre-upgrade backup to downgrade.
-
-Librarian retains the memory built-in tab identity. Version 1 tab state migrates
-to version 2 with the original document and recovered draft kept together in
-`scope.db`. A tab becomes version 3 when it first saves its views' scroll
-positions; older builds then show an error inside the Librarian tab. The draft remains inspectable and copyable even with memory disabled
-or its old repository disconnected. Other tabs, groups, preferences and saved
-selection retain their existing contracts.
-
-irudd-okf owns portable Markdown, bundle identity and immutable proposal/review
-history in the selected folder. Scope stores workflow and human decisions,
-then delegates revision and source validation to the CLI. Rejection and undo
-use the file engine's contracts. Failed decisions retain displayed content;
-there is no renderer localStorage or persistent filesystem cache.
-
-Optional clones live under `%LOCALAPPDATA%\irudd-scope\memory` on Windows,
-`~/.local/share/irudd-scope/memory/` on macOS and Linux, or `SCOPE_MEMORY_DIR`.
-Portable OKF manifests and review history sync with Markdown. Runtime files
-under `.irudd-okf/` and `.okf-*.tmp` stay local. Scope holds the OKF writer lock
-during Git changes. Unknown locks or unfinished rebases remain for explicit
-recovery. Turning memory or Git sync off leaves bundle files and repository
-history intact. CLI request files are private, temporary and removed afterward.
-
-## Prompt library
-
-`scope.db` stores one current prompt workspace, independently revised library
-items, original PNG/JPEG/WebP image bytes, and mutation receipts in the
-`prompt_state`, `prompt_items`, `prompt_images`, and `prompt_receipts` tables.
-Schema initialization is additive and preserves existing artifacts. Prompt rows
-are independent of artifact tabs and remain when a viewer closes. Item deletion
-removes its image reference and detaches current selections in one transaction,
-preserving copied workspace text. Unreferenced prompt image bytes are removed.
-Reset clears only the current workspace. Library edits never rewrite its text.
-Retained successful creation receipts reserve item IDs after deletion, so an old
-revision cannot update a replacement under the same ID. New items need new UUIDs.
-
-Include `scope.db` in the existing backup procedure. Older Scope versions that
-cannot read schema 14 reject this database; restore a matching backup before
-downgrading. Example images are at most 8 MiB and 4096 pixels per dimension;
-accepted formats are PNG, JPEG and WebP. Bytes stay original in SQLite.
-
-`irudd-scope prompts export --output NEW_FILE.zip` writes a versioned,
-library-only ZIP from one consistent database snapshot. Its manifest, library
-records, structure definitions and referenced images exclude the current
-workspace and all other Scope content. Separately authored example-scene
-metadata belongs to its library item. Export refuses an existing output path
-and libraries above the 128 MiB export bound. There is no ZIP import.
 
 ## Workspace layout
 

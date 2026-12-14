@@ -8,7 +8,6 @@ import {
 import { ChatProgramChoice } from "./card-chat/contract.ts";
 
 export const SettingsUpdate = Schema.Struct({
-  voiceGenerationEnabled: Schema.optionalKey(Schema.Boolean),
   appModelsEnabled: Schema.optionalKey(Schema.Boolean),
   appModelRoles: Schema.optionalKey(AppModelRolesSchema),
   appModelsDailyCapUsd: Schema.optionalKey(SpendCapUsdSchema),
@@ -26,7 +25,6 @@ export function decodeSettingsUpdate(value: unknown): SettingsUpdate {
   }
 }
 export type SettingsView = {
-  voiceGenerationEnabled: boolean;
   appModelsEnabled: boolean;
   appModelRoles: AppModelRoles;
   appModelsDailyCapUsd: number;

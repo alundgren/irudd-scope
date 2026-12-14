@@ -8,7 +8,7 @@ test(
   "new CLI publications open visible tabs and preserve reading and saved selection while closing retains content in Trashcan",
   { timeout: 60_000 },
   async () => {
-    const { directory, launch, cli } = await desktopFixture({ hideInitialPrompts: true });
+    const { directory, launch, cli } = await desktopFixture();
     let application = await launch();
     try {
       let page = await application.firstWindow();
@@ -90,7 +90,7 @@ test(
   "tab drawer stays outside macOS titlebar drag regions and closes from trigger, outside click, and Escape",
   { timeout: 60_000 },
   async () => {
-    const { directory, launch } = await desktopFixture({ hideInitialPrompts: true });
+    const { directory, launch } = await desktopFixture();
     const application = await launch();
     try {
       const page = await application.firstWindow();
@@ -169,25 +169,26 @@ test(
   "pull-requests and github-workspace tabs hide on close, move to Trashcan via explicit actions, survive restart, restore, and show local data counts on Empty Trashcan",
   { timeout: 90_000 },
   async () => {
-    const { directory, settingsDirectory, launch, connect } = await desktopFixture({
-      hideInitialPrompts: false,
-    });
+    const { directory, settingsDirectory, launch, connect } = await desktopFixture();
     let application = await launch();
     try {
       let page = await application.firstWindow();
-      await page.getByRole("tab", { name: "Prompts", exact: true }).waitFor();
+      await page.getByRole("heading", { name: "Things your agents leave for you" }).waitFor();
       await expect
         .poll(() => page.evaluate(async () => (await window.scope.artifactLibrary()).connection))
         .toBe("connected");
 
-      // Built-in Prompts tab: Cmd+K offers Close tab (not Move to Trashcan) and Delete hides it.
+      // Built-in Sketchpad tab: Cmd+K offers Close tab (not Move to Trashcan) and Delete hides it.
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByRole("option", { name: "Sketchpad", exact: true }).click();
+      await page.getByRole("tab", { name: "Sketchpad", exact: true }).waitFor();
       await page.keyboard.press("ControlOrMeta+k");
       await page.getByRole("option", { name: /^Close tab/ }).waitFor();
       expect(await page.getByRole("option", { name: /Move to Trashcan/ }).count()).toBe(0);
       await page.keyboard.press("Escape");
-      await page.getByRole("tab", { name: "Prompts", exact: true }).focus();
+      await page.getByRole("tab", { name: "Sketchpad", exact: true }).focus();
       await page.keyboard.press("Delete");
-      await page.getByRole("tab", { name: "Prompts", exact: true }).waitFor({ state: "hidden" });
+      await page.getByRole("tab", { name: "Sketchpad", exact: true }).waitFor({ state: "hidden" });
 
       // Publish a pull-requests inbox and a github-workspace tab.
       const client = await connect();

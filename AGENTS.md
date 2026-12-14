@@ -1,6 +1,6 @@
 # Working in irudd-scope
 
-Scope lets coding agents publish artifacts for a human to inspect in a desktop app on macOS or Windows 11 x64. The desktop owns persistent artifacts. Direct publishing requires Scope to be running on an awake computer. The optional paired hub forwards requests through a connection opened by the desktop and persists opted-in publications before delivery regardless of desktop connection state. It persists configuration, credential hashes, up to 50 pending tabs, and up to 1,000 recently observed artifact metadata records in SQLite. Pending tabs and saved metadata expire after 48 hours. Saved revisions allow offline updates without overwriting newer desktop content. Delivered artifacts belong to the desktop. Optional memory sync keeps a personal irudd-okf repository on GitHub in sync on the desktop and each paired remote, using each machine's own `gh` login.
+Scope lets coding agents publish artifacts for a human to inspect in a desktop app on macOS or Windows 11 x64. The desktop owns persistent artifacts. Direct publishing requires Scope to be running on an awake computer. The optional paired hub forwards requests through a connection opened by the desktop and persists opted-in publications before delivery regardless of desktop connection state. It persists configuration, credential hashes, up to 50 pending tabs, and up to 1,000 recently observed artifact metadata records in SQLite. Pending tabs and saved metadata expire after 48 hours. Saved revisions allow offline updates without overwriting newer desktop content. Delivered artifacts belong to the desktop.
 
 ## Work in the relevant area
 
@@ -20,7 +20,6 @@ only what differs from its parents.
 | `apps/hub/`                      | Optional authenticated forwarding to the desktop.                     |
 | `packages/cli/`                  | File detection, provenance, and publication commands.                 |
 | `packages/sqlite/`               | SQLite shrinking and maintenance scheduling.                          |
-| `packages/memory-sync/`          | Personal memory repository clone, git sync, and irudd-okf upgrades.   |
 | `packages/folder/`               | Folder tab file access, containment, ignore rules, and watching.      |
 | `packages/harnesses/`            | Read-only coding agent harness detection and scanning.                |
 | `packages/sessions/`             | Read-only T3 Code history and harness log reading for Agent sessions. |

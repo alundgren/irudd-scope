@@ -1,8 +1,6 @@
-import { MAX_PROMPT_REQUEST_BYTES } from "@irudd-scope/protocol/prompts";
 import { MAX_PULL_REQUESTS_REQUEST_BYTES } from "@irudd-scope/protocol/pull-requests";
 import { MAX_WORKSPACE_REQUEST_BYTES } from "@irudd-scope/protocol/github-workspace";
 import { MAX_APPS_REQUEST_BYTES } from "@irudd-scope/protocol/apps";
-import { MAX_VOICE_REQUEST_BYTES } from "@irudd-scope/protocol/voice";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { Transform } from "node:stream";
@@ -42,8 +40,6 @@ import { FolderError, canonicalFolder, readFolderFile } from "@irudd-scope/folde
 import { FolderFileRoutes, folderFailure } from "./folder-routes.ts";
 import type { HubState } from "./state.ts";
 import type { HubUpdates } from "./updates.ts";
-import type { MemorySync } from "@irudd-scope/memory-sync";
-import { MemoryConfiguration, disabledMemory } from "@irudd-scope/protocol/memory";
 import { BufferedPublication, readBody } from "./buffered-publication.ts";
 import { PublicationDelivery, type RelayCall } from "./publication-delivery.ts";
 import { artifactMetadataRequest } from "./artifact-metadata.ts";
@@ -111,9 +107,7 @@ export async function startPairedHub(
   state: HubState,
   port = state.configuration().port,
   updates?: HubUpdates,
-  memory?: MemorySync,
 ) {
-  memory?.configure(state.memoryConfiguration());
   let desktop: ServerResponse | undefined;
   // An older desktop drops the whole relay on an unknown request, so folder commands
   // go only to a desktop that advertised folder support when it connected.
@@ -311,10 +305,6 @@ export async function startPairedHub(
       });
       return;
     }
-    if (url.pathname === "/v1/hub/memory" && request.method === "GET" && !url.search && memory) {
-      json(response, 200, memory.status());
-      return;
-    }
     if (url.pathname === "/v1/hub/queue" && request.method === "GET" && !url.search) {
       json(response, 200, state.queue.snapshot());
       return;
@@ -337,7 +327,6 @@ export async function startPairedHub(
     if (url.pathname === "/v1/hub/unpair" && request.method === "POST") {
       delivery.cancel();
       state.unpair();
-      memory?.configure(disabledMemory());
       disconnect();
       json(response, 200, { unpaired: true });
       return;
@@ -362,34 +351,9 @@ export async function startPairedHub(
       ["GET", "POST"].includes(request.method ?? "")
     )
       return handleUpdate(request, response, updates);
-    if (url.pathname === "/v1/relay/memory" && !url.search && memory) {
-      if (request.method === "PUT") {
-        const body = await readBody(request, 4096);
-        const configuration = decode(MemoryConfiguration, JSON.parse(body.toString()));
-        if (JSON.stringify(state.memoryConfiguration()) !== JSON.stringify(configuration))
-          state.saveMemoryConfiguration(configuration);
-        memory.configure(configuration);
-        json(response, 200, memory.status());
-        return;
-      }
-      if (request.method === "GET") {
-        json(response, 200, memory.status());
-        return;
-      }
-    }
-    if (
-      url.pathname === "/v1/relay/memory/sync" &&
-      request.method === "POST" &&
-      !url.search &&
-      memory
-    ) {
-      json(response, 200, await memory.sync());
-      return;
-    }
     if (url.pathname === "/v1/relay/disconnect" && request.method === "DELETE") {
       delivery.cancel();
       state.unpair();
-      memory?.configure(disabledMemory());
       disconnect();
       json(response, 200, { unpaired: true });
       return;
@@ -438,19 +402,15 @@ export async function startPairedHub(
       await pipeline(
         item.request,
         bounded(
-          item.path === "/v1/prompts"
-            ? MAX_PROMPT_REQUEST_BYTES
-            : item.path === "/v1/pull-requests"
-              ? MAX_PULL_REQUESTS_REQUEST_BYTES
-              : item.path === "/v1/github-workspace"
-                ? MAX_WORKSPACE_REQUEST_BYTES
-                : item.path === "/v1/apps"
-                  ? MAX_APPS_REQUEST_BYTES
-                  : item.path === "/v1/voice"
-                    ? MAX_VOICE_REQUEST_BYTES
-                    : item.path.endsWith("/blobs")
-                      ? MAX_CONTENT_BYTES
-                      : MAX_METADATA_BYTES,
+          item.path === "/v1/pull-requests"
+            ? MAX_PULL_REQUESTS_REQUEST_BYTES
+            : item.path === "/v1/github-workspace"
+              ? MAX_WORKSPACE_REQUEST_BYTES
+              : item.path === "/v1/apps"
+                ? MAX_APPS_REQUEST_BYTES
+                : item.path.endsWith("/blobs")
+                  ? MAX_CONTENT_BYTES
+                  : MAX_METADATA_BYTES,
         ),
         response,
         { signal: item.controller.signal },
@@ -579,15 +539,13 @@ export async function startPairedHub(
       return;
     }
     const limit =
-      request.url === "/v1/prompts"
-        ? MAX_PROMPT_REQUEST_BYTES
-        : request.url === "/v1/pull-requests"
-          ? MAX_PULL_REQUESTS_REQUEST_BYTES
-          : request.url === "/v1/github-workspace"
-            ? MAX_WORKSPACE_REQUEST_BYTES
-            : request.url === "/v1/apps"
-              ? MAX_APPS_REQUEST_BYTES
-              : MAX_CONTENT_BYTES;
+      request.url === "/v1/pull-requests"
+        ? MAX_PULL_REQUESTS_REQUEST_BYTES
+        : request.url === "/v1/github-workspace"
+          ? MAX_WORKSPACE_REQUEST_BYTES
+          : request.url === "/v1/apps"
+            ? MAX_APPS_REQUEST_BYTES
+            : MAX_CONTENT_BYTES;
     if (Number(request.headers["content-length"]) > limit) {
       json(response, 413, { error: `Request exceeds the ${limit / (1024 * 1024)} MiB limit.` });
       return;
@@ -755,7 +713,6 @@ export async function startPairedHub(
       clearInterval(queueTimer);
       await delivery.close();
       await updates?.close();
-      await memory?.close();
       await state.maintenance.close();
       disconnect();
       server.closeAllConnections();

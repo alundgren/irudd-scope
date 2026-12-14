@@ -16,12 +16,12 @@ flowchart LR
     Hub -->|requests on existing relay| Desktop
     Hub --> HubSettings[hub.db: configuration, credential hashes, and buffered publications]
     Desktop --> Artifacts[scope.db: tabs, artifacts, drafts, and bytes]
-    Desktop --> Preferences[desktop.db: settings, workspace layout, speech requests, and harness scans]
+    Desktop --> Preferences[desktop.db: settings, workspace layout, and harness scans]
     Desktop --> Keychain[macOS Keychain]
     Desktop --> DPAPI[Windows DPAPI]
     DPAPI -->|encrypted credentials| Preferences
     Desktop <-->|validated IPC| UI[Workspace host and built-in tab plugins]
-    Desktop -->|speech and app AI requests| Provider[OpenRouter]
+    Desktop -->|app AI requests| Provider[OpenRouter]
 ```
 
 ## Package and subsystem boundaries
@@ -47,8 +47,6 @@ code from `tools/` at runtime.
     staged atomic writes shared by desktop main (local) and hub (remote) without SQLite.
   - `packages/sqlite`: Out-of-process SQLite shrinking and maintenance scheduling shared by
     desktop and hub without owning application records.
-  - `packages/memory-sync`: Local `irudd-okf` CLI operations and optional Git/GitHub sync
-    serialization using each machine's own `gh` login.
   - `packages/harnesses`: Read-only, symlink-safe detection and non-secret scanning of local
     coding agent harnesses.
   - `packages/sessions`: Out-of-process, read-only inspection of local T3 Code history and
@@ -105,8 +103,7 @@ renderer `localStorage`:
   per-app VFS, capability grants/logs, and repository caches) linked by foreign keys with
   cascading deletion.
 - **`desktop.db` (desktop)**: Desktop preferences, workspace layout and groups, encrypted
-  Windows credentials, speech receipts and audio, harness scans, Librarian runs, and app AI
-  spend tracking.
+  Windows credentials, harness scans, and app AI spend tracking.
 - **`hub.db` (optional paired hub)**: Hub configuration, credential hashes, remote update
   status, up to 50 buffered pending publications, and up to 1,000 recently observed artifact
   metadata records (both expiring after 48 hours). Delivered artifacts belong to the desktop.
@@ -129,7 +126,7 @@ route transiently to other open tabs in the same group with no sender echo or re
 
 Every tab belongs to one of three lifecycle categories:
 
-- **`builtin`**: Single-instance workspace controls (Memory/Librarian, Prompts, Sketchpad,
+- **`builtin`**: Single-instance workspace controls (Sketchpad,
   Harnesses, Agent sessions)—always permanent, type-locked, excluded from the drawer, and
   never trashable.
 - **`app`**: Multi-instance, always permanent, type-locked apps (standalone apps, PR inboxes,

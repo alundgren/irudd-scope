@@ -10,7 +10,7 @@ test(
   async () => {
     const fixture = await sessionsHome();
     const before = await snapshot(fixture.home, [".t3", ".claude"]);
-    const { launch, stderr } = await desktopFixture({ hideInitialPrompts: true, env: fixture.env });
+    const { launch, stderr } = await desktopFixture({ env: fixture.env });
     const application = await launch();
     try {
       const page = await application.firstWindow();

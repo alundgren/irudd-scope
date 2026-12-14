@@ -1,6 +1,6 @@
 ---
 name: irudd-scope
-description: Create native structured plans, retrospectives, and GitHub PR inbox apps in Scope, and set up the personal memory repository Scope syncs. Also publish or update artifacts, show the agent's working folder as a Folder tab when the person asks, and generate narration with the desktop OpenRouter key. Honor an explicitly requested planning tool or output format.
+description: Create native structured plans, retrospectives, and GitHub PR inbox apps in Scope. Also publish or update artifacts and show the agent's working folder as a Folder tab when the person asks. Honor an explicitly requested planning tool or output format.
 ---
 
 # Use Scope CLI
@@ -42,34 +42,6 @@ Direct publication commands print a JSON artifact record with its ID and revisio
 
 HTML previews run interactive prototypes and mockups, including scripts, external styles, fonts, images, network requests, forms, and popups. Publish a complete document with embedded resources or reachable URLs. Adjacent files are not uploaded; use absolute resource URLs or set the document's base URL. Normal browser rules such as CORS apply. For Markdown, raw HTML is omitted and links and image descriptions appear as text.
 
-### Prompt library and current prompt
-
-Use `irudd-scope prompts guide` for the installed command schema. `prompts
-structures` describes the seven predefined fields; `prompts read` returns the
-one current workspace and assembled text; `prompts list` and `prompts item UUID`
-read the initially empty library. Use `prompts apply REQUEST.json` to curate
-items, set current parts or reset the workspace. Every mutation needs a UUID
-requestId and expectedRevision. Give each new item a new UUID; deleted item IDs
-cannot be reused. Retry uncertain delivery with exactly the same
-request and body. On 409, read again and reconsider changes before using a new
-request ID. Continue library pages through apply using the returned cursor and
-unchanged filters; restart if the library revision changes.
-
-Library edits keep copied current text. Deletion detaches selection while
-preserving text. Do not replace a human's current work without their task's
-authorization. Commands never change the selected desktop tab. There is no
-model generation, saved-prompt history or import. Optional per-item
-exampleScene contains separately authored title and prompt metadata.
-
-`prompts image REQUEST.json IMAGE_FILE` reads an explicit PNG, JPEG or WebP.
-The request uses set-image, id, requestId and expectedRevision, omitting image.
-Images retain their bytes in SQLite and are limited to 8 MiB and 4096 pixels per
-dimension. Remove an image through apply with image=null.
-`prompts export --output NEW_FILE.zip` exports the library and referenced images
-with a versioned manifest, excluding the current workspace and other Scope
-content. It refuses overwrite and exports above 128 MiB. These operations need
-the desktop awake and connected; paired hubs never queue them offline.
-
 ### Pull request inbox apps
 
 When asked to create or customize a PR inbox, read
@@ -99,15 +71,6 @@ then finish only after the person's conversational instruction. Finished
 reports remain available in history; audited whole native session IDs prevent
 repeat selection. Memory suggestions default off and verified optional
 destinations never change the runtime's native memory settings.
-
-### Memory library
-
-When asked to set up, dream over, connect, or fix the person's Scope memory,
-read [memory library](references/memory.md). Start with
-`irudd-scope librarian guide` for the validated command schema. Local bundles
-require no Git or remote. Keep conversation in the person's existing agent
-session. Scope presents one human decision at a time and never launches an
-agent or finishes automatically.
 
 ### Agent harnesses
 
@@ -214,7 +177,7 @@ A publication command returning an Artifact confirms that Scope persisted a tab 
 
 Publication commands share a 10-second deadline. Use `--timeout-ms 60000` when a large remote upload needs more time. A timeout can leave a completed write without a receipt; keep the artifact ID for recovery.
 
-Paired hubs buffer every `add`, `text`, and `update` publication automatically, including while the desktop is connected. An offline update needs metadata previously read or published through that hub while connected. The hub retains up to 1,000 recent artifact records for 48 hours after observation, including IDs, names, titles, and revisions. If no saved revision exists, read the tab through the hub once while connected. Updates preserve its saved name and title unless a title is supplied. A changed desktop revision blocks delivery and remains visible in `hub queue`; never discard and replace it automatically. Direct publishing and speech require Scope to be connected. A full queue rejects new publications, and delivery conflicts remain visible in `hub queue` until discarded or expired. After a failed response that may have followed a write, inspect `hub queue` and run `get ID` when the desktop is connected before retrying; inspect the content in Scope when the record's revision alone cannot resolve whether it changed. On a 409 conflict, check the current record and decide whether replacing it again still matches the requested change. Do not repeat an update automatically.
+Paired hubs buffer every `add`, `text`, and `update` publication automatically, including while the desktop is connected. An offline update needs metadata previously read or published through that hub while connected. The hub retains up to 1,000 recent artifact records for 48 hours after observation, including IDs, names, titles, and revisions. If no saved revision exists, read the tab through the hub once while connected. Updates preserve its saved name and title unless a title is supplied. A changed desktop revision blocks delivery and remains visible in `hub queue`; never discard and replace it automatically. Direct publishing requires Scope to be connected. A full queue rejects new publications, and delivery conflicts remain visible in `hub queue` until discarded or expired. After a failed response that may have followed a write, inspect `hub queue` and run `get ID` when the desktop is connected before retrying; inspect the content in Scope when the record's revision alone cannot resolve whether it changed. On a 409 conflict, check the current record and decide whether replacing it again still matches the requested change. Do not repeat an update automatically.
 
 ## Delete and reclaim space
 
@@ -235,46 +198,3 @@ After a caller timeout, inspect `shrink --status` or `hub shrink --status`
 before retrying maintenance. Upgrade the desktop, CLI, and hub together for
 the tab-first publication protocol. The CLI performs the required tab creation
 before uploading content or metadata.
-
-## Generate speech for agent-owned playback
-
-Use `irudd-scope voice guide` for the machine-readable agent guide and
-`irudd-scope voice --help` for syntax. Save a unique request ID before submitting:
-
-```sh
-irudd-scope voice generate narration.txt --request-id unique-narration-id \
-  --output narration.wav --receipt narration.json
-```
-
-Scope uses the desktop's shared OpenRouter key and Gemini 3.8 Flash TTS.
-New requests default to Aoede with restrained conversational delivery (selected
-style C), including when instructions are blank. For two speakers (selected
-style E), Aoede leads and Leda replies. Use the instructions returned by
-`voice guide` and read [podcast delivery](references/podcast.md) for script writing,
-turn generation, and the WAV joining helper. Explicit `--voice` and
-`--instructions` override the defaults; do not replace these preferences with
-a generic announcer, commercial, or documentary delivery unless requested.
-The person must enable Voice generation in Settings first. Supply verbatim
-narration and separate delivery instructions; Scope sends those instructions
-through Google's speech metadata options. Agents own scripts, HTML, timing,
-playback, and explicit audio/receipt exports.
-
-After a timeout or lost response, inspect `voice status ID` and retrieve
-`voice result ID --output recovered.wav --receipt narration.json`. Reusing the
-same ID and payload never resubmits during its 24-hour lifetime; different payloads
-conflict. Never automatically switch to a new ID after an uncertain outcome.
-The CLI prints a generated ID before contacting Scope if `--request-id` is omitted.
-
-Audio can finish before billing. `voice status ID --refresh-billing` starts an
-actual OpenRouter lookup; inspect status later and refresh the receipt file.
-Unknown cost is null, never an estimate or zero. Downloads and billing lookups
-never regenerate. `voice cancel ID` stops local work without promising a refund.
-A five-minute desktop deadline ends unfinished generation. Completed results
-survive restart; unfinished requests become interrupted without retry.
-
-Scope must run on an awake computer. Narration is limited to 16 KiB UTF-8 and style
-instructions to 2048 characters. There are two active generation slots and no
-retained request count limit. Requests, receipts, and results expire after 24 hours from
-submission. Audio transfers are bounded to 16 MiB. Export to a new `.wav` path;
-receipt files can be refreshed in place. After expiry an old ID may trigger a
-new paid request, so inspect uncertain outcomes within that lifetime.

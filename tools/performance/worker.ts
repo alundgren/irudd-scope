@@ -6,24 +6,8 @@ import { Report } from "./report.ts";
 import { Session } from "./session.ts";
 import { fixtures } from "./fixtures.ts";
 import { publications, restart, scaleTabs, seedArtifacts, tabs, viewers } from "./artifacts.ts";
-import {
-  librarian,
-  prompts,
-  pullRequests,
-  retro,
-  seedPrompts,
-  scaleLibraries,
-  sketchpad,
-} from "./productivity.ts";
-import {
-  hubFixture,
-  legacyRecovery,
-  maintenance,
-  memorySync,
-  relay,
-  settings,
-  voice,
-} from "./integrations.ts";
+import { pullRequests, retro, sketchpad } from "./productivity.ts";
+import { hubFixture, maintenance, relay, settings } from "./integrations.ts";
 import { desktopFixture } from "../../tests/desktop-fixture.ts";
 
 const options = JSON.parse(process.env.SCOPE_PERFORMANCE_OPTIONS!) as Options;
@@ -73,12 +57,7 @@ async function main() {
     "viewers.large",
     "plans",
     "publication.direct",
-    "prompts.current-library-image-export",
     "pull-requests.inventory-detail-state-windows",
-    "librarian.browse-search-read",
-    "librarian.proposals-decisions-completion",
-    "librarian.legacy-recovery",
-    "memory.sync",
     "retro.reports",
     "sketchpad.edit-autosave-present",
     "workspace.tabs-search-trash-restore",
@@ -86,13 +65,12 @@ async function main() {
     "workspace.restart",
     "settings",
     "publication.hub-offline-reconnect",
-    "voice.receipts-audio",
     "maintenance",
     "external-delay-attribution",
   ];
   report.event("inventory", {
     required: expected,
-    registeredPlugins: ["prompts", "memory", "sketchpad", "plan", "pull-requests", "retro", "file"],
+    registeredPlugins: ["sketchpad", "plan", "pull-requests", "retro", "file"],
   });
   for (const feature of expected) s.status(feature, "unmeasured", "Not reached yet");
   for (const feature of [
@@ -107,7 +85,6 @@ async function main() {
       "unmeasured",
       "Excluded from isolated Linux protocol; no personal services, native dialogs or live transport",
     );
-  if (!f.native) s.status("librarian.native-engine", "unmeasured", f.nativeReason);
   const scenario = async (name: string, action: () => Promise<void>) => {
     if (closing || s.stopping || (failures.get(name) ?? 0) >= 3) return;
     s.feature = name;
@@ -162,8 +139,6 @@ async function main() {
       })),
     });
     await seedArtifacts(s, f);
-    await seedPrompts(s, f, options.smoke ? 4 : 10);
-    await (await s.client()).librarian({ action: "local", root: f.root, initialize: false });
     hub = await hubFixture(s);
     clearTimeout(setupTimer);
     const started = performance.now();
@@ -179,22 +154,18 @@ async function main() {
     const suite = async () => {
       await scenario("viewers", () => viewers(s));
       await scenario("publication.direct", () => publications(s, f));
-      await scenario("prompts.current-library-image-export", () => prompts(s));
       await scenario("pull-requests.inventory-detail-state-windows", () => pullRequests(s));
-      await scenario("librarian", () => librarian(s, f, f.native));
       await scenario("retro.reports", () => retro(s));
       await scenario("sketchpad.edit-autosave-present", () => sketchpad(s));
       await scenario("workspace", () => tabs(s));
       await scenario("settings", () => settings(s));
       await scenario("publication.hub-offline-reconnect", () => relay(s, hub!));
-      await scenario("voice.receipts-audio", () => voice(s));
       await scenario("maintenance", () => maintenance(s, hub!));
     };
     const checkpoint = async (label: string) => {
       s.workload = "equivalent-small";
       await scenario("scale", async () => {
         await scaleTabs(s, 0);
-        await scaleLibraries(s, f, options.smoke ? 4 : 10);
       });
       await s.open("Performance text");
       await s.settle();
@@ -214,7 +185,6 @@ async function main() {
     report.event("phase", { phase: s.phase, measuredElapsedMs: elapsed() });
     await checkpoint("beginning");
     await scenario("external-delay-attribution", () => pullRequests(s, true));
-    await scenario("memory.sync", () => memorySync(s, f));
     if (options.injectFailure)
       await scenario("injected-failure", async () => {
         await s.run("intentional-failure", "integration", async () => {
@@ -240,11 +210,6 @@ async function main() {
       const target = options.smoke ? [0, 8, 20][cycle % 3] : [0, 50, 150][cycle % 3];
       await scenario("scale", async () => {
         await scaleTabs(s, target);
-        await scaleLibraries(
-          s,
-          f,
-          options.smoke ? [4, 8, 12][cycle % 3] : [10, 100, 1000][cycle % 3],
-        );
       });
       await suite();
       await s.sample(`cycle-${cycle++}`);
@@ -257,7 +222,6 @@ async function main() {
       await checkpoint("end");
       await s.sample("after-repeat-cleanup");
       await scenario("workspace.restart", () => restart(s));
-      await scenario("librarian.legacy-recovery", () => legacyRecovery(s, f));
       await scenario("maintenance", () => maintenance(s, hub!));
       await s.sample("after-cleanup-restart");
       while (!closing && elapsed() < duration + offset) {
@@ -266,12 +230,6 @@ async function main() {
         await delay(1000);
       }
     }
-    if (f.native && s.coverage.get("librarian.browse-search-read")?.status === "measured")
-      s.status(
-        "librarian.native-engine",
-        "measured",
-        "Explicit native binary with isolated synthetic memory, external timing log",
-      );
   } finally {
     clearTimeout(setupTimer);
     clearInterval(sampleTimer);

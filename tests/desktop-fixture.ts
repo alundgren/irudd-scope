@@ -53,7 +53,6 @@ function saveWindowsOnFailure(application: ElectronApplication, closedTrees: () 
 
 export async function desktopFixture(
   options: {
-    hideInitialPrompts?: boolean;
     disableGpu?: boolean;
     showWindow?: boolean;
     env?: NodeJS.ProcessEnv;
@@ -71,7 +70,6 @@ export async function desktopFixture(
     SCOPE_DATA_DIR: join(settingsDirectory, "artifacts"),
     SCOPE_PORT: "0",
     SCOPE_SESSION_CREDENTIALS: "1",
-    SCOPE_MEMORY_DIR: join(directory, "memory"),
     // Card chat talks to a scripted agent in main, so no test starts the person's claude or codex.
     SCOPE_TEST_SCRIPTED_CHAT: "1",
     // Hidden Linux windows stall CSS animations and prevent dialogs from closing.
@@ -87,7 +85,6 @@ export async function desktopFixture(
     options.entry ?? resolve("apps/desktop"),
     ...((options.disableGpu ?? true) ? ["--disable-gpu"] : []),
   ];
-  let firstLaunch = true;
   // Every stderr chunk from every launch, so a test can search all of it for secrets.
   const stderr: string[] = [];
   const launch = async () => {
@@ -167,7 +164,7 @@ export async function desktopFixture(
           app.on("browser-window-created", (_event, win) => watch(win));
         }, expectHidden);
       }
-      await application.firstWindow();
+      const page = await application.firstWindow();
       if (process.platform === "linux" || showWindow) {
         await application.evaluate(({ BrowserWindow }) => {
           const window = BrowserWindow.getAllWindows()[0]!;
@@ -186,14 +183,7 @@ export async function desktopFixture(
           });
         });
       }
-      if (firstLaunch && options.hideInitialPrompts) {
-        const page = await application.firstWindow();
-        await page.getByRole("tab", { name: "Prompts", exact: true }).waitFor();
-        await page.getByRole("tab", { name: "Prompts", exact: true }).focus();
-        await page.keyboard.press("Delete");
-        await page.getByRole("tab", { name: "Prompts", exact: true }).waitFor({ state: "hidden" });
-      }
-      firstLaunch = false;
+      await page.locator(".workspace-bar").waitFor();
       return application;
     } catch (error) {
       await application.close().catch(() => {});

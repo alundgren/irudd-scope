@@ -1,21 +1,13 @@
 #!/usr/bin/env node
-import { PromptsGuide } from "@irudd-scope/protocol/prompts";
-import { promptsCommand } from "./prompts.ts";
 import { RetroGuide, retroCommand } from "./retro.ts";
-import { LibrarianGuide } from "@irudd-scope/protocol/librarian";
-import { librarianCommand } from "./librarian.ts";
-import { MemoryGuide } from "@irudd-scope/protocol/memory";
 import { watchRetro } from "./retro-watch.ts";
 import { PullRequestsGuide, pullRequestsCommand } from "./pull-requests.ts";
 import { GitHubWorkspaceGuide, githubWorkspaceCommand } from "./github-workspace.ts";
 import { AppsGuide, appCommand } from "./apps.ts";
-import { VoiceGuide } from "@irudd-scope/protocol/voice";
-import { voiceCommand, voiceHelp } from "./voice.ts";
-import { Schema } from "effect";
 import { parseArgs, promisify } from "node:util";
 import { execFile } from "node:child_process";
-import { readFile, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { basename, dirname, extname } from "node:path";
 import { homedir, hostname } from "node:os";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -48,11 +40,6 @@ irudd-scope pull-requests guide|read|configure|sync|detail|apply [NAME_OR_FILE] 
 irudd-scope github-workspace guide|read|configure|sync|pr-detail|issue-detail|apply [NAME_OR_FILE] [OWNER/REPO_OR_NODE_ID] [BOARD]
 irudd-scope app guide|list|tools|drive|vfs|apply [TAB_ID] [...]
 irudd-scope retro guide|settings|read NAME|apply REQUEST.json|history|watch NAME
-irudd-scope memory guide|status|connect OWNER/REPO
-irudd-scope librarian guide|read|apply REQUEST.json
-irudd-scope prompts guide|structures|read|list|item UUID|apply REQUEST.json
-irudd-scope prompts image REQUEST.json IMAGE_FILE
-irudd-scope prompts export --output NEW_FILE.zip
 irudd-scope plan guide
 irudd-scope plan publish NAME PLAN.json OVERVIEW.html [--expected-revision REVISION]
 irudd-scope plan read NAME
@@ -70,7 +57,6 @@ irudd-scope folder watch [PATH]
 irudd-scope folder guide
 irudd-scope harnesses guide|scan|read [--machine local]
 irudd-scope harnesses file [--machine local] HARNESS PATH
-irudd-scope voice generate|status|result|cancel|guide [FILE_OR_ID]
 irudd-scope list
 irudd-scope get ID
 irudd-scope delete ID
@@ -203,11 +189,6 @@ function parseOptions() {
       implementation: { type: "string" },
       conditions: { type: "string" },
       reference: { type: "string", multiple: true },
-      receipt: { type: "string" },
-      "request-id": { type: "string" },
-      instructions: { type: "string" },
-      voice: { type: "string" },
-      "refresh-billing": { type: "boolean" },
       status: { type: "boolean" },
       help: { type: "boolean", short: "h" },
       title: { type: "string" },
@@ -437,7 +418,7 @@ async function preparePublication(
 async function main() {
   const { values, positionals } = parseOptions();
   if (values.help || !positionals.length) {
-    process.stdout.write(positionals[0] === "voice" ? voiceHelp : help);
+    process.stdout.write(help);
     return;
   }
   const [command, argument, replacement] = positionals;
@@ -483,15 +464,6 @@ async function main() {
     if (argument !== "install" && argument !== "remove")
       throw new Error("Use irudd-scope skill install, remove, check, or sync.");
     await installSkill(argument === "remove");
-    return;
-  }
-  if (command === "voice") {
-    if (argument === "guide") {
-      console.log(JSON.stringify(VoiceGuide, null, 2));
-      return;
-    }
-    const signal = AbortSignal.timeout(parseTimeout(values["timeout-ms"] ?? "330000"));
-    await voiceCommand(argument, replacement, values, () => connect(values, signal), signal);
     return;
   }
   if (command === "pull-requests") {
@@ -566,70 +538,6 @@ async function main() {
         ),
       );
     }
-    return;
-  }
-  if (command === "prompts") {
-    if (argument === "guide") {
-      console.log(JSON.stringify(PromptsGuide, null, 2));
-      return;
-    }
-    const signal = AbortSignal.timeout(parseTimeout(values["timeout-ms"]));
-    console.log(
-      JSON.stringify(
-        await promptsCommand(await connect(values, signal), positionals, values, signal),
-        null,
-        2,
-      ),
-    );
-    return;
-  }
-  if (command === "librarian") {
-    if (argument === "guide") {
-      console.log(JSON.stringify(LibrarianGuide, null, 2));
-      return;
-    }
-    const signal = AbortSignal.timeout(parseTimeout(values["timeout-ms"]));
-    console.log(
-      JSON.stringify(
-        await librarianCommand(await connect(values, signal), argument ?? "", replacement, signal),
-        null,
-        2,
-      ),
-    );
-    return;
-  }
-  if (command === "memory") {
-    if (argument === "guide") {
-      console.log(JSON.stringify(MemoryGuide, null, 2));
-      return;
-    }
-    const signal = AbortSignal.timeout(parseTimeout(values["timeout-ms"]));
-    const client = await connect(values, signal);
-    if (argument === "connect") {
-      if (!replacement) throw new Error("Provide the memory repository as OWNER/NAME.");
-      console.log(JSON.stringify(await client.connectMemory(replacement), null, 2));
-      return;
-    }
-    if (argument !== "status") throw new Error("Use memory guide, status, or connect OWNER/REPO.");
-    const status = await client.memory().catch(async (error: unknown) => {
-      // A hub answers for its own machine while the Mac is offline.
-      if (error instanceof ScopeError && error.status !== 503) throw error;
-      const fallback = await connect(
-        values,
-        AbortSignal.timeout(parseTimeout(values["timeout-ms"])),
-      );
-      const local = await fallback.hubMemory().catch(() => {
-        throw error;
-      });
-      return {
-        macOffline:
-          !(error instanceof ScopeError) || error.message.includes("paired Mac is disconnected"),
-        desktopUnavailable: true,
-        message: error instanceof Error ? error.message : "Could not read desktop memory status.",
-        machine: local,
-      };
-    });
-    console.log(JSON.stringify(status, null, 2));
     return;
   }
   if (command === "harnesses") {

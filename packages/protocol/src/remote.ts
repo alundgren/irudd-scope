@@ -77,22 +77,8 @@ export function artifactRequest(method: string, path: string): boolean {
   if (path.length > 2048 || !path.startsWith("/v1/") || /[\r\n#]/.test(path)) return false;
   const url = new URL(path, "http://127.0.0.1");
   if (method === "GET" && ["/v1/events", "/v1/artifacts"].includes(url.pathname)) return true;
-  if (method === "POST" && path === "/v1/voice") return true;
-  if (/^\/v1\/voice\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(path))
-    return method === "GET" || method === "DELETE";
-  if (method === "GET" && /^\/v1\/voice\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\/result$/.test(path))
-    return true;
-  if (method === "POST" && /^\/v1\/voice\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\/billing$/.test(path))
-    return true;
   if (method === "GET" && path === "/v1/maintenance/status") return true;
   if (method === "POST" && path === "/v1/retros") return true;
-  if (method === "POST" && path === "/v1/librarian") return true;
-  if (method === "GET" && path === "/v1/memory") return true;
-  if (method === "POST" && path === "/v1/memory/connection") return true;
-  if (method === "POST" && path === "/v1/prompts") return true;
-  if (method === "GET" && path === "/v1/prompts/export") return true;
-  if (method === "GET" && /^\/v1\/prompts\/items\/[0-9a-f-]{36}\/images\/[a-f0-9]{64}$/i.test(path))
-    return true;
   if (method === "POST" && path === "/v1/pull-requests") return true;
   if (method === "POST" && path === "/v1/github-workspace") return true;
   if (method === "POST" && path === "/v1/apps") return true;

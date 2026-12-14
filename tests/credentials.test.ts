@@ -86,7 +86,7 @@ test("Keychain retains remote credentials across restarts and key changes, and d
       { id, name: "Test remote", endpoint: "https://remote.example.test", enabled: true },
       token,
     );
-    await first.saveSettings({ voiceGenerationEnabled: true, apiKey: "synthetic-provider-key" });
+    await first.saveSettings({ appModelsEnabled: true, apiKey: "synthetic-provider-key" });
     expect(await entry.getPassword()).not.toContain("transferKeys");
     expect(await entry.getPassword()).not.toContain("guestKey");
     expect(await entry.getPassword()).not.toContain("guestPairs");
@@ -126,27 +126,27 @@ test.for(['{"apiKey":"synthetic-key"', '{"apiKey":42}', "null"])(
   },
 );
 
-test("shared credentials are lazy and independent of both generation switches across restart", async () => {
+test("shared credentials are lazy and independent of feature switches across restart", async () => {
   const directory = await mkdtemp(join(tmpdir(), "scope-lazy-credentials-"));
   const entry = keychainEntry(JSON.stringify({ apiKey: "existing-synthetic-key" }));
   const read = vi.spyOn(entry, "getPassword");
   let store = new DesktopStore(directory, keychainCredentials(entry));
   try {
     await store.load();
-    expect(store.settings()).toMatchObject({ voiceGenerationEnabled: false, hasApiKey: null });
+    expect(store.settings()).toMatchObject({ appModelsEnabled: false, hasApiKey: null });
     await store.saveSettings({ cardChatEnabled: true });
-    await store.saveSettings({ voiceGenerationEnabled: true });
+    await store.saveSettings({ appModelsEnabled: true });
     expect(read).not.toHaveBeenCalled();
     expect(await store.providerSettings()).toMatchObject({ hasApiKey: true });
     expect(await store.secret("apiKey")).toBe("existing-synthetic-key");
-    await store.saveSettings({ voiceGenerationEnabled: false });
+    await store.saveSettings({ appModelsEnabled: false });
     expect(await store.secret("apiKey")).toBe("existing-synthetic-key");
     expect(await store.providerSettings()).toMatchObject({ hasApiKey: true });
     await store.saveSettings({ apiKey: "replacement" });
     await store.close();
     store = new DesktopStore(directory, keychainCredentials(entry));
     await store.load();
-    expect(store.settings()).toMatchObject({ voiceGenerationEnabled: false, hasApiKey: null });
+    expect(store.settings()).toMatchObject({ appModelsEnabled: false, hasApiKey: null });
     expect(await store.secret("apiKey")).toBe("replacement");
     await store.saveSettings({ removeApiKey: true });
     expect(await store.secret("apiKey")).toBeUndefined();

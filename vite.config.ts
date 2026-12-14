@@ -138,7 +138,6 @@ export default defineConfig({
           "apps/desktop/src/card-chat/**",
           "apps/desktop/src/canvas-records/**",
           "apps/desktop/src/prototype/**",
-          "apps/desktop/src/voice/**",
         ],
         rules: {
           "no-restricted-imports": [

@@ -807,7 +807,7 @@ test(
   "app capabilities: grants, activity ledger, links/#hash/Option A, startup backstop, floating windows, preview isolation, and Trashcan cascade",
   { timeout: 120_000 },
   async () => {
-    const f = await desktopFixture({ hideInitialPrompts: true });
+    const f = await desktopFixture();
     const application = await f.launch();
     try {
       const page = await application.firstWindow();

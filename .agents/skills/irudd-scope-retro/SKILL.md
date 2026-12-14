@@ -70,8 +70,7 @@ Consider both agent changes and clearer operator direction. General corrections
 are available with memory off. Memory is one optional destination for a finding,
 never the purpose or completion criterion of the retro. When memory is enabled,
 discover capabilities on the actual destination host. Use Claude's runtime-confirmed memory directory,
-editable Codex instructions, or the `okf-personal-*` destinations Scope lists
-while its memory sync is on (the synced irudd-okf `personal` bundle per machine).
+editable Codex instructions, or any explicit `irudd-okf` destination configured on that machine.
 Do not enable native memory or write Codex's generated memory database. For every
 proposal, preview exact text, operator/project scope and destination. Ask when a
 pattern belongs to a project or the operator's personal guidance.

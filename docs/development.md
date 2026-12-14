@@ -145,7 +145,7 @@ universal static CSS and JSX checks (`var(--fm-*)` resolution, `transition: all`
 with a browser `title`: hover text there comes from the shared `Tooltip`, so every hint
 shows after the same wait.
 `vp run ui:inspect` launches an isolated synthetic Scope session across workspace,
-drawer, trashcan, search, settings, prompts, harnesses, sessions, canvas, boxes,
+drawer, trashcan, search, settings, harnesses, sessions, canvas, boxes,
 notebook page, notebook tree, and folder states; by default it auto-discovers distinct visible interactive controls
 on each screen and runs hover/leave round-trips, keyboard `:focus-visible`/blur
 round-trips, open-dialog focus checks, and slider track-bounds checks (`--no-probes`
@@ -240,18 +240,14 @@ cleanup and restart. Build first, then select a new absolute run directory:
 
 ```sh
 vp exec node tools/performance.ts --smoke --run-dir /absolute/path/smoke
-vp exec node tools/performance.ts --duration 8h --run-dir /absolute/path/overnight --okf-binary /absolute/path/irudd-okf
+vp exec node tools/performance.ts --duration 8h --run-dir /absolute/path/overnight
 ```
 
 `--smoke` defaults to four minutes. `--duration` accepts seconds, minutes or
 hours, for example `30s`, `4m`, or `8h`. Fixture setup precedes the measurement
 deadline. Smoke reserves at least 75 seconds for the final comparison and
 restart scenarios. `--inject-failure` adds an intentional smoke failure to check that
-later scenarios still run. `--okf-binary` opts into native local Librarian
-measurements with synthetic notes and isolated configuration. Without a compatible binary,
-Librarian uses the existing synthetic OKF fixture and records native timing as
-unmeasured. Memory sync always uses
-synthetic external services.
+later scenarios still run.
 
 The controller owns a monotonic deadline, worker heartbeat watchdog, process
 group cancellation and bounded recovery. It stops for disk or memory pressure
@@ -279,24 +275,6 @@ establish integration behavior; they do not measure live services. Native
 platform dialogs and macOS/Windows behavior remain
 unmeasured. External durations can overlap application work. Remaining elapsed
 time is unattributed, and rising RSS alone does not establish a memory leak.
-
-## Personal memory viewer
-
-The Personal memory tab calls an installed irudd-okf through the existing
-memory sync process runner. No browser server needs to be started. Workspace
-search and Memory Settings provide the opening action. The tab needs an enabled,
-connected and locally registered memory clone for wiki, search, graph and edits.
-
-Windows requires a compatible native `irudd-okf.exe` on PATH. Its upstream
-project does not provide a Windows installer. Scope shows that prerequisite
-instead of its Bash installer, skips automatic irudd-okf upgrades on Windows,
-and preserves sync and file operations when a compatible executable is present.
-Native `git.exe` and `gh.exe` must also be on PATH, with `gh` authenticated as
-the current desktop user. macOS and Linux retain the daily tool upgrade.
-
-`tests/memory-viewer.test.ts` exercises the native tab in real Electron with
-synthetic memory files and CLI responses, without credentials or a live
-GitHub repository. The synthetic CLI models file hashes and save conflicts.
 
 ## GitHub pull request inboxes
 
@@ -418,15 +396,15 @@ file in place but stops publication.
 
 Open Settings from the search panel or Command-comma. The search button and
 Command-K open workspace controls, current-tab actions, and artifact search.
-Search also finds settings such as voice generation. Scope has one look and no
+Search also finds settings such as OpenRouter and card chat. Scope has one look and no
 color scheme setting; plans, pull request inboxes, retrospectives, and HTML
-artifacts that set no colors of their own get dark pages. Voice generation uses the
-shared key saved in Settings → OpenRouter. On macOS keys live in Keychain. Windows stores them with DPAPI
+artifacts that set no colors of their own get dark pages. Standalone apps use the
+shared key saved in Settings → OpenRouter when AI models or web search are enabled.
+On macOS keys live in Keychain. Windows stores them with DPAPI
 encryption for the current account in `desktop.db`; Linux development keeps them in memory.
-Scope reads the key for generation, billing lookup, key changes, or when the
+Scope reads the key for requests, billing lookup, key changes, or when the
 OpenRouter section opens. Startup and other settings changes do not read it.
-Turning voice generation off retains the key. Enabled remotes still access
-their saved credentials when connecting at startup.
+Enabled remotes still access their saved credentials when connecting at startup.
 
 Search the panel for Sketchpad to open the personal Excalidraw canvas. Its
 drawing saves automatically and only the person uses it; agents have no
@@ -491,8 +469,8 @@ start an agent session after updating skills.
 
 Use Settings to remove the CLI and skills before removing the app. Quit Scope,
 delete its Start Menu shortcut and installation directory. The independent desktop
-profile in `%APPDATA%\irudd-scope` remains. The discovery file and memory clone live under the default installation
-root, so preserve them before deleting that directory if needed. See
+profile in `%APPDATA%\irudd-scope` remains. The discovery file lives under the default installation
+root, so preserve it before deleting that directory if needed. See
 [storage](storage.md) for credentials, data locations, and backup limits.
 
 ### macOS installation
@@ -872,60 +850,6 @@ input-stream failure, not a storage failure. Correlate `body-error` and
 `canceled` records by request ID before attributing the delay. A missing final
 record alone does not establish whether a write committed. Read the artifact
 before retrying an uncertain publication.
-
-## Speech generation
-
-Enable Voice generation in desktop Settings and save the shared key in the
-OpenRouter section. Voice generation is off by default. Turning it off preserves
-the key. The desktop
-uses `google/gemini-3.8-flash-tts` through OpenRouter's speech endpoint. New requests default to Aoede with restrained
-conversational delivery; two-speaker scripts use Aoede to lead and Leda to reply.
-Agents generate turns separately and assemble the exported WAVs.
-The agent workflow and recovery rules are in the
-[protocol guide](../packages/protocol/README.md#agent-speech-generation) and
-`irudd-scope voice guide`; `irudd-scope voice --help` lists the commands.
-
-Standard speech tests use a fake external provider through real HTTP, the built
-CLI, paired-hub relay, and desktop settings. They require no live key or model.
-
-## Prompt curation commands
-
-```sh
-irudd-scope prompts guide
-irudd-scope prompts structures
-irudd-scope prompts read
-irudd-scope prompts list
-irudd-scope prompts item UUID
-irudd-scope prompts apply request.json
-irudd-scope prompts image image-request.json example.webp
-irudd-scope prompts export --output library.zip
-```
-
-The guide prints a machine-readable schema. Item and workspace writes need an
-expected revision and stable UUID request ID. Image request files use
-`action: "set-image"`, `id`, `requestId`, and `expectedRevision`, omitting `image`;
-the CLI reads the explicit file and inserts its MIME type and base64 bytes.
-Use an ordinary `set-image` command with `image: null` to remove it.
-PNG, JPEG and WebP examples are limited to 8 MiB and 4096 pixels per dimension.
-Exports refuse existing files and contain only the library, with no current
-workspace text. All prompt operations require the desktop connected, including
-through paired hubs. They never navigate the desktop or queue offline.
-
-The prompt storage, API, built CLI and paired relay tests use synthetic images,
-isolated databases and no provider credentials. See the
-[protocol](../packages/protocol/README.md#prompt-library-and-current-workspace)
-for limits, pagination and retry handling.
-
-`prompts-desktop.test.ts` runs the current editor and picker in real isolated
-Electron with the built CLI. It covers library images, copied text, explicit
-Restore, reset and undo, native ZIP export, hide/restart, divider keyboard
-persistence, concurrent deletion, failed quit recovery, uncertain save retries
-with later typing, and missed-event refresh. The visual journey checks long
-synthetic text at 1366×768, 1440×900 and 1920×1080.
-`SCOPE_TEST_SCREENSHOTS` optionally saves screenshots and layout measurements
-outside the repository. Existing desktop fixture users explicitly hide the
-startup Prompts tab when their scenario needs an initially empty strip; the
-real built-in tab remains retained and its storage is included in assertions.
 
 ## Try structured plans from a local checkout
 

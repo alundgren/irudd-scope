@@ -33,17 +33,14 @@ from a failure without leaving the dialog.
 
 ### Keys and credentials
 
-- **OpenRouter is its own section for the shared key,** usable while voice generation is off.
+- **OpenRouter is its own section for the shared key.**
   Saving clears the input; a saved secret is never displayed, only its presence with replace
   and remove. Removing it affects every feature that uses it.
-- **Scope reads the key only when needed:** generation, billing lookup, key changes, or when
+- **Scope reads the key only when needed:** app AI calls, billing lookup, key changes, or when
   the section opens, including through search. Startup, collapsed sections and unrelated
   changes do not touch credentials.
 - **The section names where the key is stored:** macOS Keychain, Windows DPAPI or session
   only. Credential errors stay visible with Retry key access while the rest of Settings works.
-- **Voice generation is off by default.** A lever beside the fixed name, with On or Off beside
-  it. Turning it off keeps the key. The section shows the fixed model and voice as text and
-  says requests may incur a charge.
 
 ### Updates and tools
 
@@ -57,7 +54,10 @@ from a failure without leaving the dialog.
   steps are shown.
 - **Signing certificate appears on macOS only.** It connects an existing certificate by name
   or fingerprint, builds a copy and offers Restart to apply. Disconnecting never removes a
-  certificate from Keychain. It names the Scope Credentials helper and explains Always Allow.### Remotes
+  certificate from Keychain. It names the Scope Credentials helper and explains Always Allow.
+
+### Remotes
+
 - **Pairing accepts a pasted URL, shows the destination before pairing, and clears the input
   after saving.** Stored credentials are never displayed.
 - **Each remote shows connection and update as separate lines of words,** with Update details
@@ -72,16 +72,17 @@ from a failure without leaving the dialog.
   conflicting path and recovery commands.
 - **Remote and pairing errors never block the workspace.**
 
-### Card chat, memory and retrospectives
+### Card chat and retrospectives
 
 - **Card chat is off until its lever is on,** then offers Program, Model, Reasoning and Speed.
   Program lists only installed programs; Reasoning and Speed are omitted when the model offers
   no choice. Each change saves at once and applies from the next message
   ([canvases.md](./canvases.md)).
-- **Memory settings hold every memory and sync control;** Librarian only shows status
-  ([memory.md](./memory.md)). Weekly dreaming reminders start on and can be turned off.
 - **Retrospective settings list this machine and paired remotes automatically.** Machines are
-  added only through Remotes. Memory suggestions default off ([retrospectives.md](./retrospectives.md)).## Left out
+  added only through Remotes. Memory suggestions default off ([retrospectives.md](./retrospectives.md)).
+
+## Left out
+
 - **Theme, accent or density options.** One look.
 - **A dialog-wide Save or Apply.** Each section saves its own changes.
 - **Displaying a stored secret.** Presence is enough to manage it.

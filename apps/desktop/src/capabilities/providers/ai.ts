@@ -19,7 +19,6 @@ import type { LiveDriveExecuteInput, LiveDriveExecuteResult } from "../live-driv
 import { asPlainObject, type CapabilityLogInput, type CapabilityProvider } from "../provider.ts";
 
 const DEFAULT_FALLBACK_SETTINGS: SettingsView = {
-  voiceGenerationEnabled: false,
   appModelsEnabled: false,
   appModelRoles: { ...DEFAULT_APP_MODEL_ROLES },
   appModelsDailyCapUsd: DEFAULT_GLOBAL_DAILY_CAP_USD,

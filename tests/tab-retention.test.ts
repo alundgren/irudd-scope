@@ -206,13 +206,13 @@ test("built-in tabs stay permanent, reopen once with saved state, and reject ret
   const first = (await f.lifecycle.openTab({
     id: crypto.randomUUID(),
     groupId: workspace.groups[0].id,
-    type: "memory",
-    title: "Personal memory",
+    type: "sketchpad",
+    title: "Sketchpad",
     state: { version: 1, data: {} },
   }))!;
   await f.lifecycle.saveWorkspace({
     ...workspace,
-    tabs: [{ ...first, hidden: true, state: { version: 1, data: { path: "workflow/index.md" } } }],
+    tabs: [{ ...first, hidden: true, state: { version: 1, data: {} } }],
     selected: null,
   });
   expect((await f.lifecycle.workspace()).selected).toBeNull();
@@ -232,7 +232,7 @@ test("built-in tabs stay permanent, reopen once with saved state, and reject ret
   expect(reopened.every((tab) => tab?.id === first.id)).toBe(true);
   expect(reopened[0]).toMatchObject({
     hidden: false,
-    state: { version: 1, data: { path: "workflow/index.md" } },
+    state: { version: 1, data: {} },
   });
   await f.lifecycle.checkRetention([], Date.now() + 30 * DAY);
   expect((await f.lifecycle.workspace()).tabs).toHaveLength(1);
@@ -818,8 +818,8 @@ test("trashing one shared-repo github-workspace tab mid-sync clears its syncing 
   expect(restoredAgain.sync.error).toBeNull();
 });
 
-test("tab categories classify all 13 plugins and enforce app type-locking and retention snapshots", async () => {
-  for (const type of ["prompts", "memory", "harnesses", "sessions", "sketchpad"]) {
+test("tab categories classify all 11 plugins and enforce app type-locking and retention snapshots", async () => {
+  for (const type of ["harnesses", "sessions", "sketchpad"]) {
     expect(tabCategory({ type }), type).toBe("builtin");
     expect(isBuiltinTab({ type }), type).toBe(true);
     expect(isAlwaysPermanentTab({ type }), type).toBe(true);

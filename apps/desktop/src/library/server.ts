@@ -1,20 +1,10 @@
 import { httpInputDeadline } from "@irudd-scope/protocol/http-input";
-import { handlePromptHttp } from "./prompt-http.ts";
 import { handleHarnessesHttp, type HarnessesHttp } from "./harnesses-http.ts";
 import { RetroCommand, RetroReply, MAX_RETRO_REQUEST_BYTES } from "@irudd-scope/protocol/retro";
 import type { RetroConfiguration } from "@irudd-scope/protocol/retro";
-import { MemoryConnectRequest, MemoryStatus } from "@irudd-scope/protocol/memory";
-import { LibrarianCommand, LibrarianReply } from "@irudd-scope/protocol/librarian";
 import { handlePullRequestsHttp } from "./pull-requests-http.ts";
 import { handleGitHubWorkspaceHttp } from "./github-workspace-http.ts";
 import { handleAppsHttp, type AppsHttpHandler } from "./apps-http.ts";
-import {
-  VoiceRequest,
-  VoiceRequestId,
-  VoiceReceipt,
-  MAX_VOICE_REQUEST_BYTES,
-} from "@irudd-scope/protocol/voice";
-import type { VoiceService } from "../voice/service.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { RemoteId } from "@irudd-scope/protocol/remote";
@@ -48,18 +38,12 @@ import { ArtifactStore } from "./store.ts";
 import { ArtifactName } from "@irudd-scope/protocol";
 
 export async function startArtifactServer(options: {
-  librarian?: (command: LibrarianCommand) => Promise<LibrarianReply>;
   retroConfiguration?: {
     read: () => Promise<RetroConfiguration>;
     configure: (
       command: Extract<RetroCommand, { action: "configure" }>,
     ) => Promise<RetroConfiguration>;
   };
-  memory?: {
-    status: () => MemoryStatus | Promise<MemoryStatus>;
-    connect: (repository: string) => Promise<MemoryStatus>;
-  };
-  voice?: VoiceService;
   /** Reads and starts harness scans for agents on this computer. */
   harnesses?: HarnessesHttp;
   /** Runs external agent commands against standalone app tabs (`POST /v1/apps`). */
@@ -157,69 +141,15 @@ export async function startArtifactServer(options: {
       json(response, 200, decode(RetroReply, await store.retros.command(input)));
       return;
     }
-    if ((route === "GET /v1/memory" || route === "POST /v1/memory/connection") && !url.search) {
-      if (!options.memory) throw new ScopeError(503, "Memory is unavailable in this Scope.");
-      if (request.method === "GET") {
-        json(response, 200, decode(MemoryStatus, await options.memory.status()));
-        return;
-      }
-      const body = await readJson(request, 4096, "Memory request exceeds 4 KiB.");
-      const input = validate(() => decode(MemoryConnectRequest, body));
-      json(response, 200, decode(MemoryStatus, await options.memory.connect(input.repository)));
-      return;
-    }
-    if (route === "POST /v1/librarian" && !url.search) {
-      if (!options.librarian)
-        throw new ScopeError(503, "Librarian is unavailable. Open Scope and retry.");
-      const body = await readJson(request, 2 * 1024 * 1024, "Librarian command exceeds 2 MiB.");
-      const input = validate(() => decode(LibrarianCommand, body));
-      json(response, 200, decode(LibrarianReply, await options.librarian(input)));
-      return;
-    }
     if (url.pathname.startsWith("/v1/folders/")) {
       await folderCommand(request, response, url);
       return;
     }
-    if (await handlePromptHttp(request, response, url, store.prompts)) return;
     if (await handleHarnessesHttp(request, response, url, options.harnesses)) return;
     if (await handlePullRequestsHttp(request, response, url, store.pullRequests)) return;
     if (await handleGitHubWorkspaceHttp(request, response, url, store.githubWorkspaces)) return;
     if (await handleAppsHttp(request, response, url, options.apps)) return;
 
-    if (route === "POST /v1/voice" && !url.search) {
-      if (!options.voice) throw new ScopeError(503, "Voice generation is unavailable.");
-      const body = await readJson(
-        request,
-        MAX_VOICE_REQUEST_BYTES,
-        "Speech request exceeds 128 KiB.",
-      );
-      const input = validate(() => decode(VoiceRequest, body));
-      json(response, 202, decode(VoiceReceipt, await options.voice.submit(input)));
-      return;
-    }
-    const speech = /^\/v1\/voice\/([^/]+)(\/result|\/billing)?$/.exec(url.pathname);
-    if (speech && !url.search) {
-      if (!options.voice) throw new ScopeError(503, "Voice generation is unavailable.");
-      const id = validate(() => decode(VoiceRequestId, speech[1]));
-      if (request.method === "GET" && speech[2] === "/result") {
-        const bytes = await options.voice.result(id);
-        response.writeHead(200, {
-          "Content-Type": "audio/wav",
-          "Content-Length": bytes.byteLength,
-          "Content-Disposition": "attachment",
-          "Cache-Control": "no-store",
-          "X-Content-Type-Options": "nosniff",
-        });
-        response.end(bytes);
-      } else if (request.method === "GET" && !speech[2]) {
-        json(response, 200, await options.voice.status(id));
-      } else if (request.method === "DELETE" && !speech[2]) {
-        json(response, 200, await options.voice.cancel(id));
-      } else if (request.method === "POST" && speech[2] === "/billing") {
-        json(response, 202, await options.voice.refreshBilling(id));
-      } else throw new ScopeError(405, "Method not supported.");
-      return;
-    }
     const named = /^\/v1\/names\/([^/]+)$/.exec(url.pathname);
     if (request.method === "GET" && named && !url.search) {
       const name = validate(() => decode(ArtifactName, decodeURIComponent(named[1])));

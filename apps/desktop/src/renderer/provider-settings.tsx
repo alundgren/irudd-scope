@@ -70,7 +70,7 @@ export function ProviderSettings({
   }
   return (
     <>
-      <p className="secondary">Used by voice generation and app AI models.</p>
+      <p className="secondary">Used by app AI models.</p>
       <form onSubmit={submit} className="settings-key-form">
         <Field>
           <FieldLabel>OpenRouter API key</FieldLabel>
@@ -103,7 +103,7 @@ export function ProviderSettings({
               size="sm"
               variant="destructive"
               disabled={disabled}
-              data-agent-confirm="Removes the saved OpenRouter API key used by voice generation"
+              data-agent-confirm="Removes the saved OpenRouter API key used by app AI models"
               onClick={() => void onSave({ removeApiKey: true })}
             >
               Remove key
@@ -120,9 +120,9 @@ export function ProviderSettings({
       {settings && (
         <p className="secondary">
           {settings.keyStorage === "keychain"
-            ? "Scope accesses your key for generation, billing lookup, key changes, or when this section opens. Keys are stored in macOS Keychain."
+            ? "Scope accesses your key for app AI calls, billing lookup, key changes, or when this section opens. Keys are stored in macOS Keychain."
             : settings.keyStorage === "windows"
-              ? "Scope accesses your key for generation, billing lookup, key changes, or when this section opens. Keys are encrypted on this device with Windows DPAPI for your Windows account."
+              ? "Scope accesses your key for app AI calls, billing lookup, key changes, or when this section opens. Keys are encrypted on this device with Windows DPAPI for your Windows account."
               : "This development session keeps keys in memory. They are not saved to disk."}
         </p>
       )}
