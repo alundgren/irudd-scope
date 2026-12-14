@@ -30,7 +30,7 @@ only what differs from its parents.
 
 Read documents for the task that needs them:
 
-- Names, ownership, dependencies, or persisted contracts: [architecture](docs/architecture.md).
+- High-level system topology, package boundaries, and security invariants: [architecture](docs/architecture.md).
 - Setup, running code, dependencies, tests, lint, or format: [development](docs/development.md).
 - Data locations, backup, or import compatibility: [storage](docs/storage.md).
 - Artifact API changes: [protocol](packages/protocol/README.md).

@@ -2,7 +2,6 @@
 
 Each document owns one kind of information:
 
-- `architecture.md`: component ownership, dependencies, domain names, and data flow.
 - `development.md`: setup, commands, tests, lint, format, and runtime configuration.
 - `storage.md`: data locations, backup, recovery, and supported imports.
 - `technology.md`: installed technologies and their practical costs.
