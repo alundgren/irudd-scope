@@ -13,7 +13,9 @@ import {
 } from "../../capabilities/vfs/types.ts";
 import { gcUnreferencedContentsInTx, storeContentWithQuotaInTx } from "./chunks.ts";
 import {
+  LIVE_VOLUME_ID,
   collectDescendantsBottomUp,
+  isReadOnlyVolume,
   pathForRow,
   resolveLiveRowInTx,
   rowToEntry,
@@ -23,6 +25,7 @@ import {
   type EntryRow,
   type Sql,
   type StateRow,
+  type VolumeRow,
 } from "./schema.ts";
 
 class ApplyContext {
@@ -31,23 +34,27 @@ class ApplyContext {
   nextRevisionId: number;
   seq: number;
   liveEntryCount: number;
+  readonly isLive: boolean;
   readonly changes: VfsChangeEvent[] = [];
   deletesChanged = false;
 
   constructor(
     readonly sql: Sql,
     readonly tabId: string,
+    readonly volumeId: string,
     readonly author: VfsAuthor,
     readonly limits: VfsLimits,
     readonly now: number,
     state: StateRow,
+    volume: Pick<VolumeRow, "next_entry_id" | "seq">,
     liveEntryCount: number,
   ) {
-    this.nextEntryId = state.next_entry_id;
+    this.nextEntryId = volume.next_entry_id;
     this.nextContentId = state.next_content_id;
     this.nextRevisionId = state.next_revision_id;
-    this.seq = state.seq;
+    this.seq = volume.seq;
     this.liveEntryCount = liveEntryCount;
+    this.isLive = volumeId === LIVE_VOLUME_ID;
   }
 
   emit(change: VfsChange): void {
@@ -72,6 +79,7 @@ class ApplyContext {
   }
 
   clearEntryRevisionContentLinks(entryId: number) {
+    if (!this.isLive) return Effect.void;
     return this.sql`UPDATE app_vfs_revisions
       SET content_id = NULL, replaced_id = NULL
       WHERE tab_id = ${this.tabId} AND entry_id = ${entryId}`;
@@ -86,6 +94,7 @@ class ApplyContext {
     replacedId: number | null;
   }) {
     const ctx = this;
+    if (!ctx.isLive) return Effect.succeed(0);
     return Effect.gen(function* () {
       const id = ctx.nextRevisionId++;
       yield* ctx.sql`INSERT INTO app_vfs_revisions(
@@ -103,11 +112,11 @@ class ApplyContext {
       ? this.sql<EntryRow>`
           SELECT id, parent, name, folder, content_id, size, version, modified, deleted
           FROM app_vfs_entries
-          WHERE tab_id = ${this.tabId} AND parent IS NULL AND name = ${name} AND deleted IS NULL`
+          WHERE tab_id = ${this.tabId} AND volume_id = ${this.volumeId} AND parent IS NULL AND name = ${name} AND deleted IS NULL`
       : this.sql<EntryRow>`
           SELECT id, parent, name, folder, content_id, size, version, modified, deleted
           FROM app_vfs_entries
-          WHERE tab_id = ${this.tabId} AND parent = ${parentId} AND name = ${name} AND deleted IS NULL`;
+          WHERE tab_id = ${this.tabId} AND volume_id = ${this.volumeId} AND parent = ${parentId} AND name = ${name} AND deleted IS NULL`;
   }
 
   listLiveChildren(parentId: number | null) {
@@ -118,11 +127,11 @@ class ApplyContext {
           ? yield* ctx.sql<EntryRow>`
               SELECT id, parent, name, folder, content_id, size, version, modified, deleted
               FROM app_vfs_entries
-              WHERE tab_id = ${ctx.tabId} AND parent IS NULL AND deleted IS NULL`
+              WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND parent IS NULL AND deleted IS NULL`
           : yield* ctx.sql<EntryRow>`
               SELECT id, parent, name, folder, content_id, size, version, modified, deleted
               FROM app_vfs_entries
-              WHERE tab_id = ${ctx.tabId} AND parent = ${parentId} AND deleted IS NULL`;
+              WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND parent = ${parentId} AND deleted IS NULL`;
       return [...rows].sort((a, b) =>
         compareVfsEntries(
           { folder: a.folder === 1, name: a.name },
@@ -135,6 +144,7 @@ class ApplyContext {
   storeContent(bytes: Uint8Array, path: string, replacedContentId: number | null = null) {
     return storeContentWithQuotaInTx(this.sql, {
       tabId: this.tabId,
+      volumeId: this.volumeId,
       bytes,
       path,
       limits: this.limits,
@@ -177,8 +187,8 @@ class ApplyContext {
         yield* ctx.reserveLiveEntries(1, currentPath);
         const id = ctx.nextEntryId++;
         yield* ctx.sql`INSERT INTO app_vfs_entries(
-            tab_id, id, parent, name, folder, content_id, size, version, modified, deleted
-          ) VALUES (${ctx.tabId}, ${id}, ${parentId}, ${name}, 1, NULL, 0, 0, ${ctx.now}, NULL)`;
+            tab_id, volume_id, id, parent, name, folder, content_id, size, version, modified, deleted
+          ) VALUES (${ctx.tabId}, ${ctx.volumeId}, ${id}, ${parentId}, ${name}, 1, NULL, 0, 0, ${ctx.now}, NULL)`;
         yield* ctx.insertRevision({
           entryId: id,
           action: "create",
@@ -219,9 +229,9 @@ class ApplyContext {
       const id = ctx.nextEntryId++;
       const version = source.folder === 1 ? 0 : 1;
       yield* ctx.sql`INSERT INTO app_vfs_entries(
-          tab_id, id, parent, name, folder, content_id, size, version, modified, deleted
+          tab_id, volume_id, id, parent, name, folder, content_id, size, version, modified, deleted
         ) VALUES (
-          ${ctx.tabId}, ${id}, ${targetParent}, ${targetName}, ${source.folder},
+          ${ctx.tabId}, ${ctx.volumeId}, ${id}, ${targetParent}, ${targetName}, ${source.folder},
           ${source.content_id}, ${source.size}, ${version}, ${ctx.now}, NULL
         )`;
       yield* ctx.insertRevision({
@@ -261,10 +271,11 @@ class ApplyContext {
 
   pruneDeletes() {
     const ctx = this;
+    if (!ctx.isLive) return Effect.void;
     return Effect.gen(function* () {
       const deleteRows = yield* ctx.sql<{ deleted: number }>`
         SELECT DISTINCT deleted FROM app_vfs_entries
-        WHERE tab_id = ${ctx.tabId} AND deleted IS NOT NULL
+        WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND deleted IS NOT NULL
         ORDER BY deleted DESC`;
       const expired = deleteRows.slice(ctx.limits.keepRecentDeletes).map((r) => r.deleted);
       if (expired.length === 0) return;
@@ -272,11 +283,13 @@ class ApplyContext {
       const expiredJson = JSON.stringify(expired);
       const expiredEntries = yield* ctx.sql<{ id: number }>`
         SELECT id FROM app_vfs_entries
-        WHERE tab_id = ${ctx.tabId} AND deleted IN (SELECT value FROM json_each(${expiredJson}))`;
+        WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId}
+          AND deleted IN (SELECT value FROM json_each(${expiredJson}))`;
       const expiredEntryIds = expiredEntries.map((r) => r.id);
 
       yield* ctx.sql`DELETE FROM app_vfs_entries
-        WHERE tab_id = ${ctx.tabId} AND deleted IN (SELECT value FROM json_each(${expiredJson}))`;
+        WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId}
+          AND deleted IN (SELECT value FROM json_each(${expiredJson}))`;
 
       if (expiredEntryIds.length > 0) {
         const expiredIdsJson = JSON.stringify(expiredEntryIds);
@@ -312,8 +325,8 @@ function applyMkdir(ctx: ApplyContext, op: Extract<VfsOp, { op: "mkdir" }>) {
     yield* ctx.reserveLiveEntries(1, targetPath);
     const id = ctx.nextEntryId++;
     yield* ctx.sql`INSERT INTO app_vfs_entries(
-        tab_id, id, parent, name, folder, content_id, size, version, modified, deleted
-      ) VALUES (${ctx.tabId}, ${id}, ${parentId}, ${name}, 1, NULL, 0, 0, ${ctx.now}, NULL)`;
+        tab_id, volume_id, id, parent, name, folder, content_id, size, version, modified, deleted
+      ) VALUES (${ctx.tabId}, ${ctx.volumeId}, ${id}, ${parentId}, ${name}, 1, NULL, 0, 0, ${ctx.now}, NULL)`;
     yield* ctx.insertRevision({
       entryId: id,
       action: "create",
@@ -368,7 +381,7 @@ function overwriteExistingFile(
     const nextVersion = existing.version + 1;
     yield* ctx.sql`UPDATE app_vfs_entries
       SET content_id = ${contentId}, size = ${bytes.byteLength}, version = ${nextVersion}, modified = ${ctx.now}
-      WHERE tab_id = ${ctx.tabId} AND id = ${existing.id}`;
+      WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND id = ${existing.id}`;
     yield* ctx.clearEntryRevisionContentLinks(existing.id);
     yield* ctx.insertRevision({
       entryId: existing.id,
@@ -402,6 +415,7 @@ function applyWrite(ctx: ApplyContext, op: Extract<VfsOp, { op: "write" }>) {
       const { row: existing, path: targetPath } = yield* resolveLiveRowInTx(
         ctx.sql,
         ctx.tabId,
+        ctx.volumeId,
         op.ref,
       );
       if (!existing) {
@@ -440,8 +454,8 @@ function applyWrite(ctx: ApplyContext, op: Extract<VfsOp, { op: "write" }>) {
     const contentId = yield* ctx.storeContent(bytes, targetPath);
     const id = ctx.nextEntryId++;
     yield* ctx.sql`INSERT INTO app_vfs_entries(
-        tab_id, id, parent, name, folder, content_id, size, version, modified, deleted
-      ) VALUES (${ctx.tabId}, ${id}, ${parentId}, ${name}, 0, ${contentId}, ${bytes.byteLength}, 1, ${ctx.now}, NULL)`;
+        tab_id, volume_id, id, parent, name, folder, content_id, size, version, modified, deleted
+      ) VALUES (${ctx.tabId}, ${ctx.volumeId}, ${id}, ${parentId}, ${name}, 0, ${contentId}, ${bytes.byteLength}, 1, ${ctx.now}, NULL)`;
     yield* ctx.insertRevision({
       entryId: id,
       action: "create",
@@ -467,7 +481,12 @@ function applyWrite(ctx: ApplyContext, op: Extract<VfsOp, { op: "write" }>) {
 
 function applyRename(ctx: ApplyContext, op: Extract<VfsOp, { op: "rename" }>) {
   return Effect.gen(function* () {
-    const { row: entry, path: fromPath } = yield* resolveLiveRowInTx(ctx.sql, ctx.tabId, op.ref);
+    const { row: entry, path: fromPath } = yield* resolveLiveRowInTx(
+      ctx.sql,
+      ctx.tabId,
+      ctx.volumeId,
+      op.ref,
+    );
     if (!entry) {
       return yield* Effect.fail(
         new FileError("InvalidOperation", "/", "Cannot rename root directory."),
@@ -484,7 +503,7 @@ function applyRename(ctx: ApplyContext, op: Extract<VfsOp, { op: "rename" }>) {
     }
     yield* ctx.sql`UPDATE app_vfs_entries
       SET name = ${nextName}, modified = ${ctx.now}
-      WHERE tab_id = ${ctx.tabId} AND id = ${entry.id}`;
+      WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND id = ${entry.id}`;
     yield* ctx.insertRevision({
       entryId: entry.id,
       action: "rename",
@@ -532,7 +551,12 @@ function validateOverwrite(
 
 function applyMove(ctx: ApplyContext, op: Extract<VfsOp, { op: "move" }>) {
   return Effect.gen(function* () {
-    const { row: entry, path: fromPath } = yield* resolveLiveRowInTx(ctx.sql, ctx.tabId, op.ref);
+    const { row: entry, path: fromPath } = yield* resolveLiveRowInTx(
+      ctx.sql,
+      ctx.tabId,
+      ctx.volumeId,
+      op.ref,
+    );
     if (!entry) {
       return yield* Effect.fail(
         new FileError("InvalidOperation", "/", "Cannot move root directory."),
@@ -560,13 +584,14 @@ function applyMove(ctx: ApplyContext, op: Extract<VfsOp, { op: "move" }>) {
     const [existing] = yield* ctx.findLiveChild(destParent, destName);
     if (existing) {
       yield* validateOverwrite(existing, entry.folder === 1, op.overwrite, fromPath, toPath);
-      yield* ctx.sql`DELETE FROM app_vfs_entries WHERE tab_id = ${ctx.tabId} AND id = ${existing.id}`;
+      yield* ctx.sql`DELETE FROM app_vfs_entries
+        WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND id = ${existing.id}`;
       ctx.liveEntryCount -= 1;
       yield* ctx.clearEntryRevisionContentLinks(existing.id);
       ctx.emit({ kind: "deleted", id: existing.id, path: toPath, folder: false });
       yield* ctx.sql`UPDATE app_vfs_entries
         SET parent = ${destParent}, name = ${destName}, modified = ${ctx.now}
-        WHERE tab_id = ${ctx.tabId} AND id = ${entry.id}`;
+        WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND id = ${entry.id}`;
       yield* ctx.insertRevision({
         entryId: entry.id,
         action: "replace",
@@ -579,7 +604,7 @@ function applyMove(ctx: ApplyContext, op: Extract<VfsOp, { op: "move" }>) {
     } else {
       yield* ctx.sql`UPDATE app_vfs_entries
         SET parent = ${destParent}, name = ${destName}, modified = ${ctx.now}
-        WHERE tab_id = ${ctx.tabId} AND id = ${entry.id}`;
+        WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND id = ${entry.id}`;
       yield* ctx.insertRevision({
         entryId: entry.id,
         action: "move",
@@ -602,7 +627,12 @@ function applyMove(ctx: ApplyContext, op: Extract<VfsOp, { op: "move" }>) {
 
 function applyCopy(ctx: ApplyContext, op: Extract<VfsOp, { op: "copy" }>) {
   return Effect.gen(function* () {
-    const { row: source, path: fromPath } = yield* resolveLiveRowInTx(ctx.sql, ctx.tabId, op.ref);
+    const { row: source, path: fromPath } = yield* resolveLiveRowInTx(
+      ctx.sql,
+      ctx.tabId,
+      ctx.volumeId,
+      op.ref,
+    );
     if (!source) {
       return yield* Effect.fail(
         new FileError("InvalidOperation", "/", "Cannot copy root directory."),
@@ -632,7 +662,7 @@ function applyCopy(ctx: ApplyContext, op: Extract<VfsOp, { op: "copy" }>) {
       const nextVersion = existing.version + 1;
       yield* ctx.sql`UPDATE app_vfs_entries
         SET content_id = ${source.content_id}, size = ${source.size}, version = ${nextVersion}, modified = ${ctx.now}
-        WHERE tab_id = ${ctx.tabId} AND id = ${existing.id}`;
+        WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND id = ${existing.id}`;
       yield* ctx.clearEntryRevisionContentLinks(existing.id);
       yield* ctx.insertRevision({
         entryId: existing.id,
@@ -658,7 +688,12 @@ function applyCopy(ctx: ApplyContext, op: Extract<VfsOp, { op: "copy" }>) {
 
 function applyRemove(ctx: ApplyContext, op: Extract<VfsOp, { op: "remove" }>) {
   return Effect.gen(function* () {
-    const { row: target, path: targetPath } = yield* resolveLiveRowInTx(ctx.sql, ctx.tabId, op.ref);
+    const { row: target, path: targetPath } = yield* resolveLiveRowInTx(
+      ctx.sql,
+      ctx.tabId,
+      ctx.volumeId,
+      op.ref,
+    );
     if (!target) {
       return yield* Effect.fail(
         new FileError("InvalidOperation", "/", "Cannot remove root directory."),
@@ -678,7 +713,7 @@ function applyRemove(ctx: ApplyContext, op: Extract<VfsOp, { op: "remove" }>) {
       const allLive = yield* ctx.sql<EntryRow>`
         SELECT id, parent, name, folder, content_id, size, version, modified, deleted
         FROM app_vfs_entries
-        WHERE tab_id = ${ctx.tabId} AND deleted IS NULL`;
+        WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND deleted IS NULL`;
       collectDescendantsBottomUp(allLive, target.id, targetPath, descendants);
       if (descendants.length > 0 && !op.recursive) {
         return yield* Effect.fail(
@@ -690,19 +725,29 @@ function applyRemove(ctx: ApplyContext, op: Extract<VfsOp, { op: "remove" }>) {
         );
       }
     }
-    const delRevId = yield* ctx.insertRevision({
-      entryId: target.id,
-      action: "delete",
-      path: targetPath,
-      fromPath: null,
-      contentId: target.content_id,
-      replacedId: null,
-    });
+
     const idsToMark = [...descendants.map((d) => d.row.id), target.id];
     const idsToMarkJson = JSON.stringify(idsToMark);
-    yield* ctx.sql`UPDATE app_vfs_entries
-      SET deleted = ${delRevId}
-      WHERE tab_id = ${ctx.tabId} AND id IN (SELECT value FROM json_each(${idsToMarkJson}))`;
+    if (ctx.isLive) {
+      const delRevId = yield* ctx.insertRevision({
+        entryId: target.id,
+        action: "delete",
+        path: targetPath,
+        fromPath: null,
+        contentId: target.content_id,
+        replacedId: null,
+      });
+      yield* ctx.sql`UPDATE app_vfs_entries
+        SET deleted = ${delRevId}
+        WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId}
+          AND id IN (SELECT value FROM json_each(${idsToMarkJson}))`;
+    } else {
+      // Non-live volumes delete directly without revision rows or soft-delete clutter.
+      yield* ctx.sql`DELETE FROM app_vfs_entries
+        WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId}
+          AND id IN (SELECT value FROM json_each(${idsToMarkJson}))`;
+      yield* gcUnreferencedContentsInTx(ctx.sql, ctx.tabId);
+    }
     ctx.liveEntryCount -= idsToMark.length;
     for (const item of descendants) {
       ctx.emit({
@@ -718,14 +763,21 @@ function applyRemove(ctx: ApplyContext, op: Extract<VfsOp, { op: "remove" }>) {
       path: targetPath,
       folder: target.folder === 1,
     });
-    yield* ctx.pruneDeletes();
-    ctx.deletesChanged = true;
+    if (ctx.isLive) {
+      yield* ctx.pruneDeletes();
+      ctx.deletesChanged = true;
+    }
     return null;
   });
 }
 
 function applyRestore(ctx: ApplyContext, op: Extract<VfsOp, { op: "restore" }>) {
   return Effect.gen(function* () {
+    if (!ctx.isLive) {
+      return yield* Effect.fail(
+        new FileError("InvalidOperation", "/", "Restore is only available for live app files."),
+      );
+    }
     if (ctx.author !== "person") {
       return yield* Effect.fail(
         new FileError("InvalidOperation", "/", "Only a person can restore deleted files."),
@@ -734,7 +786,7 @@ function applyRestore(ctx: ApplyContext, op: Extract<VfsOp, { op: "restore" }>) 
     const [target] = yield* ctx.sql<EntryRow>`
       SELECT id, parent, name, folder, content_id, size, version, modified, deleted
       FROM app_vfs_entries
-      WHERE tab_id = ${ctx.tabId} AND id = ${op.id} AND deleted IS NOT NULL`;
+      WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND id = ${op.id} AND deleted IS NOT NULL`;
     if (!target || target.deleted === null) {
       return yield* Effect.fail(
         new FileError("NotFound", `#${op.id}`, `Deleted entry #${op.id} was not found.`),
@@ -746,7 +798,7 @@ function applyRestore(ctx: ApplyContext, op: Extract<VfsOp, { op: "restore" }>) 
       const [parentRow] = yield* ctx.sql<EntryRow>`
         SELECT id, parent, name, folder, content_id, size, version, modified, deleted
         FROM app_vfs_entries
-        WHERE tab_id = ${ctx.tabId} AND id = ${target.parent} AND deleted IS NULL`;
+        WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND id = ${target.parent} AND deleted IS NULL`;
       if (!parentRow) {
         return yield* Effect.fail(
           new FileError(
@@ -765,7 +817,7 @@ function applyRestore(ctx: ApplyContext, op: Extract<VfsOp, { op: "restore" }>) 
           ),
         );
       }
-      parentPathStr = yield* pathForRow(ctx.sql, ctx.tabId, parentRow);
+      parentPathStr = yield* pathForRow(ctx.sql, ctx.tabId, ctx.volumeId, parentRow);
     }
     const restoredPath =
       parentPathStr === "/" ? `/${target.name}` : `${parentPathStr}/${target.name}`;
@@ -782,11 +834,11 @@ function applyRestore(ctx: ApplyContext, op: Extract<VfsOp, { op: "restore" }>) 
     const groupRows = yield* ctx.sql<EntryRow>`
       SELECT id, parent, name, folder, content_id, size, version, modified, deleted
       FROM app_vfs_entries
-      WHERE tab_id = ${ctx.tabId} AND deleted = ${delRevId}`;
+      WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND deleted = ${delRevId}`;
     yield* ctx.reserveLiveEntries(groupRows.length, restoredPath);
     yield* ctx.sql`UPDATE app_vfs_entries
       SET deleted = NULL, modified = ${ctx.now}
-      WHERE tab_id = ${ctx.tabId} AND deleted = ${delRevId}`;
+      WHERE tab_id = ${ctx.tabId} AND volume_id = ${ctx.volumeId} AND deleted = ${delRevId}`;
     yield* ctx.insertRevision({
       entryId: target.id,
       action: "restore",
@@ -831,12 +883,14 @@ export function runApplyTx(
   sql: Sql,
   {
     tabId,
+    volumeId = LIVE_VOLUME_ID,
     ops,
     author,
     limits,
     now,
   }: {
     tabId: string;
+    volumeId?: string;
     ops: readonly VfsOp[];
     author: VfsAuthor;
     limits: VfsLimits;
@@ -844,6 +898,12 @@ export function runApplyTx(
   },
 ) {
   return Effect.gen(function* () {
+    if (isReadOnlyVolume(volumeId)) {
+      return yield* Effect.fail(
+        new FileError("InvalidOperation", "/", "Checkpoint volumes are read-only."),
+      );
+    }
+
     const [tabRow] = yield* sql<{ id: string }>`
       SELECT id FROM live_tabs WHERE id = ${tabId} AND trashed_at IS NULL`;
     if (!tabRow) {
@@ -854,26 +914,55 @@ export function runApplyTx(
 
     yield* sql`INSERT INTO app_vfs_state(tab_id) VALUES (${tabId}) ON CONFLICT(tab_id) DO NOTHING`;
     const [stateRow] = yield* sql<StateRow>`
-      SELECT next_entry_id, next_content_id, next_revision_id, seq
+      SELECT next_content_id, next_revision_id
       FROM app_vfs_state
       WHERE tab_id = ${tabId}`;
+
+    if (volumeId === LIVE_VOLUME_ID) {
+      yield* sql`INSERT INTO app_vfs_volumes(tab_id, volume_id, created_at, updated_at)
+        VALUES (${tabId}, ${LIVE_VOLUME_ID}, ${now}, ${now})
+        ON CONFLICT(tab_id, volume_id) DO NOTHING`;
+    }
+    const [volumeRow] = yield* sql<Pick<VolumeRow, "next_entry_id" | "seq">>`
+      SELECT next_entry_id, seq
+      FROM app_vfs_volumes
+      WHERE tab_id = ${tabId} AND volume_id = ${volumeId}`;
+    if (!volumeRow) {
+      return yield* Effect.fail(
+        new FileError("InvalidOperation", "/", `VFS volume "${volumeId}" is no longer active.`),
+      );
+    }
+
     const [liveCountRow] = yield* sql<{ n: number }>`
       SELECT count(*) AS n
       FROM app_vfs_entries
-      WHERE tab_id = ${tabId} AND deleted IS NULL`;
+      WHERE tab_id = ${tabId} AND volume_id = ${volumeId} AND deleted IS NULL`;
 
-    const ctx = new ApplyContext(sql, tabId, author, limits, now, stateRow, Number(liveCountRow.n));
+    const ctx = new ApplyContext(
+      sql,
+      tabId,
+      volumeId,
+      author,
+      limits,
+      now,
+      stateRow,
+      volumeRow,
+      Number(liveCountRow.n),
+    );
     const results: (VfsEntry | null)[] = [];
     for (const op of ops) {
       results.push(yield* executeOp(ctx, op));
     }
 
     yield* sql`UPDATE app_vfs_state
-      SET next_entry_id = ${ctx.nextEntryId},
-          next_content_id = ${ctx.nextContentId},
-          next_revision_id = ${ctx.nextRevisionId},
-          seq = ${ctx.seq}
+      SET next_content_id = ${ctx.nextContentId},
+          next_revision_id = ${ctx.nextRevisionId}
       WHERE tab_id = ${tabId}`;
+    yield* sql`UPDATE app_vfs_volumes
+      SET next_entry_id = ${ctx.nextEntryId},
+          seq = ${ctx.seq},
+          updated_at = ${now}
+      WHERE tab_id = ${tabId} AND volume_id = ${volumeId}`;
 
     return {
       seq: ctx.seq,

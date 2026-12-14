@@ -745,7 +745,7 @@ test("SQLite schema v24 -> v25 rebuilds canvas FKs onto live_tabs, drops app can
     store = await ArtifactStore.open(dir);
     const verify = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(25);
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(26);
       expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       for (const table of ["canvas_cards", "canvas_history", "canvas_requests"]) {
         const fks = verify.prepare(`PRAGMA foreign_key_list(${table})`).all() as {
@@ -850,22 +850,20 @@ test("SQLite schema v24 -> v25 rebuilds canvas FKs onto live_tabs, drops app can
       [{ op: "write", ref: "/hello.txt", bytes: new TextEncoder().encode("hi"), parents: true }],
       "app",
     );
-    const snapA = await store.appMigrations.exportLiveVfsSnapshot(appA.id);
-    await store.appMigrations.atomicSwapWithCheckpoint({
+    const clonedA = await store.appMigrations.cloneLiveToVolume(appA.id, "migrate:cascade-test");
+    await store.appVfs.apply(
+      appA.id,
+      [{ op: "write", ref: "/hello.txt", bytes: new TextEncoder().encode("hi-v2"), parents: true }],
+      "person",
+      "migrate:cascade-test",
+    );
+    await store.appMigrations.commitVolumeWithCheckpoint({
       tabId: appA.id,
-      expectedDataVersion: snapA.dataVersion,
-      expectedVfsSeq: snapA.vfsSeq,
+      sourceVolumeId: "migrate:cascade-test",
+      expectedDataVersion: clonedA.dataVersion,
+      expectedVfsSeq: clonedA.vfsSeq,
       targetDataVersion: 2,
       label: "Before v2",
-      migratedEntries: [
-        {
-          path: "/hello.txt",
-          folder: false,
-          bytes: new TextEncoder().encode("hi-v2"),
-          version: 1,
-          modified: now,
-        },
-      ],
     });
 
     const trashedAt = Date.now();
@@ -888,13 +886,13 @@ test("SQLite schema v24 -> v25 rebuilds canvas FKs onto live_tabs, drops app can
         "app_capabilities",
         "app_capability_log",
         "app_vfs_state",
+        "app_vfs_volumes",
         "app_vfs_entries",
         "app_vfs_contents",
         "app_vfs_chunks",
         "app_vfs_revisions",
         "app_data_state",
         "app_checkpoints",
-        "app_checkpoint_entries",
       ]) {
         expect(
           afterCascade.prepare(`SELECT count(*) AS n FROM ${table} WHERE tab_id = ?`).get(appA.id)

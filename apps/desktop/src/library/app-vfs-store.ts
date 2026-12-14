@@ -1,6 +1,5 @@
 import { Effect } from "effect";
-import type { AppCheckpointSummary } from "../capabilities/migrations/contract.ts";
-import type { MemoryVfsSerializedEntry } from "../capabilities/vfs/memory.ts";
+import type { AppCheckpointSummary, VfsDiff } from "../capabilities/migrations/contract.ts";
 import { FileError } from "../capabilities/vfs/paths.ts";
 import {
   compareVfsEntries,
@@ -21,16 +20,19 @@ import {
 } from "../capabilities/vfs/types.ts";
 import {
   captureCheckpointInTx,
+  cloneVolumeInTx,
+  commitVolumeToLiveInTx,
   deleteCheckpointInTx,
-  exportLiveSnapshotInTx,
+  deleteVolumeInTx,
+  diffVolumesInTx,
   listCheckpointsInTx,
   pruneCheckpointsInTx,
   readCheckpointInTx,
   readLiveSeqInTx,
-  replaceLiveVfsInTx,
-  restoreCheckpointVfsInTx,
-  validateMigratedEntries,
+  readVolumeMetadataInTx,
+  restoreCheckpointInTx,
   type StoredCheckpoint,
+  type StoredVolumeInfo,
 } from "./app-vfs/checkpoints.ts";
 import {
   gcUnreferencedContentsInTx,
@@ -40,11 +42,18 @@ import {
 import { runApplyTx } from "./app-vfs/ops.ts";
 import {
   APP_VFS_SCHEMA_VERSION,
+  APP_VFS_VOLUME_SCHEMA_VERSION,
   DEFAULT_VFS_LIMITS,
+  LIVE_VOLUME_ID,
+  STAGING_VOLUME_ID,
+  checkpointVolumeId,
   createAppVfsTables,
   mapRevision,
+  migrateAppVfsToVolumes,
+  migrateVolumeId,
   resolveLiveRowInTx,
   rowToEntry,
+  smokeVolumeId,
   walkFromRows,
   type EntryRow,
   type RevisionRow,
@@ -52,7 +61,19 @@ import {
   type VfsDatabase,
 } from "./app-vfs/schema.ts";
 
-export { APP_VFS_SCHEMA_VERSION, createAppVfsTables, type StoredCheckpoint };
+export {
+  APP_VFS_SCHEMA_VERSION,
+  APP_VFS_VOLUME_SCHEMA_VERSION,
+  LIVE_VOLUME_ID,
+  STAGING_VOLUME_ID,
+  checkpointVolumeId,
+  createAppVfsTables,
+  migrateAppVfsToVolumes,
+  migrateVolumeId,
+  smokeVolumeId,
+  type StoredCheckpoint,
+  type StoredVolumeInfo,
+};
 
 export class AppVfsStore implements AppVfsBackend {
   private readonly limits: VfsLimits;
@@ -60,6 +81,7 @@ export class AppVfsStore implements AppVfsBackend {
   private readonly globalChangeListeners = new Set<
     (tabId: string, event: VfsChangeEvent) => void
   >();
+  private readonly volumeChangeListeners = new Map<string, Set<(tabId: string) => void>>();
   private readonly deleteListeners = new Map<string, Set<() => void>>();
   private readonly globalDeleteListeners = new Set<(tabId: string) => void>();
   private pendingApply = Promise.resolve();
@@ -75,16 +97,29 @@ export class AppVfsStore implements AppVfsBackend {
     return this.database.run(createAppVfsTables(this.database.sql));
   }
 
+  migrateToVolumes(): Promise<void> {
+    return migrateAppVfsToVolumes(this.database);
+  }
+
   watch(tabId: string, listener: (event: VfsChangeEvent) => void): () => void {
-    let set = this.changeListeners.get(tabId);
+    return this.watchVolume(tabId, LIVE_VOLUME_ID, listener);
+  }
+
+  watchVolume(
+    tabId: string,
+    volumeId: string,
+    listener: (event: VfsChangeEvent) => void,
+  ): () => void {
+    const key = `${tabId}\0${volumeId}`;
+    let set = this.changeListeners.get(key);
     if (!set) {
       set = new Set();
-      this.changeListeners.set(tabId, set);
+      this.changeListeners.set(key, set);
     }
     set.add(listener);
     return () => {
       set.delete(listener);
-      if (set.size === 0) this.changeListeners.delete(tabId);
+      if (set.size === 0) this.changeListeners.delete(key);
     };
   }
 
@@ -92,6 +127,19 @@ export class AppVfsStore implements AppVfsBackend {
     this.globalChangeListeners.add(listener);
     return () => {
       this.globalChangeListeners.delete(listener);
+    };
+  }
+
+  onVolumeChange(volumeId: string, listener: (tabId: string) => void): () => void {
+    let set = this.volumeChangeListeners.get(volumeId);
+    if (!set) {
+      set = new Set();
+      this.volumeChangeListeners.set(volumeId, set);
+    }
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) this.volumeChangeListeners.delete(volumeId);
     };
   }
 
@@ -115,21 +163,80 @@ export class AppVfsStore implements AppVfsBackend {
     };
   }
 
-  async stat(tabId: string, ref: VfsRef): Promise<VfsEntry> {
+  /**
+   * Returns a tab-scoped `AppVfsBackend` bound to a specific volume (`"live"`, `"staging"`,
+   * `"migrate:<runId>"`, `"smoke:<runId>"`, or `"checkpoint:<id>"`) so `dispatchVfsMethod`,
+   * agent `vfs_*` tools, and migration runners share the exact same SQLite implementation.
+   */
+  volumeBackend(expectedTabId: string, volumeId: string): AppVfsBackend {
+    const checkTab = (tabId: string) => {
+      if (tabId !== expectedTabId) {
+        throw new FileError("InvalidOperation", "/", "VFS volume belongs to another tab.");
+      }
+    };
+    return {
+      stat: (tabId, ref) => {
+        checkTab(tabId);
+        return this.stat(tabId, ref, volumeId);
+      },
+      list: (tabId, ref = "/") => {
+        checkTab(tabId);
+        return this.list(tabId, ref, volumeId);
+      },
+      walk: (tabId, ref = "/") => {
+        checkTab(tabId);
+        return this.walk(tabId, ref, volumeId);
+      },
+      read: (tabId, ref, limit) => {
+        checkTab(tabId);
+        return this.read(tabId, ref, limit, volumeId);
+      },
+      readRange: (tabId, ref, start, length) => {
+        checkTab(tabId);
+        return this.readRange(tabId, ref, start, length, volumeId);
+      },
+      history: (tabId, ref) => {
+        checkTab(tabId);
+        return this.history(tabId, ref, volumeId);
+      },
+      snapshot: (tabId) => {
+        checkTab(tabId);
+        return this.snapshot(tabId, volumeId);
+      },
+      recentDeletes: (tabId) => {
+        checkTab(tabId);
+        return this.recentDeletes(tabId, volumeId);
+      },
+      apply: (tabId, ops, author) => {
+        checkTab(tabId);
+        return this.apply(tabId, ops, author, volumeId);
+      },
+      watch: (tabId, listener) => {
+        checkTab(tabId);
+        return this.watchVolume(tabId, volumeId, listener);
+      },
+      watchDeleted: (tabId, listener) => {
+        checkTab(tabId);
+        return volumeId === LIVE_VOLUME_ID ? this.watchDeleted(tabId, listener) : () => {};
+      },
+    };
+  }
+
+  async stat(tabId: string, ref: VfsRef, volumeId = LIVE_VOLUME_ID): Promise<VfsEntry> {
     const { sql, run } = this.database;
     return run(
       Effect.gen(function* () {
-        const { row, path } = yield* resolveLiveRowInTx(sql, tabId, ref);
+        const { row, path } = yield* resolveLiveRowInTx(sql, tabId, volumeId, ref);
         return row ? rowToEntry(row, path) : rootVfsEntry();
       }),
     );
   }
 
-  async list(tabId: string, ref: VfsRef = "/"): Promise<VfsEntry[]> {
+  async list(tabId: string, ref: VfsRef = "/", volumeId = LIVE_VOLUME_ID): Promise<VfsEntry[]> {
     const { sql, run } = this.database;
     return run(
       Effect.gen(function* () {
-        const { row, path } = yield* resolveLiveRowInTx(sql, tabId, ref);
+        const { row, path } = yield* resolveLiveRowInTx(sql, tabId, volumeId, ref);
         if (row && row.folder !== 1) {
           return yield* Effect.fail(
             new FileError("NotADirectory", path, `Not a directory: "${path}".`),
@@ -141,11 +248,11 @@ export class AppVfsStore implements AppVfsBackend {
             ? yield* sql<EntryRow>`
                 SELECT id, parent, name, folder, content_id, size, version, modified, deleted
                 FROM app_vfs_entries
-                WHERE tab_id = ${tabId} AND parent IS NULL AND deleted IS NULL`
+                WHERE tab_id = ${tabId} AND volume_id = ${volumeId} AND parent IS NULL AND deleted IS NULL`
             : yield* sql<EntryRow>`
                 SELECT id, parent, name, folder, content_id, size, version, modified, deleted
                 FROM app_vfs_entries
-                WHERE tab_id = ${tabId} AND parent = ${parentId} AND deleted IS NULL`;
+                WHERE tab_id = ${tabId} AND volume_id = ${volumeId} AND parent = ${parentId} AND deleted IS NULL`;
         const prefix = path === "/" ? "" : path;
         return rows
           .map((child) => rowToEntry(child, `${prefix}/${child.name}`))
@@ -154,11 +261,11 @@ export class AppVfsStore implements AppVfsBackend {
     );
   }
 
-  async walk(tabId: string, ref: VfsRef = "/"): Promise<VfsEntry[]> {
+  async walk(tabId: string, ref: VfsRef = "/", volumeId = LIVE_VOLUME_ID): Promise<VfsEntry[]> {
     const { sql, run } = this.database;
     return run(
       Effect.gen(function* () {
-        const { row, path } = yield* resolveLiveRowInTx(sql, tabId, ref);
+        const { row, path } = yield* resolveLiveRowInTx(sql, tabId, volumeId, ref);
         if (row && row.folder !== 1) {
           return yield* Effect.fail(
             new FileError("NotADirectory", path, `Not a directory: "${path}".`),
@@ -167,17 +274,22 @@ export class AppVfsStore implements AppVfsBackend {
         const allLive = yield* sql<EntryRow>`
           SELECT id, parent, name, folder, content_id, size, version, modified, deleted
           FROM app_vfs_entries
-          WHERE tab_id = ${tabId} AND deleted IS NULL`;
+          WHERE tab_id = ${tabId} AND volume_id = ${volumeId} AND deleted IS NULL`;
         return walkFromRows(allLive, row ? row.id : null, path);
       }),
     );
   }
 
-  async read(tabId: string, ref: VfsRef, limit?: number): Promise<VfsReadResult> {
+  async read(
+    tabId: string,
+    ref: VfsRef,
+    limit?: number,
+    volumeId = LIVE_VOLUME_ID,
+  ): Promise<VfsReadResult> {
     const { sql, run } = this.database;
     return run(
       Effect.gen(function* () {
-        const { row, path } = yield* resolveLiveRowInTx(sql, tabId, ref);
+        const { row, path } = yield* resolveLiveRowInTx(sql, tabId, volumeId, ref);
         if (!row || row.folder === 1) {
           return yield* Effect.fail(
             new FileError("IsADirectory", path, `Cannot read directory: "${path}".`),
@@ -214,11 +326,12 @@ export class AppVfsStore implements AppVfsBackend {
     ref: VfsRef,
     start: number,
     length: number,
+    volumeId = LIVE_VOLUME_ID,
   ): Promise<VfsReadRangeResult> {
     const { sql, run } = this.database;
     return run(
       Effect.gen(function* () {
-        const { row, path } = yield* resolveLiveRowInTx(sql, tabId, ref);
+        const { row, path } = yield* resolveLiveRowInTx(sql, tabId, volumeId, ref);
         if (!row || row.folder === 1) {
           return yield* Effect.fail(
             new FileError("IsADirectory", path, `Cannot read directory: "${path}".`),
@@ -250,10 +363,19 @@ export class AppVfsStore implements AppVfsBackend {
     );
   }
 
-  async history(tabId: string, ref: VfsRef): Promise<VfsRevision[]> {
+  async history(tabId: string, ref: VfsRef, volumeId = LIVE_VOLUME_ID): Promise<VfsRevision[]> {
     const { sql, run } = this.database;
     return run(
       Effect.gen(function* () {
+        if (volumeId !== LIVE_VOLUME_ID) {
+          const { row } = yield* resolveLiveRowInTx(sql, tabId, volumeId, ref);
+          if (!row) {
+            return yield* Effect.fail(
+              new FileError("InvalidOperation", "/", "Root directory has no revision history."),
+            );
+          }
+          return [];
+        }
         let entryId: number;
         if (typeof ref === "object" && ref !== null && "id" in ref) {
           if (ref.id === 0) {
@@ -262,7 +384,8 @@ export class AppVfsStore implements AppVfsBackend {
             );
           }
           const [existsEntry] = yield* sql<{ id: number }>`
-            SELECT id FROM app_vfs_entries WHERE tab_id = ${tabId} AND id = ${ref.id}`;
+            SELECT id FROM app_vfs_entries
+            WHERE tab_id = ${tabId} AND volume_id = ${LIVE_VOLUME_ID} AND id = ${ref.id}`;
           const [existsRev] = yield* sql<{ id: number }>`
             SELECT id FROM app_vfs_revisions WHERE tab_id = ${tabId} AND entry_id = ${ref.id} LIMIT 1`;
           if (!existsEntry && !existsRev) {
@@ -272,7 +395,7 @@ export class AppVfsStore implements AppVfsBackend {
           }
           entryId = ref.id;
         } else {
-          const { row } = yield* resolveLiveRowInTx(sql, tabId, ref);
+          const { row } = yield* resolveLiveRowInTx(sql, tabId, LIVE_VOLUME_ID, ref);
           if (!row) {
             return yield* Effect.fail(
               new FileError("InvalidOperation", "/", "Root directory has no revision history."),
@@ -290,19 +413,20 @@ export class AppVfsStore implements AppVfsBackend {
     );
   }
 
-  async snapshot(tabId: string): Promise<VfsSnapshot> {
+  async snapshot(tabId: string, volumeId = LIVE_VOLUME_ID): Promise<VfsSnapshot> {
     const { sql, run } = this.database;
     return run(
       sql.withTransaction(
         Effect.gen(function* () {
-          const [state] = yield* sql<{ seq: number }>`
-            SELECT seq FROM app_vfs_state WHERE tab_id = ${tabId}`;
+          const [volume] = yield* sql<{ seq: number }>`
+            SELECT seq FROM app_vfs_volumes
+            WHERE tab_id = ${tabId} AND volume_id = ${volumeId}`;
           const allLive = yield* sql<EntryRow>`
             SELECT id, parent, name, folder, content_id, size, version, modified, deleted
             FROM app_vfs_entries
-            WHERE tab_id = ${tabId} AND deleted IS NULL`;
+            WHERE tab_id = ${tabId} AND volume_id = ${volumeId} AND deleted IS NULL`;
           return {
-            seq: state?.seq ?? 0,
+            seq: volume?.seq ?? 0,
             entries: walkFromRows(allLive, null, "/"),
           };
         }),
@@ -310,7 +434,8 @@ export class AppVfsStore implements AppVfsBackend {
     );
   }
 
-  async recentDeletes(tabId: string): Promise<VfsDeletedEntry[]> {
+  async recentDeletes(tabId: string, volumeId = LIVE_VOLUME_ID): Promise<VfsDeletedEntry[]> {
+    if (volumeId !== LIVE_VOLUME_ID) return [];
     const { sql, run } = this.database;
     return run(
       Effect.gen(function* () {
@@ -336,11 +461,14 @@ export class AppVfsStore implements AppVfsBackend {
             r.path AS rev_path,
             r.author AS rev_author,
             r.created_at AS rev_created_at,
-            (SELECT count(*) FROM app_vfs_entries c WHERE c.tab_id = e.tab_id AND c.deleted = e.deleted) AS item_count
+            (
+              SELECT count(*) FROM app_vfs_entries c
+              WHERE c.tab_id = e.tab_id AND c.volume_id = e.volume_id AND c.deleted = e.deleted
+            ) AS item_count
           FROM app_vfs_entries e
           JOIN app_vfs_revisions r
             ON r.tab_id = e.tab_id AND r.id = e.deleted AND r.entry_id = e.id AND r.action = 'delete'
-          WHERE e.tab_id = ${tabId} AND e.deleted IS NOT NULL
+          WHERE e.tab_id = ${tabId} AND e.volume_id = ${LIVE_VOLUME_ID} AND e.deleted IS NOT NULL
           ORDER BY e.deleted DESC`;
         return rows.map((row) => ({
           id: row.id,
@@ -359,6 +487,7 @@ export class AppVfsStore implements AppVfsBackend {
 
   async usage(
     tabId: string,
+    volumeId = LIVE_VOLUME_ID,
   ): Promise<{ liveBytes: number; totalBytes: number; fileCount: number }> {
     const { sql, run } = this.database;
     return run(
@@ -366,7 +495,7 @@ export class AppVfsStore implements AppVfsBackend {
         const [live] = yield* sql<{ live_bytes: number; file_count: number }>`
           SELECT coalesce(sum(size), 0) AS live_bytes, count(*) AS file_count
           FROM app_vfs_entries
-          WHERE tab_id = ${tabId} AND folder = 0 AND deleted IS NULL`;
+          WHERE tab_id = ${tabId} AND volume_id = ${volumeId} AND folder = 0 AND deleted IS NULL`;
         const [total] = yield* sql<{ total_bytes: number }>`
           SELECT coalesce(sum(size), 0) AS total_bytes
           FROM app_vfs_contents
@@ -380,15 +509,20 @@ export class AppVfsStore implements AppVfsBackend {
     );
   }
 
-  apply(tabId: string, ops: readonly VfsOp[], author: VfsAuthor): Promise<VfsApplyResult> {
+  apply(
+    tabId: string,
+    ops: readonly VfsOp[],
+    author: VfsAuthor,
+    volumeId = LIVE_VOLUME_ID,
+  ): Promise<VfsApplyResult> {
     return this.serialize(async () => {
       const { sql, run } = this.database;
       const applied = await run(
         sql.withTransaction(
-          runApplyTx(sql, { tabId, ops, author, limits: this.limits, now: Date.now() }),
+          runApplyTx(sql, { tabId, volumeId, ops, author, limits: this.limits, now: Date.now() }),
         ),
       );
-      this.emitChanges(tabId, applied.changes, applied.deletesChanged);
+      this.emitChanges(tabId, volumeId, applied.changes, applied.deletesChanged);
       return applied;
     });
   }
@@ -425,20 +559,64 @@ export class AppVfsStore implements AppVfsBackend {
     });
   }
 
-  listCheckpoints(tabId: string): Promise<AppCheckpointSummary[]> {
-    return this.database.run(listCheckpointsInTx(this.database.sql, tabId));
+  readVolumeMetadata(tabId: string, volumeId: string): Promise<StoredVolumeInfo | null> {
+    return this.database.run(readVolumeMetadataInTx(this.database.sql, tabId, volumeId));
   }
 
-  exportLiveSnapshotInTx(sql: Sql, tabId: string) {
-    return exportLiveSnapshotInTx(sql, tabId);
+  cloneVolume(
+    tabId: string,
+    sourceVolumeId: string,
+    targetVolumeId: string,
+    options: { now?: number; metadata?: unknown } = {},
+  ): Promise<{ sourceSeq: number; entryCount: number }> {
+    return this.serialize(() =>
+      this.database.run(
+        this.database.sql.withTransaction(
+          cloneVolumeInTx(this.database.sql, tabId, sourceVolumeId, targetVolumeId, {
+            now: options.now ?? Date.now(),
+            metadata: options.metadata ?? null,
+          }),
+        ),
+      ),
+    );
+  }
+
+  deleteVolume(tabId: string, volumeId: string): Promise<boolean> {
+    return this.serialize(() =>
+      this.database.run(
+        this.database.sql.withTransaction(deleteVolumeInTx(this.database.sql, tabId, volumeId)),
+      ),
+    );
+  }
+
+  diffVolumes(tabId: string, baseVolumeId: string, targetVolumeId: string): Promise<VfsDiff> {
+    return this.database.run(
+      this.database.sql.withTransaction(
+        diffVolumesInTx(this.database.sql, tabId, baseVolumeId, targetVolumeId),
+      ),
+    );
+  }
+
+  listCheckpoints(tabId: string): Promise<AppCheckpointSummary[]> {
+    return this.database.run(listCheckpointsInTx(this.database.sql, tabId));
   }
 
   readLiveSeqInTx(sql: Sql, tabId: string) {
     return readLiveSeqInTx(sql, tabId);
   }
 
-  validateMigratedEntries(migratedEntries: readonly MemoryVfsSerializedEntry[]) {
-    return validateMigratedEntries(migratedEntries, this.limits);
+  cloneVolumeInTx(
+    sql: Sql,
+    tabId: string,
+    sourceVolumeId: string,
+    targetVolumeId: string,
+    options: { now: number; metadata?: unknown },
+  ) {
+    return cloneVolumeInTx(sql, tabId, sourceVolumeId, targetVolumeId, options);
+  }
+
+  deleteVolumeInTx(sql: Sql, tabId: string, volumeId: string) {
+    return deleteVolumeInTx(sql, tabId, volumeId);
   }
 
   readCheckpointInTx(sql: Sql, tabId: string, checkpointId: number) {
@@ -459,20 +637,25 @@ export class AppVfsStore implements AppVfsBackend {
     return captureCheckpointInTx(sql, input);
   }
 
-  replaceLiveVfsInTx(
+  commitVolumeToLiveInTx(
     sql: Sql,
     input: {
       tabId: string;
-      expectedVfsSeq?: number;
-      migratedEntries: readonly MemoryVfsSerializedEntry[];
+      sourceVolumeId: string;
+      expectedLiveSeq?: number;
+      label: string;
+      codeVersion: number;
+      dataVersion: number;
+      codeContentJson: string;
+      maxCheckpoints: number;
       now: number;
     },
   ) {
-    return replaceLiveVfsInTx(sql, { ...input, limits: this.limits });
+    return commitVolumeToLiveInTx(sql, input);
   }
 
-  restoreCheckpointVfsInTx(sql: Sql, input: { tabId: string; checkpointId: number; now: number }) {
-    return restoreCheckpointVfsInTx(sql, input);
+  restoreCheckpointInTx(sql: Sql, input: { tabId: string; checkpointId: number; now: number }) {
+    return restoreCheckpointInTx(sql, input);
   }
 
   pruneCheckpointsInTx(sql: Sql, tabId: string, maxCheckpoints: number) {
@@ -487,12 +670,17 @@ export class AppVfsStore implements AppVfsBackend {
     return gcUnreferencedContentsInTx(sql, tabId);
   }
 
-  private emitChanges(tabId: string, changes: readonly VfsChangeEvent[], deletesChanged: boolean) {
+  private emitChanges(
+    tabId: string,
+    volumeId: string,
+    changes: readonly VfsChangeEvent[],
+    deletesChanged: boolean,
+  ) {
     if (changes.length > 0) {
-      const tabListeners = this.changeListeners.get(tabId);
+      const volumeListeners = this.changeListeners.get(`${tabId}\0${volumeId}`);
       for (const event of changes) {
-        if (tabListeners) {
-          for (const listener of tabListeners) {
+        if (volumeListeners) {
+          for (const listener of volumeListeners) {
             try {
               listener(event);
             } catch {
@@ -500,16 +688,28 @@ export class AppVfsStore implements AppVfsBackend {
             }
           }
         }
-        for (const listener of this.globalChangeListeners) {
+        if (volumeId === LIVE_VOLUME_ID) {
+          for (const listener of this.globalChangeListeners) {
+            try {
+              listener(tabId, event);
+            } catch {
+              // Isolate watcher exceptions.
+            }
+          }
+        }
+      }
+      const perVolume = this.volumeChangeListeners.get(volumeId);
+      if (perVolume) {
+        for (const listener of perVolume) {
           try {
-            listener(tabId, event);
+            listener(tabId);
           } catch {
             // Isolate watcher exceptions.
           }
         }
       }
     }
-    if (deletesChanged) {
+    if (volumeId === LIVE_VOLUME_ID && deletesChanged) {
       this.emitDeletesChanged(tabId);
     }
   }
@@ -519,7 +719,7 @@ export class AppVfsStore implements AppVfsBackend {
       seq,
       change: { kind: "deleted", id: 0, path: "/", folder: true },
     };
-    this.emitChanges(tabId, [event], true);
+    this.emitChanges(tabId, LIVE_VOLUME_ID, [event], true);
   }
 
   private emitDeletesChanged(tabId: string): void {

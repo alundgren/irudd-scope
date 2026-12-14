@@ -8,15 +8,21 @@ import { ScopeClient } from "@irudd-scope/protocol/client";
 import { AppAgentTurnTracker } from "../apps/desktop/src/capabilities/app-state.ts";
 import { appFrameName } from "../apps/desktop/src/capabilities/contract.ts";
 import { AppMigrationService } from "../apps/desktop/src/capabilities/migrations/service.ts";
-import type { MigrationRunOutcome } from "../apps/desktop/src/capabilities/migrations/runner.ts";
+import type {
+  MigrationRunOutcome,
+  MigrationRunRequest,
+} from "../apps/desktop/src/capabilities/migrations/runner.ts";
 import { AppCapabilitiesService } from "../apps/desktop/src/capabilities/service.ts";
 import {
   buildAppVfsAgentTools,
   createAppVfsToolsProvider,
 } from "../apps/desktop/src/capabilities/vfs/agent-tools.ts";
-import type { MemoryVfsSerializedEntry } from "../apps/desktop/src/capabilities/vfs/memory.ts";
 import { AppMigrationStore } from "../apps/desktop/src/library/app-migration-store.ts";
-import { AppVfsStore } from "../apps/desktop/src/library/app-vfs-store.ts";
+import {
+  AppVfsStore,
+  STAGING_VOLUME_ID,
+  checkpointVolumeId,
+} from "../apps/desktop/src/library/app-vfs-store.ts";
 import { startArtifactServer } from "../apps/desktop/src/library/server.ts";
 import { ArtifactStore } from "../apps/desktop/src/library/store.ts";
 import { CHUNK_BYTES } from "../apps/desktop/src/capabilities/vfs/paths.ts";
@@ -224,7 +230,7 @@ test("SQLite v23 -> v24 upgrade, checkpoint chunk GC protection, bounded retenti
     // Downgrade database to v23 (without v24 migration/checkpoint tables) and verify automatic upgrade.
     const rawDb = new DatabaseSync(dbPath);
     try {
-      rawDb.exec("DROP TABLE app_checkpoint_entries");
+      rawDb.exec("DROP TABLE IF EXISTS app_checkpoint_entries");
       rawDb.exec("DROP TABLE app_checkpoints");
       rawDb.exec("DROP TABLE app_data_state");
       rawDb.exec("PRAGMA user_version = 23");
@@ -235,15 +241,16 @@ test("SQLite v23 -> v24 upgrade, checkpoint chunk GC protection, bounded retenti
     store = await ArtifactStore.open(dir);
     const verify = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(25);
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(26);
       expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       const tables = verify
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all()
         .map((r) => r.name);
       expect(tables).toEqual(
-        expect.arrayContaining(["app_data_state", "app_checkpoints", "app_checkpoint_entries"]),
+        expect.arrayContaining(["app_data_state", "app_checkpoints", "app_vfs_volumes"]),
       );
+      expect(tables).not.toContain("app_checkpoint_entries");
     } finally {
       verify.close();
     }
@@ -271,22 +278,23 @@ test("SQLite v23 -> v24 upgrade, checkpoint chunk GC protection, bounded retenti
     expect(checkContentCount(bigPayload.byteLength)).toBe(1);
 
     // Swap 1: replace live /blob.bin with small text file; checkpoint #1 MUST keep bigPayload chunks alive!
-    const snap1 = await store.appMigrations.exportLiveVfsSnapshot(appTab.id);
-    const swap1 = await store.appMigrations.atomicSwapWithCheckpoint({
+    const cloned1 = await store.appMigrations.cloneLiveToVolume(appTab.id, "migrate:swap-1");
+    await store.appVfs.apply(
+      appTab.id,
+      [
+        { op: "remove", ref: "/blob.bin" },
+        { op: "write", ref: "/state.txt", bytes: encoder.encode("v2"), parents: true },
+      ],
+      "person",
+      "migrate:swap-1",
+    );
+    const swap1 = await store.appMigrations.commitVolumeWithCheckpoint({
       tabId: appTab.id,
-      expectedDataVersion: snap1.dataVersion,
-      expectedVfsSeq: snap1.vfsSeq,
+      sourceVolumeId: "migrate:swap-1",
+      expectedDataVersion: cloned1.dataVersion,
+      expectedVfsSeq: cloned1.vfsSeq,
       targetDataVersion: 2,
       label: "Swap 1",
-      migratedEntries: [
-        {
-          path: "/state.txt",
-          folder: false,
-          bytes: encoder.encode("v2"),
-          version: 1,
-          modified: Date.now(),
-        },
-      ],
     });
     expect(swap1.checkpoint.dataVersion).toBe(1);
     expect(checkContentCount(bigPayload.byteLength)).toBe(1);
@@ -301,22 +309,21 @@ test("SQLite v23 -> v24 upgrade, checkpoint chunk GC protection, bounded retenti
 
     // Swaps 2..6 (total 6 swaps): bounded retention keeps only last 5 checkpoints; checkpoint #1 prunes and bigPayload chunks are GC'd!
     for (let step = 2; step <= 6; step++) {
-      const snap = await store.appMigrations.exportLiveVfsSnapshot(appTab.id);
-      await store.appMigrations.atomicSwapWithCheckpoint({
+      const vol = `migrate:swap-${step}`;
+      const cloned = await store.appMigrations.cloneLiveToVolume(appTab.id, vol);
+      await store.appVfs.apply(
+        appTab.id,
+        [{ op: "write", ref: "/state.txt", bytes: encoder.encode(`v${step + 1}`), parents: true }],
+        "person",
+        vol,
+      );
+      await store.appMigrations.commitVolumeWithCheckpoint({
         tabId: appTab.id,
+        sourceVolumeId: vol,
         expectedDataVersion: step,
-        expectedVfsSeq: snap.vfsSeq,
+        expectedVfsSeq: cloned.vfsSeq,
         targetDataVersion: step + 1,
         label: `Swap ${step}`,
-        migratedEntries: [
-          {
-            path: "/state.txt",
-            folder: false,
-            bytes: encoder.encode(`v${step + 1}`),
-            version: 1,
-            modified: Date.now(),
-          },
-        ],
       });
     }
 
@@ -342,7 +349,8 @@ test("SQLite v23 -> v24 upgrade, checkpoint chunk GC protection, bounded retenti
       for (const table of [
         "app_data_state",
         "app_checkpoints",
-        "app_checkpoint_entries",
+        "app_vfs_volumes",
+        "app_vfs_entries",
         "app_vfs_contents",
         "app_vfs_chunks",
       ]) {
@@ -1203,9 +1211,7 @@ test("main-process VFS version guard, concurrent live write conflict checks, age
     });
     await capabilities.registerFrame({ tabId: appTab.id, channel: chan, windowId: "main" });
 
-    let executorHook:
-      | ((req: { entries: readonly MemoryVfsSerializedEntry[] }) => Promise<MigrationRunOutcome>)
-      | undefined;
+    let executorHook: ((req: MigrationRunRequest) => Promise<MigrationRunOutcome>) | undefined;
     migrations = new AppMigrationService({
       window: fakeWindow as never,
       artifacts: store,
@@ -1213,7 +1219,7 @@ test("main-process VFS version guard, concurrent live write conflict checks, age
       executor: {
         run: async (req) => {
           if (executorHook) return executorHook(req);
-          return { ok: true, entries: [...req.entries] };
+          return { ok: true };
         },
         close: () => {},
       },
@@ -1405,8 +1411,8 @@ test("main-process VFS version guard, concurrent live write conflict checks, age
     const okStagedWrite = await vfsWrite.call({ path: "/staged-only.txt", content: "in-staging" });
     expect(okStagedWrite.ok).toBe(true);
 
-    // Simulate staging disappearing unexpectedly mid-turn (e.g. tab reset/session dropped).
-    migrations.cancelTabs([appTab.id]);
+    // Simulate staging disappearing unexpectedly mid-turn (e.g. volume dropped externally).
+    await store.appVfs.deleteVolume(appTab.id, STAGING_VOLUME_ID);
     const mustFailWrite = await vfsWrite.call({
       path: "/must-not-hit-live.txt",
       content: "should-fail",
@@ -1434,19 +1440,12 @@ test("main-process VFS version guard, concurrent live write conflict checks, age
     executorHook = async (req) => {
       enteredRun();
       await releasePromise;
-      return {
-        ok: true,
-        entries: [
-          ...req.entries,
-          {
-            path: "/v2.txt",
-            folder: false,
-            bytes: encoder.encode("v2"),
-            version: 1,
-            modified: Date.now(),
-          },
-        ],
-      };
+      await req.callVfs(req.migrateVolumeId, "write", {
+        ref: "/v2.txt",
+        bytes: encoder.encode("v2"),
+        parents: true,
+      });
+      return { ok: true };
     };
 
     const inFlight = migrations.runMigration(appTab.id, { dryRun: false });
@@ -1605,18 +1604,32 @@ test("Blocker 5: checkpoint-only content is excluded from the live VFS quota and
     // 2. Migrate to a different 70 KiB file: app_vfs_contents now holds 140 KiB total
     //    (70 KiB checkpoint-only + 70 KiB live).
     const v2Payload = new Uint8Array(70 * 1024).fill(2);
-    const snap = await smallQuotaMigrations.exportLiveVfsSnapshot(appTab.id);
-    const swapped = await smallQuotaMigrations.atomicSwapWithCheckpoint({
+    const cloned = await smallQuotaMigrations.cloneLiveToVolume(appTab.id, "migrate:quota-test");
+    await smallQuotaVfs.apply(
+      appTab.id,
+      [{ op: "write", ref: "/data.bin", bytes: v2Payload, parents: true }],
+      "person",
+      "migrate:quota-test",
+    );
+    const swapped = await smallQuotaMigrations.commitVolumeWithCheckpoint({
       tabId: appTab.id,
-      expectedDataVersion: snap.dataVersion,
-      expectedVfsSeq: snap.vfsSeq,
+      sourceVolumeId: "migrate:quota-test",
+      expectedDataVersion: cloned.dataVersion,
+      expectedVfsSeq: cloned.vfsSeq,
       targetDataVersion: 2,
       label: "70 KiB migration",
-      migratedEntries: [
-        { path: "/data.bin", folder: false, bytes: v2Payload, version: 1, modified: Date.now() },
-      ],
     });
     expect(swapped.checkpoint.totalBytes).toBe(70 * 1024);
+
+    // Checkpoint volume is read-only.
+    await expect(
+      smallQuotaVfs.apply(
+        appTab.id,
+        [{ op: "write", ref: "/bad.bin", bytes: new Uint8Array([1]) }],
+        "person",
+        checkpointVolumeId(swapped.checkpoint.id),
+      ),
+    ).rejects.toThrow(/read-only/i);
 
     // 3. Subsequent live write of 20 KiB MUST succeed (90 KiB live <= 100 KiB quota) even though
     //    total app_vfs_contents (including checkpoint-only) is 160 KiB!
@@ -1876,7 +1889,7 @@ test("getStatus is strictly read-only, code commits record matched code atomical
       workspace,
       agentTurns,
       executor: {
-        run: async (req) => ({ ok: true, entries: [...req.entries] }),
+        run: async () => ({ ok: true }),
         close: () => {},
       },
     });
@@ -2200,15 +2213,15 @@ test("restoreCheckpoint and revertToMatchedCode trim canvas_history to MAX_HISTO
     );
     expect(bumpRes.ok).toBe(true);
 
-    // Create a paired v1 checkpoint via atomicSwapWithCheckpoint (live data -> v2).
-    const snap = await store.appMigrations.exportLiveVfsSnapshot(appTab.id);
-    const swapped = await store.appMigrations.atomicSwapWithCheckpoint({
+    // Create a paired v1 checkpoint via commitVolumeWithCheckpoint (live data -> v2).
+    const cloned = await store.appMigrations.cloneLiveToVolume(appTab.id, "migrate:trim-test");
+    const swapped = await store.appMigrations.commitVolumeWithCheckpoint({
       tabId: appTab.id,
-      expectedDataVersion: snap.dataVersion,
-      expectedVfsSeq: snap.vfsSeq,
+      sourceVolumeId: "migrate:trim-test",
+      expectedDataVersion: cloned.dataVersion,
+      expectedVfsSeq: cloned.vfsSeq,
       targetDataVersion: 2,
       label: "Before v2",
-      migratedEntries: snap.entries,
     });
 
     const fillHistoryToLimit = () => {
@@ -2368,7 +2381,7 @@ test("Paused-app VFS truth table across app frame, built-in chat (live vs stagin
       workspace,
       agentTurns,
       executor: {
-        run: async (req) => ({ ok: true, entries: [...req.entries] }),
+        run: async () => ({ ok: true }),
         close: () => {},
       },
     });
@@ -2576,6 +2589,586 @@ test("Paused-app VFS truth table across app frame, built-in chat (live vs stagin
     migrations?.dispose();
     capabilities?.dispose();
     if (server) await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("SQLite v25 -> v26 migration preserves live VFS/revisions, migrates app_checkpoint_entries to checkpoint volumes, and drops app_checkpoint_entries", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scope-vfs-v25-to-v26-"));
+  let store = await ArtifactStore.open(dir);
+  try {
+    const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "V25 Upgrade App" });
+    const dbPath = store.filename;
+    const seedRes = await store.canvases.change(
+      {
+        tabId: appTab.id,
+        requestId: "v25-seed-code",
+        target: { card: APP_CARD_ID },
+        base: 0,
+        label: "Seed v1 code",
+        ops: [
+          {
+            op: "put",
+            id: "$m",
+            value: { type: "meta", api: 1, dataVersion: 1, capabilities: ["vfs"] },
+          },
+          {
+            op: "put",
+            id: "$s",
+            value: { type: "screen", name: "home", order: "a", html: "<h1>v1-restored</h1>" },
+          },
+        ],
+      },
+      "person",
+    );
+    expect(seedRes.ok).toBe(true);
+    const v1Card = await store.canvases.card(appTab.id, APP_CARD_ID);
+    await store.close();
+
+    // Construct an authentic v25 database state (pre-volume app_vfs_state/entries + app_checkpoint_entries).
+    const now = Date.now();
+    const raw = new DatabaseSync(dbPath);
+    try {
+      raw.exec("PRAGMA foreign_keys = OFF");
+      raw.exec("BEGIN");
+      raw.exec("DROP TABLE app_vfs_entries");
+      raw.exec("DROP TABLE app_vfs_volumes");
+      raw.exec("DROP TABLE app_vfs_state");
+      raw.exec(`
+        CREATE TABLE app_vfs_state (
+          tab_id TEXT PRIMARY KEY REFERENCES live_tabs(id) ON DELETE CASCADE,
+          next_entry_id INTEGER NOT NULL DEFAULT 1 CHECK (next_entry_id >= 1),
+          next_content_id INTEGER NOT NULL DEFAULT 1 CHECK (next_content_id >= 1),
+          next_revision_id INTEGER NOT NULL DEFAULT 1 CHECK (next_revision_id >= 1),
+          seq INTEGER NOT NULL DEFAULT 0 CHECK (seq >= 0)
+        ) STRICT;
+
+        CREATE TABLE app_vfs_entries (
+          tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE,
+          id INTEGER NOT NULL CHECK (id >= 1),
+          parent INTEGER,
+          name TEXT NOT NULL,
+          folder INTEGER NOT NULL CHECK (folder IN (0, 1)),
+          content_id INTEGER,
+          size INTEGER NOT NULL DEFAULT 0 CHECK (size >= 0),
+          version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+          modified INTEGER NOT NULL,
+          deleted INTEGER,
+          PRIMARY KEY (tab_id, id),
+          FOREIGN KEY (tab_id, parent) REFERENCES app_vfs_entries(tab_id, id) ON DELETE CASCADE,
+          FOREIGN KEY (tab_id, content_id) REFERENCES app_vfs_contents(tab_id, id) ON DELETE CASCADE
+        ) STRICT;
+
+        CREATE TABLE app_checkpoint_entries (
+          checkpoint_id INTEGER NOT NULL REFERENCES app_checkpoints(id) ON DELETE CASCADE,
+          tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE,
+          entry_id INTEGER NOT NULL CHECK (entry_id >= 1),
+          parent INTEGER,
+          name TEXT NOT NULL,
+          path TEXT NOT NULL,
+          folder INTEGER NOT NULL CHECK (folder IN (0, 1)),
+          content_id INTEGER,
+          size INTEGER NOT NULL DEFAULT 0 CHECK (size >= 0),
+          version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+          modified INTEGER NOT NULL,
+          PRIMARY KEY (checkpoint_id, entry_id),
+          FOREIGN KEY (tab_id, content_id) REFERENCES app_vfs_contents(tab_id, id) ON DELETE CASCADE
+        ) STRICT;
+      `);
+
+      // Content 1: live file, Content 2: checkpoint-only file, Content 3: soft-deleted file.
+      const c1 = encoder.encode("live-moved-payload");
+      const c2 = encoder.encode("checkpoint-v1-payload");
+      const c3 = encoder.encode("recently-deleted-payload");
+      raw.prepare("INSERT INTO app_vfs_state VALUES (?, 10, 4, 3, 7)").run(appTab.id);
+      for (const [id, bytes, sha] of [
+        [1, c1, "1111111111111111111111111111111111111111111111111111111111111111"],
+        [2, c2, "2222222222222222222222222222222222222222222222222222222222222222"],
+        [3, c3, "3333333333333333333333333333333333333333333333333333333333333333"],
+      ] as const) {
+        raw
+          .prepare("INSERT INTO app_vfs_contents(tab_id, id, size, sha256) VALUES (?, ?, ?, ?)")
+          .run(appTab.id, id, bytes.byteLength, sha);
+        raw
+          .prepare("INSERT INTO app_vfs_chunks(tab_id, content_id, idx, data) VALUES (?, ?, 0, ?)")
+          .run(appTab.id, id, bytes);
+      }
+
+      // Live entries including a moved child (id=2) whose parent folder has higher id=5!
+      raw
+        .prepare("INSERT INTO app_vfs_entries VALUES (?, 5, NULL, 'docs', 1, NULL, 0, 0, ?, NULL)")
+        .run(appTab.id, now);
+      raw
+        .prepare("INSERT INTO app_vfs_entries VALUES (?, 2, 5, 'moved.txt', 0, 1, ?, 2, ?, NULL)")
+        .run(appTab.id, c1.byteLength, now);
+      // Soft-deleted file with its delete revision (id=2).
+      raw
+        .prepare(
+          "INSERT INTO app_vfs_revisions VALUES (?, 1, 2, 'person', 'create', '/docs/moved.txt', NULL, 1, NULL, ?)",
+        )
+        .run(appTab.id, now);
+      raw
+        .prepare(
+          "INSERT INTO app_vfs_revisions VALUES (?, 2, 6, 'person', 'delete', '/trash-me.txt', NULL, 3, NULL, ?)",
+        )
+        .run(appTab.id, now);
+      raw
+        .prepare(
+          "INSERT INTO app_vfs_entries VALUES (?, 6, NULL, 'trash-me.txt', 0, 3, ?, 1, ?, 2)",
+        )
+        .run(appTab.id, c3.byteLength, now);
+
+      // Existing v24/v25 checkpoint pointing at content 2 inside a folder.
+      const cpRow = raw
+        .prepare(
+          `INSERT INTO app_checkpoints(tab_id, label, code_version, data_version, code_content, vfs_snapshot, created_at)
+           VALUES (?, 'V25 Checkpoint', 1, 1, ?, ?, ?) RETURNING id`,
+        )
+        .get(
+          appTab.id,
+          JSON.stringify(v1Card!.content),
+          JSON.stringify({ fileCount: 1, totalBytes: c2.byteLength, entries: [] }),
+          now,
+        ) as { id: number };
+      raw
+        .prepare(
+          "INSERT INTO app_checkpoint_entries VALUES (?, ?, 1, NULL, 'old', '/old', 1, NULL, 0, 0, ?)",
+        )
+        .run(cpRow.id, appTab.id, now);
+      raw
+        .prepare(
+          "INSERT INTO app_checkpoint_entries VALUES (?, ?, 2, 1, 'saved.txt', '/old/saved.txt', 0, 2, ?, 1, ?)",
+        )
+        .run(cpRow.id, appTab.id, c2.byteLength, now);
+
+      raw.exec("PRAGMA user_version = 25");
+      raw.exec("COMMIT");
+      raw.exec("PRAGMA foreign_keys = ON");
+      expect(raw.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      raw.close();
+    }
+
+    // Reopen triggers idempotent v25 -> v26 upgrade.
+    store = await ArtifactStore.open(dir);
+    const verify = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(26);
+      expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+      const tables = verify
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .all()
+        .map((r) => r.name);
+      expect(tables).toContain("app_vfs_volumes");
+      expect(tables).not.toContain("app_checkpoint_entries");
+    } finally {
+      verify.close();
+    }
+
+    // Live entries (including moved child with id < parent.id), seq, and soft deletes survived!
+    const snap = await store.appVfs.snapshot(appTab.id);
+    expect(snap.seq).toBe(7);
+    expect(snap.entries.map((e) => e.path)).toEqual(["/docs", "/docs/moved.txt"]);
+    expect(decoder.decode((await store.appVfs.read(appTab.id, "/docs/moved.txt")).bytes)).toBe(
+      "live-moved-payload",
+    );
+    const deletes = await store.appVfs.recentDeletes(appTab.id);
+    expect(deletes.map((d) => d.path)).toEqual(["/trash-me.txt"]);
+
+    // Migrated checkpoint volume exists and restores cleanly!
+    const checkpoints = await store.appMigrations.listCheckpoints(appTab.id);
+    expect(checkpoints).toHaveLength(1);
+    const cpId = checkpoints[0]!.id;
+    const restored = await store.appMigrations.restoreCheckpoint({
+      tabId: appTab.id,
+      checkpointId: cpId,
+    });
+    expect(restored.ok).toBe(true);
+    expect(decoder.decode((await store.appVfs.read(appTab.id, "/old/saved.txt")).bytes)).toBe(
+      "checkpoint-v1-payload",
+    );
+
+    // Reopen a second time to verify v26 upgrade is strictly idempotent.
+    await store.close();
+    store = await ArtifactStore.open(dir);
+    expect(decoder.decode((await store.appVfs.read(appTab.id, "/old/saved.txt")).bytes)).toBe(
+      "checkpoint-v1-payload",
+    );
+  } finally {
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Persistent SQLite staging survives restart, computes fast diff, isolates quota, and GCs on discard", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scope-staging-persist-"));
+  let store = await ArtifactStore.open(dir);
+  let migrations: AppMigrationService | null = null;
+  try {
+    const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "Persistent Staging App" });
+    await store.appCapabilities.setGrant({ tabId: appTab.id, capability: "vfs", enabled: true });
+    await store.canvases.change(
+      {
+        tabId: appTab.id,
+        requestId: "staging-persist-v1",
+        target: { card: APP_CARD_ID },
+        base: 0,
+        label: "Seed v1",
+        ops: [
+          {
+            op: "put",
+            id: "$m",
+            value: { type: "meta", api: 1, dataVersion: 1, capabilities: ["vfs"] },
+          },
+          {
+            op: "put",
+            id: "$s",
+            value: { type: "screen", name: "home", order: "a", html: "<h1>v1</h1>" },
+          },
+        ],
+      },
+      "person",
+    );
+    const unchangedPayload = new Uint8Array(64 * 1024).fill(7);
+    await store.appVfs.apply(
+      appTab.id,
+      [
+        { op: "write", ref: "/unchanged.bin", bytes: unchangedPayload, parents: true },
+        { op: "write", ref: "/notes.txt", bytes: encoder.encode("live-v1") },
+        { op: "write", ref: "/obsolete.txt", bytes: encoder.encode("remove-me") },
+      ],
+      "person",
+    );
+
+    const makeWorkspace = () => async () => ({
+      version: 3 as const,
+      groups: [{ id: GROUP_ID, owner: { kind: "workspace" as const, id: GROUP_ID } }],
+      tabs: [appTab],
+      selected: appTab.id,
+    });
+
+    const createService = (currentStore: ArtifactStore) =>
+      new AppMigrationService({
+        artifacts: currentStore,
+        workspace: makeWorkspace(),
+        executor: { run: async () => ({ ok: true }), close: () => {} },
+      });
+
+    migrations = createService(store);
+    const started = await migrations.startStagingCopy(appTab.id);
+    expect(started.ok).toBe(true);
+
+    // Edit staging via agent vfs_* tools: modify /notes.txt, add /staged-big.bin, delete /obsolete.txt.
+    const stagingUniquePayload = new Uint8Array(48 * 1024).fill(9);
+    const turn1 = "turn-before-restart";
+    migrations.setAgentTurn({ tabId: appTab.id, active: true, causeId: turn1 });
+    const tools1 = buildAppVfsAgentTools({
+      artifacts: store,
+      tabId: appTab.id,
+      harness: "claude",
+      getTurnId: () => turn1,
+      resolveVfsBackend: (id, tId) => migrations!.resolveAgentVfsBackend(id, tId),
+    });
+    expect(
+      (
+        await tools1
+          .find((t) => t.name === "vfs_write")!
+          .call({ path: "/notes.txt", content: "staged-v2" })
+      ).ok,
+    ).toBe(true);
+    expect(
+      (await tools1.find((t) => t.name === "vfs_delete")!.call({ path: "/obsolete.txt" })).ok,
+    ).toBe(true);
+    migrations.setAgentTurn({ tabId: appTab.id, active: false });
+
+    // Also write a binary blob directly to the staging volume.
+    await store.appVfs.apply(
+      appTab.id,
+      [{ op: "write", ref: "/staged-big.bin", bytes: stagingUniquePayload, parents: true }],
+      "person",
+      STAGING_VOLUME_ID,
+    );
+
+    // Non-live staging volume deletes directly without creating revision rows or soft-deletes.
+    expect(await store.appVfs.recentDeletes(appTab.id, STAGING_VOLUME_ID)).toEqual([]);
+    const stagingDeleteRevs = queryDbFile<{ n: number }>(
+      store.filename,
+      "SELECT count(*) AS n FROM app_vfs_revisions WHERE tab_id = ? AND path = '/obsolete.txt' AND action = 'delete'",
+      appTab.id,
+    )[0]!.n;
+    expect(stagingDeleteRevs).toBe(0);
+
+    // Simulate full desktop restart: dispose service, close SQLite, reopen fresh store + service!
+    migrations.dispose();
+    migrations = null;
+    await store.close();
+    store = await ArtifactStore.open(dir);
+    migrations = createService(store);
+
+    // getStatus() reads persisted staging cleanly without writing to DB.
+    const statusAfterRestart = await migrations.getStatus(appTab.id);
+    expect(statusAfterRestart.staging).not.toBeNull();
+    expect(statusAfterRestart.staging?.diff.added.map((e) => e.path)).toEqual(["/staged-big.bin"]);
+    expect(statusAfterRestart.staging?.diff.modified.map((e) => e.path)).toEqual(["/notes.txt"]);
+    expect(statusAfterRestart.staging?.diff.deleted.map((e) => e.path)).toEqual(["/obsolete.txt"]);
+    expect(statusAfterRestart.staging?.diff.unchangedCount).toBe(1);
+
+    // stagingRead reads persisted staged files directly from SQLite.
+    const readStaged = await migrations.stagingRead(appTab.id, "/notes.txt");
+    expect(readStaged.ok).toBe(true);
+    if (readStaged.ok) {
+      expect(decoder.decode(readStaged.result.bytes)).toBe("staged-v2");
+    }
+
+    // New agent turn immediately after restart binds to the persisted staging volume!
+    const turn2 = "turn-after-restart";
+    migrations.setAgentTurn({ tabId: appTab.id, active: true, causeId: turn2 });
+    const tools2 = buildAppVfsAgentTools({
+      artifacts: store,
+      tabId: appTab.id,
+      harness: "claude",
+      getTurnId: () => turn2,
+      resolveVfsBackend: (id, tId) => migrations!.resolveAgentVfsBackend(id, tId),
+    });
+    const writeAfterRestart = await tools2
+      .find((t) => t.name === "vfs_write")!
+      .call({ path: "/after-restart.txt", content: "still-staging" });
+    expect(writeAfterRestart.ok).toBe(true);
+    migrations.setAgentTurn({ tabId: appTab.id, active: false });
+
+    // Live VFS is still completely untouched.
+    expect(decoder.decode((await store.appVfs.read(appTab.id, "/notes.txt")).bytes)).toBe(
+      "live-v1",
+    );
+    await expect(store.appVfs.stat(appTab.id, "/after-restart.txt")).rejects.toThrow();
+
+    // Discarding staging removes 'staging' volume and GCs staging-only chunks while keeping live chunks!
+    const countBigBlob = (size: number) =>
+      queryDbFile<{ n: number }>(
+        store.filename,
+        "SELECT count(*) AS n FROM app_vfs_contents WHERE tab_id = ? AND size = ?",
+        appTab.id,
+        size,
+      )[0]!.n;
+    expect(countBigBlob(stagingUniquePayload.byteLength)).toBe(1);
+    expect(countBigBlob(unchangedPayload.byteLength)).toBe(1);
+
+    const discarded = await migrations.discardStagingCopy(appTab.id);
+    expect(discarded.ok).toBe(true);
+    if (discarded.ok) expect(discarded.status.staging).toBeNull();
+    expect(countBigBlob(stagingUniquePayload.byteLength)).toBe(0);
+    expect(countBigBlob(unchangedPayload.byteLength)).toBe(1);
+  } finally {
+    migrations?.dispose();
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Deterministic migration isolates smoke:<runId> writes, cleans up failed migrate:<runId>, and startup removes orphaned volumes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scope-migrate-smoke-orphan-"));
+  let store = await ArtifactStore.open(dir);
+  let migrations: AppMigrationService | null = null;
+  try {
+    const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "Smoke & Orphan App" });
+    await store.appCapabilities.setGrant({ tabId: appTab.id, capability: "vfs", enabled: true });
+    await store.canvases.change(
+      {
+        tabId: appTab.id,
+        requestId: "smoke-seed-v1",
+        target: { card: APP_CARD_ID },
+        base: 0,
+        label: "Seed v1",
+        ops: [
+          {
+            op: "put",
+            id: "$m",
+            value: { type: "meta", api: 1, dataVersion: 1, capabilities: ["vfs"] },
+          },
+          {
+            op: "put",
+            id: "$s",
+            value: { type: "screen", name: "home", order: "a", html: "<h1>v1</h1>" },
+          },
+        ],
+      },
+      "person",
+    );
+    const v1Card = await store.canvases.card(appTab.id, APP_CARD_ID);
+    const metaId = Object.keys(v1Card!.content).find((k) => v1Card!.content[k]!.type === "meta")!;
+    await store.appVfs.apply(
+      appTab.id,
+      [{ op: "write", ref: "/data.json", bytes: encoder.encode('{"v":1}'), parents: true }],
+      "person",
+    );
+    await store.canvases.change(
+      {
+        tabId: appTab.id,
+        requestId: "smoke-bump-v2",
+        target: { card: APP_CARD_ID },
+        base: v1Card!.version,
+        label: "Bump v2",
+        ops: [
+          { op: "set", id: metaId, fields: { dataVersion: 2 } },
+          {
+            op: "put",
+            id: "$mig2",
+            value: {
+              type: "migration",
+              targetVersion: 2,
+              js: "export async function migrate() {}",
+            },
+          },
+        ],
+      },
+      "person",
+    );
+
+    const workspace = async () => ({
+      version: 3 as const,
+      groups: [{ id: GROUP_ID, owner: { kind: "workspace" as const, id: GROUP_ID } }],
+      tabs: [appTab],
+      selected: appTab.id,
+    });
+
+    let hook!: (req: MigrationRunRequest) => Promise<MigrationRunOutcome>;
+    migrations = new AppMigrationService({
+      artifacts: store,
+      workspace,
+      executor: {
+        run: (req) => hook(req),
+        close: () => {},
+      },
+    });
+
+    // 1. Failing migration step deletes migrate:<runId> and GCs blobs written before failure.
+    const failedBlob = new Uint8Array(32 * 1024).fill(5);
+    hook = async (req) => {
+      await req.callVfs(req.migrateVolumeId, "write", {
+        ref: "/partial-fail.bin",
+        bytes: failedBlob,
+        parents: true,
+      });
+      return {
+        ok: false,
+        phase: "migrate",
+        failedStep: 2,
+        error: "Synthetic step failure",
+      };
+    };
+    const failedRun = await migrations.runMigration(appTab.id, { dryRun: false });
+    expect(failedRun.ok).toBe(false);
+    expect(
+      queryDbFile<{ volume_id: string }>(
+        store.filename,
+        "SELECT volume_id FROM app_vfs_volumes WHERE tab_id = ? AND (volume_id LIKE 'migrate:%' OR volume_id LIKE 'smoke:%')",
+        appTab.id,
+      ),
+    ).toEqual([]);
+    expect(
+      queryDbFile<{ n: number }>(
+        store.filename,
+        "SELECT count(*) AS n FROM app_vfs_contents WHERE tab_id = ? AND size = ?",
+        appTab.id,
+        failedBlob.byteLength,
+      )[0]!.n,
+    ).toBe(0);
+
+    // 2. Successful migration with smoke-boot: writes during smoke-boot hit smoke:<runId> and NEVER leak into live!
+    const smokeLeakBlob = new Uint8Array(40 * 1024).fill(8);
+    hook = async (req) => {
+      await req.callVfs(req.migrateVolumeId, "write", {
+        ref: "/data.json",
+        bytes: encoder.encode('{"v":2}'),
+        parents: true,
+      });
+      await req.prepareSmokeVolume?.();
+      try {
+        // Smoke-boot sees migrated v2 data and writes a throwaway file into smoke:<runId>.
+        const seen = (await req.callVfs(req.smokeVolumeId!, "read", {
+          ref: "/data.json",
+        })) as { bytes: Uint8Array };
+        expect(decoder.decode(seen.bytes)).toBe('{"v":2}');
+        await req.callVfs(req.smokeVolumeId!, "write", {
+          ref: "/smoke-only-leak.bin",
+          bytes: smokeLeakBlob,
+          parents: true,
+        });
+      } finally {
+        await req.cleanupSmokeVolume?.();
+      }
+      return { ok: true };
+    };
+    const appliedRun = await migrations.runMigration(appTab.id, { dryRun: false });
+    expect(appliedRun.ok).toBe(true);
+    expect(decoder.decode((await store.appVfs.read(appTab.id, "/data.json")).bytes)).toBe(
+      '{"v":2}',
+    );
+    await expect(store.appVfs.stat(appTab.id, "/smoke-only-leak.bin")).rejects.toThrow();
+    expect(
+      queryDbFile<{ n: number }>(
+        store.filename,
+        "SELECT count(*) AS n FROM app_vfs_contents WHERE tab_id = ? AND size = ?",
+        appTab.id,
+        smokeLeakBlob.byteLength,
+      )[0]!.n,
+    ).toBe(0);
+    expect(
+      queryDbFile<{ volume_id: string }>(
+        store.filename,
+        "SELECT volume_id FROM app_vfs_volumes WHERE tab_id = ? AND (volume_id LIKE 'migrate:%' OR volume_id LIKE 'smoke:%')",
+        appTab.id,
+      ),
+    ).toEqual([]);
+
+    // 3. Startup orphan cleanup removes crashed migrate:* and smoke:* volumes + GCs their blobs,
+    //    while preserving live, checkpoint:*, and staging volumes!
+    await migrations.startStagingCopy(appTab.id);
+    const orphanBlobA = new Uint8Array(24 * 1024).fill(11);
+    const orphanBlobB = new Uint8Array(28 * 1024).fill(12);
+    await store.appVfs.cloneVolume(appTab.id, "live", "migrate:crashed-run");
+    await store.appVfs.apply(
+      appTab.id,
+      [{ op: "write", ref: "/orphan-a.bin", bytes: orphanBlobA, parents: true }],
+      "person",
+      "migrate:crashed-run",
+    );
+    await store.appVfs.cloneVolume(appTab.id, "live", "smoke:crashed-run");
+    await store.appVfs.apply(
+      appTab.id,
+      [{ op: "write", ref: "/orphan-b.bin", bytes: orphanBlobB, parents: true }],
+      "person",
+      "smoke:crashed-run",
+    );
+
+    migrations.dispose();
+    migrations = null;
+    await store.close();
+
+    // Reopen triggers startup orphan cleanup!
+    store = await ArtifactStore.open(dir);
+    const remainingVolumes = queryDbFile<{ volume_id: string }>(
+      store.filename,
+      "SELECT volume_id FROM app_vfs_volumes WHERE tab_id = ? ORDER BY volume_id",
+      appTab.id,
+    ).map((r) => r.volume_id);
+    expect(remainingVolumes.some((v) => v.startsWith("migrate:"))).toBe(false);
+    expect(remainingVolumes.some((v) => v.startsWith("smoke:"))).toBe(false);
+    expect(remainingVolumes).toContain("live");
+    expect(remainingVolumes).toContain("staging");
+    expect(remainingVolumes.some((v) => v.startsWith("checkpoint:"))).toBe(true);
+    expect(
+      queryDbFile<{ n: number }>(
+        store.filename,
+        "SELECT count(*) AS n FROM app_vfs_contents WHERE tab_id = ? AND size IN (?, ?)",
+        appTab.id,
+        orphanBlobA.byteLength,
+        orphanBlobB.byteLength,
+      )[0]!.n,
+    ).toBe(0);
+  } finally {
+    migrations?.dispose();
+    await store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

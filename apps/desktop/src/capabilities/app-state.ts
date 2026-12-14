@@ -41,7 +41,7 @@ export type AppCompatibility = {
 export type ActiveAppAgentTurn = {
   readonly causeId: string | null;
   readonly actor: string;
-  readonly boundStagingId: string | null;
+  readonly boundStagingId: Promise<string | null>;
 };
 
 /** Decodes an app tab's saved state, returning null for non-app or malformed tabs. */
@@ -155,9 +155,12 @@ export async function checkAppVfsPauseReason(
 export class AppAgentTurnTracker {
   private readonly turns = new Map<string, ActiveAppAgentTurn>();
   private readonly endListeners = new Set<(tabId: string) => void>();
-  private stagingIdResolver: ((tabId: string) => string | null) | null = null;
+  private stagingIdResolver: ((tabId: string) => string | null | Promise<string | null>) | null =
+    null;
 
-  setStagingIdResolver(resolver: ((tabId: string) => string | null) | null): void {
+  setStagingIdResolver(
+    resolver: ((tabId: string) => string | null | Promise<string | null>) | null,
+  ): void {
     this.stagingIdResolver = resolver;
   }
 
@@ -170,10 +173,13 @@ export class AppAgentTurnTracker {
 
   set(input: AppAgentTurnUpdate): void {
     if (input.active) {
+      const boundStagingId = this.stagingIdResolver
+        ? Promise.resolve(this.stagingIdResolver(input.tabId)).catch(() => null)
+        : Promise.resolve(null);
       this.turns.set(input.tabId, {
         causeId: input.causeId ?? null,
         actor: input.actor ?? "agent:chat",
-        boundStagingId: this.stagingIdResolver?.(input.tabId) ?? null,
+        boundStagingId,
       });
       return;
     }
