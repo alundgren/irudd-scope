@@ -156,11 +156,15 @@ export function useChatImages(items: readonly ChatItem[]) {
   const [failed, setFailed] = useState<Record<string, true>>({});
   const cacheRef = useRef<Map<string, string>>(new Map());
   const inflightRef = useRef<Set<string>>(new Set());
+  const activeIdsRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     const cache = cacheRef.current;
     const inflight = inflightRef.current;
     return () => {
+      mountedRef.current = false;
       for (const url of cache.values()) URL.revokeObjectURL(url);
       cache.clear();
       inflight.clear();
@@ -168,8 +172,8 @@ export function useChatImages(items: readonly ChatItem[]) {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
     const activeIds = collectReferencedImageIds(items);
+    activeIdsRef.current = activeIds;
     const cache = cacheRef.current;
     const removedIds: string[] = [];
     for (const [id, url] of cache) {
@@ -185,6 +189,17 @@ export function useChatImages(items: readonly ChatItem[]) {
         for (const id of removedIds) delete next[id];
         return next;
       });
+      setFailed((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const id of removedIds) {
+          if (id in next) {
+            delete next[id];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
     }
     if (typeof window.scopeChat?.image !== "function") return;
     for (const id of activeIds) {
@@ -194,7 +209,7 @@ export function useChatImages(items: readonly ChatItem[]) {
         .image({ id })
         .then((data) => {
           inflightRef.current.delete(id);
-          if (cancelled) return;
+          if (!mountedRef.current || !activeIdsRef.current.has(id)) return;
           if (!data) {
             setFailed((prev) => (prev[id] ? prev : { ...prev, [id]: true }));
             return;
@@ -206,14 +221,11 @@ export function useChatImages(items: readonly ChatItem[]) {
         })
         .catch(() => {
           inflightRef.current.delete(id);
-          if (!cancelled) {
+          if (mountedRef.current && activeIdsRef.current.has(id)) {
             setFailed((prev) => (prev[id] ? prev : { ...prev, [id]: true }));
           }
         });
     }
-    return () => {
-      cancelled = true;
-    };
   }, [items]);
 
   return { urls, failed };

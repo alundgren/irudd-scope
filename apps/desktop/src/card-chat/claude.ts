@@ -93,7 +93,7 @@ export function buildClaudeUserMessage(
       data: Buffer.from(image.bytes).toString("base64"),
     },
   }));
-  if (text) {
+  if (text.trim()) {
     content.push({ type: "text" as const, text });
   }
   return {

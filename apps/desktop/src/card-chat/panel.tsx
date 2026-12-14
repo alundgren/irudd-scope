@@ -199,9 +199,11 @@ function ChatComposer({
   const [draft, setDraft] = useState("");
   const [pendingImages, setPendingImages] = useState<PendingChatImage[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [sending, setSending] = useState(false);
   const pendingRef = useRef<PendingChatImage[]>([]);
   const urlsRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
+  const attachQueueRef = useRef<Promise<void>>(Promise.resolve());
   const nextImageKeyRef = useRef(0);
   const dragDepthRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -240,48 +242,59 @@ function ChatComposer({
 
   const ready = Boolean(state.target && state.harness && !state.blocked);
 
-  const attachFiles = async (files: readonly File[]) => {
+  const attachFiles = (files: readonly File[]) => {
     if (!ready || files.length === 0) return;
-    const { additions, error } = await preparePendingImages(
-      files,
-      pendingRef.current,
-      () => `pending-${++nextImageKeyRef.current}`,
-      () => mountedRef.current,
-    );
-    if (!mountedRef.current) {
-      for (const item of additions) URL.revokeObjectURL(item.previewUrl);
-      return;
-    }
-    if (additions.length > 0) {
-      for (const item of additions) urlsRef.current.add(item.previewUrl);
-      setPendingImages((current) => [...current, ...additions]);
-    }
-    onError(error);
+    attachQueueRef.current = attachQueueRef.current
+      .then(async () => {
+        if (!mountedRef.current) return;
+        const { additions, error } = await preparePendingImages(
+          files,
+          pendingRef.current,
+          () => `pending-${++nextImageKeyRef.current}`,
+          () => mountedRef.current,
+        );
+        if (!mountedRef.current) {
+          for (const item of additions) URL.revokeObjectURL(item.previewUrl);
+          return;
+        }
+        if (additions.length > 0) {
+          for (const item of additions) urlsRef.current.add(item.previewUrl);
+          const next = [...pendingRef.current, ...additions];
+          pendingRef.current = next;
+          setPendingImages(next);
+        }
+        onError(error);
+      })
+      .catch(() => {});
   };
 
   const removePending = (key: string) => {
-    setPendingImages((current) => {
-      const target = current.find((entry) => entry.key === key);
-      if (target) {
-        URL.revokeObjectURL(target.previewUrl);
-        urlsRef.current.delete(target.previewUrl);
-      }
-      return current.filter((entry) => entry.key !== key);
-    });
+    const current = pendingRef.current;
+    const target = current.find((entry) => entry.key === key);
+    if (target) {
+      URL.revokeObjectURL(target.previewUrl);
+      urlsRef.current.delete(target.previewUrl);
+    }
+    const next = current.filter((entry) => entry.key !== key);
+    pendingRef.current = next;
+    setPendingImages(next);
     onError(undefined);
   };
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    // Rich copies (e.g. spreadsheet cells or formatted documents) often include both text/plain
+    // and a bitmap preview on the clipboard; let normal text paste win when plain text is present.
+    if (event.clipboardData?.getData?.("text/plain")) return;
     const files = extractClipboardImageFiles(event.clipboardData);
     if (files.length === 0) return;
     event.preventDefault();
-    void attachFiles(files);
+    attachFiles(files);
   };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files ? Array.from(event.target.files) : [];
     event.target.value = "";
-    if (files.length > 0) void attachFiles(files);
+    if (files.length > 0) attachFiles(files);
   };
 
   const handleDragEnter = (event: DragEvent<HTMLFormElement>) => {
@@ -311,30 +324,42 @@ function ChatComposer({
     setDragging(false);
     if (!ready) return;
     const files = Array.from(event.dataTransfer.files);
-    if (files.length > 0) void attachFiles(files);
+    if (files.length > 0) attachFiles(files);
   };
 
   const canSend = Boolean(
-    ready && !state.running && (draft.trim().length > 0 || pendingImages.length > 0),
+    ready && !state.running && !sending && (draft.trim().length > 0 || pendingImages.length > 0),
   );
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const text = draft.trim();
     const queued = pendingRef.current;
-    if ((!text && queued.length === 0) || !state.harness || state.running) return;
+    if ((!text && queued.length === 0) || !state.harness || state.running || sending) return;
     const images: ChatImageUpload[] = queued.map(({ mediaType, bytes, name }) => ({
       mediaType,
       bytes,
       ...(name ? { name } : {}),
     }));
-    for (const item of queued) {
-      URL.revokeObjectURL(item.previewUrl);
-      urlsRef.current.delete(item.previewUrl);
-    }
-    setDraft("");
-    setPendingImages([]);
-    run(window.scopeChat.send(images.length > 0 ? { text, images } : { text }));
+    const sentKeys = new Set(queued.map((item) => item.key));
+    setSending(true);
+    const sendPromise = window.scopeChat
+      .send(images.length > 0 ? { text, images } : { text })
+      .then(() => {
+        if (!mountedRef.current) return;
+        for (const item of queued) {
+          URL.revokeObjectURL(item.previewUrl);
+          urlsRef.current.delete(item.previewUrl);
+        }
+        const remaining = pendingRef.current.filter((item) => !sentKeys.has(item.key));
+        pendingRef.current = remaining;
+        setPendingImages(remaining);
+        setDraft("");
+      })
+      .finally(() => {
+        if (mountedRef.current) setSending(false);
+      });
+    run(sendPromise);
   };
 
   return (

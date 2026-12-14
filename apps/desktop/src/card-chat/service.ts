@@ -370,24 +370,38 @@ export class CardChats {
     // A block is the old program's login; Settings may have chosen another program since.
     if (chat.blocked && !chat.session && chat.harness !== harnessId) delete chat.blocked;
     if (chat.blocked) throw new Error(chat.blocked);
+    if (uploads.length > 0) {
+      validateChatImages(uploads);
+    }
+    if (chat.saveTimer) {
+      clearTimeout(chat.saveTimer);
+      chat.saveTimer = undefined;
+    }
+    // Mark the chat busy before awaiting image persistence so a second send cannot race through
+    // and no delayed background save can prune newly inserted images before items references them.
+    chat.running = true;
     let imageRefs: ChatImageRef[] = [];
     let harnessImages: HarnessImage[] = [];
     if (uploads.length > 0) {
-      validateChatImages(uploads);
-      const stored = await this.saved.saveImages(target, uploads);
-      imageRefs = stored.map((image) => ({
-        id: image.id,
-        mediaType: image.mediaType,
-        width: image.width,
-        height: image.height,
-        ...(image.name ? { name: image.name } : {}),
-      }));
-      harnessImages = stored.map((image) => ({
-        id: image.id,
-        mediaType: image.mediaType,
-        bytes: image.bytes,
-        ...(image.name ? { name: image.name } : {}),
-      }));
+      try {
+        const stored = await this.saved.saveImages(target, uploads);
+        imageRefs = stored.map((image) => ({
+          id: image.id,
+          mediaType: image.mediaType,
+          width: image.width,
+          height: image.height,
+          ...(image.name ? { name: image.name } : {}),
+        }));
+        harnessImages = stored.map((image) => ({
+          id: image.id,
+          mediaType: image.mediaType,
+          bytes: image.bytes,
+          ...(image.name ? { name: image.name } : {}),
+        }));
+      } catch (error) {
+        chat.running = false;
+        throw error;
+      }
     }
     chat.harness = harnessId;
     this.push(chat, {
@@ -397,7 +411,6 @@ export class CardChats {
       text,
       ...(imageRefs.length > 0 ? { images: imageRefs } : {}),
     });
-    chat.running = true;
     chat.turn = this.nextId("turn");
     chat.changes = [];
     this.onTurnChange?.({

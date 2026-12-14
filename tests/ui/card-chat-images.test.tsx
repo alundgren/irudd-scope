@@ -27,7 +27,7 @@ function makeImageFile(
   return new File([bytes.slice()], name, { type });
 }
 
-function makePasteData(files: File[]): DataTransfer {
+function makePasteData(files: File[], plainText = ""): DataTransfer {
   const items = files.map((file) => ({
     kind: "file",
     type: file.type,
@@ -36,7 +36,8 @@ function makePasteData(files: File[]): DataTransfer {
   return {
     items: Object.assign(items, { item: (i: number) => items[i] ?? null }),
     files: Object.assign(files, { item: (i: number) => files[i] ?? null }),
-    types: ["Files"],
+    types: plainText ? ["text/plain", "Files"] : ["Files"],
+    getData: (type: string) => (type === "text/plain" ? plainText : ""),
   } as unknown as DataTransfer;
 }
 
@@ -153,7 +154,9 @@ describe("ChatPanel image paste, attachment, validation, and lightbox", () => {
     expect(firstPayload.images).toHaveLength(1);
     expect(firstPayload.images![0]!.mediaType).toBe("image/png");
     expect(Buffer.from(firstPayload.images![0]!.bytes).equals(PNG_BYTES)).toBe(true);
-    expect(revokedUrls).toContain("blob:chat-test-2");
+    await waitFor(() => {
+      expect(revokedUrls).toContain("blob:chat-test-2");
+    });
 
     // Plain text paste without images is not intercepted.
     const textPaste = new Event("paste", { bubbles: true, cancelable: true });
@@ -329,5 +332,110 @@ describe("ChatPanel image paste, attachment, validation, and lightbox", () => {
     expect(revokedUrls).toEqual(createdUrls);
 
     unmount();
+  });
+
+  test("lets plain-text paste win over companion bitmap, finishes in-flight image loads across updates, and preserves attachments on failed send", async () => {
+    const user = userEvent.setup();
+    const imgId = "00000000-0000-4000-8000-000000000077";
+    let resolveImage!: (value: { mediaType: "image/png"; bytes: Uint8Array } | null) => void;
+    imageMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveImage = resolve;
+        }),
+    );
+
+    const { unmount } = await mountPanel({
+      items: [
+        {
+          kind: "message",
+          id: "person-stream",
+          role: "person",
+          text: "Check layout",
+          images: [{ id: imgId, mediaType: "image/png", width: 1, height: 1, name: "stream.png" }],
+        },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(imageMock).toHaveBeenCalledWith({ id: imgId });
+    });
+
+    // Simulate streaming state updates arriving while the image fetch is still in flight.
+    act(() => {
+      stateListener?.({
+        target: { tabId: TAB_ID, cardId: CARD_ID },
+        harness: "claude",
+        running: true,
+        items: [
+          {
+            kind: "message",
+            id: "person-stream",
+            role: "person",
+            text: "Check layout",
+            images: [
+              { id: imgId, mediaType: "image/png", width: 1, height: 1, name: "stream.png" },
+            ],
+          },
+          { kind: "message", id: "agent-1", role: "agent", text: "Looking at it..." },
+        ],
+      });
+    });
+
+    // Resolving the original in-flight load must still populate the thumbnail (not stay stuck).
+    await act(async () => {
+      resolveImage({ mediaType: "image/png", bytes: PNG_BYTES });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "View stream.png" })).toBeTruthy();
+    });
+
+    // Clear running state so composer is enabled.
+    act(() => {
+      stateListener?.({
+        target: { tabId: TAB_ID, cardId: CARD_ID },
+        harness: "claude",
+        running: false,
+        items: [],
+      });
+    });
+
+    const textbox = screen.getByRole("textbox", { name: "Message" });
+
+    // Clipboard with both text/plain and a bitmap (e.g. Excel/Word) must NOT block text paste or attach the bitmap.
+    const richPaste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(richPaste, "clipboardData", {
+      value: makePasteData([makeImageFile(PNG_BYTES, "cells.png")], "A1\tB1"),
+    });
+    act(() => {
+      textbox.dispatchEvent(richPaste);
+    });
+    expect(richPaste.defaultPrevented).toBe(false);
+    expect(screen.queryByAltText("cells.png")).toBeNull();
+
+    // Failed send must keep draft text and pending attachments intact.
+    const pasteEvent = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, "clipboardData", {
+      value: makePasteData([makeImageFile(PNG_BYTES, "keep.png")]),
+    });
+    act(() => {
+      textbox.dispatchEvent(pasteEvent);
+    });
+    await waitFor(() => {
+      expect(screen.getByAltText("keep.png")).toBeTruthy();
+    });
+    await user.type(textbox, "Keep me on error");
+    sendMock.mockRejectedValueOnce(new Error("Temporary failure"));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("Temporary failure");
+    });
+    expect((textbox as HTMLTextAreaElement).value).toBe("Keep me on error");
+    expect(screen.getByAltText("keep.png")).toBeTruthy();
+
+    unmount();
+    expect(new Set(revokedUrls)).toEqual(new Set(createdUrls));
   });
 });
