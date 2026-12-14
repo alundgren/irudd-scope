@@ -1,8 +1,7 @@
 # Desktop ownership
 
 Electron main owns artifact storage, desktop preferences, credentials, the
-publishing API, and provider calls. Read [architecture](../../docs/architecture.md)
-before changing these responsibilities.
+publishing API, and provider calls.
 
 - `src/main.ts` owns startup, the window, and shutdown after pending saves finish.
 - `src/library/` owns `scope.db`, HTTP publication, discovery, and library updates.

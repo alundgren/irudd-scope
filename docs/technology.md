@@ -23,6 +23,6 @@ tree. Runtime and package manager versions belong in [package.json](../package.j
 | Generation    | OpenRouter HTTP calls from main for voice generation, using the model in [voice settings](../apps/desktop/src/voice/openrouter.ts).                   | Calls need a configured key and network access.                                                                                                                        |
 | Validation    | Vite+'s Vitest (`ui` jsdom with `@testing-library/react` and `@ui-sdk/core/testing`, plus `standard` Node/Electron Playwright).                       | Linux needs Electron's shared libraries and a display or Xvfb. Synthetic responses do not establish live provider or native Keychain behavior.                         |
 
-See [architecture](architecture.md) for ownership and [development](development.md)
-for commands. Installed apps build their updates locally. Development launches
-run from a checkout; there is no GitHub release build workflow.
+See [development](development.md) for commands. Installed apps build their
+updates locally. Development launches run from a checkout; there is no GitHub
+release build workflow.
