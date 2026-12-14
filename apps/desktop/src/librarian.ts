@@ -17,11 +17,7 @@ import {
 import { MemoryCommands } from "@irudd-scope/memory-sync/commands";
 import type { DesktopStore } from "./desktop-store.ts";
 import type { MemoryService } from "./memory.ts";
-import {
-  MemoryConcept,
-  type MemoryChanges,
-  type MemorySummary,
-} from "./plugins/memory/contract.ts";
+import { MemoryConcept, type MemoryChanges, type MemorySummary } from "./plugins/registry.ts";
 import {
   changeSummary,
   cli,

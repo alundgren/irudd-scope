@@ -22,6 +22,7 @@ import {
   type CanvasWritten,
   type CardContent,
   type KeptField,
+  type RecordValue,
 } from "../canvas-records/contract.ts";
 import {
   ChangeError,
@@ -33,7 +34,7 @@ import {
   touches,
   type HistoryRow,
 } from "../canvas-records/changes.ts";
-import { findCardType } from "../plugins/canvas/cards/registry.ts";
+import { findCardType } from "../plugins/registry.ts";
 
 export type CardCommittedEvent = {
   readonly tabId: string;
@@ -247,7 +248,7 @@ function computeContentDiffOps(current: CardContent, target: CardContent): Canva
   }
   for (const [id, value] of Object.entries(target)) {
     if (!(id in current) || JSON.stringify(current[id]) !== JSON.stringify(value)) {
-      ops.push({ op: "put", id, value: value as never });
+      ops.push({ op: "put", id, value: value as RecordValue });
     }
   }
   return ops;

@@ -66,3 +66,80 @@ export function createsPermanentTab(tab: Pick<Tab, "type">): boolean {
     (!!contract && "permanentOnCreate" in contract && contract.permanentOnCreate === true)
   );
 }
+
+export { findCardType } from "./canvas/cards/registry.ts";
+export {
+  appTabState,
+  type CreateAppRequest,
+  type PromotePrototypeRequest,
+} from "./app/contract.ts";
+export { CANVAS_TAB_TYPE, canvasTabState } from "./canvas/contract.ts";
+export {
+  FOLDER_TAB_TYPE,
+  FolderTabState,
+  folderName,
+  folderTabState,
+  mergeFolderTab,
+  selectFolderFile,
+  type FolderDropChoice,
+  type FolderDropPlan,
+  type FolderDropResult,
+  type FolderFileSaveResult,
+  type FolderFileVersionResult,
+  type FolderFilterResult,
+  type FolderListResult,
+  type FolderSearchResult,
+  type FolderSelection,
+  type FolderTabOpened,
+  type FolderTransfer,
+  type FolderViewEvent,
+} from "./folder/contract.ts";
+export {
+  type WorkspaceCancelReads,
+  type WorkspaceExternalLink,
+  type WorkspaceFrame,
+  type WorkspaceInterestPayload,
+  type WorkspaceLinkResult,
+} from "./github-workspace/contract.ts";
+export {
+  harnessesTabState,
+  type HarnessFileCopyRequest,
+  type HarnessJsonRequest,
+  type HarnessesState,
+} from "./harnesses/contract.ts";
+export {
+  LegacyMemoryTabState,
+  MemoryConcept,
+  MemoryGraph,
+  MemoryList,
+  MemorySearch,
+  memoryFields,
+  memoryTabState,
+  type MemoryActivity,
+  type MemoryChangeSummary,
+  type MemoryChanges,
+  type MemoryConnections,
+  type MemoryFacets,
+  type MemoryListPage,
+  type MemoryStageName,
+  type MemoryStages,
+  type MemorySummary,
+} from "./memory/contract.ts";
+export {
+  PromptDraft,
+  promptsTabState,
+  type PromptDesktopCommand,
+  type PromptResult,
+} from "./prompts/contract.ts";
+export {
+  type PullRequestsExternalLink,
+  type PullRequestsFrame,
+  type PullRequestsLinkResult,
+} from "./pull-requests/contract.ts";
+export {
+  type PullRequestsCancelReads,
+  type PullRequestsDetailUpdate,
+  type PullRequestsInterest,
+} from "./pull-requests/interest.ts";
+export { sessionsTabState, type SessionsReadRequest } from "./sessions/contract.ts";
+export { SketchpadDraft, sketchpadTabState } from "./sketchpad/contract.ts";

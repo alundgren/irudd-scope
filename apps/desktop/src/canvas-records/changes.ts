@@ -1,4 +1,4 @@
-import type { CanvasOp, CardContent, KeptField } from "./contract.ts";
+import type { CanvasOp, CardContent, KeptField, RecordValue } from "./contract.ts";
 
 type Rec = Record<string, unknown>;
 /** A field a change writes; `*` stands for the whole record. */
@@ -48,14 +48,14 @@ export function applyOps(content: CardContent, ops: readonly CanvasOp[]) {
     const after = next[id];
     if (!before) {
       if (after) inverse.push({ op: "del", id });
-    } else if (!after || !fields) inverse.push({ op: "put", id, value: before as never });
+    } else if (!after || !fields) inverse.push({ op: "put", id, value: before as RecordValue });
     else
       inverse.push({
         op: "set",
         id,
         fields: Object.fromEntries(
           [...fields].map((field) => [field, field in before ? before[field] : null]),
-        ) as never,
+        ) as RecordValue,
       });
   }
   return { content: next, inverse };
@@ -130,7 +130,7 @@ export function guardedInverse(
           return unchanged;
         }),
       );
-      if (Object.keys(fields).length) result.push({ ...op, fields: fields as never });
+      if (Object.keys(fields).length) result.push({ ...op, fields: fields as RecordValue });
       continue;
     }
     const unchanged =

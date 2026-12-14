@@ -2,7 +2,6 @@ import { readPlan, settlePlan } from "@irudd-scope/protocol/plan";
 import { upgradePlanDocuments } from "./plan-upgrade.ts";
 import { CANVAS_TAB_FK_SCHEMA_VERSION, CanvasStore } from "./canvas-store.ts";
 import { CHAT_SCHEMA_VERSION, CardChatStore } from "./card-chat-store.ts";
-import { PromptDraft } from "../plugins/prompts/contract.ts";
 import { PromptStore } from "./prompt-store.ts";
 import { RetroStore, initializeRetroTab } from "./retro-store.ts";
 import { PullRequestStore, initializePullRequestsTab } from "./pull-request-store.ts";
@@ -30,11 +29,14 @@ import {
   validateArtifactContent,
 } from "@irudd-scope/protocol";
 import {
+  PromptDraft,
+  SketchpadDraft,
   canTrashTab,
   createsPermanentTab,
   isAlwaysPermanentTab,
   isBuiltinTab,
   tabCategory,
+  type FolderSelection,
 } from "../plugins/registry.ts";
 import { Tab, Uuid, tabArtifactId } from "../workspace/contract.ts";
 import {
@@ -45,7 +47,6 @@ import {
   type RetentionSnapshot,
   type TrashEntry,
 } from "../workspace/retention.ts";
-import { SketchpadDraft } from "../plugins/sketchpad/contract.ts";
 import {
   createFolderTabs,
   findFolderTab,
@@ -62,7 +63,6 @@ import {
 } from "./app-vfs-store.ts";
 import { APP_MIGRATIONS_SCHEMA_VERSION, AppMigrationStore } from "./app-migration-store.ts";
 import { FolderIdentity } from "@irudd-scope/protocol/folder";
-import type { FolderSelection } from "../plugins/folder/contract.ts";
 
 // A document tab may become an app tab when its artifact kind does, such as HTML
 // republished as a pull request inbox. Built-in and app tabs never change type.

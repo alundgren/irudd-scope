@@ -15,6 +15,7 @@ import { appTabState } from "../../apps/desktop/src/plugins/app/contract.ts";
 import { AppView } from "../../apps/desktop/src/plugins/app/view.tsx";
 import { ChatPanel } from "../../apps/desktop/src/card-chat/panel.tsx";
 import { SettingsContext } from "../../apps/desktop/src/renderer/settings-context.tsx";
+import type { SettingsView } from "../../apps/desktop/src/settings.ts";
 import type { Tab } from "../../apps/desktop/src/workspace/contract.ts";
 import type { TabContext } from "../../apps/desktop/src/plugins/api.ts";
 
@@ -180,7 +181,7 @@ describe("AppView migration safety gates, revert, checkpoint delete, and prefill
 
     const { container } = render(
       <SettingsContext.Provider
-        value={{ settings: { cardChatEnabled: true } as never, openSettings: () => {} }}
+        value={{ settings: { cardChatEnabled: true } as SettingsView, openSettings: () => {} }}
       >
         <AppView tab={makeTab()} active viewing={false} context={makeTabContext()} />
       </SettingsContext.Provider>,
@@ -359,7 +360,7 @@ describe("AppView migration safety gates, revert, checkpoint delete, and prefill
 
     render(
       <SettingsContext.Provider
-        value={{ settings: { cardChatEnabled: true } as never, openSettings: () => {} }}
+        value={{ settings: { cardChatEnabled: true } as SettingsView, openSettings: () => {} }}
       >
         <AppView tab={makeTab()} active viewing={false} context={makeTabContext()} />
       </SettingsContext.Provider>,

@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { BrowserWindow } from "electron";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { utcDayKey } from "../apps/desktop/src/capabilities/ai/config.ts";
 import { createOpenRouterAiClient } from "../apps/desktop/src/capabilities/ai/openrouter.ts";
@@ -252,7 +253,7 @@ async function createServiceHarness() {
   const fakeWin = createFakeWindow(() => frameNames);
 
   const service = new AppCapabilitiesService({
-    window: fakeWin as never,
+    window: fakeWin as unknown as BrowserWindow,
     artifacts,
     store,
     workspace: async () => ({
@@ -1104,7 +1105,7 @@ test("AI runner checks #272 dataVersion guard before executing vfs_* host tool c
         base: card.version,
         label: "Bump dataVersion",
         ops: [
-          { op: "set", id: metaEntry[0], fields: { dataVersion: 2 } as never },
+          { op: "set", id: metaEntry[0], fields: { dataVersion: 2 } },
           {
             op: "put",
             id: migId!,

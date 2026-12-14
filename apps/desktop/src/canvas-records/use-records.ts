@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { applyOps } from "./changes.ts";
 import {
   targetScope,
+  type BoardCard,
   type CanvasOp,
   type CanvasSnapshot,
   type CanvasTarget,
@@ -21,7 +22,10 @@ const requestId = () => crypto.randomUUID().replaceAll("-", "");
 function withOps(snapshot: CanvasSnapshot, target: CanvasTarget, ops: CanvasOp[]): CanvasSnapshot {
   if ("board" in target) {
     const { content } = applyOps(snapshot.board.cards as CardContent, ops);
-    return { ...snapshot, board: { ...snapshot.board, cards: content as never } };
+    return {
+      ...snapshot,
+      board: { ...snapshot.board, cards: content as Record<string, BoardCard> },
+    };
   }
   const card = snapshot.cards[target.card];
   if (!card) return snapshot;

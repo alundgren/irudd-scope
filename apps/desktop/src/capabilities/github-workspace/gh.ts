@@ -218,7 +218,158 @@ const PR_VIEW_QUERY = `query WorkspacePRView($owner: String!, $name: String!, $n
 }`;
 
 type RawPageInfo = { hasNextPage: boolean; endCursor: string | null };
-type RawAny = Record<string, any>;
+type RawNodes<T> = { nodes?: T[] | null };
+type RawActor = { login?: string | null } | null;
+type RawPrNode = {
+  id: string;
+  number: number;
+  title?: unknown;
+  state: string;
+  author?: RawActor;
+  labels?: RawNodes<{ name?: unknown } | null> | null;
+  reviewRequests?: RawNodes<{
+    requestedReviewer?: {
+      login?: unknown;
+      slug?: unknown;
+      organization?: { login?: unknown } | null;
+    } | null;
+  }> | null;
+  headRefOid?: unknown;
+  headRefName?: unknown;
+  baseRefOid?: unknown;
+  isDraft?: boolean;
+  additions?: number | null;
+  deletions?: number | null;
+  changedFiles?: number | null;
+  milestone?: { id: string } | null;
+  closingIssuesReferences?: RawNodes<{ id?: unknown } | null> | null;
+  mergeable?: string | null;
+  reviewDecision?: string | null;
+  latestOpinionatedReviews?: RawNodes<{ state: string }> | null;
+  commits?: RawNodes<{
+    commit?: {
+      statusCheckRollup?: { state?: string; commit?: { oid?: unknown } | null } | null;
+    } | null;
+  }> | null;
+  reviewThreads?: RawNodes<{ isResolved: boolean }> | null;
+  isMergeQueueEnabled?: boolean;
+  mergeQueue?: {
+    url?: string | null;
+    entries?: { totalCount?: number | null } | null;
+    nextEntryEstimatedTimeToMerge?: number | null;
+  } | null;
+  mergeQueueEntry?: {
+    position: number;
+    state: string;
+    enqueuedAt: string;
+    enqueuer?: RawActor;
+    estimatedTimeToMerge?: number | null;
+    jump?: boolean;
+    solo?: boolean;
+    headCommit?: { oid?: unknown } | null;
+    baseCommit?: { oid?: unknown } | null;
+  } | null;
+  url?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  mergedAt?: string | null;
+  closedAt?: string | null;
+};
+type RawIssueNode = {
+  id: string;
+  number: number;
+  title?: unknown;
+  state?: string;
+  stateReason?: string | null;
+  author?: RawActor;
+  issueType?: { id: string; name?: string | null } | null;
+  milestone?: { id: string } | null;
+  parent?: { id: string } | null;
+  subIssuesSummary?: { total?: number; completed?: number; percentCompleted?: number } | null;
+  issueDependenciesSummary?: { blockedBy?: number; blocking?: number } | null;
+  assignees?: RawNodes<{ login?: unknown } | null> | null;
+  labels?: RawNodes<{ name?: unknown } | null> | null;
+  blockedBy?: RawNodes<{ id?: unknown } | null> | null;
+  blocking?: RawNodes<{ id?: unknown } | null> | null;
+  closedByPullRequestsReferences?: RawNodes<RawPrNode | null> | null;
+  url?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  closedAt?: string | null;
+};
+type RawMilestoneNode = {
+  id: string;
+  number: number;
+  title?: unknown;
+  description?: unknown;
+  state?: string;
+  dueOn?: string | null;
+  updatedAt: string;
+  open?: { totalCount?: number } | null;
+  closed?: { totalCount?: number } | null;
+};
+type RawBoardFieldValue = {
+  __typename?: string;
+  field?: { id?: string; name?: string | null } | null;
+  name?: unknown;
+  optionId?: unknown;
+  title?: unknown;
+  iterationId?: unknown;
+  number?: unknown;
+  date?: unknown;
+  text?: unknown;
+  updatedAt?: string | null;
+};
+type RawBoardField = {
+  id?: string;
+  name?: string | null;
+  dataType?: string | null;
+  options?: { id?: unknown; name?: unknown; color?: unknown; description?: unknown }[] | null;
+  configuration?: {
+    iterations?: { id?: unknown; title?: unknown; startDate?: unknown; duration?: number }[] | null;
+  } | null;
+};
+type RawBoardView = {
+  id?: string;
+  number: number;
+  name?: string | null;
+  layout?: string | null;
+  filter?: unknown;
+};
+type RawBoardItem = {
+  id: string;
+  type?: string;
+  isArchived?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  content?: { id?: string; title?: unknown } | null;
+  fieldValues?: RawNodes<RawBoardFieldValue> | null;
+};
+type RawTimelineEvent = {
+  __typename?: string | null;
+  createdAt?: string;
+  actor?: RawActor;
+  previousStatus?: string | null;
+  status?: string | null;
+  milestoneTitle?: string | null;
+  subIssue?: { number: number } | null;
+  blockingIssue?: { number: number } | null;
+};
+type RawRestPrFile = {
+  filename?: string | null;
+  sha?: unknown;
+  additions?: number | null;
+  deletions?: number | null;
+  status?: string | null;
+};
+type RawRestPrReview = {
+  id?: unknown;
+  user?: RawActor;
+  state?: string | null;
+  body?: unknown;
+  submitted_at?: string | null;
+  commit_id?: unknown;
+};
 
 const COMMIT_OID = /^[a-f0-9]{40,64}$/;
 
@@ -253,7 +404,7 @@ function mapPrState(value: string): WorkspacePullRequestFacts["state"] {
   return "open";
 }
 
-function mapPrNode(node: RawAny, observedAt: string): WorkspacePullRequestFacts {
+function mapPrNode(node: RawPrNode, observedAt: string): WorkspacePullRequestFacts {
   const headOid = validOid(node.headRefOid);
   const baseOid = validOid(node.baseRefOid);
   const rollup = node.commits?.nodes?.at(-1)?.commit?.statusCheckRollup;
@@ -285,8 +436,8 @@ function mapPrNode(node: RawAny, observedAt: string): WorkspacePullRequestFacts 
         observedAt,
       }
     : undefined;
-  const threads: { isResolved: boolean }[] | undefined = node.reviewThreads?.nodes;
-  const requestedReviewers = ((node.reviewRequests?.nodes ?? []) as RawAny[])
+  const threads: { isResolved: boolean }[] | null | undefined = node.reviewThreads?.nodes;
+  const requestedReviewers = (node.reviewRequests?.nodes ?? [])
     .flatMap((req) => {
       const r = req.requestedReviewer;
       if (!r) return [];
@@ -314,8 +465,8 @@ function mapPrNode(node: RawAny, observedAt: string): WorkspacePullRequestFacts 
     title: truncateTitle(node.title),
     state: mapPrState(node.state),
     author: truncateNullable(node.author?.login, 512),
-    labels: ((node.labels?.nodes ?? []) as RawAny[])
-      .filter((l) => typeof l?.name === "string")
+    labels: (node.labels?.nodes ?? [])
+      .filter((l): l is { name: string } => typeof l?.name === "string")
       .map((l) => truncate(l.name, 512))
       .slice(0, 100),
     requestedReviewers,
@@ -353,8 +504,8 @@ function mapPrNode(node: RawAny, observedAt: string): WorkspacePullRequestFacts 
     deletions: Math.max(0, node.deletions ?? 0),
     changedFiles: Math.max(0, node.changedFiles ?? 0),
     milestoneId: node.milestone?.id ?? null,
-    closingIssueIds: ((node.closingIssuesReferences?.nodes ?? []) as RawAny[])
-      .filter((i) => typeof i?.id === "string")
+    closingIssueIds: (node.closingIssuesReferences?.nodes ?? [])
+      .filter((i): i is { id: string } => typeof i?.id === "string")
       .map((i) => i.id)
       .slice(0, 100),
     merge: {
@@ -378,7 +529,7 @@ function mapPrNode(node: RawAny, observedAt: string): WorkspacePullRequestFacts 
   };
 }
 
-function mapStubPr(node: RawAny, observedAt: string): WorkspacePullRequestFacts {
+function mapStubPr(node: RawPrNode, observedAt: string): WorkspacePullRequestFacts {
   const headOid = validOid(node.headRefOid);
   const baseOid = validOid(node.baseRefOid);
   return {
@@ -432,7 +583,7 @@ export type SlimIssueRecord = {
   closedAt: string | null;
 };
 
-function mapSlimIssue(node: RawAny): SlimIssueRecord {
+function mapSlimIssue(node: RawIssueNode): SlimIssueRecord {
   return {
     nodeId: node.id,
     number: node.number,
@@ -462,33 +613,33 @@ function mapSlimIssue(node: RawAny): SlimIssueRecord {
 }
 
 function mapFullIssue(
-  node: RawAny,
+  node: RawIssueNode,
   observedAt: string,
 ): {
   issue: WorkspaceIssueFacts;
   linkedPrStubs: WorkspacePullRequestFacts[];
 } {
   const slim = mapSlimIssue(node);
-  const prNodes: RawAny[] = ((node.closedByPullRequestsReferences?.nodes ?? []) as RawAny[]).filter(
-    (p) => typeof p?.id === "string",
+  const prNodes = (node.closedByPullRequestsReferences?.nodes ?? []).filter(
+    (p): p is RawPrNode => typeof p?.id === "string",
   );
   return {
     issue: {
       ...slim,
-      assignees: ((node.assignees?.nodes ?? []) as RawAny[])
-        .filter((a) => typeof a?.login === "string")
+      assignees: (node.assignees?.nodes ?? [])
+        .filter((a): a is { login: string } => typeof a?.login === "string")
         .map((a) => truncate(a.login, 512))
         .slice(0, 100),
-      labels: ((node.labels?.nodes ?? []) as RawAny[])
-        .filter((l) => typeof l?.name === "string")
+      labels: (node.labels?.nodes ?? [])
+        .filter((l): l is { name: string } => typeof l?.name === "string")
         .map((l) => truncate(l.name, 512))
         .slice(0, 100),
-      blockedByIds: ((node.blockedBy?.nodes ?? []) as RawAny[])
-        .filter((b) => typeof b?.id === "string")
+      blockedByIds: (node.blockedBy?.nodes ?? [])
+        .filter((b): b is { id: string } => typeof b?.id === "string")
         .map((b) => b.id)
         .slice(0, 200),
-      blockingIds: ((node.blocking?.nodes ?? []) as RawAny[])
-        .filter((b) => typeof b?.id === "string")
+      blockingIds: (node.blocking?.nodes ?? [])
+        .filter((b): b is { id: string } => typeof b?.id === "string")
         .map((b) => b.id)
         .slice(0, 200),
       linkedPrIds: prNodes.map((p) => p.id).slice(0, 100),
@@ -497,7 +648,7 @@ function mapFullIssue(
   };
 }
 
-function mapBoardFieldValue(node: RawAny): WorkspaceBoardFieldValue | null {
+function mapBoardFieldValue(node: RawBoardFieldValue): WorkspaceBoardFieldValue | null {
   const field = node.field;
   if (!field?.id || !field?.name) return null;
   const fieldName = truncate(String(field.name), 512);
@@ -566,7 +717,7 @@ function mapBoardFieldValue(node: RawAny): WorkspaceBoardFieldValue | null {
 }
 
 function formatTimelineEvent(
-  node: RawAny,
+  node: RawTimelineEvent | null | undefined,
 ): { type: string; at: string; actor: string | null; summary: string } | null {
   if (!node?.createdAt || !node?.__typename) return null;
   const actor = truncateNullable(node.actor?.login, 512);
@@ -618,12 +769,13 @@ export class WorkspaceGitHubClient {
     const prs: WorkspacePullRequestFacts[] = [];
     const seen = new Set<string>();
     do {
-      const { data, observation } = await this.transport.graphql<RawAny>(
-        OPEN_PRS_QUERY,
-        { owner: repository.owner, name: repository.name, cursor },
-        signal,
-        0,
-      );
+      const { data, observation } = await this.transport.graphql<{
+        repository?: {
+          owner: { login: string };
+          name: string;
+          pullRequests: { nodes: RawPrNode[]; pageInfo: RawPageInfo };
+        } | null;
+      }>(OPEN_PRS_QUERY, { owner: repository.owner, name: repository.name, cursor }, signal, 0);
       cost += observation.cost;
       viewer = observation.account;
       const repo = data.repository;
@@ -634,7 +786,7 @@ export class WorkspaceGitHubClient {
         );
       resolved = { owner: repo.owner.login, name: repo.name };
       const stamp = new Date().toISOString();
-      for (const node of repo.pullRequests.nodes as RawAny[]) prs.push(mapPrNode(node, stamp));
+      for (const node of repo.pullRequests.nodes) prs.push(mapPrNode(node, stamp));
       const pageInfo: RawPageInfo = repo.pullRequests.pageInfo;
       cursor =
         pageInfo.hasNextPage && pageInfo.endCursor && !seen.has(pageInfo.endCursor)
@@ -654,15 +806,11 @@ export class WorkspaceGitHubClient {
     const stamp = new Date().toISOString();
     for (let i = 0; i < ids.length; i += 25) {
       const batch = ids.slice(i, i + 25);
-      const { data, observation } = await this.transport.graphql<RawAny>(
-        PRS_BY_IDS_QUERY,
-        { ids: batch },
-        signal,
-        0,
-        { allowNotFound: true },
-      );
+      const { data, observation } = await this.transport.graphql<{
+        nodes?: (RawPrNode | null)[] | null;
+      }>(PRS_BY_IDS_QUERY, { ids: batch }, signal, 0, { allowNotFound: true });
       cost += observation.cost;
-      for (const node of (data.nodes ?? []) as RawAny[]) {
+      for (const node of data.nodes ?? []) {
         if (node?.id) prs.push(mapPrNode(node, stamp));
       }
     }
@@ -692,9 +840,17 @@ export class WorkspaceGitHubClient {
 
     while (true) {
       const queryBoard = includeBoard && cursor === null;
-      let data: RawAny;
+      type RepoDeltaResponse = {
+        repository?: {
+          milestones?: RawNodes<RawMilestoneNode> | null;
+          issues: { nodes: RawIssueNode[]; pageInfo: RawPageInfo };
+        } | null;
+        orgBoard?: { projectV2?: { updatedAt?: string | null } | null } | null;
+        userBoard?: { projectV2?: { updatedAt?: string | null } | null } | null;
+      };
+      let data: RepoDeltaResponse;
       try {
-        const res = await this.transport.graphql<RawAny>(
+        const res = await this.transport.graphql<RepoDeltaResponse>(
           REPO_DELTA_QUERY,
           {
             owner: repository.owner,
@@ -730,7 +886,7 @@ export class WorkspaceGitHubClient {
           "permission",
         );
       if (cursor === null) {
-        milestones = ((repo.milestones?.nodes ?? []) as RawAny[]).map((m) => ({
+        milestones = (repo.milestones?.nodes ?? []).map((m) => ({
           nodeId: m.id,
           number: m.number,
           title: truncateTitle(m.title),
@@ -744,7 +900,7 @@ export class WorkspaceGitHubClient {
         const proj = data.orgBoard?.projectV2 ?? data.userBoard?.projectV2;
         if (queryBoard) boardUpdatedAt = proj?.updatedAt ?? null;
       }
-      for (const node of repo.issues.nodes as RawAny[]) issues.push(mapSlimIssue(node));
+      for (const node of repo.issues.nodes) issues.push(mapSlimIssue(node));
       const pageInfo: RawPageInfo = repo.issues.pageInfo;
       cursor =
         pageInfo.hasNextPage && pageInfo.endCursor && !seen.has(pageInfo.endCursor)
@@ -766,7 +922,9 @@ export class WorkspaceGitHubClient {
     const issues: SlimIssueRecord[] = [];
     const seen = new Set<string>();
     do {
-      const { data, observation } = await this.transport.graphql<RawAny>(
+      const { data, observation } = await this.transport.graphql<{
+        repository?: { issues: { nodes: RawIssueNode[]; pageInfo: RawPageInfo } } | null;
+      }>(
         OPEN_ISSUES_SWEEP_QUERY,
         { owner: repository.owner, name: repository.name, cursor },
         signal,
@@ -775,7 +933,7 @@ export class WorkspaceGitHubClient {
       cost += observation.cost;
       const repo = data.repository;
       if (!repo) throw new WorkspaceGitHubError("Repository not accessible.", "permission");
-      for (const node of repo.issues.nodes as RawAny[]) issues.push(mapSlimIssue(node));
+      for (const node of repo.issues.nodes) issues.push(mapSlimIssue(node));
       const pageInfo: RawPageInfo = repo.issues.pageInfo;
       cursor =
         pageInfo.hasNextPage && pageInfo.endCursor && !seen.has(pageInfo.endCursor)
@@ -800,15 +958,11 @@ export class WorkspaceGitHubClient {
     const stamp = new Date().toISOString();
     for (let i = 0; i < ids.length; i += 25) {
       const batch = ids.slice(i, i + 25);
-      const { data, observation } = await this.transport.graphql<RawAny>(
-        HYDRATE_ISSUES_QUERY,
-        { ids: batch },
-        signal,
-        0,
-        { allowNotFound: true },
-      );
+      const { data, observation } = await this.transport.graphql<{
+        nodes?: (RawIssueNode | null)[] | null;
+      }>(HYDRATE_ISSUES_QUERY, { ids: batch }, signal, 0, { allowNotFound: true });
       cost += observation.cost;
-      for (const node of (data.nodes ?? []) as RawAny[]) {
+      for (const node of data.nodes ?? []) {
         if (!node?.id) continue;
         const mapped = mapFullIssue(node, stamp);
         issues.push(mapped.issue);
@@ -827,35 +981,46 @@ export class WorkspaceGitHubClient {
     updatedAt: string;
     cost: number;
   }> {
-    const res = await this.transport.graphql<RawAny>(BOARD_SCHEMA_QUERY, vars, signal, 0);
+    type BoardSchemaProject = {
+      id: string;
+      title?: unknown;
+      url?: string | null;
+      updatedAt: string;
+      fields?: RawNodes<RawBoardField | null> | null;
+      views?: RawNodes<RawBoardView | null> | null;
+    };
+    const res = await this.transport.graphql<{
+      orgBoard?: { projectV2?: BoardSchemaProject | null } | null;
+      userBoard?: { projectV2?: BoardSchemaProject | null } | null;
+    }>(BOARD_SCHEMA_QUERY, vars, signal, 0);
     const proj = res.data.orgBoard?.projectV2 ?? res.data.userBoard?.projectV2;
     if (!proj)
       throw new WorkspaceGitHubError(
         `Project #${boardRef.number} under ${boardRef.owner} was not found or is inaccessible.`,
         "permission",
       );
-    const fields: WorkspaceBoardField[] = ((proj.fields?.nodes ?? []) as RawAny[])
-      .filter((f) => f?.id && f?.name)
+    const fields: WorkspaceBoardField[] = (proj.fields?.nodes ?? [])
+      .filter((f): f is RawBoardField & { id: string } => Boolean(f?.id && f?.name))
       .slice(0, 100)
       .map((f) => ({
         id: f.id,
         name: truncate(String(f.name), 512),
         dataType: truncate(String(f.dataType ?? "TEXT"), 512),
-        options: ((f.options ?? []) as RawAny[]).slice(0, 200).map((o) => ({
+        options: (f.options ?? []).slice(0, 200).map((o) => ({
           id: truncate(String(o.id), 512),
           name: truncate(String(o.name), 512),
           color: truncateNullable(o.color, 512),
           description: truncateNullable(o.description, 512),
         })),
-        iterations: ((f.configuration?.iterations ?? []) as RawAny[]).slice(0, 200).map((it) => ({
+        iterations: (f.configuration?.iterations ?? []).slice(0, 200).map((it) => ({
           id: truncate(String(it.id), 512),
           title: truncate(String(it.title), 512),
           startDate: truncate(String(it.startDate), 512),
           duration: Math.max(0, it.duration ?? 0),
         })),
       }));
-    const views: WorkspaceBoardView[] = ((proj.views?.nodes ?? []) as RawAny[])
-      .filter((v) => v?.id)
+    const views: WorkspaceBoardView[] = (proj.views?.nodes ?? [])
+      .filter((v): v is RawBoardView & { id: string } => Boolean(v?.id))
       .slice(0, 50)
       .map((v) => ({
         id: v.id,
@@ -904,12 +1069,15 @@ export class WorkspaceGitHubClient {
     const items: WorkspaceBoardItem[] = [];
     let position = 0;
     do {
-      const res = await this.transport.graphql<RawAny>(
-        BOARD_ITEMS_QUERY,
-        { ...vars, cursor },
-        signal,
-        0,
-      );
+      type BoardItemsProject = {
+        id: string;
+        updatedAt: string;
+        items: { nodes?: RawBoardItem[] | null; pageInfo: RawPageInfo };
+      };
+      const res = await this.transport.graphql<{
+        orgBoard?: { projectV2?: BoardItemsProject | null } | null;
+        userBoard?: { projectV2?: BoardItemsProject | null } | null;
+      }>(BOARD_ITEMS_QUERY, { ...vars, cursor }, signal, 0);
       cost += res.observation.cost;
       const proj = res.data.orgBoard?.projectV2 ?? res.data.userBoard?.projectV2;
       if (!proj)
@@ -924,7 +1092,7 @@ export class WorkspaceGitHubClient {
         schemaRefreshed = true;
       }
       updatedAt = proj.updatedAt;
-      for (const node of (proj.items?.nodes ?? []) as RawAny[]) {
+      for (const node of proj.items?.nodes ?? []) {
         if (items.length >= 50_000) break;
         const contentType =
           node.type === "ISSUE"
@@ -934,7 +1102,7 @@ export class WorkspaceGitHubClient {
               : node.type === "DRAFT_ISSUE"
                 ? "draft"
                 : "redacted";
-        const fieldValues = ((node.fieldValues?.nodes ?? []) as RawAny[])
+        const fieldValues = (node.fieldValues?.nodes ?? [])
           .map(mapBoardFieldValue)
           .filter((v): v is WorkspaceBoardFieldValue => v !== null)
           .slice(0, 50);
@@ -973,12 +1141,12 @@ export class WorkspaceGitHubClient {
     };
   }
 
-  private async readPaginatedRest(basePath: string, signal: AbortSignal): Promise<RawAny[]> {
-    const all: RawAny[] = [];
+  private async readPaginatedRest<T>(basePath: string, signal: AbortSignal): Promise<T[]> {
+    const all: T[] = [];
     for (let page = 1; page <= 10; page++) {
       const path =
         page === 1 ? `${basePath}?per_page=100` : `${basePath}?per_page=100&page=${page}`;
-      const rows = await this.transport.rest<RawAny[]>(path, signal, 1);
+      const rows = await this.transport.rest<T[]>(path, signal, 1);
       if (!Array.isArray(rows) || rows.length === 0) break;
       all.push(...rows);
       if (rows.length < 100) break;
@@ -991,7 +1159,17 @@ export class WorkspaceGitHubClient {
     pr: WorkspacePullRequestFacts,
     signal: AbortSignal,
   ): Promise<WorkspacePullRequestDetail> {
-    const viewRes = await this.transport.graphql<RawAny>(
+    const viewRes = await this.transport.graphql<{
+      repository?: {
+        pullRequest?: {
+          id: string;
+          state: string;
+          headRefOid: string;
+          baseRefOid?: string | null;
+          body?: unknown;
+        } | null;
+      } | null;
+    }>(
       PR_VIEW_QUERY,
       { owner: repository.owner, name: repository.name, number: pr.number },
       signal,
@@ -1008,11 +1186,11 @@ export class WorkspaceGitHubClient {
         "This pull request changed. Sync before opening its details.",
         "comparison",
       );
-    const filesRaw = await this.readPaginatedRest(
+    const filesRaw = await this.readPaginatedRest<RawRestPrFile>(
       `repos/${repository.owner}/${repository.name}/pulls/${pr.number}/files`,
       signal,
     );
-    const reviewsRaw = await this.readPaginatedRest(
+    const reviewsRaw = await this.readPaginatedRest<RawRestPrReview>(
       `repos/${repository.owner}/${repository.name}/pulls/${pr.number}/reviews`,
       signal,
     );
@@ -1051,19 +1229,31 @@ export class WorkspaceGitHubClient {
   }
 
   async readIssueDetail(nodeId: string, signal: AbortSignal): Promise<WorkspaceIssueDetail> {
-    const res = await this.transport.graphql<RawAny>(ISSUE_DETAIL_QUERY, { id: nodeId }, signal, 1);
+    const res = await this.transport.graphql<{
+      node?: {
+        id?: string;
+        body?: unknown;
+        comments?: RawNodes<{
+          id?: unknown;
+          author?: RawActor;
+          body?: unknown;
+          createdAt: string;
+        }> | null;
+        timelineItems?: RawNodes<RawTimelineEvent | null> | null;
+      } | null;
+    }>(ISSUE_DETAIL_QUERY, { id: nodeId }, signal, 1);
     const node = res.data.node;
     if (!node?.id) throw new WorkspaceGitHubError("Issue could not be read.", "permission");
     return {
       nodeId: node.id,
       body: truncate(typeof node.body === "string" ? node.body : "", 256 * 1024),
-      comments: ((node.comments?.nodes ?? []) as RawAny[]).slice(0, 500).map((c) => ({
+      comments: (node.comments?.nodes ?? []).slice(0, 500).map((c) => ({
         id: truncate(String(c.id), 512),
         author: truncateNullable(c.author?.login, 512),
         body: truncate(typeof c.body === "string" ? c.body : "", 20_000),
         createdAt: c.createdAt,
       })),
-      timeline: ((node.timelineItems?.nodes ?? []) as RawAny[])
+      timeline: (node.timelineItems?.nodes ?? [])
         .slice(0, 500)
         .map(formatTimelineEvent)
         .filter((e): e is NonNullable<typeof e> => e !== null),

@@ -15,6 +15,7 @@ import { CardEditor } from "../../apps/desktop/src/plugins/canvas/card-editor.ts
 import { prototypeThumbnail } from "../../apps/desktop/src/prototype/run.ts";
 import { saveCanvasToolbarState } from "../../apps/desktop/src/plugins/canvas/toolbar-state.ts";
 import { SettingsContext } from "../../apps/desktop/src/renderer/settings-context.tsx";
+import type { SettingsView } from "../../apps/desktop/src/settings.ts";
 import type { Tab, TabState } from "../../apps/desktop/src/workspace/contract.ts";
 import type { AppCommand } from "../../apps/desktop/src/capabilities/contract.ts";
 import type { TabCommand, TabContext } from "../../apps/desktop/src/plugins/api.ts";
@@ -224,7 +225,7 @@ describe("AppView Edit/Use mode, Escape handling, and channel-nonce filtering", 
       };
       return (
         <SettingsContext.Provider
-          value={{ settings: { cardChatEnabled: true } as never, openSettings: () => {} }}
+          value={{ settings: { cardChatEnabled: true } as SettingsView, openSettings: () => {} }}
         >
           <AppView
             tab={tab}

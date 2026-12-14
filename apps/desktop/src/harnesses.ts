@@ -9,7 +9,7 @@ import type {
   HarnessesReply,
 } from "@irudd-scope/protocol/harnesses";
 import type { HarnessScanStore } from "./harness-scans.ts";
-import type { HarnessesState } from "./plugins/harnesses/contract.ts";
+import type { HarnessesState } from "./plugins/registry.ts";
 
 const SCAN_FAILED = "Scope could not scan this computer's harnesses.";
 

@@ -60,7 +60,7 @@ read. If you can't, say so in the change description.
 
 - Define shared artifact contracts once in `packages/protocol`. Desktop-only IPC, settings, and Sketchpad contracts stay in desktop. Keep storage and transport details with their owner. Validate external input before use.
 - Keep dependencies directed toward shared contracts. Desktop and CLI must not import hub internals. Split modules for actual responsibilities, not speculative reuse.
-- Use the same domain names in folders, code, docs, and diagrams. Name modules for their data or work. Rename callers and documentation together; preserve compatibility for persisted fields and public commands.
+- Use the same domain names in folders, code, docs, and diagrams. Name modules for their data or work. Rename callers and documentation together; preserve compatibility for persisted fields and public commands. When moving or renaming an internal module, update all callers and delete the old file immediately; never leave re-export shims or `export *` forwarding stubs behind.
 - Prefer direct code and small public APIs. Use Effect for validated contracts and work where explicit errors, cancellation, or resource ownership help.
 - While working, run `vp run check` and the tests for the code you change. Run `vp run ready` once, locally, when you consider the change complete. Rerun the full suite only after it fails; later edits need only `vp run check` and their affected tests. Keep test and validation jobs out of CI. Do not install validation hooks.
 - `ready` runs the standard test suite. Run `vp run test:remote-updates` only after direct changes to remote update logic. That suite is excluded from routine validation; shared infrastructure, documentation, and test-selection changes alone do not require it.

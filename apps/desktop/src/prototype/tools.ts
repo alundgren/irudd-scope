@@ -1,7 +1,12 @@
 import { Schema } from "effect";
 import { z } from "zod";
 import type { CardTools, ExtraCardTool } from "../canvas-records/card-types.ts";
-import { OrderKey, type CanvasOp, type CardContent } from "../canvas-records/contract.ts";
+import {
+  OrderKey,
+  type CanvasOp,
+  type CardContent,
+  type RecordValue,
+} from "../canvas-records/contract.ts";
 import { byOrder, keyBetween } from "../canvas-records/order.ts";
 import { CapabilityIdSchema } from "../capabilities/registry.ts";
 import { CatalogError, uiSdkCatalog, type BundledReader, type Catalog } from "./catalog.ts";
@@ -353,12 +358,12 @@ class PrototypeEdit {
     const op = this.pending.get(id);
     // A field of null is removed by `set`, so a data record set to JSON null is put whole.
     if (id.startsWith("$") || op?.op === "put" || fields.json === null)
-      this.pending.set(id, { op: "put", id, value: next as never });
+      this.pending.set(id, { op: "put", id, value: next as unknown as RecordValue });
     else
       this.pending.set(id, {
         op: "set",
         id,
-        fields: { ...(op?.op === "set" ? op.fields : {}), ...fields } as never,
+        fields: { ...(op?.op === "set" ? op.fields : {}), ...fields } as RecordValue,
       });
   }
 

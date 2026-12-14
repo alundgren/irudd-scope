@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { APP_CARD_ID, CANVAS_TAB_TYPE } from "../apps/desktop/src/canvas-records/contract.ts";
 import { chatFolderKey } from "../apps/desktop/src/card-chat/service.ts";
@@ -35,21 +35,21 @@ function appChatFolderPath(tabId: string, settingsDirectory: string) {
   return join(tmpdir(), "scope-card-chats", `${APP_CARD_ID}-${tabId}-${tag}`);
 }
 
-function queryDb<T>(settingsDirectory: string, sql: string, ...params: unknown[]): T[] {
+function queryDb<T>(settingsDirectory: string, sql: string, ...params: SQLInputValue[]): T[] {
   const db = new DatabaseSync(join(settingsDirectory, "artifacts/scope.db"));
   try {
     db.exec("PRAGMA busy_timeout = 5000");
-    return db.prepare(sql).all(...(params as never[])) as T[];
+    return db.prepare(sql).all(...params) as T[];
   } finally {
     db.close();
   }
 }
 
-function execDb(settingsDirectory: string, sql: string, ...params: unknown[]): void {
+function execDb(settingsDirectory: string, sql: string, ...params: SQLInputValue[]): void {
   const db = new DatabaseSync(join(settingsDirectory, "artifacts/scope.db"));
   try {
     db.exec("PRAGMA busy_timeout = 5000");
-    db.prepare(sql).run(...(params as never[]));
+    db.prepare(sql).run(...params);
   } finally {
     db.close();
   }

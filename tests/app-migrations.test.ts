@@ -2,7 +2,8 @@ import { expect, test, vi } from "vite-plus/test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { BrowserWindow } from "electron";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { ScopeClient } from "@irudd-scope/protocol/client";
 import { AppAgentTurnTracker } from "../apps/desktop/src/capabilities/app-state.ts";
@@ -49,31 +50,31 @@ const GROUP_ID = "00000000-0000-4000-8000-000000000001";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-function queryDbFile<T>(dbPath: string, sql: string, ...params: unknown[]): T[] {
+function queryDbFile<T>(dbPath: string, sql: string, ...params: SQLInputValue[]): T[] {
   const db = new DatabaseSync(dbPath);
   try {
     db.exec("PRAGMA busy_timeout = 5000");
-    return db.prepare(sql).all(...(params as never[])) as T[];
+    return db.prepare(sql).all(...params) as T[];
   } finally {
     db.close();
   }
 }
 
-function execDbFile(dbPath: string, sql: string, ...params: unknown[]): void {
+function execDbFile(dbPath: string, sql: string, ...params: SQLInputValue[]): void {
   const db = new DatabaseSync(dbPath);
   try {
     db.exec("PRAGMA busy_timeout = 5000");
-    db.prepare(sql).run(...(params as never[]));
+    db.prepare(sql).run(...params);
   } finally {
     db.close();
   }
 }
 
-function queryDb<T>(settingsDir: string, sql: string, ...params: unknown[]): T[] {
+function queryDb<T>(settingsDir: string, sql: string, ...params: SQLInputValue[]): T[] {
   return queryDbFile<T>(join(settingsDir, "artifacts/scope.db"), sql, ...params);
 }
 
-function execDb(settingsDir: string, sql: string, ...params: unknown[]): void {
+function execDb(settingsDir: string, sql: string, ...params: SQLInputValue[]): void {
   execDbFile(join(settingsDir, "artifacts/scope.db"), sql, ...params);
 }
 
@@ -1204,7 +1205,7 @@ test("main-process VFS version guard, concurrent live write conflict checks, age
     });
 
     capabilities = new AppCapabilitiesService({
-      window: fakeWindow as never,
+      window: fakeWindow as unknown as BrowserWindow,
       artifacts: store,
       workspace,
       openExternal: async () => {},
@@ -1213,7 +1214,7 @@ test("main-process VFS version guard, concurrent live write conflict checks, age
 
     let executorHook: ((req: MigrationRunRequest) => Promise<MigrationRunOutcome>) | undefined;
     migrations = new AppMigrationService({
-      window: fakeWindow as never,
+      window: fakeWindow as unknown as BrowserWindow,
       artifacts: store,
       workspace,
       executor: {
@@ -1877,14 +1878,14 @@ test("getStatus is strictly read-only, code commits record matched code atomical
       },
     };
     capabilities = new AppCapabilitiesService({
-      window: fakeWindow as never,
+      window: fakeWindow as unknown as BrowserWindow,
       artifacts: store,
       workspace,
       agentTurns,
       openExternal: async () => {},
     });
     migrations = new AppMigrationService({
-      window: fakeWindow as never,
+      window: fakeWindow as unknown as BrowserWindow,
       artifacts: store,
       workspace,
       agentTurns,
@@ -2367,7 +2368,7 @@ test("Paused-app VFS truth table across app frame, built-in chat (live vs stagin
     const agentTurns = new AppAgentTurnTracker();
 
     capabilities = new AppCapabilitiesService({
-      window: fakeWindow as never,
+      window: fakeWindow as unknown as BrowserWindow,
       artifacts: store,
       workspace,
       agentTurns,
@@ -2376,7 +2377,7 @@ test("Paused-app VFS truth table across app frame, built-in chat (live vs stagin
     await capabilities.registerFrame({ tabId: appTab.id, channel: chan, windowId: "main" });
 
     migrations = new AppMigrationService({
-      window: fakeWindow as never,
+      window: fakeWindow as unknown as BrowserWindow,
       artifacts: store,
       workspace,
       agentTurns,

@@ -1,5 +1,5 @@
 import { sameValue } from "../../../../canvas-records/changes.ts";
-import type { CanvasOp } from "../../../../canvas-records/contract.ts";
+import type { CanvasOp, RecordValue } from "../../../../canvas-records/contract.ts";
 import type { BoxesContent, BoxesRecord } from "./contract.ts";
 
 /** Records a gesture has changed but not saved yet. `null` means removed. */
@@ -31,7 +31,7 @@ export function draftOps(content: BoxesContent, draft: Draft): CanvasOp[] {
     if (!before) {
       // An erased text or a plain kind is left out; JSON has no undefined.
       const value = Object.fromEntries(Object.entries(record).filter(([, v]) => v !== undefined));
-      ops.push({ op: "put", id, value: value as never });
+      ops.push({ op: "put", id, value: value as RecordValue });
       continue;
     }
     const fields: Record<string, unknown> = {};
@@ -39,7 +39,7 @@ export function draftOps(content: BoxesContent, draft: Draft): CanvasOp[] {
       const value = (record as Record<string, unknown>)[key];
       if (!sameValue((before as Record<string, unknown>)[key], value)) fields[key] = value ?? null;
     }
-    if (Object.keys(fields).length) ops.push({ op: "set", id, fields: fields as never });
+    if (Object.keys(fields).length) ops.push({ op: "set", id, fields: fields as RecordValue });
   }
   return ops;
 }

@@ -1,10 +1,39 @@
 import type { PromptEvent } from "@irudd-scope/protocol";
 import type { PromptReply, PromptImage } from "@irudd-scope/protocol/prompts";
 import type {
+  CreateAppRequest,
+  FolderDropChoice,
+  FolderDropPlan,
+  FolderDropResult,
+  FolderFileSaveResult,
+  FolderFileVersionResult,
+  FolderFilterResult,
+  FolderListResult,
+  FolderSearchResult,
+  FolderTabOpened,
+  FolderTransfer,
+  FolderViewEvent,
+  HarnessFileCopyRequest,
+  HarnessJsonRequest,
+  HarnessesState,
+  PromotePrototypeRequest,
   PromptDesktopCommand,
   PromptDraft,
   PromptResult,
-} from "./plugins/prompts/contract.ts";
+  PullRequestsCancelReads,
+  PullRequestsDetailUpdate,
+  PullRequestsExternalLink,
+  PullRequestsFrame,
+  PullRequestsInterest,
+  PullRequestsLinkResult,
+  SessionsReadRequest,
+  SketchpadDraft,
+  WorkspaceCancelReads,
+  WorkspaceExternalLink,
+  WorkspaceFrame,
+  WorkspaceInterestPayload,
+  WorkspaceLinkResult,
+} from "./plugins/registry.ts";
 import type { RetroCommand, RetroReply, RetroConfiguration } from "@irudd-scope/protocol/retro";
 import type { RetroEvent } from "@irudd-scope/protocol";
 import type { Artifact } from "@irudd-scope/protocol";
@@ -18,8 +47,6 @@ import type {
 } from "./card-chat/contract.ts";
 import type { RetentionSnapshot, TrashEntry } from "./workspace/retention.ts";
 import type { Tab, Workspace } from "./workspace/contract.ts";
-import type { SketchpadDraft } from "./plugins/sketchpad/contract.ts";
-import type { CreateAppRequest, PromotePrototypeRequest } from "./plugins/app/contract.ts";
 import type {
   AppCommand,
   AppCommandResultMap,
@@ -40,33 +67,10 @@ import type {
 import type { AgentToolStatus, SigningCertificate, UpdateStatus } from "./installation-contract.ts";
 import type { RemoteStatus } from "./remote-contract.ts";
 import type { MemoryStatus } from "@irudd-scope/protocol/memory";
-import type {
-  HarnessFileCopyRequest,
-  HarnessJsonRequest,
-  HarnessesState,
-} from "./plugins/harnesses/contract.ts";
 import type { HarnessFileReply, HarnessFileRequest } from "@irudd-scope/protocol/harnesses";
 import type { SessionsReply } from "@irudd-scope/sessions/contract";
-import type { SessionsReadRequest } from "./plugins/sessions/contract.ts";
 import type { LibrarianView, LibrarianHumanCommand } from "@irudd-scope/protocol/librarian";
 import type { SketchpadMenuAction, SketchpadMenuState } from "./menu-contract.ts";
-import type {
-  PullRequestsInterest,
-  PullRequestsCancelReads,
-  PullRequestsDetailUpdate,
-} from "./plugins/pull-requests/interest.ts";
-import type {
-  PullRequestsExternalLink,
-  PullRequestsFrame,
-  PullRequestsLinkResult,
-} from "./plugins/pull-requests/contract.ts";
-import type {
-  WorkspaceCancelReads,
-  WorkspaceExternalLink,
-  WorkspaceFrame,
-  WorkspaceInterestPayload,
-  WorkspaceLinkResult,
-} from "./plugins/github-workspace/contract.ts";
 
 export type ArtifactLibrarySnapshot = {
   artifacts: Artifact[];
@@ -75,19 +79,6 @@ export type ArtifactLibrarySnapshot = {
 };
 export type ArtifactContent = { artifact: Artifact; bytes: Uint8Array };
 import type { TabEventEnvelope } from "./plugins/events.ts";
-import type {
-  FolderDropChoice,
-  FolderDropPlan,
-  FolderDropResult,
-  FolderFileSaveResult,
-  FolderFileVersionResult,
-  FolderFilterResult,
-  FolderListResult,
-  FolderSearchResult,
-  FolderTabOpened,
-  FolderTransfer,
-  FolderViewEvent,
-} from "./plugins/folder/contract.ts";
 
 import type {
   PullRequestsCommand,

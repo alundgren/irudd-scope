@@ -55,6 +55,7 @@ export const Camera = Schema.Struct({
 export type CanvasCamera = typeof Camera.Type;
 
 const RecordValue = Schema.Record(Schema.String, Schema.Json);
+export type RecordValue = typeof RecordValue.Type;
 /**
  * `put` adds or replaces a whole record, `set` changes named fields, and `del` removes a record.
  * A field set to null is removed, so a field equal to its default can be left out.

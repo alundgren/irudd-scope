@@ -10,10 +10,9 @@ import {
   type TabState,
   type Workspace,
 } from "./contract.ts";
-import { validateTabState } from "../plugins/registry.ts";
+import { mergeFolderTab, validateTabState, type FolderTabOpened } from "../plugins/registry.ts";
 import { discardTabSaves, flushWorkspace, useAutosave } from "./persistence.ts";
 import type { TabDropEdge } from "./use-tab-drag.ts";
-import { mergeFolderTab, type FolderTabOpened } from "../plugins/folder/contract.ts";
 
 function legacyWorkspace(): Workspace {
   try {

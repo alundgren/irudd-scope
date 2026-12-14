@@ -10,7 +10,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { BrowserWindow } from "electron";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { expect, test, vi } from "vite-plus/test";
 import { ScopeClient } from "@irudd-scope/protocol/client";
@@ -47,11 +48,11 @@ const HEAD_OID = "a".repeat(40);
 const BASE_OID = "b".repeat(40);
 const NOW_ISO = "2026-12-13T12:00:00.000Z";
 
-function queryDb<T>(settingsDir: string, sql: string, ...params: unknown[]): T[] {
+function queryDb<T>(settingsDir: string, sql: string, ...params: SQLInputValue[]): T[] {
   const db = new DatabaseSync(join(settingsDir, "artifacts/scope.db"));
   try {
     db.exec("PRAGMA busy_timeout = 5000");
-    return db.prepare(sql).all(...(params as never[])) as T[];
+    return db.prepare(sql).all(...params) as T[];
   } finally {
     db.close();
   }
@@ -1037,7 +1038,7 @@ test("AppCapabilitiesService enforces per-tab cooldown on rapid repeated githubW
 
     let clock = 100_000;
     const svc = new AppCapabilitiesService({
-      window: fakeWindow as never,
+      window: fakeWindow as unknown as BrowserWindow,
       artifacts: store,
       workspace: async () => ({
         version: 3,
