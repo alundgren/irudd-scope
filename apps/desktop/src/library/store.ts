@@ -1,6 +1,6 @@
 import { readPlan, settlePlan } from "@irudd-scope/protocol/plan";
 import { upgradePlanDocuments } from "./plan-upgrade.ts";
-import { CanvasStore } from "./canvas-store.ts";
+import { CANVAS_TAB_FK_SCHEMA_VERSION, CanvasStore } from "./canvas-store.ts";
 import { CHAT_SCHEMA_VERSION, CardChatStore } from "./card-chat-store.ts";
 import { PromptDraft } from "../plugins/prompts/contract.ts";
 import { PromptStore } from "./prompt-store.ts";
@@ -194,6 +194,7 @@ export class ArtifactStore {
         store.canvases,
       );
       await store.appMigrations.initialize();
+      await store.canvases.migrateForeignKeys();
       store.maintenance = new DatabaseMaintenance(filename, "scope.db", () => store.reclaim());
       return store;
     } catch (error) {
@@ -284,6 +285,7 @@ export class ArtifactStore {
         APP_CAPABILITIES_SCHEMA_VERSION,
         APP_VFS_SCHEMA_VERSION,
         APP_MIGRATIONS_SCHEMA_VERSION,
+        CANVAS_TAB_FK_SCHEMA_VERSION,
       )
     )
       throw new Error("The artifact database requires a newer Scope version.");

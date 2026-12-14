@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { Uuid } from "../workspace/contract.ts";
-import { CanvasId } from "../canvas-records/contract.ts";
+import { CardId } from "../canvas-records/contract.ts";
 
 export const MAX_MESSAGE = 20_000;
 /** The panel keeps the newest items; older ones stay in the harness's own history. */
@@ -119,7 +119,7 @@ export function resolveChoice(
 }
 
 /** The card a chat belongs to. Each card has at most one chat. */
-export const ChatTarget = Schema.Struct({ tabId: Uuid, cardId: CanvasId });
+export const ChatTarget = Schema.Struct({ tabId: Uuid, cardId: CardId });
 export type ChatTarget = typeof ChatTarget.Type;
 
 /** Where the card editor keeps room for the panel, in the workspace page's CSS pixels. */

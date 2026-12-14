@@ -31,7 +31,6 @@ export type AppsCommandControllerDeps = {
   ) => Promise<LiveDriveExecuteResult>;
   readonly callAppTool: (input: {
     readonly tabId: string;
-    readonly cardId?: string;
     readonly actor: VfsAuthor;
     readonly tool: string;
     readonly input: Record<string, unknown>;
@@ -152,13 +151,12 @@ export class AppsCommandController {
       }
     }
 
-    const { cardId } = await requireAppTab(this.deps.workspace, command.tabId).catch(() => {
+    await requireAppTab(this.deps.workspace, command.tabId).catch(() => {
       throw new ScopeError(404, "App tab not found.");
     });
     const { op, ...rest } = command.vfs;
     const vfsResult = await this.deps.callAppTool({
       tabId: command.tabId,
-      cardId,
       actor: "cli",
       tool: op,
       input: rest as Record<string, unknown>,

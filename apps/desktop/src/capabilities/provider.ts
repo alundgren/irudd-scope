@@ -55,7 +55,6 @@ export type CapabilityReserveResult =
 
 export type CapabilityInvokeMeta = {
   readonly tab: Tab;
-  readonly cardId: string;
   readonly frame: RegisteredAppFrame;
   readonly started: number;
   readonly actor: string;

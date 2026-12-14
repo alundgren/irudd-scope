@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { APP_TAB_TYPE, type CardContent } from "../canvas-records/contract.ts";
+import { APP_CARD_ID, APP_TAB_TYPE, type CardContent } from "../canvas-records/contract.ts";
 import type { ArtifactStore } from "../library/store.ts";
 import { prototypeParts } from "../prototype/assemble.ts";
 import { checkAppApiCompatibility, type AppApiCompatibility } from "../prototype/contract.ts";
@@ -7,17 +7,15 @@ import type { Tab, Workspace } from "../workspace/contract.ts";
 import type { AppAgentTurnUpdate } from "./contract.ts";
 import type { AppMigrationStatus } from "./migrations/contract.ts";
 
-const AppTabCardState = Schema.Struct({
+const AppTabModeState = Schema.Struct({
   version: Schema.Literal(1),
   data: Schema.Struct({
-    cardId: Schema.String,
-    mode: Schema.optionalKey(Schema.Literals(["edit", "use"])),
+    mode: Schema.Literals(["edit", "use"]),
   }),
 });
 
 export type ResolvedAppTab = {
   readonly tab: Tab;
-  readonly cardId: string;
   readonly mode: "edit" | "use";
 };
 
@@ -47,19 +45,17 @@ export type ActiveAppAgentTurn = {
 };
 
 /** Decodes an app tab's saved state, returning null for non-app or malformed tabs. */
-export function decodeAppTabState(
-  tab: Tab,
-): { readonly cardId: string; readonly mode: "edit" | "use" } | null {
+export function decodeAppTabState(tab: Tab): { readonly mode: "edit" | "use" } | null {
   if (tab.type !== APP_TAB_TYPE) return null;
   try {
-    const decoded = Schema.decodeUnknownSync(AppTabCardState)(tab.state);
-    return { cardId: decoded.data.cardId, mode: decoded.data.mode ?? "edit" };
+    const decoded = Schema.decodeUnknownSync(AppTabModeState)(tab.state);
+    return { mode: decoded.data.mode };
   } catch {
     return null;
   }
 }
 
-/** Resolves an open app tab and its backing card ID from the workspace, throwing if closed. */
+/** Resolves an open app tab from the workspace, throwing if closed. */
 export async function requireAppTab(
   workspace: () => Promise<Workspace>,
   tabId: string,
@@ -69,11 +65,10 @@ export async function requireAppTab(
   if (!tab || tab.type !== APP_TAB_TYPE) {
     throw new Error("This app tab is no longer open.");
   }
-  const decoded = Schema.decodeUnknownSync(AppTabCardState)(tab.state);
+  const decoded = Schema.decodeUnknownSync(AppTabModeState)(tab.state);
   return {
     tab,
-    cardId: decoded.data.cardId,
-    mode: decoded.data.mode ?? "edit",
+    mode: decoded.data.mode,
   };
 }
 
@@ -84,7 +79,7 @@ export async function resolveAppCard(
   tabId: string,
 ): Promise<ResolvedAppCard> {
   const resolved = await requireAppTab(workspace, tabId);
-  const card = await artifacts.canvases.card(tabId, resolved.cardId);
+  const card = await artifacts.canvases.card(tabId, APP_CARD_ID);
   return { ...resolved, card };
 }
 
@@ -136,18 +131,14 @@ export async function checkAppVfsPauseReason(
   workspace: () => Promise<Workspace>,
   artifacts: ArtifactStore,
   tabId: string,
-  knownCardId?: string,
 ): Promise<string | null> {
-  let cardId = knownCardId;
-  if (!cardId) {
-    try {
-      ({ cardId } = await requireAppTab(workspace, tabId));
-    } catch {
-      return "This app tab is no longer open.";
-    }
+  try {
+    await requireAppTab(workspace, tabId);
+  } catch {
+    return "This app tab is no longer open.";
   }
   const [card, dataState] = await Promise.all([
-    artifacts.canvases.card(tabId, cardId),
+    artifacts.canvases.card(tabId, APP_CARD_ID),
     artifacts.appMigrations.readDataState(tabId),
   ]);
   if (!card) {

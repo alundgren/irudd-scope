@@ -198,7 +198,7 @@ token. The library and preferences remain intact.
 
 ## Supported data imports
 
-Scope reads artifact schema version 24, desktop schema version 8, and hub schema
+Scope reads artifact schema version 25, desktop schema version 8, and hub schema
 version 4. It rejects
 newer schema versions. Back up the complete data directories before an upgrade
 when you need the option to return to an older desktop.
@@ -396,12 +396,14 @@ program with its own defaults.
 Artifact schema 20 adds `canvas_chat`, one row per card chat with the program,
 its Claude session or Codex thread ID, whether a turn was running, that turn's
 ID and changes so Undo turn works after a restart, and the items the panel
-shows, and `canvas_chat_folders`, the card IDs whose working folder this Scope
+shows, and `canvas_chat_folders`, the card IDs (or `app-<tabId>` keys for standalone app tabs) whose working folder this Scope
 made under `<OS temp>/scope-card-chats/`. Each folder name adds a short hash of
 the data folder, so another profile's copy of the same card uses its own. A chat row goes away with its card's row. Scope
 removes a folder only once its card can no longer come back, and never touches
 folders it did not record. It changes no existing rows. Older builds reject
 schema 20.
+
+Artifact schema 25 rebuilds `canvas_cards`, `canvas_history`, and `canvas_requests` to reference `live_tabs(id) ON DELETE CASCADE` instead of `canvas_boards(tab_id)`, drops synthetic `canvas_boards` rows belonging to `app` tabs, and stores each standalone app tab's single prototype card at fixed `card_id = "app"` (omitting `cardId` from saved `AppTabState` JSON and requiring no `canvas_boards` row). All existing Canvas boards, cards, history, and request receipts are preserved without data loss, and deleting an app tab from `live_tabs` cascades directly across its card, history, request receipts, IDs, chat, and `app_*` tables. Older builds reject schema 25; restore a complete pre-upgrade backup to downgrade.
 
 Artifact schema 19 adds the canvas tables: `canvas_boards` (each canvas's board
 of card frames), `canvas_cards` (each card's content), `canvas_history` (undo

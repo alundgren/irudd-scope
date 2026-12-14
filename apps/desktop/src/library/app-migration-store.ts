@@ -8,7 +8,7 @@ import type {
 } from "../capabilities/migrations/contract.ts";
 import { MAX_APP_CHECKPOINTS_PER_TAB } from "../capabilities/migrations/contract.ts";
 import type { MemoryVfsSerializedEntry } from "../capabilities/vfs/memory.ts";
-import { APP_TAB_TYPE, type CardContent } from "../canvas-records/contract.ts";
+import { APP_CARD_ID, APP_TAB_TYPE, type CardContent } from "../canvas-records/contract.ts";
 import { prototypeParts } from "../prototype/assemble.ts";
 import {
   DEFAULT_DATA_VERSION,
@@ -37,20 +37,10 @@ type DataStateRow = {
 
 type BackfillCandidateRow = {
   id: string;
-  document: string;
   data_version: number | null;
   last_matched_code_version: number | null;
   last_matched_code_content: string | null;
 };
-
-function parseSavedAppCardId(documentJson: string): string | null {
-  try {
-    const parsed = JSON.parse(documentJson) as { state?: { data?: { cardId?: unknown } } };
-    return typeof parsed?.state?.data?.cardId === "string" ? parsed.state.data.cardId : null;
-  } catch {
-    return null;
-  }
-}
 
 function resolvePriorCodeForCheckpoint(
   currentVersion: number,
@@ -197,15 +187,13 @@ export class AppMigrationStore {
       sql.withTransaction(
         Effect.gen(function* () {
           const candidates = yield* sql<BackfillCandidateRow>`
-            SELECT lt.id, lt.document, ads.data_version, ads.last_matched_code_version, ads.last_matched_code_content
+            SELECT lt.id, ads.data_version, ads.last_matched_code_version, ads.last_matched_code_content
             FROM live_tabs lt
             LEFT JOIN app_data_state ads ON ads.tab_id = lt.id
             WHERE lt.document IS NOT NULL
               AND json_extract(lt.document, '$.type') = ${APP_TAB_TYPE}`;
           for (const row of candidates) {
-            const cardId = parseSavedAppCardId(row.document);
-            if (!cardId) continue;
-            const cardExit = yield* Effect.exit(canvases.readCardInTx(sql, row.id, cardId));
+            const cardExit = yield* Effect.exit(canvases.readCardInTx(sql, row.id, APP_CARD_ID));
             if (Exit.isFailure(cardExit)) continue;
             const card = cardExit.value;
             if (!card || card.type !== PROTOTYPE_CARD_TYPE) continue;
@@ -247,7 +235,7 @@ export class AppMigrationStore {
       if (
         event.tabType !== APP_TAB_TYPE ||
         event.cardType !== PROTOTYPE_CARD_TYPE ||
-        (event.appCardId !== null && event.appCardId !== event.cardId)
+        event.cardId !== APP_CARD_ID
       ) {
         return;
       }
@@ -338,7 +326,6 @@ export class AppMigrationStore {
    */
   atomicSwapWithCheckpoint({
     tabId,
-    cardId,
     expectedDataVersion,
     expectedVfsSeq,
     expectedCardVersion,
@@ -348,7 +335,6 @@ export class AppMigrationStore {
     maxCheckpoints = MAX_APP_CHECKPOINTS_PER_TAB,
   }: {
     tabId: string;
-    cardId: string;
     expectedDataVersion: number;
     expectedVfsSeq: number;
     expectedCardVersion?: number;
@@ -390,7 +376,7 @@ export class AppMigrationStore {
           );
         }
 
-        const card = yield* canvases.readCardInTx(sql, tabId, cardId);
+        const card = yield* canvases.readCardInTx(sql, tabId, APP_CARD_ID);
         if (!card) {
           return yield* Effect.fail(new Error("This app card is no longer available."));
         }
@@ -448,11 +434,9 @@ export class AppMigrationStore {
    */
   async restoreCheckpoint({
     tabId,
-    cardId,
     checkpointId,
   }: {
     tabId: string;
-    cardId: string;
     checkpointId: number;
   }): Promise<RestoreCheckpointResult> {
     const appVfs = this.appVfs;
@@ -484,7 +468,7 @@ export class AppMigrationStore {
 
           const replaced = yield* canvases.replaceCardContentInTx(sql, {
             tabId,
-            cardId,
+            cardId: APP_CARD_ID,
             targetContent: targetCodeContent,
             requestId: `checkpoint-restore-${stored.summary.id}-${randomUUID().slice(0, 8)}`,
             label: `Restore checkpoint: ${stored.summary.label}`.slice(0, 160),
@@ -527,13 +511,7 @@ export class AppMigrationStore {
    * Restores the saved `last_matched_code_content` that matches the live `data_version`
    * without mutating any live VFS files, revisions, or `data_version`.
    */
-  async revertToMatchedCode({
-    tabId,
-    cardId,
-  }: {
-    tabId: string;
-    cardId: string;
-  }): Promise<RevertMatchedCodeResult> {
+  async revertToMatchedCode({ tabId }: { tabId: string }): Promise<RevertMatchedCodeResult> {
     const appVfs = this.appVfs;
     const canvases = this.canvases;
     const now = Date.now();
@@ -580,7 +558,7 @@ export class AppMigrationStore {
 
           const replaced = yield* canvases.replaceCardContentInTx(sql, {
             tabId,
-            cardId,
+            cardId: APP_CARD_ID,
             targetContent: targetCodeContent,
             requestId: `revert-matched-code-v${hostDataVersion}-${randomUUID().slice(0, 8)}`,
             label: `Stay on previous version (data v${hostDataVersion})`,

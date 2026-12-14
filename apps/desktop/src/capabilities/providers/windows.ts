@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { APP_CARD_ID } from "../../canvas-records/contract.ts";
 import type { ArtifactStore } from "../../library/store.ts";
 import { prototypeParts } from "../../prototype/assemble.ts";
 import type { InvokeAppCapabilityRequest, InvokeAppCapabilityResult } from "../contract.ts";
@@ -86,7 +87,7 @@ export function createWindowsProvider(deps: WindowsProviderDeps): CapabilityProv
     }
     const { id } = reservation;
 
-    const card = await deps.artifacts.canvases.card(input.tabId, meta.cardId);
+    const card = await deps.artifacts.canvases.card(input.tabId, APP_CARD_ID);
     const stillEnabled = await deps.artifacts.appCapabilities.isEnabled(input.tabId, "windows");
     if (!stillEnabled || !openWindows.get(input.tabId)?.has(id)) {
       const error = 'Capability "windows" is turned off for this app.';

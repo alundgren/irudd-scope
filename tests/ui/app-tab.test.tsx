@@ -3,9 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { settle } from "@ui-sdk/core/testing";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import type {
-  CanvasSnapshot,
-  CardContent,
+import {
+  APP_CARD_ID,
+  type CanvasSnapshot,
+  type CardContent,
 } from "../../apps/desktop/src/canvas-records/contract.ts";
 import { AppView } from "../../apps/desktop/src/plugins/app/view.tsx";
 import { appTabState, type AppTabState } from "../../apps/desktop/src/plugins/app/contract.ts";
@@ -42,9 +43,7 @@ function makeAppSnapshot(cardId: string, content: CardContent, canUndo = false):
   return {
     board: {
       version: 0,
-      cards: {
-        [cardId]: { type: "prototype", title: "Demo App", x: 0, y: 0, w: 480, h: 320, z: "a" },
-      },
+      cards: {},
     },
     cards: {
       [cardId]: { type: "prototype", typeVersion: 1, version: 1, content },
@@ -195,7 +194,7 @@ describe("AppView Edit/Use mode, Escape handling, and channel-nonce filtering", 
 
   test("supports Edit/Use mode switching, rename, Escape preservation, and channel-nonce filtering", async () => {
     const user = userEvent.setup();
-    const cardId = "app00001";
+    const cardId = APP_CARD_ID;
     const tabId = "00000000-0000-4000-8000-000000000010";
     const { canvasStep, chatLayout } = stubScope(
       makeAppSnapshot(cardId, makeTwoScreenContent(), true),
@@ -213,7 +212,7 @@ describe("AppView Edit/Use mode, Escape handling, and channel-nonce filtering", 
       hidden?: boolean;
       viewing?: boolean;
     }) {
-      const [state, setState] = useState<AppTabState>(() => appTabState(cardId, initialMode));
+      const [state, setState] = useState<AppTabState>(() => appTabState(initialMode));
       const [title, setTitle] = useState("Demo App");
       const tab: Tab = {
         id: tabId,

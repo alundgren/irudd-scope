@@ -21,6 +21,7 @@ import {
   type AppAiRunResult,
   type AppDriveCommandEvent,
 } from "../apps/desktop/src/capabilities/contract.ts";
+import { APP_CARD_ID } from "../apps/desktop/src/canvas-records/contract.ts";
 import { AppCapabilitiesService } from "../apps/desktop/src/capabilities/service.ts";
 import { memoryCredentials } from "../apps/desktop/src/credentials.ts";
 import { DesktopStore } from "../apps/desktop/src/desktop-store.ts";
@@ -201,7 +202,7 @@ async function createServiceHarness(options?: { aiToolTimeoutMs?: number; now?: 
   const tabs = [tabA, tabB];
 
   // Add a second screen to App A so floating windows can open in tests.
-  const cardAId = (tabA.state.data as { cardId: string }).cardId;
+  const cardAId = APP_CARD_ID;
   const [homeRecordId, winRecordId] = await artifacts.canvases.reserveIds(tabA.id, 2);
   const changeResult = await artifacts.canvases.change(
     {

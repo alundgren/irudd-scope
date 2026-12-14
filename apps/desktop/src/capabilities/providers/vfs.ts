@@ -44,12 +44,7 @@ export function createVfsProvider(deps: VfsProviderDeps): CapabilityProvider {
 
       // Never let an app frame read or write live VFS while its code's API version
       // is unsupported or its dataVersion disagrees with host app_data_state.
-      const compatError = await checkAppVfsPauseReason(
-        deps.workspace,
-        deps.artifacts,
-        input.tabId,
-        meta.cardId,
-      );
+      const compatError = await checkAppVfsPauseReason(deps.workspace, deps.artifacts, input.tabId);
       if (compatError) {
         await deps.recordLog({
           tabId: input.tabId,

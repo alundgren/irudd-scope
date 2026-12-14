@@ -3,9 +3,14 @@ import { Uuid } from "../workspace/contract.ts";
 
 export const CANVAS_TAB_TYPE = "canvas";
 export const APP_TAB_TYPE = "app";
+/** Fixed card ID for an app tab's single prototype card in `canvas_cards`. */
+export const APP_CARD_ID = "app" as const;
 
 /** Card and record IDs. Main makes them; they are unique across scope.db and never reused. */
 export const CanvasId = Schema.String.check(Schema.isPattern(/^[a-z0-9]{8}$/));
+/** Any card identifier: a Canvas board card ID or an app tab's single `"app"` card. */
+export const CardId = Schema.Union([CanvasId, Schema.Literal(APP_CARD_ID)]);
+export type CardId = typeof CardId.Type;
 /** A name for a record that a change creates, such as `$cache`. Main replaces it with a new ID. */
 export const CanvasRef = Schema.String.check(Schema.isPattern(/^\$[A-Za-z0-9_-]{1,32}$/));
 const OpId = Schema.Union([CanvasId, CanvasRef]);
@@ -62,7 +67,7 @@ export const CanvasOp = Schema.Union([
 export type CanvasOp = typeof CanvasOp.Type;
 export const CanvasTarget = Schema.Union([
   Schema.Struct({ board: Schema.Literal(true) }),
-  Schema.Struct({ card: CanvasId }),
+  Schema.Struct({ card: CardId }),
 ]);
 export type CanvasTarget = typeof CanvasTarget.Type;
 export const RequestId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{8,64}$/));

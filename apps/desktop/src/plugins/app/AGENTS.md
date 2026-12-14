@@ -1,12 +1,13 @@
 # App plugin
 
 An `app` tab is a standalone, always-permanent, fixed-type interactive app backed by a single
-`prototype` record card in `library/canvas-store.ts` (`ON DELETE CASCADE` from `live_tabs.id`).
+`prototype` record card at fixed `card_id = "app"` (`APP_CARD_ID`) in `library/canvas-store.ts`
+(`ON DELETE CASCADE` directly from `live_tabs.id`, with no `canvas_boards` row).
 Normal close (`Cmd+W` / `×`) hides it to the drawer; explicit trash actions move it to the 7-day
 Trashcan, stop any active chat session, and cascade deletion of its records, history, chat rows,
 and chat working folder when emptied or expired.
 
-- `contract.ts` defines `AppTabState` (`cardId`, `mode: "edit" | "use"`, optional `viewport`),
+- `contract.ts` defines `AppTabState` (`mode: "edit" | "use"`, optional `viewport`),
   `appTabContract`, `CreateAppRequest`, and `PromotePrototypeRequest`.
 - `main.ts` registers `scope:create-app`, `scope:promote-prototype-to-app`,
   `scope:app-capability-invoke` (kept separate for untrusted app frame capability calls with

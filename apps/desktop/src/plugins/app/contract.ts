@@ -11,7 +11,6 @@ export type AppMode = (typeof APP_MODES)[number];
 export const AppTabState = Schema.Struct({
   version: Schema.Literal(1),
   data: Schema.Struct({
-    cardId: CanvasId,
     mode: Schema.Literals(APP_MODES),
     viewport: Schema.optionalKey(Schema.Literals(PROTOTYPE_VIEWPORTS)),
   }),
@@ -25,9 +24,9 @@ export const appTabContract = {
   state: AppTabState,
 };
 
-export const appTabState = (cardId: string, mode: AppMode = "edit"): AppTabState => ({
+export const appTabState = (mode: AppMode = "edit"): AppTabState => ({
   version: 1,
-  data: { cardId, mode },
+  data: { mode },
 });
 
 export const CreateAppRequest = Schema.Struct({

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { BrowserWindow } from "electron";
-import type { CanvasChanged } from "../../canvas-records/contract.ts";
+import { APP_CARD_ID, type CanvasChanged } from "../../canvas-records/contract.ts";
 import type { ArtifactStore } from "../../library/store.ts";
 import { assemblePrototypeHtml, prototypeParts } from "../../prototype/assemble.ts";
 import { CURRENT_API, MIN_SUPPORTED_API, missingMigrationSteps } from "../../prototype/contract.ts";
@@ -148,12 +148,12 @@ export class AppMigrationService {
     sendAppEvent(this.deps.window, { type: "migration-changed", tabId });
   }
 
-  private emitCanvasChanged(tabId: string, cardId: string, version: number): void {
+  private emitCanvasChanged(tabId: string, version: number): void {
     const win = this.deps.window;
     if (win && !win.isDestroyed()) {
       win.webContents.send("scope:canvas-changed", {
         tabId,
-        target: { card: cardId },
+        target: { card: APP_CARD_ID },
         version,
         actor: "person",
       } satisfies CanvasChanged);
@@ -288,10 +288,10 @@ export class AppMigrationService {
 
     this.activeMigrations.add(tabId);
     try {
-      const { cardId } = await requireAppTab(this.deps.workspace, tabId);
+      await requireAppTab(this.deps.workspace, tabId);
       const liveSnapshot = await this.deps.artifacts.appMigrations.exportLiveVfsSnapshot(tabId);
       const hostDataVersion = liveSnapshot.dataVersion;
-      const card = await this.deps.artifacts.canvases.card(tabId, cardId);
+      const card = await this.deps.artifacts.canvases.card(tabId, APP_CARD_ID);
       if (!card) {
         return {
           ok: false,
@@ -458,7 +458,6 @@ export class AppMigrationService {
       try {
         const swapped = await this.deps.artifacts.appMigrations.atomicSwapWithCheckpoint({
           tabId,
-          cardId,
           expectedDataVersion: liveSnapshot.dataVersion,
           expectedVfsSeq: liveSnapshot.vfsSeq,
           expectedCardVersion: card.version,
@@ -533,10 +532,9 @@ export class AppMigrationService {
 
     this.activeMigrations.add(tabId);
     try {
-      const { cardId } = await requireAppTab(this.deps.workspace, tabId);
+      await requireAppTab(this.deps.workspace, tabId);
       const result = await this.deps.artifacts.appMigrations.restoreCheckpoint({
         tabId,
-        cardId,
         checkpointId,
       });
       if (!result.ok) {
@@ -555,7 +553,7 @@ export class AppMigrationService {
 
       this.staging.delete(tabId);
       if (result.codeChanged) {
-        this.emitCanvasChanged(tabId, cardId, result.cardVersion);
+        this.emitCanvasChanged(tabId, result.cardVersion);
       }
       await this.deps.artifacts.appCapabilities.recordLog({
         tabId,
@@ -587,10 +585,9 @@ export class AppMigrationService {
 
     this.activeMigrations.add(tabId);
     try {
-      const { cardId } = await requireAppTab(this.deps.workspace, tabId);
+      await requireAppTab(this.deps.workspace, tabId);
       const result = await this.deps.artifacts.appMigrations.revertToMatchedCode({
         tabId,
-        cardId,
       });
       if (!result.ok) {
         await this.deps.artifacts.appCapabilities.recordLog({
@@ -608,7 +605,7 @@ export class AppMigrationService {
 
       this.staging.delete(tabId);
       if (result.codeChanged) {
-        this.emitCanvasChanged(tabId, cardId, result.cardVersion);
+        this.emitCanvasChanged(tabId, result.cardVersion);
       }
       await this.deps.artifacts.appCapabilities.recordLog({
         tabId,
@@ -761,11 +758,7 @@ export class AppMigrationService {
 
     this.activeMigrations.add(tabId);
     try {
-      const { cardId, card } = await resolveAppCard(
-        this.deps.workspace,
-        this.deps.artifacts,
-        tabId,
-      );
+      const { card } = await resolveAppCard(this.deps.workspace, this.deps.artifacts, tabId);
       const session = this.staging.get(tabId);
       if (!session) {
         return { ok: false, error: "No active staging migration copy to apply." };
@@ -780,7 +773,6 @@ export class AppMigrationService {
           : `Before agent copy migration (v${session.baseDataVersion})`;
       const swapped = await this.deps.artifacts.appMigrations.atomicSwapWithCheckpoint({
         tabId,
-        cardId,
         expectedDataVersion: session.baseDataVersion,
         expectedVfsSeq: session.baseVfsSeq,
         targetDataVersion: codeDataVersion,

@@ -31,6 +31,7 @@ import {
 import { describePrototype, planPrototypeEdit } from "../apps/desktop/src/prototype/tools.ts";
 import { applyOps } from "../apps/desktop/src/canvas-records/changes.ts";
 import {
+  APP_CARD_ID,
   MAX_HISTORY_ENTRIES,
   type CardContent,
 } from "../apps/desktop/src/canvas-records/contract.ts";
@@ -98,12 +99,7 @@ async function openNewApp(
   await nameInput.fill(title);
   await nameInput.press("Enter");
   await page.getByRole("tab", { name: title, selected: true }).waitFor();
-  const cardId = await page.evaluate(async (id) => {
-    const ws = await window.scope.workspace();
-    const tab = ws?.tabs.find((t) => t.id === id);
-    return String((tab?.state?.data as { cardId?: string } | undefined)?.cardId ?? "");
-  }, tabId);
-  return { tabId, cardId, appPane };
+  return { tabId, cardId: APP_CARD_ID, appPane };
 }
 
 async function waitForChatPage(application: ElectronApplication, page: Page): Promise<Page> {
@@ -222,7 +218,6 @@ test("SQLite v23 -> v24 upgrade, checkpoint chunk GC protection, bounded retenti
   let store = await ArtifactStore.open(dir);
   try {
     const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "DB Migration App" });
-    const cardId = String((appTab.state.data as { cardId?: string }).cardId ?? "");
     const dbPath = store.filename;
     await store.close();
 
@@ -240,7 +235,7 @@ test("SQLite v23 -> v24 upgrade, checkpoint chunk GC protection, bounded retenti
     store = await ArtifactStore.open(dir);
     const verify = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(24);
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(25);
       expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       const tables = verify
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -279,7 +274,6 @@ test("SQLite v23 -> v24 upgrade, checkpoint chunk GC protection, bounded retenti
     const snap1 = await store.appMigrations.exportLiveVfsSnapshot(appTab.id);
     const swap1 = await store.appMigrations.atomicSwapWithCheckpoint({
       tabId: appTab.id,
-      cardId,
       expectedDataVersion: snap1.dataVersion,
       expectedVfsSeq: snap1.vfsSeq,
       targetDataVersion: 2,
@@ -310,7 +304,6 @@ test("SQLite v23 -> v24 upgrade, checkpoint chunk GC protection, bounded retenti
       const snap = await store.appMigrations.exportLiveVfsSnapshot(appTab.id);
       await store.appMigrations.atomicSwapWithCheckpoint({
         tabId: appTab.id,
-        cardId,
         expectedDataVersion: step,
         expectedVfsSeq: snap.vfsSeq,
         targetDataVersion: step + 1,
@@ -1163,8 +1156,8 @@ test("main-process VFS version guard, concurrent live write conflict checks, age
   try {
     const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "Guards App" });
     const otherTab = await store.createAppTab({ groupId: GROUP_ID, title: "Other Tab" });
-    const cardId = String((appTab.state.data as { cardId?: string }).cardId ?? "");
-    const otherCardId = String((otherTab.state.data as { cardId?: string }).cardId ?? "");
+    const cardId = APP_CARD_ID;
+    const otherCardId = APP_CARD_ID;
     await store.appCapabilities.setGrant({ tabId: appTab.id, capability: "vfs", enabled: true });
 
     const chan = "00000000-0000-4000-8000-000000000999";
@@ -1592,7 +1585,6 @@ test("Blocker 5: checkpoint-only content is excluded from the live VFS quota and
   const store = await ArtifactStore.open(dir);
   try {
     const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "Quota App" });
-    const cardId = String((appTab.state.data as { cardId?: string }).cardId ?? "");
     // Use a 100 KiB live quota to simulate the 128 MiB quota with 70 MiB files quickly.
     const database = (
       store.appVfs as unknown as { database: ConstructorParameters<typeof AppVfsStore>[0] }
@@ -1616,7 +1608,6 @@ test("Blocker 5: checkpoint-only content is excluded from the live VFS quota and
     const snap = await smallQuotaMigrations.exportLiveVfsSnapshot(appTab.id);
     const swapped = await smallQuotaMigrations.atomicSwapWithCheckpoint({
       tabId: appTab.id,
-      cardId,
       expectedDataVersion: snap.dataVersion,
       expectedVfsSeq: snap.vfsSeq,
       targetDataVersion: 2,
@@ -1794,8 +1785,8 @@ test("getStatus is strictly read-only, code commits record matched code atomical
   try {
     const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "Readonly Status App" });
     const mismatchTab = await store.createAppTab({ groupId: GROUP_ID, title: "Mismatch App" });
-    const cardId = String((appTab.state.data as { cardId?: string }).cardId ?? "");
-    const mismatchCardId = String((mismatchTab.state.data as { cardId?: string }).cardId ?? "");
+    const cardId = APP_CARD_ID;
+    const mismatchCardId = APP_CARD_ID;
     const dbPath = store.filename;
 
     // 1. Committing matching v1 app code atomically updates app_data_state.last_matched_code_content
@@ -1983,7 +1974,7 @@ test("getStatus is strictly read-only, code commits record matched code atomical
     // 3b. Also create a trashed app tab with NULL matched code, a stale non-NULL matched code tab,
     //     and a tab with corrupt card JSON so startup backfill handles all three safely.
     const trashedTab = await store.createAppTab({ groupId: GROUP_ID, title: "Trashed Legacy App" });
-    const trashedCardId = String((trashedTab.state.data as { cardId?: string }).cardId ?? "");
+    const trashedCardId = APP_CARD_ID;
     const trashedSeed = await store.canvases.change(
       {
         tabId: trashedTab.id,
@@ -2011,7 +2002,7 @@ test("getStatus is strictly read-only, code commits record matched code atomical
     );
 
     const staleTab = await store.createAppTab({ groupId: GROUP_ID, title: "Stale Legacy App" });
-    const staleCardId = String((staleTab.state.data as { cardId?: string }).cardId ?? "");
+    const staleCardId = APP_CARD_ID;
     const staleSeed = await store.canvases.change(
       {
         tabId: staleTab.id,
@@ -2041,7 +2032,7 @@ test("getStatus is strictly read-only, code commits record matched code atomical
     );
 
     const corruptTab = await store.createAppTab({ groupId: GROUP_ID, title: "Corrupt Card App" });
-    const corruptCardId = String((corruptTab.state.data as { cardId?: string }).cardId ?? "");
+    const corruptCardId = APP_CARD_ID;
     execDbFile(
       dbPath,
       "UPDATE canvas_cards SET content = 'null' WHERE tab_id = ? AND card_id = ?",
@@ -2159,7 +2150,7 @@ test("restoreCheckpoint and revertToMatchedCode trim canvas_history to MAX_HISTO
   const store = await ArtifactStore.open(dir);
   try {
     const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "Trim History App" });
-    const cardId = String((appTab.state.data as { cardId?: string }).cardId ?? "");
+    const cardId = APP_CARD_ID;
     const dbPath = store.filename;
 
     const seedRes = await store.canvases.change(
@@ -2213,7 +2204,6 @@ test("restoreCheckpoint and revertToMatchedCode trim canvas_history to MAX_HISTO
     const snap = await store.appMigrations.exportLiveVfsSnapshot(appTab.id);
     const swapped = await store.appMigrations.atomicSwapWithCheckpoint({
       tabId: appTab.id,
-      cardId,
       expectedDataVersion: snap.dataVersion,
       expectedVfsSeq: snap.vfsSeq,
       targetDataVersion: 2,
@@ -2265,7 +2255,6 @@ test("restoreCheckpoint and revertToMatchedCode trim canvas_history to MAX_HISTO
     expect(historyCount()).toBe(MAX_HISTORY_ENTRIES);
     const restored = await store.appMigrations.restoreCheckpoint({
       tabId: appTab.id,
-      cardId,
       checkpointId: swapped.checkpoint.id,
     });
     expect(restored.ok).toBe(true);
@@ -2303,7 +2292,6 @@ test("restoreCheckpoint and revertToMatchedCode trim canvas_history to MAX_HISTO
 
     const reverted = await store.appMigrations.revertToMatchedCode({
       tabId: appTab.id,
-      cardId,
     });
     expect(reverted.ok).toBe(true);
     if (reverted.ok) expect(reverted.codeChanged).toBe(true);
@@ -2328,7 +2316,7 @@ test("Paused-app VFS truth table across app frame, built-in chat (live vs stagin
     });
     const store = server.store;
     const appTab = await store.createAppTab({ groupId: GROUP_ID, title: "Paused Truth App" });
-    const cardId = String((appTab.state.data as { cardId?: string }).cardId ?? "");
+    const cardId = APP_CARD_ID;
     const chan = "paused-truth-channel";
     const mainFrame: Record<string, unknown> = {
       frameTreeNodeId: 1,
