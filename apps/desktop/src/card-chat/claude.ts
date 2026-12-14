@@ -16,6 +16,7 @@ import {
   BILLED_TO_KEY,
   type ChatHarness,
   type HarnessEvent,
+  type HarnessImage,
   type HarnessRun,
   type HarnessStart,
   type HarnessTool,
@@ -71,19 +72,46 @@ function spawner(folder: string, children: Set<ChildProcess>): Options["spawnCla
   };
 }
 
+/** Builds a Claude Agent SDK user message with optional base64 image content blocks. */
+export function buildClaudeUserMessage(
+  text: string,
+  images?: readonly HarnessImage[],
+): SDKUserMessage {
+  if (!images?.length) {
+    return {
+      type: "user",
+      message: { role: "user", content: text },
+      parent_tool_use_id: null,
+      session_id: "",
+    };
+  }
+  const content: Exclude<SDKUserMessage["message"]["content"], string> = images.map((image) => ({
+    type: "image" as const,
+    source: {
+      type: "base64" as const,
+      media_type: image.mediaType,
+      data: Buffer.from(image.bytes).toString("base64"),
+    },
+  }));
+  if (text.trim()) {
+    content.push({ type: "text" as const, text });
+  }
+  return {
+    type: "user",
+    message: { role: "user", content },
+    parent_tool_use_id: null,
+    session_id: "",
+  };
+}
+
 /** Messages the person sends, handed to the SDK one at a time as they arrive. */
 class Inbox implements AsyncIterable<SDKUserMessage> {
   private readonly waiting: SDKUserMessage[] = [];
   private wake?: () => void;
   private ended = false;
 
-  push(text: string) {
-    this.waiting.push({
-      type: "user",
-      message: { role: "user", content: text },
-      parent_tool_use_id: null,
-      session_id: "",
-    });
+  push(text: string, images?: readonly HarnessImage[]) {
+    this.waiting.push(buildClaudeUserMessage(text, images));
     this.wake?.();
   }
 
@@ -347,7 +375,7 @@ export function claudeHarness({
       })();
 
       return {
-        send: async (text, next) => {
+        send: async (text, next, images) => {
           // A choice changed in Settings applies from this message on.
           if (next.model !== applied.model) await run.setModel(next.model);
           if (effortOf(next) !== effortOf(applied) || fastOf(next) !== fastOf(applied))
@@ -356,7 +384,7 @@ export function claudeHarness({
               fastMode: fastOf(next) ?? null,
             });
           applied = next;
-          inbox.push(text);
+          inbox.push(text, images);
         },
         approve: (id, allow) => approvals.get(id)?.(allow),
         stop: () => {

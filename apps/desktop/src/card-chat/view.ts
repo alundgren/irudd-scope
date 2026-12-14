@@ -16,16 +16,17 @@ import { harnessPath } from "../harnesses.ts";
 import type { MainPluginContext } from "../plugins/main-api.ts";
 import {
   ChatApprove,
+  ChatImageRequest,
   ChatLayout,
   ChatPanelState,
   ChatPrefill,
   ChatProgramsRequest,
-  ChatSend,
   ChatUndoTurn,
   defaultChatPanel,
   type ChatBounds,
   type ChatTarget,
 } from "./contract.ts";
+import { decodeChatSend } from "./images.ts";
 import type { CardImages } from "./card-image.ts";
 import { cardToolService } from "./card-tools.ts";
 import { claudeHarness } from "./claude.ts";
@@ -41,7 +42,7 @@ import {
 } from "./service.ts";
 
 const PAGE = "scope://app/chat.html";
-const CHANNELS = ["state", "send", "approve", "stop", "undo-turn", "hide"] as const;
+const CHANNELS = ["state", "send", "image", "approve", "stop", "undo-turn", "hide"] as const;
 
 /** Tests shorten how long Scope waits for a program's models and how often it asks again. */
 function testTiming(): ListTiming {
@@ -128,6 +129,8 @@ export function registerCardChat(
     {
       read: ({ tabId, cardId }) => saved.read(tabId, cardId),
       save: ({ tabId, cardId }, chat) => saved.save(tabId, cardId, chat),
+      saveImages: ({ tabId, cardId }, images) => saved.saveImages(tabId, cardId, images),
+      readImage: ({ tabId, cardId }, id) => saved.readImage(tabId, cardId, id),
       folderMade: (cardId) => saved.folderMade(cardId),
       goneFolders: () => saved.goneFolders(),
       forgetFolder: (cardId) => saved.forgetFolder(cardId),
@@ -300,7 +303,10 @@ export function registerCardChat(
     if (!window.isDestroyed()) window.webContents.send("scope:canvas-chat-panel", next);
   });
   chatHandle("send", (current, input) => {
-    return chats.send(current, decode(ChatSend, input).text);
+    return chats.send(current, decodeChatSend(input));
+  });
+  chatHandle("image", (current, input) => {
+    return chats.readImage(current, decode(ChatImageRequest, input).id);
   });
   chatHandle("approve", (current, input) => {
     const { id, allow } = decode(ChatApprove, input);

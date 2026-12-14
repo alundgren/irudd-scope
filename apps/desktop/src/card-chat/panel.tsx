@@ -1,10 +1,38 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { Check, CircleAlert, PanelRightClose, Square, Wrench, X } from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+} from "react";
+import { Check, CircleAlert, ImagePlus, PanelRightClose, Square, Wrench, X } from "lucide-react";
+import { APP_CARD_ID } from "../canvas-records/contract.ts";
 import { Button } from "../renderer/components/ui/button.tsx";
 import { Textarea } from "../renderer/components/ui/textarea.tsx";
 import { Working } from "../renderer/components/ui/working.tsx";
 import { Markdown } from "../renderer/markdown.tsx";
-import { MAX_MESSAGE, type ChatItem, type ChatState, type ScopeChatBridge } from "./contract.ts";
+import {
+  CHAT_IMAGE_MEDIA_TYPES,
+  MAX_CHAT_IMAGES_PER_MESSAGE,
+  MAX_MESSAGE,
+  type ChatImageUpload,
+  type ChatItem,
+  type ChatState,
+  type ScopeChatBridge,
+} from "./contract.ts";
+import {
+  ChatImageLightbox,
+  ComposerAttachmentStrip,
+  extractClipboardImageFiles,
+  MessageImages,
+  preparePendingImages,
+  useChatImages,
+  type LightboxChatImage,
+  type PendingChatImage,
+} from "./panel-images.tsx";
 
 declare global {
   interface Window {
@@ -62,6 +90,7 @@ export function ChatPanel() {
         key={`composer-${targetKey}`}
         state={state}
         run={run}
+        onError={setError}
         prefill={prefill}
         onConsumedPrefill={() => setPrefill(null)}
       />
@@ -103,45 +132,94 @@ const LOCAL_MACHINE = navigator.userAgent.includes("Mac")
 function ChatItems({ state, run }: { state: ChatState; run: Run }) {
   const list = useRef<HTMLOListElement>(null);
   const pinned = useRef(true);
+  const { urls, failed } = useChatImages(state.items);
+  const [lightbox, setLightbox] = useState<LightboxChatImage | null>(null);
   useLayoutEffect(() => {
     if (pinned.current && list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [state]);
+  const emptyPrompt =
+    state.target?.cardId === APP_CARD_ID
+      ? "Ask about this app, or ask for changes to it."
+      : "Ask about this card, or ask for changes to it.";
   return (
-    <ol
-      ref={list}
-      className="chat-items"
-      aria-label="Chat messages"
-      onScroll={(event) => {
-        const element = event.currentTarget;
-        pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
-      }}
-    >
-      {state.items.length === 0 && (
-        <li className="chat-empty">
-          {state.harness
-            ? "Ask about this card, or ask for changes to it."
-            : `Scope can't find Claude Code or Codex on ${LOCAL_MACHINE}.`}
-        </li>
-      )}
-      {state.items.map((item) => (
-        <ChatEntry key={item.id} item={item} run={run} />
-      ))}
-    </ol>
+    <>
+      <ol
+        ref={list}
+        className="chat-items"
+        aria-label="Chat messages"
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+        }}
+      >
+        {state.items.length === 0 && (
+          <li className="chat-empty">
+            {state.harness
+              ? emptyPrompt
+              : `Scope can't find Claude Code or Codex on ${LOCAL_MACHINE}.`}
+          </li>
+        )}
+        {state.items.map((item) => (
+          <ChatEntry
+            key={item.id}
+            item={item}
+            run={run}
+            imageUrls={urls}
+            failedImages={failed}
+            onOpenImage={setLightbox}
+          />
+        ))}
+      </ol>
+      <ChatImageLightbox image={lightbox} onClose={() => setLightbox(null)} />
+    </>
   );
+}
+
+const IMAGE_ACCEPT = CHAT_IMAGE_MEDIA_TYPES.join(",");
+
+function hasDraggedFiles(data: DataTransfer | null): boolean {
+  if (!data) return false;
+  if (data.types && Array.from(data.types).includes("Files")) return true;
+  return Boolean(data.files && data.files.length > 0);
 }
 
 function ChatComposer({
   state,
   run,
+  onError,
   prefill,
   onConsumedPrefill,
 }: {
   state: ChatState;
   run: Run;
+  onError: (message: string | undefined) => void;
   prefill: { text: string; nonce: number } | null;
   onConsumedPrefill: () => void;
 }) {
   const [draft, setDraft] = useState("");
+  const [pendingImages, setPendingImages] = useState<PendingChatImage[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [sending, setSending] = useState(false);
+  const pendingRef = useRef<PendingChatImage[]>([]);
+  const urlsRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+  const attachQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const nextImageKeyRef = useRef(0);
+  const dragDepthRef = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  pendingRef.current = pendingImages;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const urls = urlsRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls.clear();
+    };
+  }, []);
+
   useEffect(() => {
     if (!prefill) return;
     setDraft((current) => {
@@ -161,42 +239,215 @@ function ChatComposer({
     });
     onConsumedPrefill();
   }, [prefill, onConsumedPrefill]);
+
   const ready = Boolean(state.target && state.harness && !state.blocked);
+
+  const attachFiles = (files: readonly File[]) => {
+    if (!ready || files.length === 0) return;
+    attachQueueRef.current = attachQueueRef.current
+      .then(async () => {
+        if (!mountedRef.current) return;
+        const { additions, error } = await preparePendingImages(
+          files,
+          pendingRef.current,
+          () => `pending-${++nextImageKeyRef.current}`,
+          () => mountedRef.current,
+        );
+        if (!mountedRef.current) {
+          for (const item of additions) URL.revokeObjectURL(item.previewUrl);
+          return;
+        }
+        if (additions.length > 0) {
+          for (const item of additions) urlsRef.current.add(item.previewUrl);
+          const next = [...pendingRef.current, ...additions];
+          pendingRef.current = next;
+          setPendingImages(next);
+        }
+        onError(error);
+      })
+      .catch(() => {});
+  };
+
+  const removePending = (key: string) => {
+    const current = pendingRef.current;
+    const target = current.find((entry) => entry.key === key);
+    if (target) {
+      URL.revokeObjectURL(target.previewUrl);
+      urlsRef.current.delete(target.previewUrl);
+    }
+    const next = current.filter((entry) => entry.key !== key);
+    pendingRef.current = next;
+    setPendingImages(next);
+    onError(undefined);
+  };
+
+  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    // Rich copies (e.g. spreadsheet cells or formatted documents) often include both text/plain
+    // and a bitmap preview on the clipboard; let normal text paste win when plain text is present.
+    if (event.clipboardData?.getData?.("text/plain")) return;
+    const files = extractClipboardImageFiles(event.clipboardData);
+    if (files.length === 0) return;
+    event.preventDefault();
+    attachFiles(files);
+  };
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files ? Array.from(event.target.files) : [];
+    event.target.value = "";
+    if (files.length > 0) attachFiles(files);
+  };
+
+  const handleDragEnter = (event: DragEvent<HTMLFormElement>) => {
+    if (!ready || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragging(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLFormElement>) => {
+    if (!ready || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLFormElement>) => {
+    if (!dragging) return;
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragging(false);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLFormElement>) => {
+    if (!hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDragging(false);
+    if (!ready) return;
+    const files = Array.from(event.dataTransfer.files);
+    if (files.length > 0) attachFiles(files);
+  };
+
+  const canSend = Boolean(
+    ready && !state.running && !sending && (draft.trim().length > 0 || pendingImages.length > 0),
+  );
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const rawDraft = draft;
     const text = draft.trim();
-    if (!text || !state.harness || state.running) return;
+    const queued = pendingRef.current;
+    if ((!text && queued.length === 0) || !state.harness || state.running || sending) return;
+    const images: ChatImageUpload[] = queued.map(({ mediaType, bytes, name }) => ({
+      mediaType,
+      bytes,
+      ...(name ? { name } : {}),
+    }));
+    // Clear the composer right away so the person isn't blocked while a harness boots, but keep
+    // preview object URLs alive until send settles so a failed send can restore them cleanly.
+    pendingRef.current = [];
+    setPendingImages([]);
     setDraft("");
-    run(window.scopeChat.send({ text }));
+    setSending(true);
+    const sendPromise = window.scopeChat
+      .send(images.length > 0 ? { text, images } : { text })
+      .then(
+        () => {
+          for (const item of queued) {
+            URL.revokeObjectURL(item.previewUrl);
+            urlsRef.current.delete(item.previewUrl);
+          }
+        },
+        (reason) => {
+          if (mountedRef.current) {
+            setDraft((current) => current || rawDraft);
+            if (queued.length > 0) {
+              const restored = [...queued, ...pendingRef.current];
+              pendingRef.current = restored;
+              setPendingImages(restored);
+            }
+          }
+          throw reason;
+        },
+      )
+      .finally(() => {
+        if (mountedRef.current) setSending(false);
+      });
+    run(sendPromise);
   };
+
   return (
-    <form className="chat-composer" onSubmit={submit}>
-      <Textarea
-        aria-label="Message"
-        placeholder={ready ? "Message" : undefined}
-        value={draft}
-        disabled={!ready}
-        maxLength={MAX_MESSAGE}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing)
-            submit(event);
-        }}
+    <form
+      className="chat-composer"
+      data-dragging={dragging ? "true" : undefined}
+      onSubmit={submit}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={IMAGE_ACCEPT}
+        multiple
+        hidden
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={handleFileChange}
       />
-      {state.running ? (
-        <Button type="button" variant="secondary" onClick={() => run(window.scopeChat.stop())}>
-          <Square /> Stop
+      <ComposerAttachmentStrip images={pendingImages} disabled={!ready} onRemove={removePending} />
+      <div className="chat-composer-row">
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Attach image"
+          title="Attach image"
+          disabled={!ready || pendingImages.length >= MAX_CHAT_IMAGES_PER_MESSAGE}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <ImagePlus aria-hidden />
         </Button>
-      ) : (
-        <Button type="submit" variant="primary" disabled={!ready || !draft.trim()}>
-          Send
-        </Button>
-      )}
+        <Textarea
+          aria-label="Message"
+          placeholder={ready ? "Message" : undefined}
+          value={draft}
+          disabled={!ready}
+          maxLength={MAX_MESSAGE}
+          onChange={(event) => setDraft(event.target.value)}
+          onPaste={handlePaste}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing)
+              submit(event);
+          }}
+        />
+        {state.running ? (
+          <Button type="button" variant="secondary" onClick={() => run(window.scopeChat.stop())}>
+            <Square /> Stop
+          </Button>
+        ) : (
+          <Button type="submit" variant="primary" disabled={!canSend}>
+            Send
+          </Button>
+        )}
+      </div>
     </form>
   );
 }
 
-function ChatEntry({ item, run }: { item: ChatItem; run: Run }) {
+function ChatEntry({
+  item,
+  run,
+  imageUrls,
+  failedImages,
+  onOpenImage,
+}: {
+  item: ChatItem;
+  run: Run;
+  imageUrls: Record<string, string>;
+  failedImages: Record<string, true>;
+  onOpenImage: (image: LightboxChatImage) => void;
+}) {
   switch (item.kind) {
     case "message":
       return item.role === "agent" ? (
@@ -204,7 +455,17 @@ function ChatEntry({ item, run }: { item: ChatItem; run: Run }) {
           <Markdown text={item.text} className="chat-markdown" />
         </li>
       ) : (
-        <li className="chat-message chat-message-person">{item.text}</li>
+        <li className="chat-message chat-message-person">
+          {item.images && item.images.length > 0 && (
+            <MessageImages
+              images={item.images}
+              urls={imageUrls}
+              failed={failedImages}
+              onOpen={onOpenImage}
+            />
+          )}
+          {item.text && <span className="chat-message-text">{item.text}</span>}
+        </li>
       );
     case "tool":
       return <ToolEntry item={item} />;

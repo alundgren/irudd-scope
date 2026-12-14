@@ -8,7 +8,7 @@ import {
   type BoardCard,
   type CardContent,
 } from "../canvas-records/contract.ts";
-import type { ChatItem } from "../card-chat/contract.ts";
+import type { ChatImageMediaType, ChatImageRef, ChatItem } from "../card-chat/contract.ts";
 import { PROTOTYPE_CARD_TYPE } from "../prototype/contract.ts";
 import { Tab } from "../workspace/contract.ts";
 import { appTabState, findCardType } from "../plugins/registry.ts";
@@ -16,6 +16,16 @@ import { initAppDataStateInTx } from "./app-migration-store.ts";
 import { newIds } from "./canvas-store.ts";
 
 type Sql = SqliteClient.SqliteClient;
+
+type CopiedChatImageRow = {
+  id: string;
+  media_type: ChatImageMediaType;
+  bytes: Uint8Array;
+  width: number | null;
+  height: number | null;
+  name: string | null;
+  created_at: number;
+};
 
 function insertAppTab(
   sql: Sql,
@@ -32,7 +42,11 @@ function insertAppTab(
     typeVersion: number;
     content: CardContent;
     mode: "edit" | "use";
-    chat?: { harness: string | null; items: string } | null;
+    chat?: {
+      harness: string | null;
+      items: string;
+      images: readonly CopiedChatImageRow[];
+    } | null;
   },
 ) {
   return Effect.gen(function* () {
@@ -72,6 +86,10 @@ function insertAppTab(
     if (chat) {
       yield* sql`INSERT INTO canvas_chat(tab_id, card_id, harness, harness_session, running, items, turn, updated_at)
         VALUES (${tabId}, ${APP_CARD_ID}, ${chat.harness}, NULL, 0, ${chat.items}, NULL, ${now})`;
+      for (const image of chat.images) {
+        yield* sql`INSERT INTO canvas_chat_images(id, tab_id, card_id, media_type, bytes, width, height, name, created_at)
+          VALUES (${image.id}, ${tabId}, ${APP_CARD_ID}, ${image.media_type}, ${image.bytes}, ${image.width}, ${image.height}, ${image.name}, ${image.created_at})`;
+      }
     }
     return tab;
   });
@@ -100,18 +118,41 @@ function resolveBoardTitle(boardJson: string | undefined, cardId: string): strin
 }
 
 /**
- * Clears history-bound turn changes (Promote does not copy `canvas_history`) and settles any
- * lingering in-flight items so the promoted app's copied chat starts clean.
+ * Clears history-bound turn changes (Promote does not copy `canvas_history`), settles any
+ * lingering in-flight items, and remaps referenced chat images to fresh UUIDs so the promoted
+ * app owns an independent copy of every pasted screenshot.
  */
-function sanitizePromotedChatItems(itemsJson: string): string {
+function sanitizePromotedChat(
+  itemsJson: string,
+  sourceImages: readonly CopiedChatImageRow[],
+): { items: string; images: CopiedChatImageRow[] } {
+  const byId = new Map(sourceImages.map((row) => [row.id, row]));
+  const remapped = new Map<string, string>();
+  const copiedImages: CopiedChatImageRow[] = [];
   const items = JSON.parse(itemsJson) as ChatItem[];
   const sanitized: ChatItem[] = items.map((item) => {
     if (item.kind === "turn") return { ...item, changes: [] };
     if (item.kind === "approval" && item.state === "pending") return { ...item, state: "denied" };
     if (item.kind === "tool" && item.state === "running") return { ...item, state: "failed" };
+    if (item.kind === "message" && item.images?.length) {
+      const nextImages: ChatImageRef[] = [];
+      for (const ref of item.images) {
+        const sourceRow = byId.get(ref.id);
+        if (!sourceRow) continue;
+        let nextId = remapped.get(ref.id);
+        if (!nextId) {
+          nextId = randomUUID();
+          remapped.set(ref.id, nextId);
+          copiedImages.push({ ...sourceRow, id: nextId });
+        }
+        nextImages.push({ ...ref, id: nextId });
+      }
+      const { images: _old, ...rest } = item;
+      return nextImages.length > 0 ? { ...rest, images: nextImages } : rest;
+    }
     return item;
   });
-  return JSON.stringify(sanitized);
+  return { items: JSON.stringify(sanitized), images: copiedImages };
 }
 
 /**
@@ -150,15 +191,26 @@ export function promotePrototypeToApp(
       }>`SELECT harness, running, items FROM canvas_chat WHERE tab_id = ${sourceTabId} AND card_id = ${sourceCardId}`;
       if (chatRow?.running === 1)
         return yield* Effect.fail(new Error("Wait for the current turn to finish."));
+      const promotedChat = chatRow
+        ? sanitizePromotedChat(
+            chatRow.items,
+            yield* sql<CopiedChatImageRow>`SELECT id, media_type, bytes, width, height, name, created_at FROM canvas_chat_images WHERE tab_id = ${sourceTabId} AND card_id = ${sourceCardId}`,
+          )
+        : null;
       return yield* insertAppTab(sql, {
         groupId: sourceTab.groupId,
         title: resolveBoardTitle(boardRow?.document, sourceCardId),
         typeVersion: cardRow.type_version,
         content,
         mode: hasScreen ? "use" : "edit",
-        chat: chatRow
-          ? { harness: chatRow.harness, items: sanitizePromotedChatItems(chatRow.items) }
-          : null,
+        chat:
+          chatRow && promotedChat
+            ? {
+                harness: chatRow.harness,
+                items: promotedChat.items,
+                images: promotedChat.images,
+              }
+            : null,
       });
     }),
   );

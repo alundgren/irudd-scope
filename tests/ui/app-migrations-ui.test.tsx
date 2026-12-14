@@ -416,6 +416,7 @@ describe("AppView migration safety gates, revert, checkpoint delete, and prefill
       scopeChat: {
         state: vi.fn().mockResolvedValue(chatState),
         send: vi.fn().mockResolvedValue(undefined),
+        image: vi.fn().mockResolvedValue(null),
         approve: vi.fn().mockResolvedValue(undefined),
         stop: vi.fn().mockResolvedValue(undefined),
         undoTurn: vi.fn().mockResolvedValue(undefined),

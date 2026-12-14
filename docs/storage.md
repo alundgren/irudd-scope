@@ -204,7 +204,7 @@ token. The library and preferences remain intact.
 
 ## Supported data imports
 
-Scope reads artifact schema version 27, desktop schema version 8, and hub schema
+Scope reads artifact schema version 28, desktop schema version 8, and hub schema
 version 4. It rejects
 newer schema versions. Back up the complete data directories before an upgrade
 when you need the option to return to an older desktop.
@@ -377,6 +377,17 @@ the data folder, so another profile's copy of the same card uses its own. A chat
 removes a folder only once its card can no longer come back, and never touches
 folders it did not record. It changes no existing rows. Older builds reject
 schema 20.
+
+Artifact schema 28 adds `canvas_chat_images` (indexed by `(tab_id, card_id)`) to
+store pasted or attached PNG, JPEG, WebP, and GIF screenshots for card and app
+chats separately from `canvas_chat.items`, which keeps lightweight image
+references (`id`, `mediaType`, `width`, `height`, `name`). Each message allows
+at most 4 images, 5 MiB per image, and 12 MiB total. Saving a chat prunes rows
+whose IDs are no longer referenced in `canvas_chat.items`, promoting a Canvas
+prototype card to a standalone app copies referenced image rows with fresh UUIDs
+and remaps their IDs atomically, and deleting a card or tab cascades deletion of
+its image rows. Existing chats without image references remain compatible. Older
+builds reject schema 28; restore a complete pre-upgrade backup to downgrade.
 
 Artifact schema 25 rebuilds `canvas_cards`, `canvas_history`, and `canvas_requests` to reference `live_tabs(id) ON DELETE CASCADE` instead of `canvas_boards(tab_id)`, drops synthetic `canvas_boards` rows belonging to `app` tabs, and stores each standalone app tab's single prototype card at fixed `card_id = "app"` (omitting `cardId` from saved `AppTabState` JSON and requiring no `canvas_boards` row). All existing Canvas boards, cards, history, and request receipts are preserved without data loss, and deleting an app tab from `live_tabs` cascades directly across its card, history, request receipts, IDs, chat, and `app_*` tables. Older builds reject schema 25; restore a complete pre-upgrade backup to downgrade.
 

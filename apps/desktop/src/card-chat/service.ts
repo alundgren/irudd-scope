@@ -9,26 +9,35 @@ import {
   resolveChoice,
   STANDARD_SPEED,
   type ChatHarnessId,
+  type ChatImageData,
+  type ChatImageRef,
+  type ChatImageUpload,
   type ChatItem,
   type ChatProgramChoice,
   type ChatProgramModels,
+  type ChatSendInput,
   type ChatState,
   type ChatTarget,
 } from "./contract.ts";
+import { validateChatImages } from "./images.ts";
 import { EDIT_INPUT, type CardToolService } from "./card-tools.ts";
 import { listProgram } from "./programs.ts";
 import type {
   ChatHarness,
   HarnessEvent,
+  HarnessImage,
   HarnessRun,
   HarnessSession,
   HarnessTool,
 } from "./harness.ts";
+import type { SavedChatImage } from "../library/card-chat-store.ts";
 
 /** Where card chats are kept between restarts. */
 export type SavedChats = {
   read: (target: ChatTarget) => Promise<SavedChat | null>;
   save: (target: ChatTarget, chat: SavedChat) => Promise<void>;
+  saveImages: (target: ChatTarget, images: readonly ChatImageUpload[]) => Promise<SavedChatImage[]>;
+  readImage: (target: ChatTarget, id: string) => Promise<ChatImageData | null>;
   /** Records a working folder Scope made, so it can be removed once its card is gone. */
   folderMade: (cardId: string) => Promise<void>;
   /** Cards with a working folder that are gone for good. */
@@ -336,7 +345,16 @@ export class CardChats {
     return `${prefix}-${randomUUID().slice(0, 8)}`;
   }
 
-  async send(target: ChatTarget, text: string): Promise<void> {
+  readImage(target: ChatTarget, id: string): Promise<ChatImageData | null> {
+    return this.saved.readImage(target, id);
+  }
+
+  async send(target: ChatTarget, input: ChatSendInput): Promise<void> {
+    const text = input.text;
+    const uploads = input.images ?? [];
+    if (!text.trim() && uploads.length === 0) {
+      throw new Error("Enter a message or attach an image.");
+    }
     const chat = this.chat(target);
     if (chat.running) throw new Error("Wait for the current turn to finish, or stop it.");
     const harness = this.harnessNow();
@@ -352,9 +370,51 @@ export class CardChats {
     // A block is the old program's login; Settings may have chosen another program since.
     if (chat.blocked && !chat.session && chat.harness !== harnessId) delete chat.blocked;
     if (chat.blocked) throw new Error(chat.blocked);
-    chat.harness = harnessId;
-    this.push(chat, { kind: "message", id: this.nextId("person"), role: "person", text });
+    if (uploads.length > 0) {
+      validateChatImages(uploads);
+    }
+    let hadSaveTimer = false;
+    if (chat.saveTimer) {
+      clearTimeout(chat.saveTimer);
+      chat.saveTimer = undefined;
+      hadSaveTimer = true;
+    }
+    // Mark the chat busy before awaiting image persistence so a second send cannot race through
+    // and no delayed background save can prune newly inserted images before items references them.
     chat.running = true;
+    let imageRefs: ChatImageRef[] = [];
+    let harnessImages: HarnessImage[] = [];
+    if (uploads.length > 0) {
+      try {
+        const stored = await this.saved.saveImages(target, uploads);
+        imageRefs = stored.map((image) => ({
+          id: image.id,
+          mediaType: image.mediaType,
+          width: image.width,
+          height: image.height,
+          ...(image.name ? { name: image.name } : {}),
+        }));
+        harnessImages = stored.map((image) => ({
+          id: image.id,
+          mediaType: image.mediaType,
+          bytes: image.bytes,
+          ...(image.name ? { name: image.name } : {}),
+        }));
+      } catch (error) {
+        chat.running = false;
+        if (hadSaveTimer) this.save(chat);
+        this.changed(target);
+        throw error;
+      }
+    }
+    chat.harness = harnessId;
+    this.push(chat, {
+      kind: "message",
+      id: this.nextId("person"),
+      role: "person",
+      text,
+      ...(imageRefs.length > 0 ? { images: imageRefs } : {}),
+    });
     chat.turn = this.nextId("turn");
     chat.changes = [];
     this.onTurnChange?.({
@@ -379,7 +439,7 @@ export class CardChats {
       chat.session ??= this.start(chat, accepted);
       const session = await chat.session;
       if (chat.blocked) return;
-      await session.send(text, accepted.run);
+      await session.send(text, accepted.run, harnessImages.length > 0 ? harnessImages : undefined);
     } catch (error) {
       this.retire(chat);
       if (chat.resuming) this.forgetConversation(chat);

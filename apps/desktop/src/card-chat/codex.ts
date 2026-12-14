@@ -6,6 +6,7 @@ import {
   BILLED_TO_KEY,
   type ChatHarness,
   type HarnessEvent,
+  type HarnessImage,
   type HarnessRun,
   type HarnessStart,
   type HarnessTool,
@@ -105,6 +106,24 @@ function chatModel(model: CodexModel): ChatModel | undefined {
       : {}),
     ...(model.isDefault === true ? { isDefault: true } : {}),
   };
+}
+
+/** Builds Codex `turn/start` `UserInput` entries with optional inline image data URLs. */
+export function buildCodexTurnInput(
+  message: string,
+  images?: readonly HarnessImage[],
+): Record<string, unknown>[] {
+  const input: Record<string, unknown>[] = [];
+  if (message || !images?.length) {
+    input.push({ type: "text", text: message, text_elements: [] });
+  }
+  for (const image of images ?? []) {
+    input.push({
+      type: "image",
+      url: `data:${image.mediaType};base64,${Buffer.from(image.bytes).toString("base64")}`,
+    });
+  }
+  return input;
 }
 
 /** What `turn/start` takes to run a turn with the chosen model, reasoning and speed. */
@@ -574,10 +593,10 @@ export function codexHarness({
       }
 
       return {
-        send: async (message, run) => {
+        send: async (message, run, images) => {
           const result = await request("turn/start", {
             threadId,
-            input: [{ type: "text", text: message, text_elements: [] }],
+            input: buildCodexTurnInput(message, images),
             ...turnOptions(run),
           });
           const id = String((result.turn as { id?: string } | undefined)?.id ?? "");

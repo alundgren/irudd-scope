@@ -5,9 +5,26 @@ import { CardId } from "../canvas-records/contract.ts";
 export const MAX_MESSAGE = 20_000;
 /** The panel keeps the newest items; older ones stay in the harness's own history. */
 export const MAX_ITEMS = 500;
+export const MAX_CHAT_IMAGES_PER_MESSAGE = 4;
+export const MAX_CHAT_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_CHAT_MESSAGE_IMAGE_BYTES = 12 * 1024 * 1024;
+export const MAX_CHAT_IMAGE_NAME = 200;
 export const CHAT_PANEL_DEFAULT_WIDTH = 360;
 export const CHAT_PANEL_MIN_WIDTH = 260;
 export const CHAT_PANEL_MAX_WIDTH = 720;
+
+export const CHAT_IMAGE_MEDIA_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+] as const;
+export const ChatImageMediaType = Schema.Literals(CHAT_IMAGE_MEDIA_TYPES);
+export type ChatImageMediaType = typeof ChatImageMediaType.Type;
+
+export function isChatImageMediaType(value: string): value is ChatImageMediaType {
+  return (CHAT_IMAGE_MEDIA_TYPES as readonly string[]).includes(value);
+}
 
 export const ChatPanelState = Schema.Struct({
   width: Schema.Int.check(
@@ -138,9 +155,38 @@ export const ChatLayout = Schema.Struct({
 });
 export type ChatLayout = typeof ChatLayout.Type;
 
-export const ChatSend = Schema.Struct({
-  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_MESSAGE)),
+export const ChatSendMeta = Schema.Struct({
+  text: Schema.String.check(Schema.isMaxLength(MAX_MESSAGE)),
 });
+export const ChatImageUploadMeta = Schema.Struct({
+  mediaType: ChatImageMediaType,
+  name: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MAX_CHAT_IMAGE_NAME))),
+});
+export type ChatImageUpload = {
+  mediaType: ChatImageMediaType;
+  bytes: Uint8Array;
+  name?: string;
+};
+export type ChatSendInput = {
+  text: string;
+  images?: readonly ChatImageUpload[];
+};
+export const ChatImageRequest = Schema.Struct({
+  id: Uuid,
+});
+export type ChatImageRequest = typeof ChatImageRequest.Type;
+export type ChatImageData = {
+  mediaType: ChatImageMediaType;
+  bytes: Uint8Array;
+};
+/** Lightweight image reference stored in `canvas_chat.items`; bytes live in `canvas_chat_images`. */
+export type ChatImageRef = {
+  id: string;
+  mediaType: ChatImageMediaType;
+  width?: number;
+  height?: number;
+  name?: string;
+};
 export const ChatPrefill = Schema.Struct({
   target: ChatTarget,
   text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_MESSAGE)),
@@ -155,7 +201,13 @@ export const ChatUndoTurn = Schema.Struct({
 });
 
 export type ChatItem =
-  | { kind: "message"; id: string; role: "person" | "agent"; text: string }
+  | {
+      kind: "message";
+      id: string;
+      role: "person" | "agent";
+      text: string;
+      images?: readonly ChatImageRef[];
+    }
   | {
       kind: "tool";
       id: string;
@@ -204,7 +256,8 @@ export type ToolAnswer = { text: string; ok: boolean; png?: string };
 /** What the chat view's preload exposes as `window.scopeChat`. Nothing else reaches it. */
 export type ScopeChatBridge = {
   state: () => Promise<ChatState>;
-  send: (input: typeof ChatSend.Type) => Promise<void>;
+  send: (input: ChatSendInput) => Promise<void>;
+  image: (input: ChatImageRequest) => Promise<ChatImageData | null>;
   approve: (input: typeof ChatApprove.Type) => Promise<void>;
   stop: () => Promise<void>;
   undoTurn: (input: typeof ChatUndoTurn.Type) => Promise<void>;

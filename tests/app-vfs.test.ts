@@ -801,7 +801,7 @@ test("SQLite schema upgrades cleanly from v22 to v23 and trashSummary counts VFS
     store = await ArtifactStore.open(dir);
     const verify = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(27);
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(28);
       expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       const tables = verify
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")

@@ -46,7 +46,7 @@ const problemOf = (program: ChatProgramModels) =>
     ? program.problem
     : `${program.label} isn't installed on ${localMachineName(window.scope.platform)}.`;
 
-/** Program, model, reasoning and speed for every card chat, from the installed programs. */
+/** Program, model, reasoning and speed for every card and app chat, from the installed programs. */
 export function CardChatSettings({
   active,
   settings,

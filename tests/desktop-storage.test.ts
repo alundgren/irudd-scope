@@ -115,7 +115,7 @@ test("tab state and Sketchpad drafts survive restart, empty drafts leave no row,
     expect(await artifacts.sketchpadDraft(sketchpad.id)).toBeNull();
     const db = new DatabaseSync(join(directory, "artifacts/scope.db"));
     try {
-      expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(27);
+      expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(28);
       expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       expect(db.prepare("SELECT count(*) AS n FROM tab_drafts").get()?.n).toBe(0);
     } finally {

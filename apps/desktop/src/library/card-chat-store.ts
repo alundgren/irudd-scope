@@ -1,7 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
 import { APP_CARD_ID } from "../canvas-records/contract.ts";
-import type { ChatHarnessId, ChatItem } from "../card-chat/contract.ts";
+import type {
+  ChatHarnessId,
+  ChatImageData,
+  ChatImageMediaType,
+  ChatImageUpload,
+  ChatItem,
+} from "../card-chat/contract.ts";
+import { validateChatImages } from "../card-chat/images.ts";
 
 type Database = {
   sql: SqliteClient.SqliteClient;
@@ -9,6 +17,16 @@ type Database = {
 };
 
 export const CHAT_SCHEMA_VERSION = 20;
+export const CHAT_IMAGES_SCHEMA_VERSION = 28;
+
+export type SavedChatImage = {
+  id: string;
+  mediaType: ChatImageMediaType;
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+  name?: string;
+};
 
 /** What Scope keeps of one card's chat: what the panel shows and how to continue it. */
 export type SavedChat = {
@@ -38,11 +56,49 @@ export function createChatTable(sql: SqliteClient.SqliteClient) {
   );
 }
 
+export function createChatImagesTable(sql: SqliteClient.SqliteClient) {
+  return sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`CREATE TABLE IF NOT EXISTS canvas_chat_images (
+        id TEXT PRIMARY KEY,
+        tab_id TEXT NOT NULL,
+        card_id TEXT NOT NULL,
+        media_type TEXT NOT NULL CHECK(media_type IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif')),
+        bytes BLOB NOT NULL,
+        width INTEGER,
+        height INTEGER,
+        name TEXT,
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY(tab_id, card_id) REFERENCES canvas_cards(tab_id, card_id) ON DELETE CASCADE
+      ) STRICT`;
+      yield* sql`CREATE INDEX IF NOT EXISTS canvas_chat_images_card_idx ON canvas_chat_images(tab_id, card_id)`;
+      const [{ user_version }] = yield* sql<{ user_version: number }>`PRAGMA user_version`;
+      if (user_version < CHAT_IMAGES_SCHEMA_VERSION) {
+        yield* sql`PRAGMA user_version = ${sql.literal(String(CHAT_IMAGES_SCHEMA_VERSION))}`;
+      }
+    }),
+  );
+}
+
+function referencedImageIds(items: readonly ChatItem[]): Set<string> {
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (item.kind === "message" && item.images?.length) {
+      for (const image of item.images) ids.add(image.id);
+    }
+  }
+  return ids;
+}
+
 export class CardChatStore {
   constructor(private readonly database: Database) {}
 
   initialize(): Promise<void> {
     return this.database.run(createChatTable(this.database.sql));
+  }
+
+  initializeImages(): Promise<void> {
+    return this.database.run(createChatImagesTable(this.database.sql));
   }
 
   async read(tabId: string, cardId: string): Promise<SavedChat | null> {
@@ -66,12 +122,77 @@ export class CardChatStore {
     };
   }
 
-  /** Saves a card's chat. A card without a row, such as one deleted for good, keeps nothing. */
+  /** Saves a card's chat and prunes any image rows no longer referenced by `chat.items`. */
   async save(tabId: string, cardId: string, chat: SavedChat): Promise<void> {
     const { sql, run } = this.database;
+    const referenced = referencedImageIds(chat.items);
     await run(
-      sql`INSERT INTO canvas_chat(tab_id, card_id, harness, harness_session, running, items, turn, updated_at) SELECT ${tabId}, ${cardId}, ${chat.harness}, ${chat.session}, ${chat.running ? 1 : 0}, ${JSON.stringify(chat.items)}, ${chat.turn ? JSON.stringify(chat.turn) : null}, ${Date.now()} WHERE EXISTS (SELECT 1 FROM canvas_cards WHERE tab_id = ${tabId} AND card_id = ${cardId}) ON CONFLICT(tab_id, card_id) DO UPDATE SET harness = excluded.harness, harness_session = excluded.harness_session, running = excluded.running, items = excluded.items, turn = excluded.turn, updated_at = excluded.updated_at`,
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`INSERT INTO canvas_chat(tab_id, card_id, harness, harness_session, running, items, turn, updated_at) SELECT ${tabId}, ${cardId}, ${chat.harness}, ${chat.session}, ${chat.running ? 1 : 0}, ${JSON.stringify(chat.items)}, ${chat.turn ? JSON.stringify(chat.turn) : null}, ${Date.now()} WHERE EXISTS (SELECT 1 FROM canvas_cards WHERE tab_id = ${tabId} AND card_id = ${cardId}) ON CONFLICT(tab_id, card_id) DO UPDATE SET harness = excluded.harness, harness_session = excluded.harness_session, running = excluded.running, items = excluded.items, turn = excluded.turn, updated_at = excluded.updated_at`;
+          const existing = yield* sql<{
+            id: string;
+          }>`SELECT id FROM canvas_chat_images WHERE tab_id = ${tabId} AND card_id = ${cardId}`;
+          const stale = existing.map((row) => row.id).filter((id) => !referenced.has(id));
+          if (stale.length > 0) {
+            yield* sql`DELETE FROM canvas_chat_images WHERE tab_id = ${tabId} AND card_id = ${cardId} AND ${sql.in("id", stale)}`;
+          }
+        }),
+      ),
     );
+  }
+
+  /** Validates and stores image bytes for one card chat message in `canvas_chat_images`. */
+  async saveImages(
+    tabId: string,
+    cardId: string,
+    uploads: readonly ChatImageUpload[],
+  ): Promise<SavedChatImage[]> {
+    const validated = validateChatImages(uploads);
+    if (validated.length === 0) return [];
+    const { sql, run } = this.database;
+    const now = Date.now();
+    return run(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const [card] = yield* sql<{
+            card_id: string;
+          }>`SELECT card_id FROM canvas_cards WHERE tab_id = ${tabId} AND card_id = ${cardId}`;
+          if (!card) return yield* Effect.fail(new Error("This card is gone."));
+          const saved: SavedChatImage[] = [];
+          for (const image of validated) {
+            const id = randomUUID();
+            yield* sql`INSERT INTO canvas_chat_images(id, tab_id, card_id, media_type, bytes, width, height, name, created_at)
+              VALUES (${id}, ${tabId}, ${cardId}, ${image.mediaType}, ${image.bytes}, ${image.width}, ${image.height}, ${image.name ?? null}, ${now})`;
+            saved.push({
+              id,
+              mediaType: image.mediaType,
+              bytes: image.bytes,
+              width: image.width,
+              height: image.height,
+              ...(image.name ? { name: image.name } : {}),
+            });
+          }
+          return saved;
+        }),
+      ),
+    );
+  }
+
+  /** Reads one stored chat image only when it belongs to `(tabId, cardId)`. */
+  async readImage(tabId: string, cardId: string, id: string): Promise<ChatImageData | null> {
+    const { sql, run } = this.database;
+    const [row] = await run(
+      sql<{
+        media_type: ChatImageMediaType;
+        bytes: Uint8Array;
+      }>`SELECT media_type, bytes FROM canvas_chat_images WHERE id = ${id} AND tab_id = ${tabId} AND card_id = ${cardId}`,
+    );
+    if (!row) return null;
+    return {
+      mediaType: row.media_type,
+      bytes: new Uint8Array(row.bytes),
+    };
   }
 
   async folderMade(folderKey: string): Promise<void> {
