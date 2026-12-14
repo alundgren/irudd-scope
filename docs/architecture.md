@@ -3,7 +3,7 @@
 Scope stores artifacts from coding agents and displays them in a macOS or Windows 11 x64
 desktop workspace. The desktop owns persisted truth. Direct publication requires an awake
 computer running Scope; an optional paired hub relays requests over a desktop-initiated
-connection and temporarily buffers opted-in publications while the desktop is offline. Scope
+connection and temporarily buffers opted-in publications before delivery. Scope
 does not orchestrate coding sessions; the only agent process it launches is the person's own
 opted-in CLI inside isolated card chat.
 
@@ -36,7 +36,7 @@ code from `tools/` at runtime.
   desktop-initiated hub relays, provider calls, and the human workspace. Electron main owns
   databases, native APIs, secrets, and IPC validation; the sandboxed React renderer owns the
   workspace host, built-in tab views, settings, and shared controls.
-- **`apps/hub`**: Optional authenticated forwarding and temporary offline publication buffer on
+- **`apps/hub`**: Optional authenticated forwarding and temporary publication buffer on
   a remote Linux host behind Tailscale Serve. Holds no provider credentials, makes no provider
   calls, and never initiates connections to the desktop.
 - **`packages/cli`**: File kind detection, inexpensive provenance, local and remote
@@ -86,7 +86,7 @@ code from `tools/` at runtime.
   per-mount channel nonce validated on every `postMessage` in both directions.
 - **Main-owned app capabilities and spend caps**: Sandboxed apps declare requested
   capabilities, but desktop main owns grants, configuration, enforcement, confirmation guards,
-  and an append-only capability activity log across external links, floating windows, private
+  and a capped capability activity log across external links, floating windows, private
   per-app VFS, read-only GitHub workspace data, AI model runs, and web search. AI and
   web-search runs execute in main under host-enforced per-run, per-app daily, and global daily
   spend caps and abort immediately without retry on reload, close, or revocation. Offscreen and
