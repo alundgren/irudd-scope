@@ -5,8 +5,8 @@ import type {
   CanvasCamera,
   CanvasOp,
   CardContent,
-  NotebookViewState,
-} from "../../apps/desktop/src/plugins/canvas/contract.ts";
+} from "../../apps/desktop/src/canvas-records/contract.ts";
+import type { NotebookViewState } from "../../apps/desktop/src/plugins/canvas/contract.ts";
 import { NotebookEditor } from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor.tsx";
 import { NOTEBOOK_PAGE_DRAG_MIME } from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor/surface.tsx";
 import { pageBlockRecords } from "../notebook-fixture.ts";

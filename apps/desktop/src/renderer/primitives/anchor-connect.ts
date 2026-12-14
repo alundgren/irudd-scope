@@ -145,7 +145,7 @@ export function anchorConnectMessage(
 }
 
 export function createAnchorConnect<State extends object>(
-  context: Pick<PrimitiveContext<any, State, any>, "store" | "onDestroy">,
+  context: Pick<PrimitiveContext<unknown, State, string>, "store" | "onDestroy">,
   options: AnchorConnectBehaviorOptions<State>,
 ) {
   let stopDrag: (() => void) | null = null;

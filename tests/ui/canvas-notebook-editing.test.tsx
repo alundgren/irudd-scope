@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { createAgent } from "@ui-sdk/react/agent";
 import { createRef, useState } from "react";
 import { expect, test, vi } from "vite-plus/test";
-import type { CardContent } from "../../apps/desktop/src/plugins/canvas/contract.ts";
+import type { CardContent } from "../../apps/desktop/src/canvas-records/contract.ts";
 import type { Block } from "../../apps/desktop/src/plugins/canvas/cards/notebook/blocks.ts";
 import { NOTEBOOK_COPY_MIME } from "../../apps/desktop/src/plugins/canvas/cards/notebook/editor/clipboard.ts";
 import {

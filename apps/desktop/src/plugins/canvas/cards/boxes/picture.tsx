@@ -1,5 +1,5 @@
 import { memo, useId } from "react";
-import type { CardContent } from "../../contract.ts";
+import type { CardContent } from "../../../../canvas-records/contract.ts";
 import type { BoxesContent } from "./contract.ts";
 import { areas, bounds, connectorPath, connectors, titleOffset, titleWidth } from "./geometry.ts";
 import { ArrowTip, Outline } from "./outline.tsx";

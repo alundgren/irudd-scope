@@ -5,7 +5,7 @@ import type {
 } from "../apps/desktop/src/plugins/canvas/cards/notebook/blocks.ts";
 import { normalizeInlines } from "../apps/desktop/src/plugins/canvas/cards/notebook/blocks.ts";
 import type { Line } from "../apps/desktop/src/plugins/canvas/cards/notebook/editor/lines.ts";
-import { keysBetween } from "../apps/desktop/src/plugins/canvas/order.ts";
+import { keysBetween } from "../apps/desktop/src/canvas-records/order.ts";
 
 /**
  * A short way to write a Notebook page in a test. Scope does not read or store this; pages

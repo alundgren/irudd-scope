@@ -10,7 +10,7 @@ import {
   type ChangeDetails,
   type PrimitiveContext,
 } from "@ui-sdk/core";
-import type { CanvasImageMime } from "../../../contract.ts";
+import type { CanvasImageMime } from "../../../../../canvas-records/contract.ts";
 import {
   MAX_IMAGE_WIDTH,
   MIN_IMAGE_WIDTH,

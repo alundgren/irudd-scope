@@ -8,7 +8,7 @@ import type {
   CanvasFramePatch,
   CanvasItemsDraft,
 } from "../../../../renderer/primitives/canvas-items.ts";
-import type { CanvasOp } from "../../contract.ts";
+import type { CanvasOp } from "../../../../canvas-records/contract.ts";
 import type { Anchor, Area, BoxRecord, BoxesContent } from "./contract.ts";
 import {
   GRID,

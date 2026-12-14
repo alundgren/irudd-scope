@@ -1,5 +1,5 @@
 import type { Bounds } from "../../renderer/primitives/canvas-surface.ts";
-import { CARD_SIZE } from "./contract.ts";
+import { CARD_SIZE } from "../../canvas-records/contract.ts";
 
 /** Snapping reaches this far on screen, whatever the zoom. */
 export const SNAP_PIXELS = 6;

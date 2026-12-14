@@ -1,11 +1,6 @@
-import { promptsTabState } from "../plugins/prompts/contract.ts";
-import { memoryTabState } from "../plugins/memory/contract.ts";
-import { sketchpadTabState } from "../plugins/sketchpad/contract.ts";
-import { CANVAS_TAB_TYPE, canvasTabState } from "../plugins/canvas/contract.ts";
-import { harnessesTabState } from "../plugins/harnesses/contract.ts";
-import { sessionsTabState } from "../plugins/sessions/contract.ts";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  AppWindow,
   BookOpen,
   PencilLine,
   Download,
@@ -57,7 +52,18 @@ import { WorkspaceNavigationContext } from "./navigation-context.ts";
 import { flushWorkspace } from "./persistence.ts";
 import { PresentationPointer } from "./presentation-pointer.tsx";
 import { observeFrameKeyboard } from "./frame-documents.ts";
-import { canTrashTab, isAlwaysPermanentTab } from "../plugins/registry.ts";
+import type { TabCommand } from "../plugins/api.ts";
+import {
+  CANVAS_TAB_TYPE,
+  canTrashTab,
+  canvasTabState,
+  harnessesTabState,
+  isAlwaysPermanentTab,
+  memoryTabState,
+  promptsTabState,
+  sessionsTabState,
+  sketchpadTabState,
+} from "../plugins/registry.ts";
 import { pluginForArtifact, tabArtifactId } from "../plugins/registry.renderer.ts";
 
 type FullscreenMode = "edit" | "view" | "present";
@@ -73,6 +79,23 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   const [fullscreenMode, setFullscreenMode] = useState<FullscreenMode>("edit");
   const [details, setDetails] = useState(false);
   const [error, setError] = useState("");
+  const [tabCommands, setTabCommands] = useState<ReadonlyMap<string, readonly TabCommand[]>>(
+    () => new Map(),
+  );
+  const updateTabCommands = useCallback((id: string, commands: readonly TabCommand[]) => {
+    setTabCommands((prev) => {
+      if (commands.length === 0) {
+        if (!prev.has(id)) return prev;
+        const next = new Map(prev);
+        next.delete(id);
+        return next;
+      }
+      if (prev.get(id) === commands) return prev;
+      const next = new Map(prev);
+      next.set(id, commands);
+      return next;
+    });
+  }, []);
   useEffect(
     () =>
       window.scope.onFullscreenChange((value) => {
@@ -155,10 +178,15 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   const html = ["html", "plan", "pull-requests", "github-workspace"].includes(
     activeArtifact?.kind ?? "",
   );
-  const editsInFullscreen = active?.type === "sketchpad" || active?.type === "canvas";
-  const hasModes = editsInFullscreen || html;
+  const appInUseMode = active?.type === "app" && active.state.data.mode === "use";
+  const editsInFullscreen =
+    active?.type === "sketchpad" ||
+    active?.type === "canvas" ||
+    (active?.type === "app" && !appInUseMode);
+  const viewOnlyFullscreen = html || appInUseMode;
+  const hasModes = editsInFullscreen || viewOnlyFullscreen;
   const returnFocus = focus && hasModes ? modeSelect : controlsButton;
-  const viewing = focus && editsInFullscreen && fullscreenMode !== "edit";
+  const viewing = focus && (viewOnlyFullscreen || (editsInFullscreen && fullscreenMode !== "edit"));
   const presentation = focus && hasModes && fullscreenMode === "present";
   const trashedArtifacts = new Set(
     retention.tabs
@@ -286,7 +314,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
     const tab = workspace.tabs.find((entry) => entry.id === id);
     if (tab) void activate(tab, keyboard);
   }
-  async function openSingletonTab(type: string, title: string, state: Tab["state"]) {
+  async function openBuiltinTab(type: string, title: string, state: Tab["state"]) {
     const saved =
       workspace.tabs.find((tab) => tab.type === type) ??
       retention.tabs.find((entry) => entry.tab.type === type)?.tab;
@@ -297,7 +325,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
     )
       setSettings(false);
   }
-  const openMemoryTab = () => openSingletonTab("memory", "Librarian", memoryTabState());
+  const openMemoryTab = () => openBuiltinTab("memory", "Librarian", memoryTabState());
   function open(id: string) {
     const artifact = artifacts.get(id);
     if (!artifact) return;
@@ -376,9 +404,12 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   }
   function toggleFocus() {
     setOverflow(false);
-    setFullscreenMode(!focus && html ? "view" : "edit");
+    setFullscreenMode(!focus && viewOnlyFullscreen ? "view" : "edit");
     setFocus(!focus);
   }
+  useEffect(() => {
+    if (focus && viewOnlyFullscreen && fullscreenMode === "edit") setFullscreenMode("view");
+  }, [focus, viewOnlyFullscreen, fullscreenMode]);
   async function download() {
     if (!activeArtifact) return;
     setSearch(false);
@@ -401,10 +432,10 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
         openSettings();
       } else if (search || settings || details || overflow) return;
       else if (event.key === "Escape" && (event.isComposing || event.keyCode === 229)) return;
-      else if (event.key === "Escape" && html && presentation) {
+      else if (event.key === "Escape" && viewOnlyFullscreen && presentation) {
         event.preventDefault();
         setFullscreenMode("view");
-      } else if (event.key === "Escape" && viewing) {
+      } else if (event.key === "Escape" && !viewOnlyFullscreen && viewing) {
         event.preventDefault();
         setFullscreenMode("edit");
       } else if (event.key === "Escape" && active && escapes.current.get(active.id)?.()) {
@@ -437,6 +468,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
         <TabBar
           tabs={workspace.tabs}
           retainedTabs={retention.tabs}
+          trashSummary={retention.trashSummary}
           onPermanent={retention.setPermanent}
           onRestore={restore}
           onVisible={retention.reportVisible}
@@ -469,12 +501,12 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
           {hasModes ? (
             <Select
               items={[
-                ...(!html ? [{ value: "edit", label: "Edit" }] : []),
+                ...(!viewOnlyFullscreen ? [{ value: "edit", label: "Edit" }] : []),
                 { value: "view", label: "View" },
                 { value: "present", label: "Present" },
                 { value: "tabs", label: "Back to tabs" },
               ]}
-              value={html && fullscreenMode === "edit" ? "view" : fullscreenMode}
+              value={viewOnlyFullscreen && fullscreenMode === "edit" ? "view" : fullscreenMode}
               onValueChange={(next) => {
                 if (!next) return;
                 if (next === "tabs") toggleFocus();
@@ -490,13 +522,15 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                     ? "Fullscreen HTML mode"
                     : active.type === "canvas"
                       ? "Fullscreen canvas mode"
-                      : "Fullscreen Sketchpad mode"
+                      : active.type === "app"
+                        ? "Fullscreen app mode"
+                        : "Fullscreen Sketchpad mode"
                 }
               >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {!html && <SelectItem value="edit">Edit</SelectItem>}
+                {!viewOnlyFullscreen && <SelectItem value="edit">Edit</SelectItem>}
                 <SelectItem value="view">View</SelectItem>
                 <SelectItem value="present">Present</SelectItem>
                 <SelectItem value="tabs">Back to tabs</SelectItem>
@@ -570,6 +604,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                   updateTitle={(id, title) => updateTab(id, { title })}
                   escapes={escapes.current}
                   updateOverlayPosition={updateOverlayPosition}
+                  updateTabCommands={updateTabCommands}
                   onClose={(id) => void close(id)}
                   focus={focus && id === workspace.selected}
                   viewing={viewing && id === workspace.selected}
@@ -623,7 +658,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             title: "Prompts",
             keywords: "prompt text image library fragments",
             icon: PencilLine,
-            onSelect: () => void openSingletonTab("prompts", "Prompts", promptsTabState()),
+            onSelect: () => void openBuiltinTab("prompts", "Prompts", promptsTabState()),
           },
           {
             id: "new-canvas",
@@ -640,11 +675,23 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
               }).then((opened) => opened && setSettings(false)),
           },
           {
+            id: "new-app",
+            title: "New app",
+            keywords: "app application prototype build tool interactive",
+            icon: AppWindow,
+            onSelect: () =>
+              void window.scope
+                .createApp({ groupId: workspace.groups[0].id })
+                .then((tab) => activate(tab))
+                .then((opened) => opened && setSettings(false))
+                .catch(() => setError("Could not create a new app.")),
+          },
+          {
             id: "sketchpad",
             title: "Sketchpad",
             keywords: "draw drawing sketch whiteboard scratchpad canvas excalidraw ideas",
             icon: PencilLine,
-            onSelect: () => void openSingletonTab("sketchpad", "Sketchpad", sketchpadTabState()),
+            onSelect: () => void openBuiltinTab("sketchpad", "Sketchpad", sketchpadTabState()),
           },
           {
             id: "harnesses",
@@ -652,7 +699,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             keywords:
               "coding agents codex claude code cursor grok skills mcp servers instructions versions",
             icon: Bot,
-            onSelect: () => void openSingletonTab("harnesses", "Harnesses", harnessesTabState()),
+            onSelect: () => void openBuiltinTab("harnesses", "Harnesses", harnessesTabState()),
           },
           {
             id: "sessions",
@@ -660,7 +707,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             keywords:
               "t3 code threads tool calls tokens cost models failures commands audit time claude codex",
             icon: Activity,
-            onSelect: () => void openSingletonTab("sessions", "Agent sessions", sessionsTabState()),
+            onSelect: () => void openBuiltinTab("sessions", "Agent sessions", sessionsTabState()),
           },
           {
             id: "settings",
@@ -713,6 +760,13 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
                         },
                       ]
                     : []),
+                  ...(tabCommands.get(active.id) ?? []).map((command) => ({
+                    ...command,
+                    onSelect: () => {
+                      setSearch(false);
+                      command.onSelect();
+                    },
+                  })),
                   ...(!activeAlwaysPermanent
                     ? [
                         {
@@ -795,6 +849,10 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             const tab = saved.trashedAt === null ? saved.tab : await window.scope.restoreTab(id);
             if (!(await activate(tab)))
               throw new Error("Could not open this saved report. Retry after saving your edits.");
+            setSettings(false);
+          },
+          openCreatedTab: async (tab) => {
+            if (!(await activate(tab))) throw new Error("Could not open the new tab.");
             setSettings(false);
           },
         }}

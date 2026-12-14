@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { keyBetween } from "../../order.ts";
+import { keyBetween } from "../../../../canvas-records/order.ts";
 import { nameOf } from "./contract.ts";
 import type { BoxesContent, ConnectorRecord } from "./contract.ts";
 import { connectors } from "./geometry.ts";

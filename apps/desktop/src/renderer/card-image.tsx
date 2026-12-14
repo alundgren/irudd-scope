@@ -1,8 +1,8 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import type { CardContent } from "../plugins/canvas/contract.ts";
-import type { DrawnCard } from "../plugins/canvas/chat/card-image.ts";
-import type { FrameReply, FrameRun, FrameRunResult } from "../plugins/canvas/cards/types.ts";
+import type { FrameReply, FrameRun, FrameRunResult } from "../canvas-records/card-types.ts";
+import type { CardContent } from "../canvas-records/contract.ts";
+import type { DrawnCard } from "../card-chat/card-image.ts";
 import { findCardView } from "../plugins/canvas/cards/views.ts";
 import "./style.css";
 import "./card-image.css";
@@ -61,6 +61,7 @@ async function runFrame(run: FrameRun): Promise<Omit<FrameRunResult, "png">> {
     if (event.source !== element.contentWindow) return;
     const data = event.data as Record<string, unknown> | null;
     if (!data || typeof data !== "object") return;
+    if (data.channel !== run.channel) return;
     const answers = typeof data.id === "string" ? waiting.get(data.id) : undefined;
     if (answers && typeof data.ok === "boolean") return answers(reply(data));
     if (data.type === run.ready) return said();
@@ -81,7 +82,10 @@ async function runFrame(run: FrameRun): Promise<Omit<FrameRunResult, "png">> {
     for (const command of started ? run.commands : []) {
       const id = crypto.randomUUID();
       const answered = new Promise<FrameReply>((resolve) => waiting.set(id, resolve));
-      element.contentWindow?.postMessage({ type: command.type, id, input: command.input }, "*");
+      element.contentWindow?.postMessage(
+        { type: command.type, id, input: command.input, channel: run.channel },
+        "*",
+      );
       replies.push(
         await within(answered, COMMAND_WAIT, {
           ok: false,

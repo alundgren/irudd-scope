@@ -1,4 +1,4 @@
-import type { CardContent } from "../../contract.ts";
+import type { CardContent } from "../../../../canvas-records/contract.ts";
 import { ancestorsOf, descendantsOf, type PageRecord } from "./contract.ts";
 import { extractPlainText, pageBlocks } from "./blocks.ts";
 import { flattenedTree } from "./layout.ts";

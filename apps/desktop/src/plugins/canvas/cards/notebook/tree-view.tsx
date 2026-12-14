@@ -15,7 +15,7 @@ import {
   viewportToCamera,
 } from "../../../../renderer/primitives/canvas-surface-react.tsx";
 import { CanvasViewControls } from "../../board-bar.tsx";
-import type { CanvasCamera, CardContent } from "../../contract.ts";
+import type { CanvasCamera, CardContent } from "../../../../canvas-records/contract.ts";
 import { ancestorsOf, childrenOf, pagesOf } from "./contract.ts";
 import { crossLinkArcs, layoutNotebookTree, type TreeNodeLayout } from "./layout.ts";
 import type { LightboxImage } from "./lightbox.tsx";

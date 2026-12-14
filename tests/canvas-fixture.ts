@@ -2,6 +2,7 @@ import { expect } from "vite-plus/test";
 import type { Page } from "@playwright/test";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { CanvasOp } from "../apps/desktop/src/canvas-records/contract.ts";
 
 export type CardFrame = { title: string; x: number; y: number; w: number; h: number; z: string };
 export type Camera = { x: number; y: number; zoom: number };
@@ -190,7 +191,7 @@ export async function seedContent(
         target: { card: cardId },
         base: read!.cards[cardId].version,
         label,
-        ops: ops as never,
+        ops: ops as unknown as CanvasOp[],
       });
       if (!result.ok) throw new Error(result.message);
       return result.refs;

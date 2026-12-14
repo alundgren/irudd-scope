@@ -5,13 +5,20 @@ import { createAgent } from "@ui-sdk/react/agent";
 import { useRef, useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { Artifact } from "@irudd-scope/protocol";
+import type { TabCommand } from "../../apps/desktop/src/plugins/api.ts";
 import type { Tab } from "../../apps/desktop/src/workspace/contract.ts";
-import type { RetainedTab } from "../../apps/desktop/src/workspace/retention.ts";
+import {
+  EMPTY_TRASH_SUMMARY,
+  type RetainedTab,
+  type TrashSummary,
+} from "../../apps/desktop/src/workspace/retention.ts";
 import { EmptyTrash } from "../../apps/desktop/src/workspace/empty-trash.tsx";
 import { WorkspaceSearch } from "../../apps/desktop/src/workspace/search.tsx";
 import { TabBar } from "../../apps/desktop/src/workspace/tab-bar.tsx";
 
-const StubIcon = ((props: Record<string, unknown>) => <svg {...props} />) as never;
+const StubIcon = ((props: Record<string, unknown>) => (
+  <svg {...props} />
+)) as unknown as TabCommand["icon"];
 
 let approveConfirm = false;
 const agent = createAgent({
@@ -68,9 +75,6 @@ beforeEach(() => {
   Object.assign(window, {
     scope: {
       platform: "win32",
-      trashSummary: vi
-        .fn()
-        .mockResolvedValue({ tabs: 1, notes: 0, snoozes: 0, canvases: 0, cards: 0 }),
       emptyTrash: vi.fn().mockResolvedValue(undefined),
     },
   });
@@ -80,12 +84,15 @@ describe("EmptyTrash", () => {
   test("expands, focuses slider, unlocks at 100, and gates agent confirmation", async () => {
     const user = userEvent.setup();
     const emptyTrash = vi.fn().mockResolvedValue(undefined);
-    const trashSummary = vi
-      .fn()
-      .mockResolvedValue({ tabs: 1, notes: 0, snoozes: 0, canvases: 0, cards: 0 });
-    Object.assign(window, { scope: { platform: "win32", emptyTrash, trashSummary } });
+    const summary: TrashSummary = {
+      ...EMPTY_TRASH_SUMMARY,
+      tabs: 1,
+    };
+    Object.assign(window, { scope: { platform: "win32", emptyTrash } });
 
-    render(<EmptyTrash entries={[{ id: "tab-1", trashedAt: Date.now() - 1000 }]} />);
+    render(
+      <EmptyTrash entries={[{ id: "tab-1", trashedAt: Date.now() - 1000 }]} summary={summary} />,
+    );
 
     const expand = screen.getByRole("button", { name: /Empty Trashcan…/ });
     await user.click(expand);
@@ -127,15 +134,20 @@ describe("EmptyTrash", () => {
     expect(emptyTrash).toHaveBeenCalledTimes(1);
   });
 
-  test("displays local-only data counts for trashed entries before confirmation", async () => {
+  test("displays local-only data counts synchronously from the retention summary before confirmation", async () => {
     const user = userEvent.setup();
-    const trashSummary = vi
-      .fn()
-      .mockResolvedValue({ tabs: 3, notes: 2, snoozes: 1, canvases: 1, cards: 4 });
+    const summary: TrashSummary = {
+      tabs: 4,
+      notes: 2,
+      snoozes: 1,
+      canvases: 1,
+      cards: 4,
+      apps: 1,
+      vfsFiles: 3,
+    };
     Object.assign(window, {
       scope: {
         platform: "win32",
-        trashSummary,
         emptyTrash: vi.fn().mockResolvedValue(undefined),
       },
     });
@@ -143,14 +155,14 @@ describe("EmptyTrash", () => {
       { id: "tab-1", trashedAt: 100 },
       { id: "tab-2", trashedAt: 200 },
       { id: "tab-3", trashedAt: 300 },
+      { id: "tab-4", trashedAt: 400 },
     ];
-    render(<EmptyTrash entries={entries} />);
+    render(<EmptyTrash entries={entries} summary={summary} />);
 
     await user.click(screen.getByRole("button", { name: /Empty Trashcan…/ }));
-    expect(trashSummary).toHaveBeenCalledWith(entries);
     expect(
-      await screen.findByText(
-        /Empty Trashcan and permanently delete 3 tabs\. Includes 1 canvas \(4 cards\), 2 local notes, and 1 snooze\. Content and drafts cannot be recovered\./,
+      screen.getByText(
+        "Empty Trashcan and permanently delete 4 tabs. Includes 1 app (3 files), 1 canvas (4 cards), 2 local notes, and 1 snooze. Content and drafts cannot be recovered.",
       ),
     ).toBeTruthy();
   });
@@ -328,6 +340,7 @@ describe("TabOverflow and TabBar", () => {
       <TabBar
         tabs={tabs}
         retainedTabs={retainedTabs}
+        trashSummary={{ ...EMPTY_TRASH_SUMMARY, tabs: 1 }}
         onPermanent={vi.fn().mockResolvedValue(undefined)}
         onRestore={onRestore}
         onVisible={vi.fn()}
@@ -443,7 +456,7 @@ describe("TabOverflow and TabBar", () => {
     }
   });
 
-  test("always-permanent pull-requests and github-workspace tabs appear in drawer with lock and support Delete to trash, while singletons stay excluded", async () => {
+  test("always-permanent pull-requests and github-workspace tabs appear in drawer with lock and support Delete to trash, while built-in tabs stay excluded", async () => {
     const user = userEvent.setup();
     const onTrash = vi.fn().mockResolvedValue(undefined);
     function PermanentTabsHarness() {
@@ -483,6 +496,7 @@ describe("TabOverflow and TabBar", () => {
         <TabBar
           tabs={tabs}
           retainedTabs={retainedTabs}
+          trashSummary={EMPTY_TRASH_SUMMARY}
           onPermanent={vi.fn().mockResolvedValue(undefined)}
           onRestore={vi.fn().mockResolvedValue(undefined)}
           onVisible={vi.fn()}
@@ -507,7 +521,7 @@ describe("TabOverflow and TabBar", () => {
     }
 
     render(<PermanentTabsHarness />);
-    // Drawer excludes singleton Librarian, so count is 2 (PR inbox + GitHub workspace).
+    // Drawer excludes built-in Librarian, so count is 2 (PR inbox + GitHub workspace).
     expect(screen.getByRole("button", { name: "Tabs and Trashcan, 2 active tabs" })).toBeTruthy();
     const dialog = screen.getByRole("dialog", { name: "Active tabs" });
     expect(within(dialog).queryByRole("button", { name: /^Librarian/ })).toBeNull();

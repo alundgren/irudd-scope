@@ -70,7 +70,7 @@ export function ProviderSettings({
   }
   return (
     <>
-      <p className="secondary">Used by voice generation.</p>
+      <p className="secondary">Used by voice generation and app AI models.</p>
       <form onSubmit={submit} className="settings-key-form">
         <Field>
           <FieldLabel>OpenRouter API key</FieldLabel>

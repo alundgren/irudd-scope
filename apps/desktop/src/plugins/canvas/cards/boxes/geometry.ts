@@ -1,4 +1,4 @@
-import { byOrder } from "../../order.ts";
+import { byOrder } from "../../../../canvas-records/order.ts";
 import type { Anchor, Area, BoxRecord, BoxesContent, ConnectorRecord } from "./contract.ts";
 
 /** Boxes move, draw and resize in steps of this many content units. */

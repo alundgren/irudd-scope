@@ -1,8 +1,8 @@
 import type { Bounds } from "../../renderer/primitives/canvas-surface.ts";
+import type { BoardCard, CanvasCamera, CanvasOp } from "../../canvas-records/contract.ts";
+import { keyBetween } from "../../canvas-records/order.ts";
+import type { CanvasWrite } from "../../canvas-records/use-records.ts";
 import { arrange } from "./arrange.ts";
-import type { BoardCard, CanvasCamera, CanvasOp } from "./contract.ts";
-import { keyBetween } from "./order.ts";
-import type { CanvasWrite } from "./use-canvas.ts";
 
 const BOARD = { board: true } as const;
 const NEW_CARD = { w: 640, h: 400 };

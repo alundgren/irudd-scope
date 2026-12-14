@@ -8,9 +8,9 @@ import {
   type CanvasOp,
   type CanvasWriteResult,
   type CardContent,
-} from "../../contract.ts";
-import { applyOps } from "../../changes.ts";
-import { byOrder, keyBetween } from "../../order.ts";
+} from "../../../../canvas-records/contract.ts";
+import { applyOps } from "../../../../canvas-records/changes.ts";
+import { byOrder, keyBetween } from "../../../../canvas-records/order.ts";
 import {
   blockOps,
   pageBlocks,

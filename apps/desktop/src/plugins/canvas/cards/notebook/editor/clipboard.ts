@@ -1,4 +1,7 @@
-import { CANVAS_IMAGE_MIMES, type CanvasImageMime } from "../../../contract.ts";
+import {
+  CANVAS_IMAGE_MIMES,
+  type CanvasImageMime,
+} from "../../../../../canvas-records/contract.ts";
 import { isRich, withoutIds, type Line, type RichLine } from "./lines.ts";
 
 const ALLOWED_IMAGE_MIME_SET = new Set<string>(CANVAS_IMAGE_MIMES);

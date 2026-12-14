@@ -5,8 +5,8 @@ import type {
   CanvasOp,
   CanvasWriteResult,
   CardContent,
-  NotebookViewState,
-} from "../contract.ts";
+} from "../../../canvas-records/contract.ts";
+import type { NotebookViewState } from "../contract.ts";
 import { BoxesEditor } from "./boxes/editor.tsx";
 import { BOXES_IMAGE_PARTS, BoxesImage } from "./boxes/image.tsx";
 import { BoxesPicture } from "./boxes/picture.tsx";

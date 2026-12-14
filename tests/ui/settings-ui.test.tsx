@@ -12,7 +12,7 @@ import type {
   AgentToolStatus,
   UpdateStatus,
 } from "../../apps/desktop/src/installation-contract.ts";
-import type { ChatProgramModels } from "../../apps/desktop/src/plugins/canvas/chat/contract.ts";
+import type { ChatProgramModels } from "../../apps/desktop/src/card-chat/contract.ts";
 import type { RemoteStatus } from "../../apps/desktop/src/remote-contract.ts";
 import type { SettingsUpdate, SettingsView } from "../../apps/desktop/src/settings.ts";
 import { Dialog } from "../../apps/desktop/src/renderer/components/ui/dialog.tsx";
@@ -83,6 +83,12 @@ function readBox(el: HTMLElement) {
 function createFakeScope(options?: { platform?: string; initialSettings?: Partial<SettingsView> }) {
   let settings: SettingsView = {
     voiceGenerationEnabled: false,
+    appModelsEnabled: false,
+    appModelRoles: {
+      fast: "google/gemini-2.5-flash",
+      smart: "anthropic/claude-sonnet-4",
+    },
+    appModelsDailyCapUsd: 5,
     cardChatEnabled: false,
     cardChatProgram: null,
     hasApiKey: true,
@@ -200,6 +206,13 @@ function createFakeScope(options?: { platform?: string; initialSettings?: Partia
         ...settings,
         ...(input.voiceGenerationEnabled !== undefined
           ? { voiceGenerationEnabled: input.voiceGenerationEnabled }
+          : {}),
+        ...(input.appModelsEnabled !== undefined
+          ? { appModelsEnabled: input.appModelsEnabled }
+          : {}),
+        ...(input.appModelRoles !== undefined ? { appModelRoles: input.appModelRoles } : {}),
+        ...(input.appModelsDailyCapUsd !== undefined
+          ? { appModelsDailyCapUsd: input.appModelsDailyCapUsd }
           : {}),
         ...(input.cardChatEnabled !== undefined ? { cardChatEnabled: input.cardChatEnabled } : {}),
         ...(input.cardChatProgram !== undefined ? { cardChatProgram: input.cardChatProgram } : {}),
@@ -584,6 +597,7 @@ describe("SettingsViewPanel agent readiness", () => {
     expect(initialLabels).toContain("Search settings");
     expect(initialLabels).toContain("Card chat");
     expect(initialLabels).toContain("Voice generation");
+    expect(initialLabels).toContain("App AI models");
     expect(initialLabels).toContain("OpenRouter");
     expect(initialLabels).toContain("Remotes");
     expect(initialLabels).toContain("Retrospectives");
@@ -779,5 +793,44 @@ describe("SettingsViewPanel agent readiness", () => {
     await user.click(screen.getByRole("button", { name: "Open Settings" }));
     const search = await screen.findByLabelText("Search settings");
     await waitFor(() => expect(document.activeElement).toBe(search));
+  });
+
+  test("App AI models section toggles enablement, validates OpenRouter model IDs, and saves roles and spend cap", async () => {
+    const fake = createFakeScope();
+    const user = userEvent.setup();
+
+    render(<SettingsViewPanel onSettingsChange={() => {}} initialQuery="app ai models" />);
+
+    const toggle = await screen.findByRole("switch", { name: "App AI models" });
+    await user.click(toggle);
+    expect(fake.calls.saveSettings).toHaveBeenCalledWith({ appModelsEnabled: true });
+
+    const fastInput = screen.getByLabelText("Fast role (OpenRouter ID)");
+    const smartInput = screen.getByLabelText("Smart role (OpenRouter ID)");
+    const capInput = screen.getByLabelText("Global daily spend cap (USD)");
+    const saveButton = screen.getByRole("button", { name: "Save app AI settings" });
+
+    await user.clear(fastInput);
+    await user.type(fastInput, "invalid-model");
+    await user.click(saveButton);
+    expect(await screen.findByText(/Fast model must be a valid OpenRouter model ID/)).toBeTruthy();
+
+    await user.clear(fastInput);
+    await user.type(fastInput, "openai/gpt-4o-mini");
+    await user.clear(smartInput);
+    await user.type(smartInput, "anthropic/claude-sonnet-4");
+    await user.clear(capInput);
+    await user.type(capInput, "2.5");
+    await user.click(saveButton);
+
+    await waitFor(() =>
+      expect(fake.calls.saveSettings).toHaveBeenCalledWith({
+        appModelRoles: {
+          fast: "openai/gpt-4o-mini",
+          smart: "anthropic/claude-sonnet-4",
+        },
+        appModelsDailyCapUsd: 2.5,
+      }),
+    );
   });
 });

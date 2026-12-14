@@ -6,7 +6,7 @@ import {
   type ChatHarnessId,
   type ChatProgramChoice,
   type ChatProgramModels,
-} from "../plugins/canvas/chat/contract.ts";
+} from "../card-chat/contract.ts";
 import type { SettingsUpdate, SettingsView } from "../settings.ts";
 import { Button } from "./components/ui/button.tsx";
 import { Field, FieldLabel } from "./components/ui/field.tsx";

@@ -1,7 +1,7 @@
 import { useMemo, useState, type DragEvent } from "react";
 import { Image as ImageIcon, Plus, Trash2 } from "lucide-react";
 import { Button } from "../../../../renderer/components/ui/button.tsx";
-import type { CardContent } from "../../contract.ts";
+import type { CardContent } from "../../../../canvas-records/contract.ts";
 import { descendantsOf } from "./contract.ts";
 import { extractImageIds, pageBlocks } from "./blocks.ts";
 import { flattenedTree } from "./layout.ts";

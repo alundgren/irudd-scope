@@ -23,7 +23,7 @@ import {
   TooltipTrigger,
 } from "../../../../renderer/components/ui/tooltip.tsx";
 import { HistoryButtons } from "../../board-toolbar.tsx";
-import type { CanvasHistoryState } from "../../contract.ts";
+import type { CanvasHistoryState } from "../../../../canvas-records/contract.ts";
 import type { ActiveFormatState, BlockTargetKind } from "./editor/commands.ts";
 
 /** A press on a formatting button must not take the caret out of the page text. */

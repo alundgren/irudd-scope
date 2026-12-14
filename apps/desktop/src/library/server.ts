@@ -7,6 +7,7 @@ import { MemoryConnectRequest, MemoryStatus } from "@irudd-scope/protocol/memory
 import { LibrarianCommand, LibrarianReply } from "@irudd-scope/protocol/librarian";
 import { handlePullRequestsHttp } from "./pull-requests-http.ts";
 import { handleGitHubWorkspaceHttp } from "./github-workspace-http.ts";
+import { handleAppsHttp, type AppsHttpHandler } from "./apps-http.ts";
 import {
   VoiceRequest,
   VoiceRequestId,
@@ -61,6 +62,8 @@ export async function startArtifactServer(options: {
   voice?: VoiceService;
   /** Reads and starts harness scans for agents on this computer. */
   harnesses?: HarnessesHttp;
+  /** Runs external agent commands against standalone app tabs (`POST /v1/apps`). */
+  apps?: AppsHttpHandler;
   directory: string;
   token: string;
   port?: number;
@@ -127,6 +130,7 @@ export async function startArtifactServer(options: {
               error instanceof ScopeError
                 ? error.message
                 : "Scope could not complete this request.",
+            ...(error instanceof ScopeError && error.code ? { code: error.code } : {}),
           });
         })
         .finally(() => pending.delete(task));
@@ -180,6 +184,7 @@ export async function startArtifactServer(options: {
     if (await handleHarnessesHttp(request, response, url, options.harnesses)) return;
     if (await handlePullRequestsHttp(request, response, url, store.pullRequests)) return;
     if (await handleGitHubWorkspaceHttp(request, response, url, store.githubWorkspaces)) return;
+    if (await handleAppsHttp(request, response, url, options.apps)) return;
 
     if (route === "POST /v1/voice" && !url.search) {
       if (!options.voice) throw new ScopeError(503, "Voice generation is unavailable.");

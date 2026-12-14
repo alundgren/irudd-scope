@@ -117,7 +117,6 @@ The [Scope CLI skill](.agents/skills/irudd-scope/SKILL.md) guides agents through
 publishing artifacts, updating existing IDs, generating narration audio, and handling uncertain results.
 
 See [development and launch commands](docs/development.md),
-[architecture and ownership](docs/architecture.md),
 [storage and recovery](docs/storage.md), [protocol](packages/protocol/README.md),
 [technology](docs/technology.md), and [design guidance](docs/design/index.md).
 Contributor instructions start in [AGENTS.md](AGENTS.md).

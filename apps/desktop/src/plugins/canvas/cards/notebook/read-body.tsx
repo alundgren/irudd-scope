@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { FileText } from "lucide-react";
-import type { CardContent } from "../../contract.ts";
+import type { CardContent } from "../../../../canvas-records/contract.ts";
 import type { ImageRecord, PageRecord } from "./contract.ts";
 import { isBlankPage, type Block, type Inline } from "./blocks.ts";
 import type { LightboxImage } from "./lightbox.tsx";

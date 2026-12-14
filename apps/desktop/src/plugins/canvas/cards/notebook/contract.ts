@@ -5,9 +5,9 @@ import {
   CanvasImageMime,
   OrderKey,
   type CardContent,
-} from "../../contract.ts";
-import { byOrder } from "../../order.ts";
-import type { CardTypeContract } from "../types.ts";
+} from "../../../../canvas-records/contract.ts";
+import { byOrder } from "../../../../canvas-records/order.ts";
+import type { CardTypeContract } from "../../../../canvas-records/card-types.ts";
 import { IMAGE_FLOATS, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, RICH_KINDS, SAFE_HREF } from "./blocks.ts";
 
 export const MAX_PAGE_TITLE = 160;

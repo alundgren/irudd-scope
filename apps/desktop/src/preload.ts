@@ -3,16 +3,18 @@ import type { RetroEvent } from "@irudd-scope/protocol";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { ScopeBridge, ArtifactLibrarySnapshot } from "./bridge.ts";
 import type { AgentToolStatus, UpdateStatus } from "./installation-contract.ts";
-import type { RetainedTab } from "./workspace/retention.ts";
+import type { RetentionSnapshot } from "./workspace/retention.ts";
 import type { RemoteStatus } from "./remote-contract.ts";
 import type { MemoryStatus } from "@irudd-scope/protocol/memory";
 import type { SketchpadMenuAction } from "./menu-contract.ts";
 
 import type { PullRequestsEvent } from "@irudd-scope/protocol/pull-requests";
-import type { PullRequestsDetailUpdate } from "./plugins/pull-requests/interest.ts";
-import type { PullRequestsLinkResult } from "./plugins/pull-requests/contract.ts";
 import type { GitHubWorkspaceEvent } from "@irudd-scope/protocol";
-import type { WorkspaceLinkResult } from "./plugins/github-workspace/contract.ts";
+import type {
+  PullRequestsDetailUpdate,
+  PullRequestsLinkResult,
+  WorkspaceLinkResult,
+} from "./plugins/registry.ts";
 
 const retroFinishListeners = new Set<Parameters<ScopeBridge["onRetroFinishFlush"]>[0]>();
 ipcRenderer.on(
@@ -250,9 +252,9 @@ const bridge: ScopeBridge = {
   cardChatPrograms: (input) => ipcRenderer.invoke("scope:card-chat-programs", input),
   openTab: (tab, artifactRevision) =>
     ipcRenderer.invoke("scope:open-tab", { tab, artifactRevision }),
-  retainedTabs: () => ipcRenderer.invoke("scope:retained-tabs"),
+  tabRetention: () => ipcRenderer.invoke("scope:tab-retention"),
   onRetentionChanged: (listener) => {
-    const receive = (_event: unknown, tabs: RetainedTab[]) => listener(tabs);
+    const receive = (_event: unknown, snapshot: RetentionSnapshot) => listener(snapshot);
     ipcRenderer.on("scope:retention-changed", receive);
     return () => ipcRenderer.removeListener("scope:retention-changed", receive);
   },
@@ -260,7 +262,6 @@ const bridge: ScopeBridge = {
     ipcRenderer.invoke("scope:set-tab-permanent", { id, permanent }),
   setTabHidden: (id, hidden) => ipcRenderer.invoke("scope:set-tab-hidden", { id, hidden }),
   restoreTab: (id) => ipcRenderer.invoke("scope:restore-tab", id),
-  trashSummary: (entries) => ipcRenderer.invoke("scope:trash-summary", entries),
   emptyTrash: (entries) => ipcRenderer.invoke("scope:empty-trash", entries),
   reportVisibleTabs: (ids) => ipcRenderer.invoke("scope:visible-tabs", ids),
   checkTabRetention: (ids) => ipcRenderer.invoke("scope:check-tab-retention", ids),
@@ -278,6 +279,13 @@ const bridge: ScopeBridge = {
   saveSketchpadDraft: (id, draft) =>
     ipcRenderer.invoke("scope:save-sketchpad-draft", { id, draft }),
   deleteSketchpadDraft: (id) => ipcRenderer.invoke("scope:delete-sketchpad-draft", id),
+  createApp: (input) => ipcRenderer.invoke("scope:create-app", input),
+  promotePrototypeToApp: (input) => ipcRenderer.invoke("scope:promote-prototype-to-app", input),
+  app: {
+    command: (input) => ipcRenderer.invoke("scope:app-command", input),
+    onEvent: (listener) => subscribe("scope:app-event", listener),
+    invokeCapability: (input) => ipcRenderer.invoke("scope:app-capability-invoke", input),
+  },
   canvasRead: (tabId) => ipcRenderer.invoke("scope:canvas-read", tabId),
   canvasChange: (change) => ipcRenderer.invoke("scope:canvas-change", change),
   canvasStep: (step) => ipcRenderer.invoke("scope:canvas-step", step),
@@ -292,6 +300,7 @@ const bridge: ScopeBridge = {
   saveCanvasChatPanel: (panel) => ipcRenderer.invoke("scope:save-canvas-chat-panel", panel),
   onCanvasChatPanel: (listener) => subscribe("scope:canvas-chat-panel", listener),
   chatLayout: (layout) => ipcRenderer.invoke("scope:chat-layout", layout),
+  chatPrefill: (prefill) => ipcRenderer.invoke("scope:chat-prefill", prefill),
   onCanvasChanged: (listener) => subscribe("scope:canvas-changed", listener),
   onBeforeClose: (listener) => {
     const flush = () => {

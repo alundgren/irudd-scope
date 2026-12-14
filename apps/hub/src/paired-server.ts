@@ -1,6 +1,7 @@
 import { MAX_PROMPT_REQUEST_BYTES } from "@irudd-scope/protocol/prompts";
 import { MAX_PULL_REQUESTS_REQUEST_BYTES } from "@irudd-scope/protocol/pull-requests";
 import { MAX_WORKSPACE_REQUEST_BYTES } from "@irudd-scope/protocol/github-workspace";
+import { MAX_APPS_REQUEST_BYTES } from "@irudd-scope/protocol/apps";
 import { MAX_VOICE_REQUEST_BYTES } from "@irudd-scope/protocol/voice";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
@@ -443,11 +444,13 @@ export async function startPairedHub(
               ? MAX_PULL_REQUESTS_REQUEST_BYTES
               : item.path === "/v1/github-workspace"
                 ? MAX_WORKSPACE_REQUEST_BYTES
-                : item.path === "/v1/voice"
-                  ? MAX_VOICE_REQUEST_BYTES
-                  : item.path.endsWith("/blobs")
-                    ? MAX_CONTENT_BYTES
-                    : MAX_METADATA_BYTES,
+                : item.path === "/v1/apps"
+                  ? MAX_APPS_REQUEST_BYTES
+                  : item.path === "/v1/voice"
+                    ? MAX_VOICE_REQUEST_BYTES
+                    : item.path.endsWith("/blobs")
+                      ? MAX_CONTENT_BYTES
+                      : MAX_METADATA_BYTES,
         ),
         response,
         { signal: item.controller.signal },
@@ -582,14 +585,18 @@ export async function startPairedHub(
           ? MAX_PULL_REQUESTS_REQUEST_BYTES
           : request.url === "/v1/github-workspace"
             ? MAX_WORKSPACE_REQUEST_BYTES
-            : MAX_CONTENT_BYTES;
+            : request.url === "/v1/apps"
+              ? MAX_APPS_REQUEST_BYTES
+              : MAX_CONTENT_BYTES;
     if (Number(request.headers["content-length"]) > limit) {
       json(response, 413, { error: `Request exceeds the ${limit / (1024 * 1024)} MiB limit.` });
       return;
     }
     const timeoutMs = maintenanceRequest(request.url ?? "")
       ? MAX_MAINTENANCE_TIMEOUT_MS + 5000
-      : 30_000;
+      : request.url === "/v1/apps"
+        ? 45_000
+        : 30_000;
     request.setTimeout(timeoutMs);
     startForward(request, request, response, timeoutMs, request.headers["content-type"]);
   }

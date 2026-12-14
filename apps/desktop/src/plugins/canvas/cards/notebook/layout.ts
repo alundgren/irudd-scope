@@ -1,4 +1,4 @@
-import type { CardContent } from "../../contract.ts";
+import type { CardContent } from "../../../../canvas-records/contract.ts";
 import { pagesOf, type PageRecord } from "./contract.ts";
 import { extractPageLinks, pageBlocks } from "./blocks.ts";
 

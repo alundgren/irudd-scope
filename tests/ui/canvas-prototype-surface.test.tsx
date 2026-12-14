@@ -11,9 +11,10 @@ import { PrototypeEditor } from "../../apps/desktop/src/plugins/canvas/cards/pro
 import type {
   CanvasSnapshot,
   CardContent,
-} from "../../apps/desktop/src/plugins/canvas/contract.ts";
+} from "../../apps/desktop/src/canvas-records/contract.ts";
 import { saveCanvasToolbarState } from "../../apps/desktop/src/plugins/canvas/toolbar-state.ts";
 import { SettingsContext } from "../../apps/desktop/src/renderer/settings-context.tsx";
+import type { SettingsView } from "../../apps/desktop/src/settings.ts";
 
 const agent = createAgent();
 
@@ -107,10 +108,16 @@ function makePrototypeContent(viewport: "fit" | "desktop" | "mobile" = "fit"): C
   };
 }
 
+function frameChannel(frame: HTMLIFrameElement): string | undefined {
+  return /<meta name="scope-channel" content="([^"]+)"/.exec(frame.srcdoc)?.[1];
+}
+
 function dispatchFrameMessage(frame: HTMLIFrameElement, data: Record<string, unknown>) {
+  const channel = frameChannel(frame);
+  const payload = "channel" in data || !channel ? data : { ...data, channel };
   window.dispatchEvent(
     new MessageEvent("message", {
-      data,
+      data: payload,
       source: frame.contentWindow,
     }),
   );
@@ -650,7 +657,7 @@ describe("CardEditor Resizable ChatResizer", () => {
     const { container } = render(
       <SettingsContext.Provider
         value={{
-          settings: { cardChatEnabled: true } as never,
+          settings: { cardChatEnabled: true } as SettingsView,
           openSettings: vi.fn(),
         }}
       >
@@ -770,7 +777,7 @@ describe("CardEditor Resizable ChatResizer", () => {
     const { container } = render(
       <SettingsContext.Provider
         value={{
-          settings: { cardChatEnabled: true } as never,
+          settings: { cardChatEnabled: true } as SettingsView,
           openSettings: vi.fn(),
         }}
       >
@@ -890,6 +897,12 @@ describe("CardEditor Resizable ChatResizer", () => {
 
 describe("prototype runtime camera event forwarding", () => {
   test("forwards Ctrl+wheel, Ctrl+±/0, non-interactive Space arm/disarm, and middle-drag screenX/Y pan", async () => {
+    vi.resetModules();
+    const cameraMeta = document.createElement("meta");
+    cameraMeta.name = "scope-camera";
+    cameraMeta.content = "1";
+    document.head.append(cameraMeta);
+
     const posted: Record<string, unknown>[] = [];
     const fakeParent = {
       postMessage: vi.fn((msg: Record<string, unknown>) => {
@@ -900,7 +913,7 @@ describe("prototype runtime camera event forwarding", () => {
     Object.defineProperty(window, "parent", { configurable: true, value: fakeParent });
 
     try {
-      await import("../../apps/desktop/src/plugins/canvas/cards/prototype/ui-sdk/runtime.ts");
+      await import("../../apps/desktop/src/prototype/ui-sdk/runtime.ts");
       posted.length = 0;
 
       // Plain wheel is ignored; Ctrl+wheel posts normalized wheel message and prevents default.
@@ -1020,6 +1033,7 @@ describe("prototype runtime camera event forwarding", () => {
         { type: "prototype:camera", kind: "pan-end" },
       ]);
     } finally {
+      cameraMeta.remove();
       if (originalParent) Object.defineProperty(window, "parent", originalParent);
       else Reflect.deleteProperty(window, "parent");
     }

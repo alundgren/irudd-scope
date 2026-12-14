@@ -1,5 +1,5 @@
-import type { CanvasOp, CardContent } from "../../contract.ts";
-import { byOrder, keysBetween } from "../../order.ts";
+import type { CanvasOp, CardContent, RecordValue } from "../../../../canvas-records/contract.ts";
+import { byOrder, keysBetween } from "../../../../canvas-records/order.ts";
 import type { BlockRecord } from "./contract.ts";
 
 /**
@@ -351,7 +351,8 @@ export function blockOps(
       if (!sameJson(old[field], value)) fields[field] = value;
     // A block that changes kind drops the fields only its old kind had.
     for (const field of Object.keys(old)) if (!(field in after)) fields[field] = null;
-    if (Object.keys(fields).length) ops.push({ op: "set", id: block.id, fields: fields as never });
+    if (Object.keys(fields).length)
+      ops.push({ op: "set", id: block.id, fields: fields as RecordValue });
   });
   for (const block of saved) if (!nextIds.has(block.id)) ops.push({ op: "del", id: block.id });
   return { ops, blocks };

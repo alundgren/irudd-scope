@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
-import type { ChatHarnessId, ChatItem } from "../plugins/canvas/chat/contract.ts";
+import { APP_CARD_ID } from "../canvas-records/contract.ts";
+import type { ChatHarnessId, ChatItem } from "../card-chat/contract.ts";
 
 type Database = {
   sql: SqliteClient.SqliteClient;
@@ -73,26 +74,36 @@ export class CardChatStore {
     );
   }
 
-  async folderMade(cardId: string): Promise<void> {
+  async folderMade(folderKey: string): Promise<void> {
     const { sql, run } = this.database;
     await run(
-      sql`INSERT INTO canvas_chat_folders(card_id, created_at) VALUES (${cardId}, ${Date.now()}) ON CONFLICT(card_id) DO NOTHING`,
+      sql`INSERT INTO canvas_chat_folders(card_id, created_at) VALUES (${folderKey}, ${Date.now()}) ON CONFLICT(card_id) DO NOTHING`,
     );
   }
 
-  /** Cards whose folder this Scope made and that are gone for good: no row can bring them back. */
+  /** Cards or app tabs whose folder this Scope made and that are gone for good: no row can bring them back. */
   async goneFolders(): Promise<string[]> {
     const { sql, run } = this.database;
+    const appPrefix = `${APP_CARD_ID}-`;
     const rows = await run(
       sql<{
         card_id: string;
-      }>`SELECT card_id FROM canvas_chat_folders WHERE card_id NOT IN (SELECT card_id FROM canvas_cards)`,
+      }>`SELECT card_id FROM canvas_chat_folders
+        WHERE (
+          card_id NOT LIKE ${`${appPrefix}%`}
+          AND card_id NOT IN (SELECT card_id FROM canvas_cards)
+        ) OR (
+          card_id LIKE ${`${appPrefix}%`}
+          AND substr(card_id, ${appPrefix.length + 1}) NOT IN (
+            SELECT tab_id FROM canvas_cards WHERE card_id = ${APP_CARD_ID}
+          )
+        )`,
     );
     return rows.map((row) => row.card_id);
   }
 
-  async forgetFolder(cardId: string): Promise<void> {
+  async forgetFolder(folderKey: string): Promise<void> {
     const { sql, run } = this.database;
-    await run(sql`DELETE FROM canvas_chat_folders WHERE card_id = ${cardId}`);
+    await run(sql`DELETE FROM canvas_chat_folders WHERE card_id = ${folderKey}`);
   }
 }

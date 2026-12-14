@@ -20,7 +20,7 @@ import {
   type MemoryStageName,
   type MemoryStages,
   type MemorySummary,
-} from "./plugins/memory/contract.ts";
+} from "./plugins/registry.ts";
 
 type Mutable<T> = T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;
 type Document = Mutable<

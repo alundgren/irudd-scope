@@ -1,5 +1,14 @@
-import { Component, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  Component,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import type { Artifact } from "@irudd-scope/protocol";
+import type { TabCommand } from "../plugins/api.ts";
 import type { OverlayName, OverlayPosition, Tab, TabState } from "./contract.ts";
 import type { TabEventRouter } from "./events.ts";
 import { beforeClose } from "./persistence.ts";
@@ -28,6 +37,7 @@ export function TabHost({
   updateState,
   updateTitle,
   updateOverlayPosition,
+  updateTabCommands,
   escapes,
   active,
   onClose,
@@ -42,6 +52,7 @@ export function TabHost({
     name: OverlayName,
     position: OverlayPosition | undefined,
   ) => void;
+  updateTabCommands: (id: string, commands: readonly TabCommand[]) => void;
   /** Escape handlers by tab ID; the workspace calls the selected tab's. */
   escapes: Map<string, () => boolean>;
   active: boolean;
@@ -55,17 +66,26 @@ export function TabHost({
     if (active) setVisited(true);
   }, [active]);
   const events = useMemo(() => router.forTab(tab.id), [router, tab.id, tab.groupId]);
+  const setTabCommands = useCallback(
+    (commands: readonly TabCommand[]) => updateTabCommands(tab.id, commands),
+    [updateTabCommands, tab.id],
+  );
   const [saves] = useState(() => new Set<() => void>());
   useEffect(
     () => () => {
+      updateTabCommands(tab.id, []);
       events.dispose();
       for (const remove of saves) remove();
       saves.clear();
     },
-    [events, saves],
+    [events, saves, updateTabCommands, tab.id],
   );
   const plugin = findPlugin(tab.type);
-  if (["file", "retro", "sketchpad", "folder", "canvas"].includes(tab.type) && !active && !visited)
+  if (
+    ["file", "retro", "sketchpad", "folder", "canvas", "app"].includes(tab.type) &&
+    !active &&
+    !visited
+  )
     return null;
   if (!plugin)
     return (
@@ -109,6 +129,7 @@ export function TabHost({
                 if (escapes.get(tab.id) === handler) escapes.delete(tab.id);
               };
             },
+            setTabCommands,
             updateOverlayPosition: (name, position) =>
               updateOverlayPosition(tab.id, name, position),
             onBeforeClose: (save) => {

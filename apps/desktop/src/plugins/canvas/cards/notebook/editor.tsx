@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NotebookViewState } from "../../contract.ts";
-import { keyBetween } from "../../order.ts";
+import { keyBetween } from "../../../../canvas-records/order.ts";
 import type { CardEditorProps } from "../views.ts";
 import { useNotebookBlobs } from "./blob-cache.ts";
 import type { PageRecord } from "./contract.ts";

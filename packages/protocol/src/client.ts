@@ -27,6 +27,7 @@ import {
   MAX_WORKSPACE_REQUEST_BYTES,
   MAX_WORKSPACE_REPLY_BYTES,
 } from "./github-workspace.ts";
+import { AppsCommand, AppsReply, MAX_APPS_REQUEST_BYTES, MAX_APPS_REPLY_BYTES } from "./apps.ts";
 import {
   VoiceRequest,
   VoiceRequestId,
@@ -373,6 +374,24 @@ export class ScopeClient {
           body,
         }),
         MAX_WORKSPACE_REPLY_BYTES,
+      ),
+    );
+  }
+
+  async apps(input: AppsCommand): Promise<AppsReply> {
+    const body = JSON.stringify(decode(AppsCommand, input));
+    if (new TextEncoder().encode(body).byteLength > MAX_APPS_REQUEST_BYTES)
+      throw new Error("App command exceeds 256 KiB.");
+    return decode(
+      AppsReply,
+      await readRemoteJson(
+        await this.request("/v1/apps", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+          signal: AbortSignal.timeout(45_000),
+        }),
+        MAX_APPS_REPLY_BYTES,
       ),
     );
   }

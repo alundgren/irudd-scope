@@ -14,6 +14,7 @@ import { folderPlugin } from "./folder/renderer.tsx";
 import { harnessesPlugin } from "./harnesses/renderer.tsx";
 import { sessionsPlugin } from "./sessions/renderer.tsx";
 import { canvasPlugin } from "./canvas/renderer.tsx";
+import { appPlugin } from "./app/renderer.tsx";
 
 export const tabPlugins = [
   promptsPlugin,
@@ -27,6 +28,7 @@ export const tabPlugins = [
   harnessesPlugin,
   sessionsPlugin,
   canvasPlugin,
+  appPlugin,
   filePlugin,
 ];
 export const findPlugin = (type: string) => tabPlugins.find((plugin) => plugin.type === type);

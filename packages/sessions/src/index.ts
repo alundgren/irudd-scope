@@ -4,7 +4,14 @@ import { join } from "node:path";
 import type { SessionDays, SessionsReply } from "./contract.ts";
 
 export { runSessionsReaderProcess } from "./reader-process.ts";
-export type * from "./contract.ts";
+export type {
+  SessionCall,
+  SessionDays,
+  SessionMessage,
+  SessionsReply,
+  SessionThread,
+  SessionTokens,
+} from "./contract.ts";
 
 /** The reader entry beside the bundle that runs this code, or this package's source. */
 function readerEntry() {

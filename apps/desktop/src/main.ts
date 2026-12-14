@@ -34,6 +34,9 @@ import { createApplicationMenu } from "./menu.ts";
 import { registerExternalLinks } from "./external-links.ts";
 
 app.setName("irudd-scope");
+const hideTestWindow = !app.isPackaged && process.env.SCOPE_TEST_HIDE_WINDOW === "1";
+// Hide the macOS Dock icon before ready so test launches never flash in the Dock or steal focus.
+if (hideTestWindow) app.dock?.hide();
 if (process.platform === "win32") app.setAppUserModelId(WINDOWS_APP_ID);
 if (process.env.SCOPE_DESKTOP_DATA_DIR)
   app.setPath("userData", resolve(process.env.SCOPE_DESKTOP_DATA_DIR));
@@ -45,8 +48,6 @@ protocol.registerSchemesAsPrivileged([
 ]);
 async function main() {
   await app.whenReady();
-  const hideTestWindow = !app.isPackaged && process.env.SCOPE_TEST_HIDE_WINDOW === "1";
-  if (hideTestWindow) app.dock?.hide();
   // Windows scales one large picture badly for the title bar; the .ico carries drawn small sizes.
   const icon = fileURLToPath(
     new URL(
@@ -54,7 +55,7 @@ async function main() {
       import.meta.url,
     ),
   );
-  app.dock?.setIcon(icon);
+  if (!hideTestWindow) app.dock?.setIcon(icon);
 
   const installation =
     app.isPackaged && (process.platform === "darwin" || process.platform === "win32")
@@ -89,6 +90,7 @@ async function main() {
   let harnesses: HarnessesService | undefined;
   let folderCommand: ReturnType<typeof registerDesktopIpc>["folderCommand"] | undefined;
   let watchFolder: ReturnType<typeof registerDesktopIpc>["watchFolder"] | undefined;
+  let appsCommand: ReturnType<typeof registerDesktopIpc>["appsCommand"] | undefined;
   const startedMemory = () => {
     if (!memory) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
     return memory;
@@ -129,6 +131,10 @@ async function main() {
     watchFolder: (input, machineId, signal) => {
       if (!watchFolder) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
       return watchFolder(input, machineId, signal);
+    },
+    apps: (command, signal) => {
+      if (!appsCommand) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
+      return appsCommand(command, signal);
     },
     shrink: (timeoutMs) => lifecycle.shrink(timeoutMs),
     maintenanceStatus: () =>
@@ -228,6 +234,7 @@ async function main() {
     library,
     client,
     lifecycle: lifecycle!,
+    hideTestWindow,
     onCloseReady: (saved) => closeReady?.(saved),
     updates,
     agentTools,
@@ -244,11 +251,12 @@ async function main() {
   });
   folderCommand = desktopIpc.folderCommand;
   watchFolder = desktopIpc.watchFolder;
+  appsCommand = desktopIpc.appsCommand;
   const externalLinks = registerExternalLinks(window);
   lifecycle!.onRemoved = (ids) => desktopIpc.cancelTabs(ids);
   lifecycle!.onHidden = (ids) => desktopIpc.hiddenTabs(ids);
-  lifecycle!.onRetentionChanged = (tabs) => {
-    if (!window.isDestroyed()) window.webContents.send("scope:retention-changed", tabs);
+  lifecycle!.onRetentionChanged = (snapshot) => {
+    if (!window.isDestroyed()) window.webContents.send("scope:retention-changed", snapshot);
   };
   lifecycle!.onClosed = (ids) => {
     if (!window.isDestroyed()) window.webContents.send("scope:tabs-closed", ids);
@@ -340,7 +348,7 @@ async function main() {
   }
   app.on("before-quit", requestClose);
   app.on("second-instance", () => {
-    if (window.isDestroyed()) return;
+    if (hideTestWindow || window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
     window.show();
     window.focus();

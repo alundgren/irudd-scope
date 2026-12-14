@@ -19,9 +19,10 @@
 - **The board and card contents are borrowed surfaces.** The board is the gridded green mat; the
   unified right-edge toolbar uses Scope's compact tool controls. _Why:_ drawings are the person's
   content.
-- **The board toolbar holds name, Add card, Undo, Redo, selection actions (Open card labelled;
-  Bring to front, Send to back and Delete card as icon buttons), and zoom, Fit and Arrange.** A new
-  card appears in the middle of the view, selected.
+- **The board toolbar holds name, Add card, Undo, Redo, selection actions (Open card and, for a
+  single prototype card, Promote to App labelled; Bring to front, Send to back and Delete card as
+  icon buttons), and zoom, Fit and Arrange.** A new card appears in the middle of the view,
+  selected.
 - **Navigation works like a design tool:** two-finger scroll pans, wheel scrolls, Shift+wheel
   goes sideways, pinch or Ctrl/Command+scroll zooms at the pointer, Space+drag and middle
   button pan. Zoom stays between 5% and 400%. The camera is saved with the tab and never enters
@@ -46,10 +47,10 @@
   connected box. Its unified toolbar holds Board, the title, the card's own Undo and Redo, Section,
   a compact Delete selected icon button, and zoom and Fit. Deleting offers Undo for six seconds.
 - **UI prototype cards run live in a sandboxed frame** and are not edited by hand, so their
-  unified toolbar omits the title and hand-edit Undo and Redo. Tools: Board, Screen (when more than
-  one), Viewport (Fit, Desktop 1280×800, Mobile 390×844), an error count shown only after an
-  uncaught error, and zoom and Fit. If an uncaught error arrives while the toolbar is stowed, the
-  toolbar opens automatically so the error indicator stays visible.
+  unified toolbar omits the title and hand-edit Undo and Redo. Tools: Board, Promote to App, Screen
+  (when more than one), Viewport (Fit, Desktop 1280×800, Mobile 390×844), an error count shown only
+  after an uncaught error, and zoom and Fit. If an uncaught error arrives while the toolbar is
+  stowed, the toolbar opens automatically so the error indicator stays visible.
 - **Fit viewport mode stays responsive full-bleed at 100%,** filling the card area; pan and zoom
   activate in Desktop 1280×800, Mobile 390×844, or whenever zoomed away from 100%.
 - **Plain wheel over a live prototype frame scrolls inside the prototype,** while

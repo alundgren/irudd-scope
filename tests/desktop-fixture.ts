@@ -134,6 +134,8 @@ export async function desktopFixture(
         ]);
         if (diagnostics.some((line) => line.includes("Unexpected test dialog:")))
           throw new Error("Electron reported a dialog during the test.");
+        if (diagnostics.some((line) => line.includes("Unexpected test window shown:")))
+          throw new Error("Electron showed a visible window during a hidden test.");
         succeeded = true;
       } catch (error) {
         child.kill("SIGKILL");
@@ -147,13 +149,23 @@ export async function desktopFixture(
     };
     try {
       if (!showWindow) {
-        await application.evaluate(({ dialog }) => {
+        const expectHidden = env.SCOPE_TEST_HIDE_WINDOW === "1";
+        await application.evaluate(({ app, BrowserWindow, dialog }, hidden) => {
           dialog.showMessageBox = async (windowOrOptions, options?: Electron.MessageBoxOptions) => {
             const message = options ?? (windowOrOptions as Electron.MessageBoxOptions);
             console.error(`Unexpected test dialog: ${message.message}`);
             return { response: 1, checkboxChecked: false };
           };
-        });
+          if (!hidden) return;
+          const watch = (win: Electron.BrowserWindow) => {
+            const report = () =>
+              console.error(`Unexpected test window shown: ${win.getTitle() || "(untitled)"}`);
+            if (win.isVisible()) report();
+            win.on("show", report);
+          };
+          for (const win of BrowserWindow.getAllWindows()) watch(win);
+          app.on("browser-window-created", (_event, win) => watch(win));
+        }, expectHidden);
       }
       await application.firstWindow();
       if (process.platform === "linux" || showWindow) {

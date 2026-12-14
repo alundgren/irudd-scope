@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { cp, mkdir, rm } from "node:fs/promises";
 
 const directory = import.meta.dirname;
-const uiSdk = resolve(directory, "src/plugins/canvas/cards/prototype/ui-sdk");
+const uiSdk = resolve(directory, "src/prototype/ui-sdk");
 const uiSdkCore = resolve(directory, "node_modules/@ui-sdk/core");
 const uiSdkWeb = resolve(directory, "node_modules/@ui-sdk/web");
 
@@ -28,6 +28,9 @@ async function buildUiSdk() {
           web: resolve(uiSdk, "web.ts"),
           core: resolve(uiSdk, "core.ts"),
           runtime: resolve(uiSdk, "runtime.ts"),
+          app: resolve(directory, "src/capabilities/app-sdk.ts"),
+          "app-preview": resolve(directory, "src/capabilities/app-sdk-preview.ts"),
+          migration: resolve(directory, "src/capabilities/migrations/migration-sdk.ts"),
         },
         formats: ["es"],
       },
@@ -96,6 +99,7 @@ export default defineConfig({
         index: resolve(directory, "src/renderer/index.html"),
         chat: resolve(directory, "src/renderer/chat.html"),
         "card-image": resolve(directory, "src/renderer/card-image.html"),
+        "migration-runner": resolve(directory, "src/renderer/migration-runner.html"),
       },
     },
   },
@@ -141,7 +145,17 @@ export default defineConfig({
       outExtensions: () => ({ js: ".cjs" }),
     },
     {
-      entry: { "chat-preload": "src/plugins/canvas/chat/preload.ts" },
+      entry: { "chat-preload": "src/card-chat/preload.ts" },
+      outDir: "dist",
+      clean: false,
+      format: "cjs",
+      target: "node24",
+      platform: "node",
+      deps: { neverBundle: ["electron"] },
+      outExtensions: () => ({ js: ".cjs" }),
+    },
+    {
+      entry: { "migration-preload": "src/capabilities/migrations/preload.ts" },
       outDir: "dist",
       clean: false,
       format: "cjs",

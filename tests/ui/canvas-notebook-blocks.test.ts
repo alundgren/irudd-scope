@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
-import type { CanvasOp, CardContent } from "../../apps/desktop/src/plugins/canvas/contract.ts";
-import { applyOps } from "../../apps/desktop/src/plugins/canvas/changes.ts";
-import { keysBetween } from "../../apps/desktop/src/plugins/canvas/order.ts";
+import type { CanvasOp, CardContent } from "../../apps/desktop/src/canvas-records/contract.ts";
+import { applyOps } from "../../apps/desktop/src/canvas-records/changes.ts";
+import { keysBetween } from "../../apps/desktop/src/canvas-records/order.ts";
 import {
   blockOps,
   extractHeadings,

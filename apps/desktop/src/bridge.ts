@@ -1,10 +1,39 @@
 import type { PromptEvent } from "@irudd-scope/protocol";
 import type { PromptReply, PromptImage } from "@irudd-scope/protocol/prompts";
 import type {
+  CreateAppRequest,
+  FolderDropChoice,
+  FolderDropPlan,
+  FolderDropResult,
+  FolderFileSaveResult,
+  FolderFileVersionResult,
+  FolderFilterResult,
+  FolderListResult,
+  FolderSearchResult,
+  FolderTabOpened,
+  FolderTransfer,
+  FolderViewEvent,
+  HarnessFileCopyRequest,
+  HarnessJsonRequest,
+  HarnessesState,
+  PromotePrototypeRequest,
   PromptDesktopCommand,
   PromptDraft,
   PromptResult,
-} from "./plugins/prompts/contract.ts";
+  PullRequestsCancelReads,
+  PullRequestsDetailUpdate,
+  PullRequestsExternalLink,
+  PullRequestsFrame,
+  PullRequestsInterest,
+  PullRequestsLinkResult,
+  SessionsReadRequest,
+  SketchpadDraft,
+  WorkspaceCancelReads,
+  WorkspaceExternalLink,
+  WorkspaceFrame,
+  WorkspaceInterestPayload,
+  WorkspaceLinkResult,
+} from "./plugins/registry.ts";
 import type { RetroCommand, RetroReply, RetroConfiguration } from "@irudd-scope/protocol/retro";
 import type { RetroEvent } from "@irudd-scope/protocol";
 import type { Artifact } from "@irudd-scope/protocol";
@@ -12,12 +41,19 @@ import type { SettingsUpdate, SettingsView } from "./settings.ts";
 import type {
   ChatLayout,
   ChatPanelState,
+  ChatPrefill,
   ChatProgramModels,
   ChatProgramsRequest,
-} from "./plugins/canvas/chat/contract.ts";
-import type { RetainedTab, TrashEntry, TrashSummary } from "./workspace/retention.ts";
+} from "./card-chat/contract.ts";
+import type { RetentionSnapshot, TrashEntry } from "./workspace/retention.ts";
 import type { Tab, Workspace } from "./workspace/contract.ts";
-import type { SketchpadDraft } from "./plugins/sketchpad/contract.ts";
+import type {
+  AppCommand,
+  AppCommandResultMap,
+  AppEvent,
+  InvokeAppCapabilityRequest,
+  InvokeAppCapabilityResult,
+} from "./capabilities/contract.ts";
 import type {
   CanvasBlobData,
   CanvasBlobInfo,
@@ -31,37 +67,14 @@ import type {
   CanvasThumbnailRequest,
   CanvasToolbarState,
   CanvasWriteResult,
-} from "./plugins/canvas/contract.ts";
+} from "./canvas-records/contract.ts";
 import type { AgentToolStatus, SigningCertificate, UpdateStatus } from "./installation-contract.ts";
 import type { RemoteStatus } from "./remote-contract.ts";
 import type { MemoryStatus } from "@irudd-scope/protocol/memory";
-import type {
-  HarnessFileCopyRequest,
-  HarnessJsonRequest,
-  HarnessesState,
-} from "./plugins/harnesses/contract.ts";
 import type { HarnessFileReply, HarnessFileRequest } from "@irudd-scope/protocol/harnesses";
 import type { SessionsReply } from "@irudd-scope/sessions/contract";
-import type { SessionsReadRequest } from "./plugins/sessions/contract.ts";
 import type { LibrarianView, LibrarianHumanCommand } from "@irudd-scope/protocol/librarian";
 import type { SketchpadMenuAction, SketchpadMenuState } from "./menu-contract.ts";
-import type {
-  PullRequestsInterest,
-  PullRequestsCancelReads,
-  PullRequestsDetailUpdate,
-} from "./plugins/pull-requests/interest.ts";
-import type {
-  PullRequestsExternalLink,
-  PullRequestsFrame,
-  PullRequestsLinkResult,
-} from "./plugins/pull-requests/contract.ts";
-import type {
-  WorkspaceCancelReads,
-  WorkspaceExternalLink,
-  WorkspaceFrame,
-  WorkspaceInterestPayload,
-  WorkspaceLinkResult,
-} from "./plugins/github-workspace/contract.ts";
 
 export type ArtifactLibrarySnapshot = {
   artifacts: Artifact[];
@@ -70,19 +83,6 @@ export type ArtifactLibrarySnapshot = {
 };
 export type ArtifactContent = { artifact: Artifact; bytes: Uint8Array };
 import type { TabEventEnvelope } from "./plugins/events.ts";
-import type {
-  FolderDropChoice,
-  FolderDropPlan,
-  FolderDropResult,
-  FolderFileSaveResult,
-  FolderFileVersionResult,
-  FolderFilterResult,
-  FolderListResult,
-  FolderSearchResult,
-  FolderTabOpened,
-  FolderTransfer,
-  FolderViewEvent,
-} from "./plugins/folder/contract.ts";
 
 import type {
   PullRequestsCommand,
@@ -274,13 +274,12 @@ export type ScopeBridge = {
    */
   cardChatPrograms: (input?: ChatProgramsRequest) => Promise<ChatProgramModels[]>;
   openTab: (tab: Tab, artifactRevision?: number) => Promise<Tab | null>;
-  retainedTabs: () => Promise<RetainedTab[]>;
-  onRetentionChanged: (listener: (tabs: RetainedTab[]) => void) => () => void;
+  tabRetention: () => Promise<RetentionSnapshot>;
+  onRetentionChanged: (listener: (snapshot: RetentionSnapshot) => void) => () => void;
   setTabPermanent: (id: string, permanent: boolean) => Promise<void>;
   /** Closes an open tab to the drawer, or reopens it, without saving the whole workspace. */
   setTabHidden: (id: string, hidden: boolean) => Promise<void>;
   restoreTab: (id: string) => Promise<Tab>;
-  trashSummary: (entries: readonly TrashEntry[]) => Promise<TrashSummary>;
   emptyTrash: (entries: readonly TrashEntry[]) => Promise<void>;
   reportVisibleTabs: (ids: readonly string[]) => Promise<void>;
   checkTabRetention: (ids: readonly string[]) => Promise<void>;
@@ -291,6 +290,15 @@ export type ScopeBridge = {
   sketchpadDraft: (id: string) => Promise<SketchpadDraft | null>;
   saveSketchpadDraft: (id: string, draft: SketchpadDraft) => Promise<void>;
   deleteSketchpadDraft: (id: string) => Promise<void>;
+  /** Creates a permanent standalone app tab backed by one empty prototype card, in Edit mode. */
+  createApp: (input: CreateAppRequest) => Promise<Tab>;
+  /** Atomically copies a Canvas prototype card and its visible chat history into a new app tab. */
+  promotePrototypeToApp: (input: PromotePrototypeRequest) => Promise<Tab>;
+  app: {
+    command: <C extends AppCommand>(input: C) => Promise<AppCommandResultMap[C["action"]]>;
+    onEvent: (listener: (event: AppEvent) => void) => () => void;
+    invokeCapability: (input: InvokeAppCapabilityRequest) => Promise<InvokeAppCapabilityResult>;
+  };
   canvasRead: (tabId: string) => Promise<CanvasSnapshot | null>;
   canvasChange: (change: CanvasChange) => Promise<CanvasWriteResult>;
   /** Undoes or redoes the person's own latest step on the board or in one card. */
@@ -317,6 +325,8 @@ export type ScopeBridge = {
   onCanvasChatPanel: (listener: (panel: ChatPanelState) => void) => () => void;
   /** Tells main where the open card editor keeps room for the chat panel, or that it has none. */
   chatLayout: (layout: ChatLayout) => Promise<void>;
+  /** Pre-fills the chat composer draft for a card without sending a message automatically. */
+  chatPrefill: (prefill: ChatPrefill) => Promise<void>;
   onCanvasChanged: (listener: (event: CanvasChanged) => void) => () => void;
   onBeforeClose: (listener: () => Promise<void>) => () => void;
   artifactLibrary: () => Promise<ArtifactLibrarySnapshot>;

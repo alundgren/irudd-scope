@@ -262,7 +262,9 @@ export function createVirtualTree<
   Slot extends string = string,
 >(context: PrimitiveContext<Options, State, Slot>, config?: CreateVirtualTreeConfig) {
   const itemSlot = config?.itemSlot ?? "item";
-  const change = createChange(context);
+  const change = createChange(
+    context as unknown as PrimitiveContext<VirtualTreeOptions, VirtualTreeState, Slot>,
+  );
   const typeahead = createTypeahead();
 
   let viewportEl: HTMLElement | null = null;
@@ -582,11 +584,7 @@ export function createVirtualTree<
       const nextExpanded = open
         ? [...state.expanded.filter((entry) => entry !== key), key]
         : state.expanded.filter((entry) => entry !== key);
-      const committed = change(
-        "expanded" as keyof State & string,
-        nextExpanded as State[keyof State & string],
-        { reason: reason as never, event },
-      );
+      const committed = change("expanded", nextExpanded, { reason, event });
       if (!committed) return false;
     }
 
@@ -613,11 +611,7 @@ export function createVirtualTree<
     }
     const reason = details?.reason ?? "imperative";
     const event = eventForReason(reason, details?.event);
-    const committed = change(
-      "selected" as keyof State & string,
-      key as State[keyof State & string],
-      { reason: reason as never, event },
-    );
+    const committed = change("selected", key, { reason, event });
     if (!committed) return false;
     if (key !== null) {
       roving.remember(key);

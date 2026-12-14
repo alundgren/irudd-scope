@@ -5,7 +5,7 @@ import {
 } from "../../renderer/primitives/canvas-items-react.tsx";
 import { findCardType } from "./cards/registry.ts";
 import { findCardView } from "./cards/views.ts";
-import type { BoardCard, CanvasCardRow } from "./contract.ts";
+import type { BoardCard, CanvasCardRow } from "../../canvas-records/contract.ts";
 
 export type Frame = Pick<BoardCard, "x" | "y" | "w" | "h">;
 /** The corner a resize drags; the opposite corner stays where it is. */

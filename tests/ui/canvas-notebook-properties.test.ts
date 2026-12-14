@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
-import type { CardContent } from "../../apps/desktop/src/plugins/canvas/contract.ts";
-import { applyOps } from "../../apps/desktop/src/plugins/canvas/changes.ts";
+import type { CardContent } from "../../apps/desktop/src/canvas-records/contract.ts";
+import { applyOps } from "../../apps/desktop/src/canvas-records/changes.ts";
 import {
   blockOps,
   MAX_IMAGE_WIDTH,
@@ -56,7 +56,7 @@ import {
 import { flattenedTree } from "../../apps/desktop/src/plugins/canvas/cards/notebook/layout.ts";
 import { pageAfterDelete } from "../../apps/desktop/src/plugins/canvas/cards/notebook/page-view.tsx";
 import { notebookTools } from "../../apps/desktop/src/plugins/canvas/cards/notebook/tools.ts";
-import { keysBetween } from "../../apps/desktop/src/plugins/canvas/order.ts";
+import { keysBetween } from "../../apps/desktop/src/canvas-records/order.ts";
 
 /**
  * These tests make up pages and edits from a seed and check rules that must hold for all of

@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import { expect, test, vi } from "vite-plus/test";
-import type { CanvasOp, CardContent } from "../../apps/desktop/src/plugins/canvas/contract.ts";
+import type { CanvasOp, CardContent } from "../../apps/desktop/src/canvas-records/contract.ts";
 import type { PageRecord } from "../../apps/desktop/src/plugins/canvas/cards/notebook/contract.ts";
 import { NotebookPageView } from "../../apps/desktop/src/plugins/canvas/cards/notebook/page-view.tsx";
 import { pageBlockRecords } from "../notebook-fixture.ts";

@@ -1,7 +1,7 @@
 import { Schema } from "effect";
-import { keyBetween } from "../../order.ts";
-import type { CanvasOp, CardContent } from "../../contract.ts";
-import type { CardTools } from "../types.ts";
+import type { CardTools } from "../../../../canvas-records/card-types.ts";
+import type { CanvasOp, CardContent, RecordValue } from "../../../../canvas-records/contract.ts";
+import { keyBetween } from "../../../../canvas-records/order.ts";
 import {
   MAX_TEXT,
   nameOf,
@@ -264,7 +264,7 @@ export function planBoxesEdit(content: CardContent, input: unknown) {
         if (value === null) delete next[field];
         else next[field] = value;
       work[id] = next as BoxesRecord;
-      ops.push({ op: "set", id, fields: fields as never });
+      ops.push({ op: "set", id, fields: fields as RecordValue });
       summary.push(
         `Changed ${record.type === "connector" ? `connector ${record.label ?? id}` : nameOf(record)}`,
       );

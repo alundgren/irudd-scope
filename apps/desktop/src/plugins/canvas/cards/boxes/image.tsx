@@ -1,4 +1,4 @@
-import type { CardContent } from "../../contract.ts";
+import type { CardContent } from "../../../../canvas-records/contract.ts";
 import type { NodeEvents } from "./box-node.tsx";
 import type { LineEvents } from "./connector-layer.tsx";
 import type { BoxesContent } from "./contract.ts";

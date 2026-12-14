@@ -357,6 +357,12 @@ export function scopeStates(): Record<string, StateStep> {
       await page.getByRole("tab", { name: "App", exact: true }).click();
       await page.locator(".folder-tree").waitFor({ state: "visible", timeout: 10_000 });
     },
+    app: async ({ page }) => {
+      await closeOverlays(page);
+      await page.getByRole("button", { name: "Search and controls" }).click();
+      await clickSearchAction(page, "New app");
+      await page.locator(".app-toolbar").waitFor({ state: "visible", timeout: 10_000 });
+    },
   };
 }
 
@@ -392,7 +398,7 @@ export async function launchIsolatedScope(
     SCOPE_SESSION_CREDENTIALS: "1",
     SCOPE_MEMORY_DIR: join(dataDir, "memory"),
     SCOPE_TEST_SCRIPTED_CHAT: "1",
-    SCOPE_TEST_HIDE_WINDOW: options?.hidden ? "1" : "0",
+    SCOPE_TEST_HIDE_WINDOW: (options?.hidden ?? process.platform === "darwin") ? "1" : "0",
   });
 
   const display = process.platform === "linux" ? await testDisplay() : undefined;

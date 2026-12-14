@@ -1,5 +1,6 @@
 import {
   ArrowDownToLine,
+  ArrowUpRight,
   ArrowUpToLine,
   Plus,
   Redo2,
@@ -11,7 +12,7 @@ import { Button } from "../../renderer/components/ui/button.tsx";
 import { Input } from "../../renderer/components/ui/input.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../../renderer/components/ui/menu.tsx";
 import { cardTypes } from "./cards/registry.ts";
-import type { CanvasHistoryState } from "./contract.ts";
+import type { CanvasHistoryState } from "../../canvas-records/contract.ts";
 import { HintButton } from "./hint-button.tsx";
 
 function CanvasName({ name, onRename }: { name: string; onRename: (name: string) => void }) {
@@ -104,6 +105,8 @@ export function BoardToolbar({
   onAdd,
   onStep,
   onOpen,
+  promoting = false,
+  onPromote,
   onRestack,
   onDelete,
 }: {
@@ -115,6 +118,8 @@ export function BoardToolbar({
   onAdd: (type: string, label: string) => void;
   onStep: (direction: "undo" | "redo") => void;
   onOpen: () => void;
+  promoting?: boolean;
+  onPromote?: () => void;
   onRestack: (front: boolean) => void;
   onDelete: () => void;
 }) {
@@ -126,6 +131,17 @@ export function BoardToolbar({
       {selected === 1 && (
         <Button size="xs" variant="ghost" title="Open · Enter" onClick={onOpen}>
           <SquarePen /> Open card
+        </Button>
+      )}
+      {selected === 1 && onPromote && (
+        <Button
+          size="xs"
+          variant="ghost"
+          title="Promote to standalone app tab"
+          disabled={promoting}
+          onClick={onPromote}
+        >
+          <ArrowUpRight /> Promote to App
         </Button>
       )}
       {selected > 0 && (

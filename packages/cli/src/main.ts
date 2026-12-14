@@ -8,6 +8,7 @@ import { MemoryGuide } from "@irudd-scope/protocol/memory";
 import { watchRetro } from "./retro-watch.ts";
 import { PullRequestsGuide, pullRequestsCommand } from "./pull-requests.ts";
 import { GitHubWorkspaceGuide, githubWorkspaceCommand } from "./github-workspace.ts";
+import { AppsGuide, appCommand } from "./apps.ts";
 import { VoiceGuide } from "@irudd-scope/protocol/voice";
 import { voiceCommand, voiceHelp } from "./voice.ts";
 import { Schema } from "effect";
@@ -45,6 +46,7 @@ irudd-scope text TEXT [--title TITLE] [--id ID] [--kind text|markdown]
 irudd-scope update ID_OR_NAME FILE [--title TITLE]
 irudd-scope pull-requests guide|read|configure|sync|detail|apply [NAME_OR_FILE] [OWNER/REPO_OR_NODE_ID]
 irudd-scope github-workspace guide|read|configure|sync|pr-detail|issue-detail|apply [NAME_OR_FILE] [OWNER/REPO_OR_NODE_ID] [BOARD]
+irudd-scope app guide|list|tools|drive|vfs|apply [TAB_ID] [...]
 irudd-scope retro guide|settings|read NAME|apply REQUEST.json|history|watch NAME
 irudd-scope memory guide|status|connect OWNER/REPO
 irudd-scope librarian guide|read|apply REQUEST.json
@@ -222,6 +224,23 @@ function parseOptions() {
       "https-port": { type: "string" },
       port: { type: "string" },
       "no-pair": { type: "boolean" },
+      window: { type: "string" },
+      text: { type: "string" },
+      within: { type: "string" },
+      closed: { type: "boolean" },
+      from: { type: "string" },
+      offset: { type: "string" },
+      limit: { type: "string" },
+      "from-file": { type: "string" },
+      "if-version": { type: "string" },
+      "no-parents": { type: "boolean" },
+      old: { type: "string" },
+      new: { type: "string" },
+      "replace-all": { type: "boolean" },
+      overwrite: { type: "boolean" },
+      recursive: { type: "boolean" },
+      glob: { type: "string" },
+      "ignore-case": { type: "boolean" },
     },
   });
 }
@@ -499,6 +518,22 @@ async function main() {
     console.log(
       JSON.stringify(
         await githubWorkspaceCommand(await connect(values, signal), positionals, signal),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (command === "app") {
+    if (argument === "guide") {
+      console.log(JSON.stringify(AppsGuide, null, 2));
+      return;
+    }
+    const defaultTimeout = argument === "drive" ? "60000" : undefined;
+    const signal = AbortSignal.timeout(parseTimeout(values["timeout-ms"] ?? defaultTimeout));
+    console.log(
+      JSON.stringify(
+        await appCommand(await connect(values, signal), positionals, values, signal),
         null,
         2,
       ),

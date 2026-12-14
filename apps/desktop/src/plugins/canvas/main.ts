@@ -1,19 +1,8 @@
-import { app, shell } from "electron";
+import { shell } from "electron";
 import { Schema } from "effect";
 import { decode } from "@irudd-scope/protocol";
 import { Uuid } from "../../workspace/contract.ts";
 import type { MainPluginContext } from "../main-api.ts";
-import { homedir } from "node:os";
-import { findProgram } from "@irudd-scope/harnesses";
-import { harnessPath } from "../../harnesses.ts";
-import { claudeHarness } from "./chat/claude.ts";
-import { codexHarness } from "./chat/codex.ts";
-import { scriptedHarness } from "./chat/scripted.ts";
-import { cardImages } from "./chat/card-image.ts";
-import { cardToolService } from "./chat/card-tools.ts";
-import { ChatPanelState } from "./chat/contract.ts";
-import { registerCardChat } from "./chat/view.ts";
-import { cardThumbnails } from "./thumbnails.ts";
 import {
   CanvasBlobPutMeta,
   CanvasBlobReadRequest,
@@ -26,9 +15,17 @@ import {
   type CanvasChanged,
   type CanvasTarget,
   type CanvasWriteResult,
-} from "./contract.ts";
+} from "../../canvas-records/contract.ts";
+import type { CardImages } from "../../card-chat/card-image.ts";
+import { cardThumbnails } from "./thumbnails.ts";
 
-export function registerCanvasIpc(context: MainPluginContext) {
+export function registerCanvasIpc(
+  context: MainPluginContext,
+  options: {
+    images: CardImages;
+    onCommitted?: () => void;
+  },
+) {
   const { handle, artifacts, window, store } = context;
   const canvases = artifacts.canvases;
   // The open view applies the person's own edits first; this tells it about every committed one.
@@ -39,7 +36,7 @@ export function registerCanvasIpc(context: MainPluginContext) {
     result: CanvasWriteResult,
   ) => {
     if (!result.ok || window.isDestroyed()) return result;
-    sweepLater();
+    options.onCommitted?.();
     window.webContents.send("scope:canvas-changed", {
       tabId,
       target,
@@ -48,28 +45,7 @@ export function registerCanvasIpc(context: MainPluginContext) {
     } satisfies CanvasChanged);
     return result;
   };
-  const path = harnessPath();
-  const images = cardImages();
-  const thumbnail = cardThumbnails(canvases, images);
-  // Tests chat with a scripted agent, so the person's own programs are never looked for or started.
-  const scripted = !app.isPackaged && process.env.SCOPE_TEST_SCRIPTED_CHAT === "1";
-  const chat = registerCardChat(
-    context,
-    scripted
-      ? [scriptedHarness()]
-      : [
-          claudeHarness({ program: () => findProgram("claude", homedir(), path), path }),
-          codexHarness({ program: () => findProgram("codex", homedir(), path), path }),
-        ],
-    cardToolService(canvases, announce, images),
-  );
-  // Trimming board history can remove a deleted card for good, and with it its chat folder.
-  let swept = 0;
-  const sweepLater = () => {
-    if (Date.now() - swept < 60_000) return;
-    swept = Date.now();
-    void chat.chats.sweep();
-  };
+  const thumbnail = cardThumbnails(canvases, options.images);
   handle("scope:canvas-read", (input) => canvases.snapshot(decode(Uuid, input)));
   handle("scope:canvas-change", async (input) => {
     const change = decode(CanvasChange, input);
@@ -130,15 +106,4 @@ export function registerCanvasIpc(context: MainPluginContext) {
   handle("scope:save-canvas-toolbar", (input) =>
     store.saveCanvasToolbar(decode(Schema.NullOr(CanvasToolbarState), input)),
   );
-  handle("scope:canvas-chat-panel", () => store.canvasChatPanel());
-  handle("scope:save-canvas-chat-panel", (input) =>
-    store.saveCanvasChatPanel(decode(Schema.NullOr(ChatPanelState), input)),
-  );
-  return {
-    dispose: () => {
-      chat.dispose();
-      images.close();
-    },
-    removed: chat.removed,
-  };
 }

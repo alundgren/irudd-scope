@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { Button } from "../renderer/components/ui/button.tsx";
 import {
@@ -19,6 +19,14 @@ function formatList(items: readonly string[]): string {
 
 function localDataDetails(summary: TrashSummary): string[] {
   const parts: string[] = [];
+  if (summary.apps > 0) {
+    const label = `${summary.apps} ${summary.apps === 1 ? "app" : "apps"}`;
+    parts.push(
+      summary.vfsFiles > 0
+        ? `${label} (${summary.vfsFiles} ${summary.vfsFiles === 1 ? "file" : "files"})`
+        : label,
+    );
+  }
   if (summary.canvases > 0) {
     const label = `${summary.canvases} ${summary.canvases === 1 ? "canvas" : "canvases"}`;
     parts.push(
@@ -34,29 +42,28 @@ function localDataDetails(summary: TrashSummary): string[] {
   return parts;
 }
 
-function confirmationCopy(
-  entryCount: number,
-  summary: TrashSummary | null,
-  summaryError: boolean,
-): string {
-  const tabCount = summary?.tabs ?? entryCount;
-  const details = summary ? localDataDetails(summary) : [];
+function confirmationCopy(entryCount: number, summary: TrashSummary): string {
+  const tabCount = summary.tabs || entryCount;
+  const details = localDataDetails(summary);
   const parts = [
     `Empty Trashcan and permanently delete ${tabCount} ${tabCount === 1 ? "tab" : "tabs"}.`,
   ];
   if (details.length > 0) parts.push(`Includes ${formatList(details)}.`);
-  if (summaryError) parts.push("Could not count local notes and canvases.");
   parts.push("Content and drafts cannot be recovered.");
   return parts.join(" ");
 }
 
-export function EmptyTrash({ entries }: { entries: readonly TrashEntry[] }) {
+export function EmptyTrash({
+  entries,
+  summary,
+}: {
+  entries: readonly TrashEntry[];
+  summary: TrashSummary;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [unlocked, setUnlocked] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [summary, setSummary] = useState<TrashSummary | null>(null);
-  const [summaryError, setSummaryError] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const [slider] = useState(() => createSliderController<number>());
   const previousExpanded = useRef(false);
@@ -67,30 +74,6 @@ export function EmptyTrash({ entries }: { entries: readonly TrashEntry[] }) {
     if (expanded) slider.focus();
     else trigger.current?.focus();
   }, [expanded, slider]);
-  const entriesRef = useRef(entries);
-  entriesRef.current = entries;
-  useEffect(() => {
-    if (!expanded) {
-      setSummary(null);
-      setSummaryError(false);
-      return;
-    }
-    let active = true;
-    void window.scope
-      .trashSummary(entriesRef.current)
-      .then((result) => {
-        if (active) {
-          setSummary(result);
-          setSummaryError(false);
-        }
-      })
-      .catch(() => {
-        if (active) setSummaryError(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [expanded]);
   async function empty() {
     setPending(true);
     setError("");
@@ -118,7 +101,7 @@ export function EmptyTrash({ entries }: { entries: readonly TrashEntry[] }) {
         </Button>
       ) : (
         <>
-          <p>{confirmationCopy(entries.length, summary, summaryError)}</p>
+          <p>{confirmationCopy(entries.length, summary)}</p>
           <div className="trash-unlock">
             <span>
               {unlocked === 100 ? "Ready to empty Trashcan" : "Slide to enable emptying Trashcan"}

@@ -1,8 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { ChatPanel } from "../plugins/canvas/chat/panel.tsx";
+import { ChatPanel } from "../card-chat/panel.tsx";
 import "./style.css";
-import "../plugins/canvas/chat/style.css";
+import "../card-chat/style.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

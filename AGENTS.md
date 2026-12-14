@@ -9,27 +9,28 @@ in the affected area and expand to callers and contracts as needed. Add local
 instructions only when an area has distinct ownership or rules, and write
 only what differs from its parents.
 
-| Area                          | Responsibility                                                        |
-| ----------------------------- | --------------------------------------------------------------------- |
-| `apps/desktop/src/library/`   | Artifact HTTP API, discovery, and SQLite tab content storage.         |
-| `apps/desktop/src/plugins/`   | Built-in tab views, state contracts, and main-process handlers.       |
-| `apps/desktop/src/workspace/` | Tab lifecycle, groups, event routing, and workspace navigation.       |
-| `apps/desktop/src/renderer/`  | Renderer startup, shared controls, settings, and design tokens.       |
-| `apps/desktop/src/`           | Electron lifecycle, named IPC, desktop preferences, and credentials.  |
-| `apps/hub/`                   | Optional authenticated forwarding to the desktop.                     |
-| `packages/cli/`               | File detection, provenance, and publication commands.                 |
-| `packages/sqlite/`            | SQLite shrinking and maintenance scheduling.                          |
-| `packages/memory-sync/`       | Personal memory repository clone, git sync, and irudd-okf upgrades.   |
-| `packages/folder/`            | Folder tab file access, containment, ignore rules, and watching.      |
-| `packages/harnesses/`         | Read-only coding agent harness detection and scanning.                |
-| `packages/sessions/`          | Read-only T3 Code history and harness log reading for Agent sessions. |
-| `packages/protocol/`          | Shared validated artifact contracts and HTTP client.                  |
-| `tests/`                      | User journeys, integration tests, and synthetic fixtures.             |
-| `tools/`                      | Development commands and test process setup.                          |
+| Area                             | Responsibility                                                        |
+| -------------------------------- | --------------------------------------------------------------------- |
+| `apps/desktop/src/library/`      | Artifact HTTP API, discovery, and SQLite tab content storage.         |
+| `apps/desktop/src/capabilities/` | Shared capability registry, enforcement, external links, and windows. |
+| `apps/desktop/src/plugins/`      | Built-in tab views, state contracts, and main-process handlers.       |
+| `apps/desktop/src/workspace/`    | Tab lifecycle, groups, event routing, and workspace navigation.       |
+| `apps/desktop/src/renderer/`     | Renderer startup, shared controls, settings, and design tokens.       |
+| `apps/desktop/src/`              | Electron lifecycle, named IPC, desktop preferences, and credentials.  |
+| `apps/hub/`                      | Optional authenticated forwarding to the desktop.                     |
+| `packages/cli/`                  | File detection, provenance, and publication commands.                 |
+| `packages/sqlite/`               | SQLite shrinking and maintenance scheduling.                          |
+| `packages/memory-sync/`          | Personal memory repository clone, git sync, and irudd-okf upgrades.   |
+| `packages/folder/`               | Folder tab file access, containment, ignore rules, and watching.      |
+| `packages/harnesses/`            | Read-only coding agent harness detection and scanning.                |
+| `packages/sessions/`             | Read-only T3 Code history and harness log reading for Agent sessions. |
+| `packages/protocol/`             | Shared validated artifact contracts and HTTP client.                  |
+| `tests/`                         | User journeys, integration tests, and synthetic fixtures.             |
+| `tools/`                         | Development commands and test process setup.                          |
 
 Read documents for the task that needs them:
 
-- Names, ownership, dependencies, or persisted contracts: [architecture](docs/architecture.md).
+- High-level system topology, package boundaries, and security invariants: [architecture](docs/architecture.md).
 - Setup, running code, dependencies, tests, lint, or format: [development](docs/development.md).
 - Data locations, backup, or import compatibility: [storage](docs/storage.md).
 - Artifact API changes: [protocol](packages/protocol/README.md).
@@ -59,7 +60,7 @@ read. If you can't, say so in the change description.
 
 - Define shared artifact contracts once in `packages/protocol`. Desktop-only IPC, settings, and Sketchpad contracts stay in desktop. Keep storage and transport details with their owner. Validate external input before use.
 - Keep dependencies directed toward shared contracts. Desktop and CLI must not import hub internals. Split modules for actual responsibilities, not speculative reuse.
-- Use the same domain names in folders, code, docs, and diagrams. Name modules for their data or work. Rename callers and documentation together; preserve compatibility for persisted fields and public commands.
+- Use the same domain names in folders, code, docs, and diagrams. Name modules for their data or work. Rename callers and documentation together; preserve compatibility for persisted fields and public commands. When moving or renaming an internal module, update all callers and delete the old file immediately; never leave re-export shims or `export *` forwarding stubs behind.
 - Prefer direct code and small public APIs. Use Effect for validated contracts and work where explicit errors, cancellation, or resource ownership help.
 - While working, run `vp run check` and the tests for the code you change. Run `vp run ready` once, locally, when you consider the change complete. Rerun the full suite only after it fails; later edits need only `vp run check` and their affected tests. Keep test and validation jobs out of CI. Do not install validation hooks.
 - `ready` runs the standard test suite. Run `vp run test:remote-updates` only after direct changes to remote update logic. That suite is excluded from routine validation; shared infrastructure, documentation, and test-selection changes alone do not require it.

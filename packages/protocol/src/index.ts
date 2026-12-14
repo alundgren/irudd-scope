@@ -197,6 +197,24 @@ export function decodeLiveEvent(value: unknown): LiveEvent | undefined {
   return decode(LiveEvent, value);
 }
 
+export {
+  MAX_APPS_REQUEST_BYTES,
+  MAX_APPS_REPLY_BYTES,
+  MAX_APP_DRIVE_RESULT_BYTES,
+  AppTabId,
+  AppMode,
+  AppWindowId,
+  AppCapabilityFlags,
+  AppSummary,
+  AppWebMcpTool,
+  AppWindowTools,
+  AppDriveStep,
+  AppDriveQuery,
+  AppDriveKind,
+  AppVfsCommand,
+  AppsCommand,
+  AppsReply,
+} from "./apps.ts";
 export class ScopeError extends Error {
   readonly status: number;
   /** A route-specific error code from the response body, such as a folder error code. */

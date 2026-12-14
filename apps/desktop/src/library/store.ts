@@ -2,18 +2,19 @@ import { readPlan, settlePlan } from "@irudd-scope/protocol/plan";
 import { upgradePlanDocuments } from "./plan-upgrade.ts";
 import {
   CANVAS_BLOBS_SCHEMA_VERSION,
+  CANVAS_TAB_FK_SCHEMA_VERSION,
   CanvasStore,
   sweepExpiredCanvasBlobs,
 } from "./canvas-store.ts";
 import { releaseUnusedTabBlobs, unusedBlobBytes } from "./blob-references.ts";
 import { CHAT_SCHEMA_VERSION, CardChatStore } from "./card-chat-store.ts";
-import { PromptDraft } from "../plugins/prompts/contract.ts";
 import { PromptStore } from "./prompt-store.ts";
 import { RetroStore, initializeRetroTab } from "./retro-store.ts";
 import { PullRequestStore, initializePullRequestsTab } from "./pull-request-store.ts";
 import {
   GITHUB_WORKSPACE_SCHEMA_VERSION,
   GitHubWorkspaceStore,
+  clearGitHubWorkspaceSyncing,
   initializeGitHubWorkspaceTab,
 } from "./github-workspace-store.ts";
 import { DatabaseMaintenance } from "@irudd-scope/sqlite";
@@ -34,36 +35,50 @@ import {
   validateArtifactContent,
 } from "@irudd-scope/protocol";
 import {
+  PromptDraft,
+  SketchpadDraft,
   canTrashTab,
   createsPermanentTab,
   isAlwaysPermanentTab,
-  isFixedTypeTab,
-  isSingletonTab,
+  isBuiltinTab,
+  tabCategory,
+  type FolderSelection,
 } from "../plugins/registry.ts";
 import { Tab, Uuid, tabArtifactId } from "../workspace/contract.ts";
 import {
+  EMPTY_TRASH_SUMMARY,
   TEMPORARY_RETENTION_MS,
   TRASH_RETENTION_MS,
   type RetainedTab,
+  type RetentionSnapshot,
   type TrashEntry,
-  type TrashSummary,
 } from "../workspace/retention.ts";
-import { SketchpadDraft } from "../plugins/sketchpad/contract.ts";
 import {
   createFolderTabs,
   findFolderTab,
   openFolderTab,
   staleFolderTab,
 } from "./folder-tab-store.ts";
+import { createAppTab, promotePrototypeToApp } from "./app-tab-store.ts";
+import { APP_CAPABILITIES_SCHEMA_VERSION, AppCapabilityStore } from "./app-capability-store.ts";
+import {
+  APP_VFS_SCHEMA_VERSION,
+  APP_VFS_VOLUME_SCHEMA_VERSION,
+  AppVfsStore,
+  LIVE_VOLUME_ID,
+} from "./app-vfs-store.ts";
+import { APP_MIGRATIONS_SCHEMA_VERSION, AppMigrationStore } from "./app-migration-store.ts";
 import { FolderIdentity } from "@irudd-scope/protocol/folder";
-import type { FolderSelection } from "../plugins/folder/contract.ts";
 
-// An artifact tab may become fixed-type when its artifact kind does, such as HTML
-// republished as a pull request inbox. Fixed-type tabs never change type again.
-function assertFixedTabType(saved: Tab, next: Tab, artifactKind?: string): void {
+// A document tab may become an app tab when its artifact kind does, such as HTML
+// republished as a pull request inbox. Built-in and app tabs never change type.
+function assertTabTypeAllowed(saved: Tab, next: Tab, artifactKind?: string): void {
   if (saved.type === next.type) return;
-  if (isFixedTypeTab(saved) || (isFixedTypeTab(next) && next.type !== artifactKind))
-    throw new Error("The type of a built-in tab cannot change.");
+  if (
+    tabCategory(saved) !== "document" ||
+    (tabCategory(next) !== "document" && next.type !== artifactKind)
+  )
+    throw new Error("The type of a built-in or app tab cannot change.");
 }
 
 const artifactKind = (sql: SqliteClient.SqliteClient, id: string | undefined) =>
@@ -97,6 +112,9 @@ export class ArtifactStore {
   githubWorkspaces!: GitHubWorkspaceStore;
   canvases!: CanvasStore;
   chats!: CardChatStore;
+  appCapabilities!: AppCapabilityStore;
+  appVfs!: AppVfsStore;
+  appMigrations!: AppMigrationStore;
   onChanged: (event: LiveEvent) => void = () => {};
   private readonly listeners = new Set<(event?: LiveEvent) => void>();
   subscribe(listener: (event?: LiveEvent) => void): () => void {
@@ -164,6 +182,8 @@ export class ArtifactStore {
         sql,
         run: (effect) => store.run(effect),
         mutate: (effect, events) => store.mutate(effect, events),
+        onCardCommittedInTx: (txSql, event) =>
+          store.appMigrations ? store.appMigrations.syncMatchedCodeInTx(txSql, event) : Effect.void,
       });
       await store.canvases.initialize();
       store.chats = new CardChatStore({ sql, run: (effect) => store.run(effect) });
@@ -175,6 +195,18 @@ export class ArtifactStore {
       });
       await store.githubWorkspaces.initialize();
       await store.githubWorkspaces.recoverInterruptedSync();
+      store.appCapabilities = new AppCapabilityStore({ sql, run: (effect) => store.run(effect) });
+      await store.appCapabilities.initialize();
+      store.appVfs = new AppVfsStore({ sql, run: (effect) => store.run(effect) });
+      await store.appVfs.initialize();
+      store.appMigrations = new AppMigrationStore(
+        { sql, run: (effect) => store.run(effect) },
+        store.appVfs,
+        store.canvases,
+      );
+      await store.appMigrations.initialize();
+      await store.canvases.migrateForeignKeys();
+      await store.appVfs.migrateToVolumes();
       await store.canvases.initializeBlobs();
       store.maintenance = new DatabaseMaintenance(filename, "scope.db", () => store.reclaim());
       return store;
@@ -260,7 +292,16 @@ export class ArtifactStore {
     );
     if (
       version >
-      Math.max(CANVAS_BLOBS_SCHEMA_VERSION, CHAT_SCHEMA_VERSION, GITHUB_WORKSPACE_SCHEMA_VERSION)
+      Math.max(
+        CHAT_SCHEMA_VERSION,
+        GITHUB_WORKSPACE_SCHEMA_VERSION,
+        APP_CAPABILITIES_SCHEMA_VERSION,
+        APP_VFS_SCHEMA_VERSION,
+        APP_VFS_VOLUME_SCHEMA_VERSION,
+        APP_MIGRATIONS_SCHEMA_VERSION,
+        CANVAS_TAB_FK_SCHEMA_VERSION,
+        CANVAS_BLOBS_SCHEMA_VERSION,
+      )
     )
       throw new Error("The artifact database requires a newer Scope version.");
     if (version >= 2) return;
@@ -522,6 +563,74 @@ export class ArtifactStore {
     });
   }
 
+  async retentionSnapshot(): Promise<RetentionSnapshot> {
+    const sql = this.sql;
+    return this.run(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<LiveTab>`SELECT * FROM live_tabs ORDER BY position, rowid`;
+          const tabs: RetainedTab[] = [];
+          const trashedIds: string[] = [];
+          const canvasTabIds: string[] = [];
+          const appTabIds: string[] = [];
+          let canvases = 0;
+          let apps = 0;
+          for (const row of rows) {
+            if (!row.opened || !row.document) continue;
+            const tab = decode(Tab, JSON.parse(row.document));
+            tabs.push({
+              tab,
+              permanent: isAlwaysPermanentTab(tab) || Boolean(row.permanent),
+              lastVisibleAt: row.last_visible_at,
+              trashedAt: row.trashed_at,
+            });
+            if (row.trashed_at === null || !canTrashTab(tab)) continue;
+            trashedIds.push(tab.id);
+            if (tab.type === "canvas") {
+              canvases++;
+              canvasTabIds.push(tab.id);
+            } else if (tab.type === "app") {
+              apps++;
+              appTabIds.push(tab.id);
+            }
+          }
+          if (!trashedIds.length) return { tabs, trashSummary: EMPTY_TRASH_SUMMARY };
+          const [localCounts] = yield* sql<{ notes: number; snoozes: number }>`
+            SELECT
+              coalesce(sum(CASE WHEN length(trim(coalesce(json_extract(local, '$.note'), ''))) > 0 THEN 1 ELSE 0 END), 0) AS notes,
+              coalesce(sum(CASE WHEN json_extract(local, '$.snooze') IS NOT NULL THEN 1 ELSE 0 END), 0) AS snoozes
+            FROM (
+              SELECT local FROM pull_requests_current WHERE ${sql.in("tab_id", trashedIds)}
+              UNION ALL
+              SELECT local FROM github_workspace_issues WHERE ${sql.in("tab_id", trashedIds)}
+              UNION ALL
+              SELECT local FROM github_workspace_prs WHERE ${sql.in("tab_id", trashedIds)}
+            )`;
+          const [cardCounts] = canvasTabIds.length
+            ? yield* sql<{ cards: number }>`
+                SELECT count(*) AS cards FROM canvas_cards WHERE ${sql.in("tab_id", canvasTabIds)} AND deleted_at IS NULL`
+            : [{ cards: 0 }];
+          const [vfsCounts] = appTabIds.length
+            ? yield* sql<{ vfsFiles: number }>`
+                SELECT count(*) AS vfsFiles FROM app_vfs_entries WHERE ${sql.in("tab_id", appTabIds)} AND volume_id = ${LIVE_VOLUME_ID} AND folder = 0 AND deleted IS NULL`
+            : [{ vfsFiles: 0 }];
+          return {
+            tabs,
+            trashSummary: {
+              tabs: trashedIds.length,
+              notes: Number(localCounts.notes),
+              snoozes: Number(localCounts.snoozes),
+              canvases,
+              cards: Number(cardCounts.cards),
+              apps,
+              vfsFiles: Number(vfsCounts.vfsFiles),
+            },
+          };
+        }),
+      ),
+    );
+  }
+
   async markTabsVisible(ids: readonly string[], now = Date.now()): Promise<void> {
     if (!ids.length) return;
     await this.run(
@@ -591,9 +700,16 @@ export class ArtifactStore {
             return yield* Effect.fail(
               new Error("Built-in tabs can be closed, but cannot move to Trashcan."),
             );
-          return yield* sql<{
+          const trashed = yield* sql<{
             id: string;
           }>`UPDATE live_tabs SET trashed_at = ${now} WHERE id = ${id} AND opened = 1 AND trashed_at IS NULL RETURNING id`;
+          if (trashed.length)
+            yield* clearGitHubWorkspaceSyncing(
+              sql,
+              trashed.map((entry) => entry.id),
+              new Date(now).toISOString(),
+            );
+          return trashed;
         }),
       ),
     );
@@ -614,6 +730,7 @@ export class ArtifactStore {
           const tab = decode(Tab, JSON.parse(row.document));
           const visible = tab.hidden ? { ...tab, hidden: false } : tab;
           yield* sql`UPDATE live_tabs SET trashed_at = NULL, document = ${JSON.stringify(visible)}, last_visible_at = ${now}, position = (SELECT coalesce(max(position), -1) + 1 FROM live_tabs) WHERE id = ${id} AND trashed_at IS NOT NULL`;
+          yield* clearGitHubWorkspaceSyncing(sql, [id], new Date(now).toISOString());
           return visible;
         }),
       ),
@@ -641,6 +758,12 @@ export class ArtifactStore {
           const rows = yield* sql<{
             id: string;
           }>`UPDATE live_tabs SET trashed_at = ${now} WHERE ${sql.in("id", ids)} RETURNING id`;
+          if (rows.length)
+            yield* clearGitHubWorkspaceSyncing(
+              sql,
+              rows.map((row) => row.id),
+              new Date(now).toISOString(),
+            );
           return rows.map((row) => row.id);
         }),
       ),
@@ -652,50 +775,6 @@ export class ArtifactStore {
   async expiredTrash(now = Date.now()): Promise<readonly TrashEntry[]> {
     return this.run(
       this.sql<TrashEntry>`SELECT id, trashed_at AS trashedAt FROM live_tabs WHERE trashed_at <= ${now - TRASH_RETENTION_MS}`,
-    );
-  }
-
-  async trashSummary(entries: readonly TrashEntry[]): Promise<TrashSummary> {
-    if (!entries.length) return { tabs: 0, notes: 0, snoozes: 0, canvases: 0, cards: 0 };
-    const sql = this.sql;
-    return this.run(
-      sql.withTransaction(
-        Effect.gen(function* () {
-          const matched: string[] = [];
-          let canvases = 0;
-          for (const entry of entries) {
-            const [saved] = yield* sql<{
-              document: string | null;
-            }>`SELECT document FROM live_tabs WHERE id = ${entry.id} AND trashed_at = ${entry.trashedAt}`;
-            if (!saved) continue;
-            const tab = saved.document ? decode(Tab, JSON.parse(saved.document)) : undefined;
-            if (tab && !canTrashTab(tab)) continue;
-            matched.push(entry.id);
-            if (tab?.type === "canvas") canvases++;
-          }
-          if (!matched.length) return { tabs: 0, notes: 0, snoozes: 0, canvases: 0, cards: 0 };
-          const [localCounts] = yield* sql<{ notes: number; snoozes: number }>`
-            SELECT
-              coalesce(sum(CASE WHEN length(trim(coalesce(json_extract(local, '$.note'), ''))) > 0 THEN 1 ELSE 0 END), 0) AS notes,
-              coalesce(sum(CASE WHEN json_extract(local, '$.snooze') IS NOT NULL THEN 1 ELSE 0 END), 0) AS snoozes
-            FROM (
-              SELECT local FROM pull_requests_current WHERE ${sql.in("tab_id", matched)}
-              UNION ALL
-              SELECT local FROM github_workspace_issues WHERE ${sql.in("tab_id", matched)}
-              UNION ALL
-              SELECT local FROM github_workspace_prs WHERE ${sql.in("tab_id", matched)}
-            )`;
-          const [cardCounts] = yield* sql<{ cards: number }>`
-            SELECT count(*) AS cards FROM canvas_cards WHERE ${sql.in("tab_id", matched)} AND deleted_at IS NULL`;
-          return {
-            tabs: matched.length,
-            notes: Number(localCounts.notes),
-            snoozes: Number(localCounts.snoozes),
-            canvases,
-            cards: Number(cardCounts.cards),
-          };
-        }),
-      ),
     );
   }
 
@@ -819,13 +898,13 @@ export class ArtifactStore {
             document: string | null;
           }>`SELECT document FROM live_tabs WHERE id = ${id}`;
           const kind = yield* artifactKind(sql, artifactId);
-          if (kind && isFixedTypeTab({ type: kind }) && tab.type !== kind)
+          if (kind && tabCategory({ type: kind }) !== "document" && tab.type !== kind)
             return yield* Effect.fail(
-              new Error("Built-in artifacts open only in their own tab type."),
+              new Error("Built-in and app artifacts open only in their own tab type."),
             );
           if (requested?.document)
-            assertFixedTabType(decode(Tab, JSON.parse(requested.document)), tab, kind);
-          if (isSingletonTab(tab) && !artifactId) {
+            assertTabTypeAllowed(decode(Tab, JSON.parse(requested.document)), tab, kind);
+          if (isBuiltinTab(tab) && !artifactId) {
             const candidates = yield* sql<{
               document: string;
             }>`SELECT document FROM live_tabs WHERE opened = 1 AND document IS NOT NULL AND artifact_id IS NULL`;
@@ -859,7 +938,7 @@ export class ArtifactStore {
             document: string | null;
           }>`SELECT document FROM live_tabs WHERE id = ${id}`;
           const previous = saved?.document ? decode(Tab, JSON.parse(saved.document)) : undefined;
-          if (previous) assertFixedTabType(previous, tab, kind);
+          if (previous) assertTabTypeAllowed(previous, tab, kind);
           const opened = previous && staleFolderTab(previous, tab) ? previous : { ...tab, id };
           const rows =
             yield* sql`UPDATE live_tabs SET opened = 1, document = ${JSON.stringify(opened)},
@@ -886,7 +965,7 @@ export class ArtifactStore {
             }>`SELECT document FROM live_tabs WHERE id = ${tab.id}`;
             const previous = saved?.document ? decode(Tab, JSON.parse(saved.document)) : undefined;
             if (previous)
-              assertFixedTabType(previous, tab, yield* artifactKind(sql, tabArtifactId(tab)));
+              assertTabTypeAllowed(previous, tab, yield* artifactKind(sql, tabArtifactId(tab)));
             // Desktop main changed this Folder tab after the renderer read it.
             if (previous && staleFolderTab(previous, tab)) continue;
             yield* sql`UPDATE live_tabs SET document = ${JSON.stringify(tab)}, position = ${position} WHERE id = ${tab.id} AND opened = 1 AND trashed_at IS NULL AND artifact_id IS ${tabArtifactId(tab) ?? null}`;
@@ -904,6 +983,18 @@ export class ArtifactStore {
     const opened = await this.run(openFolderTab(this.sql, { ...input, now }));
     for (const listener of this.listeners) listener();
     return opened;
+  }
+
+  async createAppTab(input: { groupId: string; title?: string }): Promise<Tab> {
+    const tab = await this.run(createAppTab(this.sql, input));
+    for (const listener of this.listeners) listener();
+    return tab;
+  }
+
+  async promotePrototypeToApp(input: { sourceTabId: string; sourceCardId: string }): Promise<Tab> {
+    const tab = await this.run(promotePrototypeToApp(this.sql, input));
+    for (const listener of this.listeners) listener();
+    return tab;
   }
 
   /** The one tab for a folder, and whether it is in the tab strip. */

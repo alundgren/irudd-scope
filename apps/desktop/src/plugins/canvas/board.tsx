@@ -18,16 +18,22 @@ import {
   viewportToCamera,
   type Bounds,
 } from "../../renderer/primitives/canvas-surface-react.tsx";
+import {
+  CARD_SIZE,
+  type CanvasCamera,
+  type CanvasOp,
+  type CanvasSnapshot,
+} from "../../canvas-records/contract.ts";
+import { byOrder } from "../../canvas-records/order.ts";
+import type { CanvasWrite } from "../../canvas-records/use-records.ts";
+import { PROTOTYPE_CARD_TYPE } from "../../prototype/contract.ts";
 import { boardActions } from "./board-actions.ts";
 import { CanvasViewControls } from "./board-bar.tsx";
 import { BoardToolbar } from "./board-toolbar.tsx";
 import { CanvasDock } from "./canvas-dock.tsx";
 import { CardFrame, CORNERS, type Corner, type Frame } from "./card-frame.tsx";
-import { CARD_SIZE, type CanvasCamera, type CanvasOp, type CanvasSnapshot } from "./contract.ts";
-import { byOrder } from "./order.ts";
 import { snapFrame, type Guide } from "./snap.ts";
 import { useToolbarState } from "./toolbar-state.ts";
-import type { CanvasWrite } from "./use-canvas.ts";
 
 const BOARD = { board: true } as const;
 
@@ -185,6 +191,8 @@ export function Board({
   active,
   onCamera,
   onOpen,
+  promoting = false,
+  onPromote,
   write,
   step,
 }: {
@@ -197,6 +205,8 @@ export function Board({
   active: boolean;
   onCamera: (camera: CanvasCamera) => void;
   onOpen: (id: string) => void;
+  promoting?: boolean;
+  onPromote?: (id: string) => void;
   write: CanvasWrite;
   step: (direction: "undo" | "redo") => void;
 }) {
@@ -247,6 +257,10 @@ export function Board({
 
   const boardHistory = snapshot.history[""];
   const { toolbar, loaded: toolbarLoaded, save: saveToolbar } = useToolbarState();
+  const singleSelectedId = activeSelected.length === 1 ? activeSelected[0] : undefined;
+  const canPromoteSelected =
+    Boolean(onPromote) &&
+    Boolean(singleSelectedId && cards[singleSelectedId]?.type === PROTOTYPE_CARD_TYPE);
 
   return (
     <div className="canvas-board-view">
@@ -377,6 +391,12 @@ export function Board({
             onAdd={actions.addCard}
             onStep={step}
             onOpen={() => onOpen(activeSelected[0])}
+            promoting={promoting}
+            onPromote={
+              canPromoteSelected && singleSelectedId && onPromote
+                ? () => onPromote(singleSelectedId)
+                : undefined
+            }
             onRestack={actions.restack}
             onDelete={actions.remove}
           />

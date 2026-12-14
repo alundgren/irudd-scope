@@ -4,15 +4,15 @@ Electron main owns Scope's persistent data. The first table gives macOS defaults
 Use the [development environment variables](development.md#isolated-development)
 to select separate directories for development.
 
-| Data                | Location                                                       | Contents                                                                                                                                                                                                                                                       |
-| ------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Artifact library    | `~/Library/Application Support/irudd-scope/artifacts/scope.db` | Active, queued, and trashed tabs, retention timestamps, published metadata, content references, bytes, the Sketchpad drawing, canvases, retro reports and independent session tracking.                                                                        |
-| Desktop preferences | `~/Library/Application Support/irudd-scope/desktop.db`         | Provider settings, the card chat switch and its program choice, whether the unified canvas toolbar is stowed, workspace groups and selection, remote, retro and memory configuration, retained speech receipts/audio, and the latest harness scan per machine. |
-| Provider API key    | macOS Keychain                                                 | One credential entry per desktop profile.                                                                                                                                                                                                                      |
-| Remote credentials  | macOS Keychain                                                 | Connection tokens keyed by hub ID, in the desktop profile's credential entry.                                                                                                                                                                                  |
-| CLI discovery       | `~/.config/irudd-scope/desktop.json`                           | Versioned loopback endpoint and publishing token, mode `0600`.                                                                                                                                                                                                 |
-| Hub settings        | `~/.local/share/irudd-scope/hub/hub.db` on the remote          | Hub identity, listener configuration, credential hashes, pairing expiry, remote update status, memory configuration, buffered publication bytes/metadata, and recently observed artifact metadata.                                                             |
-| Memory clone        | `~/.local/share/irudd-scope/memory/NAME` on macOS and Linux    | The user's git working copy of their personal irudd-okf repository. GitHub holds the shared copy.                                                                                                                                                              |
+| Data                | Location                                                       | Contents                                                                                                                                                                                                                                                                                            |
+| ------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Artifact library    | `~/Library/Application Support/irudd-scope/artifacts/scope.db` | Active, queued, and trashed tabs, retention timestamps, published metadata, content references, bytes, the Sketchpad drawing, canvases, retro reports and independent session tracking.                                                                                                             |
+| Desktop preferences | `~/Library/Application Support/irudd-scope/desktop.db`         | Provider settings, app AI model roles and spend ledger, the card chat switch and its program choice, whether the unified canvas toolbar is stowed, workspace groups and selection, remote, retro and memory configuration, retained speech receipts/audio, and the latest harness scan per machine. |
+| Provider API key    | macOS Keychain                                                 | One credential entry per desktop profile.                                                                                                                                                                                                                                                           |
+| Remote credentials  | macOS Keychain                                                 | Connection tokens keyed by hub ID, in the desktop profile's credential entry.                                                                                                                                                                                                                       |
+| CLI discovery       | `~/.config/irudd-scope/desktop.json`                           | Versioned loopback endpoint and publishing token, mode `0600`.                                                                                                                                                                                                                                      |
+| Hub settings        | `~/.local/share/irudd-scope/hub/hub.db` on the remote          | Hub identity, listener configuration, credential hashes, pairing expiry, remote update status, memory configuration, buffered publication bytes/metadata, and recently observed artifact metadata.                                                                                                  |
+| Memory clone        | `~/.local/share/irudd-scope/memory/NAME` on macOS and Linux    | The user's git working copy of their personal irudd-okf repository. GitHub holds the shared copy.                                                                                                                                                                                                   |
 
 Windows 11 x64 uses an independent profile with these defaults:
 
@@ -106,7 +106,7 @@ an upload that shares bytes with an editor snapshot.
 
 Canvas image blobs (such as screenshots pasted into Notebook cards, up to 16 MiB each)
 are stored content-addressed in `blobs`, linked to their tab in `tab_blobs`, and tracked
-per card in `canvas_blobs` (schema version 22). Removing an image deletes its card record
+per card in `canvas_blobs` (schema version 27). Removing an image deletes its card record
 while keeping its blob readable as long as an undo step in `canvas_history` still references
 it; once unreferenced by both current card content and history past a five-minute staging
 window (or when the card or tab is permanently deleted), maintenance reclaims the
@@ -206,7 +206,7 @@ token. The library and preferences remain intact.
 
 ## Supported data imports
 
-Scope reads artifact schema version 21, desktop schema version 7, and hub schema
+Scope reads artifact schema version 27, desktop schema version 8, and hub schema
 version 4. It rejects
 newer schema versions. Back up the complete data directories before an upgrade
 when you need the option to return to an older desktop.
@@ -355,6 +355,25 @@ Schema version 7 adds the table and the optional, default-off
 `voiceGenerationEnabled` setting without changing existing preference fields.
 Older desktops reject this newer database; restore a compatible backup to downgrade.
 
+## App AI model settings and spend ledger
+
+Desktop schema version 8 adds `app_ai_spend` in `desktop.db` (keyed by autoincrement `id`
+and indexed by `(day_utc, tab_id)`) to record each dispatched OpenRouter step's UTC day,
+owning app tab UUID, run ID, resolved model ID, optional OpenRouter generation ID, dollar
+cost (actual billed cost, or a conservative remaining per-run cap charge when a step is
+aborted, errors, overflows, or lacks billing data), token counts, and timestamp. Daily
+spend totals survive desktop restarts and are not cleared when an app tab is trashed or
+deleted so global daily spend caps remain accurate. On desktop startup, Scope deletes
+`app_ai_spend` rows older than 90 UTC days; normal SQLite maintenance reclaims the freed
+pages. Global app AI settings (`enabled`, `fast`/`smart` role model IDs, and `dailyCapUsd`)
+live in the `app-models` preference row in `desktop.db` (default off). Per-app opt-in
+grants (including `ai` and `web-search`), per-run and per-app daily spend caps, optional
+host role overrides, and host-owned `external-links` policy (`policy` and `allowedDomains`)
+live in `app_capabilities.config` in `scope.db`. Web search result caches for `web_search`
+paging and detail lookup stay in main-process memory only (bounded per-tab LRU, 10-minute
+TTL) and are never persisted. Older desktops reject desktop schema version 8;
+restore a compatible backup to downgrade.
+
 ## Plans
 
 Structured plans store their versioned JSON in the artifact/blob tables. The
@@ -385,12 +404,14 @@ program with its own defaults.
 Artifact schema 20 adds `canvas_chat`, one row per card chat with the program,
 its Claude session or Codex thread ID, whether a turn was running, that turn's
 ID and changes so Undo turn works after a restart, and the items the panel
-shows, and `canvas_chat_folders`, the card IDs whose working folder this Scope
+shows, and `canvas_chat_folders`, the card IDs (or `app-<tabId>` keys for standalone app tabs) whose working folder this Scope
 made under `<OS temp>/scope-card-chats/`. Each folder name adds a short hash of
 the data folder, so another profile's copy of the same card uses its own. A chat row goes away with its card's row. Scope
 removes a folder only once its card can no longer come back, and never touches
 folders it did not record. It changes no existing rows. Older builds reject
 schema 20.
+
+Artifact schema 25 rebuilds `canvas_cards`, `canvas_history`, and `canvas_requests` to reference `live_tabs(id) ON DELETE CASCADE` instead of `canvas_boards(tab_id)`, drops synthetic `canvas_boards` rows belonging to `app` tabs, and stores each standalone app tab's single prototype card at fixed `card_id = "app"` (omitting `cardId` from saved `AppTabState` JSON and requiring no `canvas_boards` row). All existing Canvas boards, cards, history, and request receipts are preserved without data loss, and deleting an app tab from `live_tabs` cascades directly across its card, history, request receipts, IDs, chat, and `app_*` tables. Older builds reject schema 25; restore a complete pre-upgrade backup to downgrade.
 
 Artifact schema 19 adds the canvas tables: `canvas_boards` (each canvas's board
 of card frames), `canvas_cards` (each card's content), `canvas_history` (undo
@@ -488,13 +509,93 @@ complete pre-upgrade backup to downgrade.
 Artifact schema 21 adds `github_workspace_state`, `github_workspace_milestones`,
 `github_workspace_issues`, `github_workspace_prs`, `github_workspace_node_state`,
 `github_workspace_transitions`, and `github_workspace_receipts` in `scope.db`,
-keyed by the permanent `github-workspace` tab UUID. Synced GitHub facts, board
-items, local notes, snoozes, review baselines, agent assessments, transitions,
-and versioned app and per-node JSON state survive restarts and HTML revisions.
-Deleting the artifact cascades removal of all GitHub workspace records for that
-tab. On-demand PR diffs, files, reviews, and issue detail timelines stay in
-main-process memory and are not persisted. Older builds reject schema 21;
+keyed by `live_tabs(id)` (`ON DELETE CASCADE`) for permanent `github-workspace`
+artifact tabs and for `app` tabs with the `github-workspace` capability enabled.
+For standalone `github-workspace` tabs, synced GitHub facts, board items, local
+notes, snoozes, review baselines, agent assessments, transitions, and versioned
+app and per-node JSON state survive restarts and HTML revisions. For `app` tabs,
+the person's host-owned repository and optional Project v2 board binding lives
+in `app_capabilities.config` and backs the tab's `github_workspace_*` fact rows
+without requiring an `artifacts` row; app-owned local state (notes, snoozes,
+triage tags) lives in the app's `app_vfs_*` tables. Deleting the owning tab
+cascades removal of all GitHub workspace records for that tab. On-demand PR
+diffs, files, reviews, and issue detail timelines stay in main-process memory
+and are not persisted. Older builds reject schema 21; restore a complete
+pre-upgrade backup to downgrade.
+
+## App capabilities and activity ledger
+
+Artifact schema 22 adds `app_capabilities` (keyed by `(tab_id, capability)` with
+`enabled`, JSON `config`, and `updated_at`) and `app_capability_log` (recording
+`created_at`, `actor`, `capability`, `method`, sanitized/bounded JSON `args`,
+`duration_ms`, `status`, `detail`, and optional `cause_id`) in `scope.db`. Both
+tables reference `live_tabs(id) ON DELETE CASCADE`, so trashed app tabs retain
+their grants and activity log until Trashcan is emptied or expires. Each tab's
+log is ring-buffered to its newest 1,000 entries on write. Offscreen prototype
+runs (thumbnails, `read_prototype`, `inspect_prototype`) never register frames
+with main and never write to `app_capability_log`. Older builds reject schema 22;
 restore a complete pre-upgrade backup to downgrade.
+
+## App virtual filesystem
+
+Artifact schema 23 added per-app SQLite VFS tables in `scope.db`, and artifact schema 26
+upgrades them to volume-keyed storage: `app_vfs_state` (tab-wide monotonic `next_content_id`
+and `next_revision_id` allocators), `app_vfs_volumes` (per-volume `next_entry_id`, `seq`,
+and optional JSON `metadata` keyed by `(tab_id, volume_id)` for `"live"`, persistent
+`"staging"`, ephemeral `"migrate:<runId>"` and `"smoke:<runId>"`, and read-only
+`"checkpoint:<checkpointId>"`), `app_vfs_entries` (files and folders keyed by
+`(tab_id, volume_id, id)` referencing `app_vfs_volumes(tab_id, volume_id) ON DELETE CASCADE`
+with unique live sibling names per volume), `app_vfs_contents` (immutable content metadata
+and SHA-256 shared across all volumes of a tab), `app_vfs_chunks` (1 MiB `BLOB` chunks
+supporting partial range reads), and `app_vfs_revisions` (append-only live entry history with
+explicit `author` attribution). All six tables reference `live_tabs(id) ON DELETE CASCADE`,
+so trashed app tabs retain their volumes and files until Trashcan is emptied or expires, and
+Empty Trashcan displays the live VFS file count (`volume_id = 'live'`) alongside trashed apps
+before cascading deletion. Per-file size is capped at 16 MiB, per-volume retained content at
+128 MiB, live entries at 50,000 per volume, and batched `apply` payloads at 32 MiB.
+`app_vfs_revisions` and soft-delete retention apply only to `volume_id = 'live'`; non-live
+volumes (`staging`, `migrate:*`, `smoke:*`) delete entries directly without revision rows or
+soft deletes and reclaim unreferenced content immediately. Overwriting a live file or
+hard-deleting an overwritten target clears superseded revision content links and reclaims
+unreferenced content and chunks immediately while retaining the revision audit trail. Soft
+deletes keep the 10 newest delete revisions per tab; pruning deletes expired entry rows and
+reclaims unreferenced content and chunks while retaining revision audit rows with `content_id`
+and `replaced_id` cleared.
+
+## App migrations and paired checkpoints
+
+Artifact schema 24 added `app_data_state` (host-owned per-tab `data_version`, last matched
+code snapshot recorded atomically on matching card commits and backfilled at startup, and
+timestamp; never writable by app scripts) and `app_checkpoints` (paired code revision and VFS
+summary snapshots with bounded retention of the 5 newest checkpoints per tab). Artifact schema
+26 drops the separate `app_checkpoint_entries` table (migrating any existing checkpoint rows
+into `"checkpoint:<id>"` volumes in `app_vfs_volumes` / `app_vfs_entries` during upgrade) so
+checkpoints store their file trees as read-only SQLite volumes sharing immutable
+`app_vfs_contents` rows directly. Single-table blob garbage collection retains any
+`app_vfs_contents` row still referenced by `app_vfs_entries` (across all volumes of that tab)
+or `app_vfs_revisions`, reclaiming chunks automatically when older checkpoints prune, when a
+person deletes a checkpoint or discards a staging volume, when ephemeral migration volumes are
+removed, or when a trashed app tab is permanently deleted. Because the 128 MiB storage cap is
+enforced per `(tab_id, volume_id)`, checkpoints and sibling volumes do not consume live quota.
+Deterministic migrations zero-copy clone `"live"` into `"migrate:<runId>"`, run migration
+steps over main-validated SQLite volume IPC, smoke-boot against a throwaway zero-copy
+`"smoke:<runId>"` clone, and delete both ephemeral volumes on completion or failure; leftover
+`"migrate:*"` and `"smoke:*"` volumes from a prior crash are deleted and garbage-collected on
+startup. AI-assisted staging copies zero-copy clone `"live"` into the persistent `"staging"`
+volume with base metadata in `app_vfs_volumes.metadata`, surviving desktop restarts until
+applied or discarded. Both deterministic migrations and staging applications capture
+`app_data_state.data_version` and live `app_vfs_volumes.seq` when cloning live files, verify
+neither moved before committing the paired checkpoint volume, zero-copy live swap, and
+`data_version` update in one SQLite transaction, and fail on conflict rather than overwriting
+newer live writes. Checkpoint rollback zero-copy clones `"checkpoint:<id>"` back into
+`"live"` (leaving the checkpoint volume intact) and commits a new `canvas_cards` revision
+restoring the checkpointed code content in one transaction; reverting to the last matched code
+snapshot restores the saved `canvas_cards` content matching live `data_version` and clears any
+stale `"staging"` volume without mutating live VFS data. Both atomic volume commits and checkpoint restores replace the tab's
+`"live"` entries, clear Recently Deleted soft-deleted entries and stale `"staging"` volumes,
+and clear `content_id` and `replaced_id` links on prior `app_vfs_revisions` rows so
+unreferenced blobs are reclaimed while preserving the revision audit trail. Older builds
+reject schema 26; restore a complete pre-upgrade backup to downgrade.
 
 ## Retained external publication records
 

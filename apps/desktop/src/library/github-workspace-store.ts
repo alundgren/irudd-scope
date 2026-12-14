@@ -1,18 +1,21 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
 import { Artifact, ScopeError, decode, type LiveEvent } from "@irudd-scope/protocol";
 import {
+  MAX_WORKSPACE_DETAIL_IDS,
   MAX_WORKSPACE_REPLY_BYTES,
   WorkspaceAppState,
   WorkspaceBoard,
   WorkspaceBoardRef,
   WorkspaceCommand,
+  WorkspaceIssue,
   WorkspaceIssueFacts,
   WorkspaceMilestone,
   WorkspaceNodeAgent,
   WorkspaceNodeAppState,
   WorkspaceNodeLocal,
+  WorkspacePullRequest,
   WorkspacePullRequestFacts,
   WorkspaceReply,
   WorkspaceRepository,
@@ -42,7 +45,7 @@ type Database = {
 
 type Owner = {
   tab_id: string;
-  document: string;
+  document: string | null;
   trashed_at: number | null;
   generation: number;
   repository: string | null;
@@ -52,6 +55,10 @@ type Owner = {
   board: string | null;
   last_issue_updated_at: string | null;
   app_state: string;
+};
+
+export type WorkspaceTabSnapshot = Omit<WorkspaceSnapshot, "artifact"> & {
+  readonly artifact?: Artifact;
 };
 
 const emptySync: WorkspaceSyncStatus = {
@@ -73,7 +80,7 @@ const emptyAgent: WorkspaceNodeAgent = { version: 0, assessment: null, customFie
 const emptyAppState: WorkspaceAppState = { version: 0, value: {} };
 
 export type WorkspaceHandlers = {
-  sync: (tabId: string) => Promise<WorkspaceSnapshot>;
+  sync: (tabId: string) => Promise<WorkspaceTabSnapshot>;
   prDetail: (
     tabId: string,
     nodeId: string,
@@ -138,6 +145,19 @@ export function initializeGitHubWorkspaceTab(
     ON CONFLICT(tab_id) DO NOTHING`;
 }
 
+export function clearGitHubWorkspaceSyncing(
+  sql: SqliteClient.SqliteClient,
+  tabIds: readonly string[],
+  updatedAt = new Date().toISOString(),
+) {
+  if (!tabIds.length) return Effect.void;
+  return sql`UPDATE github_workspace_state
+    SET sync = json_set(sync, '$.state', 'idle', '$.updatedAt', ${updatedAt}, '$.error', json('null')),
+        generation = generation + 1
+    WHERE ${sql.in("tab_id", tabIds)}
+      AND json_extract(sync, '$.state') = 'syncing'`;
+}
+
 function receiptHash(command: WorkspaceCommand): string {
   return createHash("sha256").update(JSON.stringify(command)).digest("hex");
 }
@@ -157,11 +177,31 @@ function applyJsonEdit(
 export class GitHubWorkspaceStore {
   private handlers: WorkspaceHandlers | undefined;
   private readonly reads = new Map<AbortController, { tabId: string; requestId: string }>();
+  private readonly tabListeners = new Set<
+    (tabId: string, snapshot: WorkspaceTabSnapshot) => void
+  >();
 
   constructor(private readonly database: Database) {}
 
   setHandlers(handlers: WorkspaceHandlers | undefined): void {
     this.handlers = handlers;
+  }
+
+  onTabChange(listener: (tabId: string, snapshot: WorkspaceTabSnapshot) => void): () => void {
+    this.tabListeners.add(listener);
+    return () => {
+      this.tabListeners.delete(listener);
+    };
+  }
+
+  private notifyTab(snapshot: WorkspaceTabSnapshot): void {
+    for (const listener of this.tabListeners) {
+      try {
+        listener(snapshot.tabId, snapshot);
+      } catch {
+        // Isolate subscriber errors from storage updates.
+      }
+    }
   }
 
   cancelReads(tabId?: string, requestIds?: readonly string[]): void {
@@ -253,7 +293,7 @@ export class GitHubWorkspaceStore {
   async recoverInterruptedSync(): Promise<void> {
     const { sql, mutate } = this.database;
     const owner = this.owner.bind(this);
-    const read = this.read.bind(this);
+    const readTab = this.readTab.bind(this);
     const updatedAt = new Date().toISOString();
     await mutate(
       sql.withTransaction(
@@ -264,48 +304,14 @@ export class GitHubWorkspaceStore {
                 generation = generation + 1
             WHERE json_extract(sync, '$.state') = 'syncing'
             RETURNING tab_id, (SELECT trashed_at FROM live_tabs WHERE live_tabs.id = github_workspace_state.tab_id) AS trashed_at`;
-          const snapshots: WorkspaceSnapshot[] = [];
+          const snapshots: WorkspaceTabSnapshot[] = [];
           for (const row of changed)
             if (row.trashed_at === null)
-              snapshots.push(yield* read(yield* owner(row.tab_id, true)));
+              snapshots.push(yield* readTab(yield* owner(row.tab_id, true)));
           return snapshots;
         }),
       ),
       (snapshots) => snapshots.flatMap((snapshot) => this.event(snapshot)),
-    );
-  }
-
-  async cancelSync(tabId: string): Promise<void> {
-    const { sql, mutate } = this.database;
-    const owner = this.owner.bind(this);
-    const read = this.read.bind(this);
-    const updatedAt = new Date().toISOString();
-    await mutate(
-      sql.withTransaction(
-        Effect.gen(function* () {
-          const [row] = yield* sql<{
-            sync: string;
-            trashed_at: number | null;
-          }>`SELECT state.sync, live_tabs.trashed_at
-             FROM github_workspace_state AS state
-             JOIN live_tabs ON live_tabs.id = state.tab_id
-             JOIN artifacts ON artifacts.tab_id = state.tab_id
-             WHERE state.tab_id = ${tabId}
-               AND json_extract(artifacts.document, '$.kind') = 'github-workspace'`;
-          if (!row) return null;
-          const current = decode(WorkspaceSyncStatus, JSON.parse(row.sync));
-          if (current.state !== "syncing") return null;
-          const sync: WorkspaceSyncStatus = {
-            ...current,
-            state: "idle",
-            updatedAt,
-            error: null,
-          };
-          yield* sql`UPDATE github_workspace_state SET sync = ${JSON.stringify(sync)}, generation = generation + 1 WHERE tab_id = ${tabId}`;
-          return row.trashed_at === null ? yield* read(yield* owner(tabId, true)) : null;
-        }),
-      ),
-      (snapshot) => (snapshot ? this.event(snapshot) : []),
     );
   }
 
@@ -314,13 +320,17 @@ export class GitHubWorkspaceStore {
     return Effect.gen(function* () {
       const rows = byTab
         ? yield* sql<Owner>`
-            SELECT artifacts.tab_id, artifacts.document, live_tabs.trashed_at, state.generation,
+            SELECT live_tabs.id AS tab_id, artifacts.document, live_tabs.trashed_at, state.generation,
                    state.repository, state.board_ref, state.viewer, state.sync, state.board,
                    state.last_issue_updated_at, state.app_state
-            FROM artifacts
-            JOIN live_tabs ON live_tabs.id = artifacts.tab_id
-            JOIN github_workspace_state AS state ON state.tab_id = artifacts.tab_id
-            WHERE artifacts.tab_id = ${key} AND json_extract(artifacts.document, '$.kind') = 'github-workspace'`
+            FROM github_workspace_state AS state
+            JOIN live_tabs ON live_tabs.id = state.tab_id
+            LEFT JOIN artifacts ON artifacts.tab_id = state.tab_id
+            WHERE state.tab_id = ${key}
+              AND (
+                (artifacts.tab_id IS NOT NULL AND json_extract(artifacts.document, '$.kind') = 'github-workspace')
+                OR json_extract(live_tabs.document, '$.type') = 'app'
+              )`
         : yield* sql<Owner>`
             SELECT artifacts.tab_id, artifacts.document, live_tabs.trashed_at, state.generation,
                    state.repository, state.board_ref, state.viewer, state.sync, state.board,
@@ -338,10 +348,10 @@ export class GitHubWorkspaceStore {
     });
   }
 
-  private read(owner: Owner) {
+  private readTab(owner: Owner) {
     const { sql } = this.database;
     return Effect.gen(function* () {
-      const artifact = decode(Artifact, JSON.parse(owner.document));
+      const artifact = owner.document ? decode(Artifact, JSON.parse(owner.document)) : undefined;
       const milestoneRows = yield* sql<{ facts: string }>`
         SELECT facts FROM github_workspace_milestones WHERE tab_id = ${owner.tab_id}`;
       const issueRows = yield* sql<{ facts: string; local: string; agent: string }>`
@@ -350,37 +360,57 @@ export class GitHubWorkspaceStore {
         SELECT facts, local, agent FROM github_workspace_prs WHERE tab_id = ${owner.tab_id}`;
       const transitionRows = yield* sql<{ payload: string }>`
         SELECT payload FROM github_workspace_transitions WHERE tab_id = ${owner.tab_id} ORDER BY at DESC`;
-      return decode(WorkspaceSnapshot, {
-        artifact,
+      const base: WorkspaceTabSnapshot = {
+        ...(artifact ? { artifact } : {}),
         tabId: owner.tab_id,
         generation: owner.generation,
-        repository: owner.repository ? JSON.parse(owner.repository) : null,
-        boardRef: owner.board_ref ? JSON.parse(owner.board_ref) : null,
+        repository: owner.repository
+          ? decode(WorkspaceRepository, JSON.parse(owner.repository))
+          : null,
+        boardRef: owner.board_ref ? decode(WorkspaceBoardRef, JSON.parse(owner.board_ref)) : null,
         viewer: owner.viewer,
-        sync: JSON.parse(owner.sync),
-        milestones: milestoneRows.map((row) => JSON.parse(row.facts)),
-        issues: issueRows.map((row) => ({
-          ...JSON.parse(row.facts),
-          local: JSON.parse(row.local),
-          agent: JSON.parse(row.agent),
-        })),
-        prs: prRows.map((row) => ({
-          ...JSON.parse(row.facts),
-          local: JSON.parse(row.local),
-          agent: JSON.parse(row.agent),
-        })),
-        board: owner.board ? JSON.parse(owner.board) : null,
-        transitions: transitionRows.map((row) => JSON.parse(row.payload)),
-        appState: JSON.parse(owner.app_state),
-      });
+        sync: decode(WorkspaceSyncStatus, JSON.parse(owner.sync)),
+        milestones: milestoneRows.map((row) => decode(WorkspaceMilestone, JSON.parse(row.facts))),
+        issues: issueRows.map((row) =>
+          decode(WorkspaceIssue, {
+            ...JSON.parse(row.facts),
+            local: JSON.parse(row.local),
+            agent: JSON.parse(row.agent),
+          }),
+        ),
+        prs: prRows.map((row) =>
+          decode(WorkspacePullRequest, {
+            ...JSON.parse(row.facts),
+            local: JSON.parse(row.local),
+            agent: JSON.parse(row.agent),
+          }),
+        ),
+        board: owner.board ? decode(WorkspaceBoard, JSON.parse(owner.board)) : null,
+        transitions: transitionRows.map((row) =>
+          decode(WorkspaceTransition, JSON.parse(row.payload)),
+        ),
+        appState: decode(WorkspaceAppState, JSON.parse(owner.app_state)),
+      };
+      return base;
+    });
+  }
+
+  private read(owner: Owner) {
+    const readTab = this.readTab.bind(this);
+    return Effect.gen(function* () {
+      const snapshot = yield* readTab(owner);
+      if (!snapshot.artifact)
+        return yield* Effect.fail(new ScopeError(404, "Workspace artifact not found."));
+      return decode(WorkspaceSnapshot, snapshot);
     });
   }
 
   private event(
-    snapshot: WorkspaceSnapshot,
+    snapshot: WorkspaceTabSnapshot,
     extra?: { stateChange?: WorkspaceStateChange; nodeStateChange?: WorkspaceNodeStateChange },
   ): LiveEvent[] {
-    if (!snapshot.artifact.name) return [];
+    this.notifyTab(snapshot);
+    if (!snapshot.artifact?.name) return [];
     return [
       {
         type: "github-workspace",
@@ -418,10 +448,15 @@ export class GitHubWorkspaceStore {
              json_extract(state.board, '$.updatedAt') AS board_updated_at
       FROM github_workspace_state AS state
       JOIN live_tabs ON live_tabs.id = state.tab_id
-      JOIN artifacts ON artifacts.tab_id = state.tab_id
+      LEFT JOIN artifacts ON artifacts.tab_id = state.tab_id
+      LEFT JOIN app_capabilities AS cap
+        ON cap.tab_id = state.tab_id AND cap.capability = 'github-workspace'
       WHERE live_tabs.trashed_at IS NULL
-        AND json_extract(artifacts.document, '$.kind') = 'github-workspace'
-        AND state.repository IS NOT NULL`);
+        AND state.repository IS NOT NULL
+        AND (
+          (artifacts.tab_id IS NOT NULL AND json_extract(artifacts.document, '$.kind') = 'github-workspace')
+          OR (json_extract(live_tabs.document, '$.type') = 'app' AND cap.enabled = 1)
+        )`);
     return rows.map((row) => ({
       tabId: row.tab_id,
       repository: decode(WorkspaceRepository, JSON.parse(row.repository)),
@@ -443,13 +478,202 @@ export class GitHubWorkspaceStore {
     );
   }
 
-  async snapshotByTab(tabId: string): Promise<WorkspaceSnapshot> {
+  async snapshotByTab(tabId: string): Promise<WorkspaceTabSnapshot> {
+    const { sql } = this.database;
     const owner = this.owner.bind(this);
-    const read = this.read.bind(this);
+    const readTab = this.readTab.bind(this);
     return this.database.run(
       Effect.gen(function* () {
-        return yield* read(yield* owner(tabId, true));
+        const rows = yield* sql<Owner>`
+          SELECT live_tabs.id AS tab_id, artifacts.document, live_tabs.trashed_at, state.generation,
+                 state.repository, state.board_ref, state.viewer, state.sync, state.board,
+                 state.last_issue_updated_at, state.app_state
+          FROM github_workspace_state AS state
+          JOIN live_tabs ON live_tabs.id = state.tab_id
+          LEFT JOIN artifacts ON artifacts.tab_id = state.tab_id
+          WHERE state.tab_id = ${tabId}
+            AND (
+              (artifacts.tab_id IS NOT NULL AND json_extract(artifacts.document, '$.kind') = 'github-workspace')
+              OR json_extract(live_tabs.document, '$.type') = 'app'
+            )`;
+        if (rows[0]) {
+          if (rows[0].trashed_at !== null) {
+            return yield* Effect.fail(
+              new ScopeError(409, "This workspace tab is in Trashcan. Restore it before using it."),
+            );
+          }
+          return yield* readTab(rows[0]);
+        }
+        const [appTab] = yield* sql<{ id: string; trashed_at: number | null }>`
+          SELECT id, trashed_at FROM live_tabs
+          WHERE id = ${tabId} AND json_extract(document, '$.type') = 'app'`;
+        if (appTab) {
+          if (appTab.trashed_at !== null) {
+            return yield* Effect.fail(
+              new ScopeError(409, "This workspace tab is in Trashcan. Restore it before using it."),
+            );
+          }
+          return {
+            tabId,
+            generation: 0,
+            repository: null,
+            boardRef: null,
+            viewer: null,
+            sync: emptySync,
+            milestones: [],
+            issues: [],
+            prs: [],
+            board: null,
+            transitions: [],
+            appState: emptyAppState,
+          } satisfies WorkspaceTabSnapshot;
+        }
+        return yield* readTab(yield* owner(tabId, true));
       }),
+    );
+  }
+
+  /**
+   * Configures or clears the GitHub repository and optional Project v2 board binding
+   * for an `app` tab. Preserves cached facts when repository and board are unchanged.
+   */
+  async configureTab(
+    tabId: string,
+    config: {
+      repository: WorkspaceRepository | null;
+      board?: WorkspaceBoardRef | null;
+    },
+  ): Promise<WorkspaceTabSnapshot> {
+    const { sql, mutate } = this.database;
+    const owner = this.owner.bind(this);
+    const readTab = this.readTab.bind(this);
+    const nextRepo = config.repository ? decode(WorkspaceRepository, config.repository) : null;
+    const nextBoardRef = nextRepo && config.board ? decode(WorkspaceBoardRef, config.board) : null;
+    const result = await mutate(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const [tabRow] = yield* sql<{ id: string; trashed_at: number | null }>`
+            SELECT id, trashed_at FROM live_tabs
+            WHERE id = ${tabId} AND json_extract(document, '$.type') = 'app'`;
+          if (!tabRow) return yield* Effect.fail(new ScopeError(404, "App tab not found."));
+          if (tabRow.trashed_at !== null) {
+            return yield* Effect.fail(
+              new ScopeError(409, "This app tab is in Trashcan. Restore it before configuring it."),
+            );
+          }
+          yield* sql`INSERT INTO github_workspace_state(tab_id, generation, repository, board_ref, viewer, sync, board, last_issue_updated_at, app_state)
+            VALUES (${tabId}, 0, NULL, NULL, NULL, ${JSON.stringify(emptySync)}, NULL, NULL, ${JSON.stringify(emptyAppState)})
+            ON CONFLICT(tab_id) DO NOTHING`;
+          const current = yield* owner(tabId, true);
+          const prevRepo = current.repository
+            ? decode(WorkspaceRepository, JSON.parse(current.repository))
+            : null;
+          const prevBoardRef = current.board_ref
+            ? decode(WorkspaceBoardRef, JSON.parse(current.board_ref))
+            : null;
+          const repoChanged = !sameRepo(prevRepo, nextRepo);
+          const boardChanged = !sameBoardRef(prevBoardRef, nextBoardRef);
+          if (!repoChanged && !boardChanged) {
+            return { snapshot: yield* readTab(current), changed: false };
+          }
+          if (repoChanged) {
+            yield* sql`DELETE FROM github_workspace_milestones WHERE tab_id = ${tabId}`;
+            yield* sql`DELETE FROM github_workspace_issues WHERE tab_id = ${tabId}`;
+            yield* sql`DELETE FROM github_workspace_prs WHERE tab_id = ${tabId}`;
+            yield* sql`DELETE FROM github_workspace_transitions WHERE tab_id = ${tabId}`;
+            yield* sql`DELETE FROM github_workspace_node_state WHERE tab_id = ${tabId}`;
+          }
+          const boardCleared = nextBoardRef === null || repoChanged || boardChanged;
+          yield* sql`UPDATE github_workspace_state
+            SET repository = ${nextRepo ? JSON.stringify(nextRepo) : null},
+                board_ref = ${nextBoardRef ? JSON.stringify(nextBoardRef) : null},
+                board = ${boardCleared ? null : current.board},
+                viewer = ${repoChanged ? null : current.viewer},
+                last_issue_updated_at = ${repoChanged ? null : current.last_issue_updated_at},
+                sync = ${JSON.stringify(emptySync)},
+                generation = generation + 1
+            WHERE tab_id = ${tabId}`;
+          return { snapshot: yield* readTab(yield* owner(tabId, true)), changed: true };
+        }),
+      ),
+      ({ snapshot, changed }) => (changed ? this.event(snapshot) : []),
+    );
+    return result.snapshot;
+  }
+
+  async syncTab(tabId: string): Promise<WorkspaceTabSnapshot> {
+    if (!this.handlers)
+      throw new ScopeError(503, "Workspace synchronization is not available right now.");
+    return this.handlers.sync(tabId);
+  }
+
+  async prDetailByTab(
+    tabId: string,
+    nodeId: string,
+    captured?: WorkspaceCommitPair,
+    requestId: string = randomUUID(),
+  ): Promise<WorkspacePullRequestDetail> {
+    if (!this.handlers) throw new ScopeError(503, "Workspace synchronization is not available.");
+    return this.runRead(tabId, requestId, (signal) =>
+      this.handlers!.prDetail(tabId, nodeId, captured, signal),
+    );
+  }
+
+  async prDetailsByTab(
+    tabId: string,
+    nodeIds: readonly string[],
+    requestId: string = randomUUID(),
+  ): Promise<WorkspacePullRequestDetailResult[]> {
+    if (!this.handlers) throw new ScopeError(503, "Workspace synchronization is not available.");
+    if (nodeIds.length === 0 || nodeIds.length > MAX_WORKSPACE_DETAIL_IDS) {
+      throw new ScopeError(
+        400,
+        `Provide between 1 and ${MAX_WORKSPACE_DETAIL_IDS} unique pull request IDs.`,
+      );
+    }
+    if (new Set(nodeIds).size !== nodeIds.length) {
+      throw new ScopeError(400, "Pull request IDs must be unique.");
+    }
+    const current = await this.snapshotByTab(tabId);
+    const results: WorkspacePullRequestDetailResult[] = [];
+    let totalBytes = 0;
+    await this.runRead(tabId, requestId, async (signal) => {
+      for (const nodeId of nodeIds) {
+        signal.throwIfAborted();
+        const pr = current.prs.find((row) => row.nodeId === nodeId);
+        if (!pr || !pr.headOid || !pr.baseOid) {
+          results.push({ nodeId, error: "Pull request not found or missing commits." });
+          continue;
+        }
+        try {
+          const captured = { headOid: pr.headOid, baseOid: pr.baseOid };
+          const detail = await this.handlers!.prDetail(tabId, nodeId, captured, signal);
+          const bytes = Buffer.byteLength(JSON.stringify(detail), "utf8");
+          if (totalBytes + bytes > MAX_WORKSPACE_REPLY_BYTES - 1024 * 1024) {
+            results.push({ nodeId, error: "Detail batch reached response size limit." });
+            continue;
+          }
+          totalBytes += bytes;
+          results.push({ nodeId, captured, detail });
+        } catch (error) {
+          results.push({
+            nodeId,
+            error: error instanceof Error ? error.message : "Could not load pull request detail.",
+          });
+        }
+      }
+    });
+    return results;
+  }
+
+  async issueDetailByTab(
+    tabId: string,
+    nodeId: string,
+    requestId: string = randomUUID(),
+  ): Promise<WorkspaceIssueDetail> {
+    if (!this.handlers) throw new ScopeError(503, "Workspace synchronization is not available.");
+    return this.runRead(tabId, requestId, (signal) =>
+      this.handlers!.issueDetail(tabId, nodeId, signal),
     );
   }
 
@@ -461,14 +685,14 @@ export class GitHubWorkspaceStore {
     signal?.throwIfAborted();
     const { sql, mutate } = this.database;
     const owner = this.owner.bind(this);
-    const read = this.read.bind(this);
+    const readTab = this.readTab.bind(this);
     const valid = decode(WorkspaceSyncStatus, sync);
     await mutate(
       sql.withTransaction(
         Effect.gen(function* () {
           const current = yield* owner(tabId, true);
           yield* sql`UPDATE github_workspace_state SET sync = ${JSON.stringify(valid)}, generation = generation + 1 WHERE tab_id = ${current.tab_id}`;
-          return yield* read(yield* owner(tabId, true));
+          return yield* readTab(yield* owner(tabId, true));
         }),
       ),
       (snapshot) => this.event(snapshot),
@@ -479,11 +703,11 @@ export class GitHubWorkspaceStore {
     tabId: string,
     commit: WorkspaceSyncCommit,
     signal?: AbortSignal,
-  ): Promise<WorkspaceSnapshot> {
+  ): Promise<WorkspaceTabSnapshot> {
     signal?.throwIfAborted();
     const { sql, mutate } = this.database;
     const owner = this.owner.bind(this);
-    const read = this.read.bind(this);
+    const readTab = this.readTab.bind(this);
     const nowMs = Date.parse(commit.completedAt) || Date.now();
     return mutate(
       sql.withTransaction(
@@ -500,7 +724,7 @@ export class GitHubWorkspaceStore {
             (commit.expectedBoardRef !== undefined &&
               !sameBoardRef(storedBoardRef, commit.expectedBoardRef))
           ) {
-            return { snapshot: yield* read(current), changed: false };
+            return { snapshot: yield* readTab(current), changed: false };
           }
           const prevIssuesRows = yield* sql<{
             node_id: string;
@@ -624,7 +848,7 @@ export class GitHubWorkspaceStore {
                 last_issue_updated_at = ${commit.lastIssueUpdatedAt}
             WHERE tab_id = ${tabId}`;
 
-          return { snapshot: yield* read(yield* owner(tabId, true)), changed: true };
+          return { snapshot: yield* readTab(yield* owner(tabId, true)), changed: true };
         }),
       ),
       ({ snapshot, changed }) => (changed ? this.event(snapshot) : []),
@@ -642,7 +866,8 @@ export class GitHubWorkspaceStore {
       const current = await this.snapshot(command.name);
       if (current.tabId !== command.tabId)
         throw new ScopeError(409, "Workspace tab identity changed. Read the current snapshot.");
-      return { type: "snapshot", snapshot: await this.handlers.sync(command.tabId) };
+      await this.handlers.sync(command.tabId);
+      return { type: "snapshot", snapshot: await this.snapshot(command.name) };
     }
     if (command.action === "pr-detail") return this.handlePrDetail(command);
     if (command.action === "pr-details") return this.handlePrDetails(command);
@@ -696,34 +921,7 @@ export class GitHubWorkspaceStore {
     if (!this.handlers) throw new ScopeError(503, "Workspace synchronization is not available.");
     const current = await this.snapshot(command.name);
     if (current.tabId !== command.tabId) throw new ScopeError(409, "Workspace tab changed.");
-    const results: WorkspacePullRequestDetailResult[] = [];
-    let totalBytes = 0;
-    await this.runRead(command.tabId, command.requestId, async (signal) => {
-      for (const nodeId of command.nodeIds) {
-        signal.throwIfAborted();
-        const pr = current.prs.find((row) => row.nodeId === nodeId);
-        if (!pr || !pr.headOid || !pr.baseOid) {
-          results.push({ nodeId, error: "Pull request not found or missing commits." });
-          continue;
-        }
-        try {
-          const captured = { headOid: pr.headOid, baseOid: pr.baseOid };
-          const detail = await this.handlers!.prDetail(command.tabId, nodeId, captured, signal);
-          const bytes = Buffer.byteLength(JSON.stringify(detail), "utf8");
-          if (totalBytes + bytes > MAX_WORKSPACE_REPLY_BYTES - 1024 * 1024) {
-            results.push({ nodeId, error: "Detail batch reached response size limit." });
-            continue;
-          }
-          totalBytes += bytes;
-          results.push({ nodeId, captured, detail });
-        } catch (error) {
-          results.push({
-            nodeId,
-            error: error instanceof Error ? error.message : "Could not load pull request detail.",
-          });
-        }
-      }
-    });
+    const results = await this.prDetailsByTab(command.tabId, command.nodeIds, command.requestId);
     return { type: "pr-details", tabId: command.tabId, results };
   }
 

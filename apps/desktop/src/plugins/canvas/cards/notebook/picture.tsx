@@ -1,5 +1,5 @@
 import { memo } from "react";
-import type { CardContent } from "../../contract.ts";
+import type { CardContent } from "../../../../canvas-records/contract.ts";
 import { extractImageIds, pageBlocks } from "./blocks.ts";
 import { layoutNotebookTree } from "./layout.ts";
 

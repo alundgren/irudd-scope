@@ -9,14 +9,14 @@ import {
 } from "../../apps/desktop/src/plugins/canvas/cards/notebook/blocks.ts";
 import type { PageRecord } from "../../apps/desktop/src/plugins/canvas/cards/notebook/contract.ts";
 import { NotebookPageView } from "../../apps/desktop/src/plugins/canvas/cards/notebook/page-view.tsx";
-import { applyOps, resolveRefs } from "../../apps/desktop/src/plugins/canvas/changes.ts";
+import { applyOps, resolveRefs } from "../../apps/desktop/src/canvas-records/changes.ts";
 import type {
   CanvasOp,
   CanvasSnapshot,
   CanvasWriteResult,
   CardContent,
-} from "../../apps/desktop/src/plugins/canvas/contract.ts";
-import { useCanvas } from "../../apps/desktop/src/plugins/canvas/use-canvas.ts";
+} from "../../apps/desktop/src/canvas-records/contract.ts";
+import { useCanvas } from "../../apps/desktop/src/canvas-records/use-records.ts";
 import { pageBlockRecords } from "../notebook-fixture.ts";
 
 /**

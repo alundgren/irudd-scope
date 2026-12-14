@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import type { CardContent } from "../../apps/desktop/src/plugins/canvas/contract.ts";
+import type { CardContent } from "../../apps/desktop/src/canvas-records/contract.ts";
 import { notebookCard } from "../../apps/desktop/src/plugins/canvas/cards/notebook/contract.ts";
 import {
   crossLinkArcs,
@@ -10,7 +10,7 @@ import {
   describeNotebook,
   notebookTools,
 } from "../../apps/desktop/src/plugins/canvas/cards/notebook/tools.ts";
-import { applyOps } from "../../apps/desktop/src/plugins/canvas/changes.ts";
+import { applyOps } from "../../apps/desktop/src/canvas-records/changes.ts";
 import { pageBlocks } from "../../apps/desktop/src/plugins/canvas/cards/notebook/blocks.ts";
 import { pageBlockRecords, show } from "../notebook-fixture.ts";
 

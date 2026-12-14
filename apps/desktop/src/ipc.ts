@@ -35,6 +35,7 @@ export function registerDesktopIpc({
   memory,
   librarian,
   harnesses,
+  hideTestWindow = false,
   onRestartToUpdate,
   setSketchpadMenu,
 }: {
@@ -50,6 +51,7 @@ export function registerDesktopIpc({
   memory: MemoryService;
   librarian: LibrarianService;
   harnesses: HarnessesService;
+  hideTestWindow?: boolean;
   onRestartToUpdate: () => Promise<void>;
   setSketchpadMenu: (state: SketchpadMenuState) => void;
 }) {
@@ -78,7 +80,13 @@ export function registerDesktopIpc({
     setSketchpadMenu(decode(SketchpadMenuState, input)),
   );
   handle("scope:set-fullscreen", (input) => {
-    window.setFullScreen(decode(Schema.Boolean, input));
+    const fullscreen = decode(Schema.Boolean, input);
+    // setFullScreen() on a hidden macOS window forces it visible into a Space.
+    if (hideTestWindow) {
+      if (!window.isDestroyed()) window.webContents.send("scope:fullscreen-changed", fullscreen);
+      return;
+    }
+    window.setFullScreen(fullscreen);
   });
   const enteredFullscreen = () => window.webContents.send("scope:fullscreen-changed", true);
   const leftFullscreen = () => window.webContents.send("scope:fullscreen-changed", false);
@@ -206,7 +214,7 @@ export function registerDesktopIpc({
     );
     return lifecycle.openTab(tab, artifactRevision);
   });
-  handle("scope:retained-tabs", () => lifecycle.artifacts.retainedTabs());
+  handle("scope:tab-retention", () => lifecycle.artifacts.retentionSnapshot());
   handle("scope:set-tab-permanent", (input) => {
     const { id, permanent } = decode(Schema.Struct({ id: Uuid, permanent: Schema.Boolean }), input);
     return lifecycle.setTabPermanent(id, permanent);
@@ -216,9 +224,6 @@ export function registerDesktopIpc({
     return lifecycle.setTabHidden(id, hidden);
   });
   handle("scope:restore-tab", (input) => lifecycle.restoreTab(decode(Uuid, input)));
-  handle("scope:trash-summary", (input) =>
-    lifecycle.trashSummary(decode(Schema.Array(TrashEntry), input)),
-  );
   handle("scope:empty-trash", (input) =>
     lifecycle.emptyTrash(decode(Schema.Array(TrashEntry), input)),
   );
@@ -260,6 +265,7 @@ export function registerDesktopIpc({
     hiddenTabs: (ids: string[]) => plugins.hiddenTabs(ids),
     folderCommand: plugins.folderCommand,
     watchFolder: plugins.watchFolder,
+    appsCommand: plugins.appsCommand,
     dispose: () => {
       stopPromptEvents();
       stopPromptReconnects();

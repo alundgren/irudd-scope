@@ -12,7 +12,7 @@ import {
   selectFolderFile,
   type FolderSelection,
   type FolderTabOpened,
-} from "../plugins/folder/contract.ts";
+} from "../plugins/registry.ts";
 
 export const createFolderTabs = (sql: SqliteClient.SqliteClient) =>
   sql`CREATE TABLE IF NOT EXISTS folder_tabs (

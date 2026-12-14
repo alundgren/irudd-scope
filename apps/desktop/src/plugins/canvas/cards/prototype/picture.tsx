@@ -1,7 +1,7 @@
 import { memo, useEffect, useState } from "react";
-import type { CanvasThumbnail } from "../../contract.ts";
+import type { CanvasThumbnail } from "../../../../canvas-records/contract.ts";
+import { prototypeParts, startScreen } from "../../../../prototype/assemble.ts";
 import type { CardPictureProps } from "../views.ts";
-import { prototypeParts, startScreen } from "./assemble.ts";
 import "./style.css";
 
 /**

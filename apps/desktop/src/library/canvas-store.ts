@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import type { SqliteClient } from "@effect/sql-sqlite-node";
 import { decode, type LiveEvent } from "@irudd-scope/protocol";
 import {
+  APP_TAB_TYPE,
   BoardCard,
   CANVAS_TAB_TYPE,
   MAX_BOARD_CARDS,
@@ -25,7 +26,8 @@ import {
   type CanvasWritten,
   type CardContent,
   type KeptField,
-} from "../plugins/canvas/contract.ts";
+  type RecordValue,
+} from "../canvas-records/contract.ts";
 import {
   ChangeError,
   applyOps,
@@ -35,15 +37,27 @@ import {
   resolveRefs,
   touches,
   type HistoryRow,
-} from "../plugins/canvas/changes.ts";
-import { findCardType } from "../plugins/canvas/cards/registry.ts";
+} from "../canvas-records/changes.ts";
+import { findCardType } from "../plugins/registry.ts";
 import { releaseUnusedTabBlobs } from "./blob-references.ts";
 import { validateImageBytes } from "./image-validation.ts";
+
+export type CardCommittedEvent = {
+  readonly tabId: string;
+  readonly tabType: string;
+  readonly cardId: string;
+  readonly cardType: string;
+  readonly version: number;
+  readonly content: CardContent;
+  readonly serializedContent: string;
+  readonly now: number;
+};
 
 type Database = {
   sql: SqliteClient.SqliteClient;
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
   mutate: <A, E>(effect: Effect.Effect<A, E>, events: (result: A) => LiveEvent[]) => Promise<A>;
+  onCardCommittedInTx?: (sql: Sql, event: CardCommittedEvent) => Effect.Effect<void, unknown>;
 };
 type Sql = SqliteClient.SqliteClient;
 type Target = { content: CardContent; version: number; type?: string };
@@ -80,7 +94,8 @@ type Commit = {
 };
 
 export const CANVAS_SCHEMA_VERSION = 19;
-export const CANVAS_BLOBS_SCHEMA_VERSION = 22;
+export const CANVAS_TAB_FK_SCHEMA_VERSION = 25;
+export const CANVAS_BLOBS_SCHEMA_VERSION = 27;
 const BLOB_STAGING_MS = 5 * 60_000;
 const MAX_IMAGE_DIMENSION = 16_384;
 const BLOB_ID_PATTERN = /[a-f0-9]{64}/g;
@@ -117,10 +132,10 @@ export function createCanvasTables(sql: Sql) {
   return sql.withTransaction(
     Effect.gen(function* () {
       yield* sql`CREATE TABLE IF NOT EXISTS canvas_boards (tab_id TEXT PRIMARY KEY REFERENCES live_tabs(id) ON DELETE CASCADE, version INTEGER NOT NULL CHECK(version >= 0), document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
-      yield* sql`CREATE TABLE IF NOT EXISTS canvas_cards (tab_id TEXT NOT NULL REFERENCES canvas_boards(tab_id) ON DELETE CASCADE, card_id TEXT NOT NULL, type TEXT NOT NULL, type_version INTEGER NOT NULL, version INTEGER NOT NULL CHECK(version >= 0), content TEXT NOT NULL CHECK(json_valid(content)), deleted_at INTEGER, PRIMARY KEY(tab_id, card_id)) STRICT`;
-      yield* sql`CREATE TABLE IF NOT EXISTS canvas_history (tab_id TEXT NOT NULL REFERENCES canvas_boards(tab_id) ON DELETE CASCADE, scope TEXT NOT NULL, seq INTEGER NOT NULL, request_id TEXT NOT NULL, request_hash TEXT NOT NULL, actor TEXT NOT NULL CHECK(actor IN ('person', 'agent')), kind TEXT NOT NULL CHECK(kind IN ('do', 'undo', 'redo')), undoes INTEGER, turn_id TEXT, label TEXT NOT NULL, ops TEXT NOT NULL CHECK(json_valid(ops)), inverse TEXT NOT NULL CHECK(json_valid(inverse)), result TEXT NOT NULL CHECK(json_valid(result)), bytes INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(tab_id, scope, seq), UNIQUE(tab_id, request_id)) STRICT`;
+      yield* sql`CREATE TABLE IF NOT EXISTS canvas_cards (tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, card_id TEXT NOT NULL, type TEXT NOT NULL, type_version INTEGER NOT NULL, version INTEGER NOT NULL CHECK(version >= 0), content TEXT NOT NULL CHECK(json_valid(content)), deleted_at INTEGER, PRIMARY KEY(tab_id, card_id)) STRICT`;
+      yield* sql`CREATE TABLE IF NOT EXISTS canvas_history (tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, scope TEXT NOT NULL, seq INTEGER NOT NULL, request_id TEXT NOT NULL, request_hash TEXT NOT NULL, actor TEXT NOT NULL CHECK(actor IN ('person', 'agent')), kind TEXT NOT NULL CHECK(kind IN ('do', 'undo', 'redo')), undoes INTEGER, turn_id TEXT, label TEXT NOT NULL, ops TEXT NOT NULL CHECK(json_valid(ops)), inverse TEXT NOT NULL CHECK(json_valid(inverse)), result TEXT NOT NULL CHECK(json_valid(result)), bytes INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(tab_id, scope, seq), UNIQUE(tab_id, request_id)) STRICT`;
       yield* sql`CREATE TABLE IF NOT EXISTS canvas_ids (id TEXT PRIMARY KEY, tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, scope TEXT) STRICT`;
-      yield* sql`CREATE TABLE IF NOT EXISTS canvas_requests (tab_id TEXT NOT NULL REFERENCES canvas_boards(tab_id) ON DELETE CASCADE, request_id TEXT NOT NULL, request_hash TEXT NOT NULL, result TEXT NOT NULL CHECK(json_valid(result)), created_at INTEGER NOT NULL, PRIMARY KEY(tab_id, request_id)) STRICT`;
+      yield* sql`CREATE TABLE IF NOT EXISTS canvas_requests (tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, request_id TEXT NOT NULL, request_hash TEXT NOT NULL, result TEXT NOT NULL CHECK(json_valid(result)), created_at INTEGER NOT NULL, PRIMARY KEY(tab_id, request_id)) STRICT`;
       yield* sql`CREATE INDEX IF NOT EXISTS canvas_ids_tab ON canvas_ids(tab_id)`;
       const [{ user_version }] = yield* sql<{ user_version: number }>`PRAGMA user_version`;
       if (user_version < CANVAS_SCHEMA_VERSION)
@@ -133,7 +148,7 @@ export function createCanvasTables(sql: Sql) {
 /** How long a change's receipt answers retries of its request ID. */
 const RECEIPT_DAYS = 30;
 
-function newIds(sql: Sql, tabId: string, count: number) {
+export function newIds(sql: Sql, tabId: string, count: number) {
   return Effect.gen(function* () {
     const ids: string[] = [];
     while (ids.length < count) {
@@ -146,14 +161,22 @@ function newIds(sql: Sql, tabId: string, count: number) {
   });
 }
 
-function ensureBoard(sql: Sql, tabId: string) {
+type TabMeta = {
+  type?: string;
+  title?: string;
+};
+
+function resolveCanvasTab(sql: Sql, tabId: string) {
   return Effect.gen(function* () {
-    const [tab] = yield* sql<{
-      type: string | null;
-    }>`SELECT json_extract(document, '$.type') AS type FROM live_tabs WHERE id = ${tabId}`;
-    if (tab?.type !== CANVAS_TAB_TYPE) return false;
-    yield* sql`INSERT INTO canvas_boards(tab_id, version, document) VALUES (${tabId}, 0, '{}') ON CONFLICT(tab_id) DO NOTHING`;
-    return true;
+    const [row] = yield* sql<{
+      document: string | null;
+    }>`SELECT document FROM live_tabs WHERE id = ${tabId}`;
+    const tab = row?.document ? (JSON.parse(row.document) as TabMeta) : null;
+    if (tab?.type !== CANVAS_TAB_TYPE && tab?.type !== APP_TAB_TYPE) return null;
+    if (tab.type === CANVAS_TAB_TYPE) {
+      yield* sql`INSERT INTO canvas_boards(tab_id, version, document) VALUES (${tabId}, 0, '{}') ON CONFLICT(tab_id) DO NOTHING`;
+    }
+    return tab;
   });
 }
 
@@ -240,6 +263,35 @@ function claimNewIds(
   });
 }
 
+function computeContentDiffOps(current: CardContent, target: CardContent): CanvasOp[] {
+  const ops: CanvasOp[] = [];
+  for (const id of Object.keys(current)) {
+    if (!(id in target)) ops.push({ op: "del", id });
+  }
+  for (const [id, value] of Object.entries(target)) {
+    if (!(id in current) || JSON.stringify(current[id]) !== JSON.stringify(value)) {
+      ops.push({ op: "put", id, value: value as RecordValue });
+    }
+  }
+  return ops;
+}
+
+function ensureCanvasIdsOwnedByCard(sql: Sql, tabId: string, cardId: string, content: CardContent) {
+  return Effect.gen(function* () {
+    for (const id of Object.keys(content)) {
+      const [existing] = yield* sql<{ tab_id: string }>`
+        SELECT tab_id FROM canvas_ids WHERE id = ${id}`;
+      if (existing && existing.tab_id !== tabId) {
+        return yield* Effect.fail(new Error(`Record ID "${id}" belongs to another tab.`));
+      }
+      yield* sql`INSERT INTO canvas_ids(id, tab_id, scope)
+        VALUES (${id}, ${tabId}, ${cardId})
+        ON CONFLICT(id) DO UPDATE SET scope = ${cardId}
+        WHERE canvas_ids.tab_id = ${tabId}`;
+    }
+  });
+}
+
 function saveTarget(sql: Sql, commit: Commit, before: Target, after: CardContent, now: number) {
   return Effect.gen(function* () {
     const version = before.version + 1;
@@ -257,11 +309,11 @@ function saveTarget(sql: Sql, commit: Commit, before: Target, after: CardContent
           yield* sql`UPDATE canvas_cards SET deleted_at = ${now} WHERE tab_id = ${commit.tabId} AND card_id = ${id}`;
     } else
       yield* sql`UPDATE canvas_cards SET version = ${version}, content = ${content} WHERE tab_id = ${commit.tabId} AND card_id = ${commit.target.card}`;
-    return version;
+    return { version, serializedContent: content };
   });
 }
 
-/** Creates the canvas blob ownership table and advances schema version to 22. */
+/** Creates the canvas blob ownership table and advances schema version to 27. */
 export function createCanvasBlobsTable(sql: Sql) {
   return sql.withTransaction(
     Effect.gen(function* () {
@@ -503,12 +555,116 @@ export class CanvasStore {
     return mutate(sql.withTransaction(sweepCardBlobs(sql, tabId, cardId, now)), () => []);
   }
 
+  /**
+   * Schema 25 migration: rebuilds `canvas_cards`, `canvas_history`, and `canvas_requests`
+   * to reference `live_tabs(id) ON DELETE CASCADE` instead of `canvas_boards(tab_id)`,
+   * and drops any synthetic `canvas_boards` rows belonging to `app` tabs.
+   */
+  async migrateForeignKeys(): Promise<void> {
+    const { sql, run } = this.database;
+    const [{ user_version }] = await run(sql<{ user_version: number }>`PRAGMA user_version`);
+    if (user_version >= CANVAS_TAB_FK_SCHEMA_VERSION) return;
+
+    const needsRebuild = (
+      await Promise.all(
+        (["canvas_cards", "canvas_history", "canvas_requests"] as const).map(async (table) => {
+          const fks = await run(
+            sql<{ table: string }>`PRAGMA foreign_key_list(${sql.literal(table)})`,
+          );
+          return fks.some((fk) => fk.table === "canvas_boards");
+        }),
+      )
+    ).some(Boolean);
+
+    if (!needsRebuild) {
+      await run(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const [{ user_version: current }] = yield* sql<{
+              user_version: number;
+            }>`PRAGMA user_version`;
+            if (current >= CANVAS_TAB_FK_SCHEMA_VERSION) return;
+            yield* sql`DELETE FROM canvas_boards WHERE tab_id IN (SELECT id FROM live_tabs WHERE document IS NOT NULL AND json_extract(document, '$.type') = ${APP_TAB_TYPE})`;
+            yield* sql`PRAGMA user_version = ${sql.literal(String(CANVAS_TAB_FK_SCHEMA_VERSION))}`;
+          }),
+        ),
+      );
+      return;
+    }
+
+    // SQLite requires disabling foreign key enforcement outside the transaction before
+    // dropping/renaming tables referenced by child foreign keys (`canvas_chat`).
+    await run(sql`PRAGMA foreign_keys = OFF`);
+    try {
+      await run(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const [{ user_version: current }] = yield* sql<{
+              user_version: number;
+            }>`PRAGMA user_version`;
+            if (current >= CANVAS_TAB_FK_SCHEMA_VERSION) return;
+
+            yield* sql`DROP TABLE IF EXISTS canvas_cards_next`;
+            yield* sql`CREATE TABLE canvas_cards_next (tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, card_id TEXT NOT NULL, type TEXT NOT NULL, type_version INTEGER NOT NULL, version INTEGER NOT NULL CHECK(version >= 0), content TEXT NOT NULL CHECK(json_valid(content)), deleted_at INTEGER, PRIMARY KEY(tab_id, card_id)) STRICT`;
+            yield* sql`INSERT INTO canvas_cards_next(tab_id, card_id, type, type_version, version, content, deleted_at) SELECT tab_id, card_id, type, type_version, version, content, deleted_at FROM canvas_cards`;
+            yield* sql`DROP TABLE canvas_cards`;
+            yield* sql`ALTER TABLE canvas_cards_next RENAME TO canvas_cards`;
+
+            yield* sql`DROP TABLE IF EXISTS canvas_history_next`;
+            yield* sql`CREATE TABLE canvas_history_next (tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, scope TEXT NOT NULL, seq INTEGER NOT NULL, request_id TEXT NOT NULL, request_hash TEXT NOT NULL, actor TEXT NOT NULL CHECK(actor IN ('person', 'agent')), kind TEXT NOT NULL CHECK(kind IN ('do', 'undo', 'redo')), undoes INTEGER, turn_id TEXT, label TEXT NOT NULL, ops TEXT NOT NULL CHECK(json_valid(ops)), inverse TEXT NOT NULL CHECK(json_valid(inverse)), result TEXT NOT NULL CHECK(json_valid(result)), bytes INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(tab_id, scope, seq), UNIQUE(tab_id, request_id)) STRICT`;
+            yield* sql`INSERT INTO canvas_history_next(tab_id, scope, seq, request_id, request_hash, actor, kind, undoes, turn_id, label, ops, inverse, result, bytes, created_at) SELECT tab_id, scope, seq, request_id, request_hash, actor, kind, undoes, turn_id, label, ops, inverse, result, bytes, created_at FROM canvas_history`;
+            yield* sql`DROP TABLE canvas_history`;
+            yield* sql`ALTER TABLE canvas_history_next RENAME TO canvas_history`;
+
+            yield* sql`DROP TABLE IF EXISTS canvas_requests_next`;
+            yield* sql`CREATE TABLE canvas_requests_next (tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE, request_id TEXT NOT NULL, request_hash TEXT NOT NULL, result TEXT NOT NULL CHECK(json_valid(result)), created_at INTEGER NOT NULL, PRIMARY KEY(tab_id, request_id)) STRICT`;
+            yield* sql`INSERT INTO canvas_requests_next(tab_id, request_id, request_hash, result, created_at) SELECT tab_id, request_id, request_hash, result, created_at FROM canvas_requests`;
+            yield* sql`DROP TABLE canvas_requests`;
+            yield* sql`ALTER TABLE canvas_requests_next RENAME TO canvas_requests`;
+
+            yield* sql`DELETE FROM canvas_boards WHERE tab_id IN (SELECT id FROM live_tabs WHERE document IS NOT NULL AND json_extract(document, '$.type') = ${APP_TAB_TYPE})`;
+
+            const violations = yield* sql<{ table: string; rowid: number; parent: string }>`
+              PRAGMA foreign_key_check`;
+            if (violations.length > 0) {
+              return yield* Effect.fail(
+                new Error(
+                  `Foreign key check failed after canvas table rebuild (${violations.length} violation(s)).`,
+                ),
+              );
+            }
+
+            yield* sql`PRAGMA user_version = ${sql.literal(String(CANVAS_TAB_FK_SCHEMA_VERSION))}`;
+          }),
+        ),
+      );
+    } finally {
+      await run(sql`PRAGMA foreign_keys = ON`);
+    }
+
+    const postViolations = await run(
+      sql<{ table: string; rowid: number; parent: string }>`PRAGMA foreign_key_check`,
+    );
+    if (postViolations.length > 0) {
+      throw new Error(
+        `Foreign key check failed after schema 25 migration (${postViolations.length} violation(s)).`,
+      );
+    }
+  }
+
   async snapshot(tabId: string): Promise<CanvasSnapshot | null> {
     const { sql, run } = this.database;
     return run(
       Effect.gen(function* () {
-        if (!(yield* ensureBoard(sql, tabId))) return null;
-        const board = (yield* readTarget(sql, tabId, { board: true }))!;
+        const tab = yield* resolveCanvasTab(sql, tabId);
+        if (!tab) return null;
+        const board =
+          tab.type === APP_TAB_TYPE
+            ? { version: 0, cards: {} as CanvasSnapshot["board"]["cards"] }
+            : yield* Effect.map(readTarget(sql, tabId, { board: true }), (target) => ({
+                version: target!.version,
+                cards: target!.content as CanvasSnapshot["board"]["cards"],
+              }));
         const cards = yield* sql<{
           card_id: string;
           type: string;
@@ -530,10 +686,7 @@ export class CanvasStore {
           };
         }
         return {
-          board: {
-            version: board.version,
-            cards: board.content as CanvasSnapshot["board"]["cards"],
-          },
+          board,
           cards: Object.fromEntries(
             cards.map((row) => [
               row.card_id,
@@ -551,6 +704,27 @@ export class CanvasStore {
     );
   }
 
+  /** Reads one card's title: the tab title for an app tab, or its board card title on a canvas. */
+  async cardTitle(tabId: string, cardId: string): Promise<string> {
+    const { sql, run } = this.database;
+    return run(
+      Effect.gen(function* () {
+        const [tabRow] = yield* sql<{
+          document: string | null;
+        }>`SELECT document FROM live_tabs WHERE id = ${tabId}`;
+        const tab = tabRow?.document ? (JSON.parse(tabRow.document) as TabMeta) : null;
+        if (!tab) return "";
+        if (tab.type === APP_TAB_TYPE) return tab.title ?? "";
+        const [boardRow] = yield* sql<{
+          document: string;
+        }>`SELECT document FROM canvas_boards WHERE tab_id = ${tabId}`;
+        if (!boardRow) return "";
+        const board = JSON.parse(boardRow.document) as Record<string, BoardCard>;
+        return board[cardId]?.title ?? "";
+      }),
+    );
+  }
+
   /** One card's type, version and content, or null when it is gone. */
   async card(
     tabId: string,
@@ -560,12 +734,122 @@ export class CanvasStore {
     return row?.type ? { type: row.type, version: row.version, content: row.content } : null;
   }
 
+  /** Reads one live card inside an existing SQLite transaction. */
+  readCardInTx(
+    sql: Sql,
+    tabId: string,
+    cardId: string,
+  ): Effect.Effect<
+    { type: string; version: number; content: CardContent; serializedContent: string } | null,
+    unknown
+  > {
+    return Effect.map(
+      sql<{
+        type: string;
+        version: number;
+        content: string;
+      }>`SELECT type, version, content FROM canvas_cards WHERE tab_id = ${tabId} AND card_id = ${cardId} AND deleted_at IS NULL`,
+      ([row]) =>
+        row
+          ? {
+              type: row.type,
+              version: row.version,
+              content: JSON.parse(row.content) as CardContent,
+              serializedContent: row.content,
+            }
+          : null,
+    );
+  }
+
+  /**
+   * Replaces a live card's content inside an existing SQLite transaction, enforcing `canvas_ids`
+   * ownership, recording `canvas_requests` and `canvas_history`, and trimming history.
+   */
+  replaceCardContentInTx(
+    sql: Sql,
+    {
+      tabId,
+      cardId,
+      targetContent,
+      requestId,
+      label,
+      actor = "person",
+      now = Date.now(),
+    }: {
+      tabId: string;
+      cardId: string;
+      targetContent: CardContent;
+      requestId: string;
+      label: string;
+      actor?: CanvasActor;
+      now?: number;
+    },
+  ): Effect.Effect<
+    { readonly version: number; readonly changed: boolean; readonly serializedContent: string },
+    unknown
+  > {
+    const readCard = this.readCardInTx.bind(this);
+    return Effect.gen(function* () {
+      const current = yield* readCard(sql, tabId, cardId);
+      if (!current) {
+        return yield* Effect.fail(new Error("This app card is no longer available."));
+      }
+      const ops = computeContentDiffOps(current.content, targetContent);
+      if (ops.length === 0) {
+        return {
+          version: current.version,
+          changed: false,
+          serializedContent: current.serializedContent,
+        };
+      }
+      yield* ensureCanvasIdsOwnedByCard(sql, tabId, cardId, targetContent);
+      const applied = yield* attempt(() => {
+        const result = applyOps(current.content, ops);
+        validateCard(result.content, current.type);
+        return result;
+      });
+      const nextVersion = current.version + 1;
+      const serializedTarget = JSON.stringify(applied.content);
+      yield* sql`UPDATE canvas_cards
+        SET version = ${nextVersion}, content = ${serializedTarget}
+        WHERE tab_id = ${tabId} AND card_id = ${cardId}`;
+      const hash = stableHash({ target: { card: cardId }, requestId, ops });
+      const writtenResult: CanvasWritten = {
+        ok: true,
+        version: nextVersion,
+        refs: {},
+        replayedOver: [],
+        kept: [],
+        label,
+      };
+      const commit: Commit = {
+        tabId,
+        target: { card: cardId },
+        requestId,
+        hash,
+        actor,
+        kind: "do",
+        undoes: null,
+        turnId: null,
+        label,
+        ops,
+      };
+      yield* record(sql, commit, applied.inverse, writtenResult, now);
+      yield* trimHistory(sql, tabId, cardId, now);
+      return {
+        version: nextVersion,
+        changed: true,
+        serializedContent: serializedTarget,
+      };
+    });
+  }
+
   reserveIds(tabId: string, count: number): Promise<string[]> {
     const { sql, mutate } = this.database;
     return mutate(
       sql.withTransaction(
         Effect.gen(function* () {
-          if (!(yield* ensureBoard(sql, tabId)))
+          if (!(yield* resolveCanvasTab(sql, tabId)))
             return yield* Effect.fail(new ChangeError("This canvas is gone."));
           return yield* newIds(sql, tabId, count);
         }),
@@ -739,12 +1023,15 @@ export class CanvasStore {
     hash: string,
     plan: (sql: Sql, current: Target) => Effect.Effect<Planned, unknown>,
   ): Promise<CanvasWriteResult> {
-    const { sql, mutate } = this.database;
+    const { sql, mutate, onCardCommittedInTx } = this.database;
     const transaction = sql.withTransaction(
       Effect.gen(function* () {
         const saved = yield* receipt(sql, tabId, requestId, hash);
         if (saved) return saved;
-        if (!(yield* ensureBoard(sql, tabId))) return refused("missing", "This canvas is gone.");
+        const tab = yield* resolveCanvasTab(sql, tabId);
+        if (!tab) return refused("missing", "This canvas is gone.");
+        if ("board" in target && tab.type === APP_TAB_TYPE)
+          return refused("invalid", "An app tab has no board.");
         const current = yield* readTarget(sql, tabId, target);
         if (!current) return refused("missing", "This card is gone.");
         const planned = yield* plan(sql, current);
@@ -757,7 +1044,13 @@ export class CanvasStore {
           return result;
         });
         const now = Date.now();
-        const version = yield* saveTarget(sql, commit, current, applied.content, now);
+        const { version, serializedContent } = yield* saveTarget(
+          sql,
+          commit,
+          current,
+          applied.content,
+          now,
+        );
         const result: CanvasWritten = {
           ok: true,
           version,
@@ -769,6 +1062,18 @@ export class CanvasStore {
         };
         yield* record(sql, commit, applied.inverse, result, now);
         yield* trimHistory(sql, tabId, targetScope(target), now);
+        if (!("board" in target) && onCardCommittedInTx && current.type) {
+          yield* onCardCommittedInTx(sql, {
+            tabId,
+            tabType: tab.type ?? "",
+            cardId: target.card,
+            cardType: current.type,
+            version,
+            content: applied.content,
+            serializedContent,
+            now,
+          });
+        }
         return result;
       }),
     );

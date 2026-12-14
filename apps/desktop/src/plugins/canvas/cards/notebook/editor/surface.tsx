@@ -17,7 +17,7 @@ import {
 import { flushSync } from "react-dom";
 import { Trash2 } from "lucide-react";
 import { HintButton } from "../../../hint-button.tsx";
-import type { CanvasImageMime, CardContent } from "../../../contract.ts";
+import type { CanvasImageMime, CardContent } from "../../../../../canvas-records/contract.ts";
 import type { ImageRecord, PageRecord } from "../contract.ts";
 import type { Block } from "../blocks.ts";
 import type { LightboxImage } from "../lightbox.tsx";
@@ -99,7 +99,11 @@ const TextLineView = memo(function TextLineView({
   resolvePageTitle: ResolvePageTitle;
   composing: boolean;
 }) {
-  const ref = useRef<HTMLElement>(null);
+  const ref = useRef<HTMLElement | null>(null);
+  // Each kind of line is a different element, and one function takes any of them.
+  const setRef = useCallback((element: HTMLElement | null) => {
+    ref.current = element;
+  }, []);
   useLayoutEffect(() => {
     // The browser is drawing composed text in this line; redrawing it would cancel that.
     if (!composing && ref.current) fillLine(ref.current, line, resolvePageTitle);
@@ -107,7 +111,7 @@ const TextLineView = memo(function TextLineView({
   const Tag = LINE_TAGS[line.kind];
   return (
     <Tag
-      ref={ref as never}
+      ref={setRef}
       className={LINE_CLASSES[line.kind]}
       data-line={index}
       data-empty={lineLength(line) === 0 ? "true" : undefined}

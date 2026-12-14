@@ -1,8 +1,8 @@
 import { Schema } from "effect";
 import { z } from "zod";
-import type { CanvasOp, CardContent } from "../../contract.ts";
-import { keyBetween, keysBetween } from "../../order.ts";
-import type { CardTools } from "../types.ts";
+import type { CanvasOp, CardContent, RecordValue } from "../../../../canvas-records/contract.ts";
+import { keyBetween, keysBetween } from "../../../../canvas-records/order.ts";
+import type { CardTools } from "../../../../canvas-records/card-types.ts";
 import {
   clampImageWidth,
   extractHeadings,
@@ -395,7 +395,7 @@ export function planNotebookEdit(content: CardContent, input: unknown) {
         ...readBlock(blockInput, work, refs),
       } as BlockRecord;
       work[id] = record;
-      ops.push({ op: "put", id, value: record as never });
+      ops.push({ op: "put", id, value: record as RecordValue });
     });
   };
 
@@ -535,7 +535,7 @@ export function planNotebookEdit(content: CardContent, input: unknown) {
       for (const field of Object.keys(old)) if (!(field in next)) fields[field] = null;
       if (!Object.keys(fields).length) continue;
       work[change.id] = { type: "block", page, order, ...next } as BlockRecord;
-      ops.push({ op: "set", id: change.id, fields: fields as never });
+      ops.push({ op: "set", id: change.id, fields: fields as RecordValue });
       summary.push(`Updated a block on "${assertPage(work, page).title}".`);
       continue;
     }

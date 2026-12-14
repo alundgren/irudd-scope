@@ -6,7 +6,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "../../../../renderer/components/ui/tooltip.tsx";
-import type { CardContent } from "../../contract.ts";
+import type { CardContent } from "../../../../canvas-records/contract.ts";
 import type { ImageRecord, PageRecord } from "./contract.ts";
 import { extractHeadings, extractImageIds, extractPlainText, pageBlocks } from "./blocks.ts";
 import type { TreeNodeLayout } from "./layout.ts";

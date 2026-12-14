@@ -9,14 +9,23 @@ import { ArtifactStore } from "../apps/desktop/src/library/store.ts";
 import { DesktopStore } from "../apps/desktop/src/desktop-store.ts";
 import { DesktopLifecycle } from "../apps/desktop/src/lifecycle.ts";
 import {
+  EMPTY_TRASH_SUMMARY,
   TEMPORARY_RETENTION_MS as DAY,
   TRASH_RETENTION_MS,
+  type RetentionSnapshot,
 } from "../apps/desktop/src/workspace/retention.ts";
+import {
+  canTrashTab,
+  createsPermanentTab,
+  isAlwaysPermanentTab,
+  isBuiltinTab,
+  tabCategory,
+} from "../apps/desktop/src/plugins/registry.ts";
 import { PullRequestSync } from "../apps/desktop/src/plugins/pull-requests/sync.ts";
 import { GitHubPullRequests } from "../apps/desktop/src/plugins/pull-requests/gh.ts";
-import { GitHubWorkspaceSync } from "../apps/desktop/src/plugins/github-workspace/sync.ts";
-import { WorkspaceGitHubClient } from "../apps/desktop/src/plugins/github-workspace/gh.ts";
-import type { GitHubTransport } from "../apps/desktop/src/plugins/github-workspace/transport.ts";
+import { GitHubWorkspaceSync } from "../apps/desktop/src/capabilities/github-workspace/sync.ts";
+import { WorkspaceGitHubClient } from "../apps/desktop/src/capabilities/github-workspace/gh.ts";
+import type { GitHubTransport } from "../apps/desktop/src/capabilities/github-workspace/transport.ts";
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -212,11 +221,11 @@ test("built-in tabs stay permanent, reopen once with saved state, and reject ret
   await expect(f.lifecycle.closeTab(first.id)).rejects.toThrow("cannot move to Trashcan");
   const rewritten = { ...first, type: "unavailable-plugin" };
   await expect(f.lifecycle.openTab(rewritten)).rejects.toThrow(
-    "type of a built-in tab cannot change",
+    "type of a built-in or app tab cannot change",
   );
   await expect(
     f.lifecycle.saveWorkspace({ ...workspace, tabs: [rewritten], selected: null }),
-  ).rejects.toThrow("type of a built-in tab cannot change");
+  ).rejects.toThrow("type of a built-in or app tab cannot change");
   const reopened = await Promise.all(
     Array.from({ length: 3 }, () => f.lifecycle.openTab({ ...first, id: crypto.randomUUID() })),
   );
@@ -625,22 +634,27 @@ test("always-permanent pull-requests and github-workspace tabs trash, cancel syn
     prTab.id,
   ]);
 
-  // Re-trash PR tab and trash canvas, then verify concrete local-only trashSummary counts.
+  // Re-trash PR tab and trash canvas, then verify concrete local-only trashSummary counts
+  // on the retention snapshot.
   await restarted.trashTab(prTab.id, now + 100);
   await restarted.trashTab(canvasTab.id, now + 200);
-  const trashedEntries = (await restarted.retainedTabs())
+  const snapshot = await restarted.retentionSnapshot();
+  const trashedEntries = snapshot.tabs
     .filter((entry) => entry.trashedAt !== null)
     .map((entry) => ({ id: entry.tab.id, trashedAt: entry.trashedAt! }));
-  expect(await restarted.trashSummary(trashedEntries)).toEqual({
+  expect(snapshot.trashSummary).toEqual({
     tabs: 3,
     notes: 2,
     snoozes: 2,
     canvases: 1,
     cards: 2,
+    apps: 0,
+    vfsFiles: 0,
   });
 
   // Emptying Trashcan cascades cleanly through all backing SQLite tables.
   expect(await restarted.emptyTrash(trashedEntries)).toHaveLength(3);
+  expect((await restarted.retentionSnapshot()).trashSummary).toEqual(EMPTY_TRASH_SUMMARY);
   const db = new DatabaseSync(restarted.filename, { readOnly: true });
   try {
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -663,4 +677,244 @@ test("always-permanent pull-requests and github-workspace tabs trash, cancel syn
   } finally {
     db.close();
   }
+});
+
+test("trashing one shared-repo github-workspace tab mid-sync clears its syncing state atomically while the sibling finishes", async () => {
+  const f = await fixture();
+  const groupId = (await f.lifecycle.workspace()).groups[0].id;
+  const repo = { owner: "example", name: "shared-repo" };
+  const stamp = "2026-10-02T00:00:00.000Z";
+
+  const openWorkspace = async (name: string) => {
+    const artifact = await f.client.publish(
+      name,
+      {
+        name,
+        title: name,
+        kind: "github-workspace",
+        mediaType: "text/html",
+        fileName: `${name}.html`,
+        expectedRevision: 0,
+      },
+      Buffer.from(`<h1>${name}</h1>`),
+    );
+    const snapshot = await f.server.store.githubWorkspaces.snapshot(name);
+    const tab = (await f.lifecycle.openTab(
+      {
+        id: snapshot.tabId,
+        groupId,
+        type: "github-workspace",
+        title: name,
+        state: { version: 1, data: { artifactId: artifact.id } },
+      },
+      artifact.revision,
+    ))!;
+    await f.server.store.githubWorkspaces.command({
+      name,
+      tabId: tab.id,
+      requestId: crypto.randomUUID(),
+      action: "configure",
+      repository: repo,
+    });
+    return tab;
+  };
+
+  const tabA = await openWorkspace("shared-a");
+  const tabB = await openWorkspace("shared-b");
+
+  let inFlightStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    inFlightStarted = resolve;
+  });
+  let releaseSync!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseSync = resolve;
+  });
+  let aborted = false;
+
+  const client = new WorkspaceGitHubClient({
+    graphql: async () => {
+      throw new Error("unused");
+    },
+    rest: async () => {
+      throw new Error("unused");
+    },
+    prDiff: async () => "",
+    account: async () => "VIEWER",
+    setHooks: () => {},
+  });
+  client.readOpenPullRequests = async (repository, signal) => {
+    signal.addEventListener("abort", () => {
+      aborted = true;
+    });
+    inFlightStarted();
+    await gate;
+    signal.throwIfAborted();
+    return { repository, viewer: "viewer", prs: [], cost: 1 };
+  };
+  client.readRepoDelta = async () => ({
+    milestones: [],
+    issues: [],
+    boardUpdatedAt: null,
+    boardError: null,
+    cost: 1,
+  });
+  client.readOpenIssueSweep = async () => ({ issues: [], cost: 1 });
+
+  const wsSync = new GitHubWorkspaceSync(f.server.store.githubWorkspaces, client);
+  cleanup.push(async () => wsSync.cancelPending());
+  f.lifecycle.onRemoved = (ids) => wsSync.cancelTabs(ids);
+
+  const syncPromise = wsSync.sync(tabB.id);
+  await started;
+
+  // Both tabs entered syncing before Tab A is trashed.
+  const beforeTrashA = await f.server.store.githubWorkspaces.snapshot("shared-a");
+  const beforeTrashB = await f.server.store.githubWorkspaces.snapshot("shared-b");
+  expect(beforeTrashA.sync.state).toBe("syncing");
+  expect(beforeTrashB.sync.state).toBe("syncing");
+
+  // Trash Tab A mid-sync while Tab B stays open; the shared group must not abort.
+  await f.lifecycle.closeTab(tabA.id);
+  expect(aborted).toBe(false);
+
+  // Tab A's SQLite row was reset to idle atomically inside trashTab (with bumped generation).
+  const db = new DatabaseSync(f.server.store.filename, { readOnly: true });
+  try {
+    const row = db
+      .prepare("SELECT sync, generation FROM github_workspace_state WHERE tab_id = ?")
+      .get(tabA.id) as { sync: string; generation: number };
+    expect(JSON.parse(row.sync)).toMatchObject({ state: "idle", error: null });
+    expect(row.generation).toBe(beforeTrashA.generation + 1);
+  } finally {
+    db.close();
+  }
+
+  // Let Tab B's sync complete cleanly.
+  releaseSync();
+  const completedB = await syncPromise;
+  expect(completedB.sync.state).toBe("idle");
+  expect(completedB.viewer).toBe("viewer");
+
+  // Restore Tab A: returns with sync.state === "idle" (never stuck in "syncing").
+  await f.lifecycle.restoreTab(tabA.id);
+  const restoredA = await f.server.store.githubWorkspaces.snapshot("shared-a");
+  expect(restoredA.sync.state).toBe("idle");
+  expect(restoredA.sync.error).toBeNull();
+
+  // Restore also atomically clears a stale syncing row if one existed while trashed.
+  await f.lifecycle.closeTab(tabA.id);
+  const rw = new DatabaseSync(f.server.store.filename);
+  try {
+    rw.prepare(
+      "UPDATE github_workspace_state SET sync = json_set(sync, '$.state', 'syncing', '$.updatedAt', ?, '$.error', 'stale') WHERE tab_id = ?",
+    ).run(stamp, tabA.id);
+  } finally {
+    rw.close();
+  }
+  await f.lifecycle.restoreTab(tabA.id);
+  const restoredAgain = await f.server.store.githubWorkspaces.snapshot("shared-a");
+  expect(restoredAgain.sync.state).toBe("idle");
+  expect(restoredAgain.sync.error).toBeNull();
+});
+
+test("tab categories classify all 13 plugins and enforce app type-locking and retention snapshots", async () => {
+  for (const type of ["prompts", "memory", "harnesses", "sessions", "sketchpad"]) {
+    expect(tabCategory({ type }), type).toBe("builtin");
+    expect(isBuiltinTab({ type }), type).toBe(true);
+    expect(isAlwaysPermanentTab({ type }), type).toBe(true);
+    expect(canTrashTab({ type }), type).toBe(false);
+    expect(createsPermanentTab({ type }), type).toBe(true);
+  }
+  for (const type of ["app", "github-workspace", "pull-requests"]) {
+    expect(tabCategory({ type }), type).toBe("app");
+    expect(isBuiltinTab({ type }), type).toBe(false);
+    expect(isAlwaysPermanentTab({ type }), type).toBe(true);
+    expect(canTrashTab({ type }), type).toBe(true);
+    expect(createsPermanentTab({ type }), type).toBe(true);
+  }
+  for (const type of ["file", "folder", "plan", "retro", "canvas"]) {
+    expect(tabCategory({ type }), type).toBe("document");
+    expect(isBuiltinTab({ type }), type).toBe(false);
+    expect(isAlwaysPermanentTab({ type }), type).toBe(false);
+    expect(canTrashTab({ type }), type).toBe(true);
+    expect(createsPermanentTab({ type }), type).toBe(type === "canvas");
+  }
+
+  const f = await fixture();
+  const groupId = (await f.lifecycle.workspace()).groups[0].id;
+  const snapshots: RetentionSnapshot[] = [];
+  f.lifecycle.onRetentionChanged = (snapshot) => snapshots.push(snapshot);
+
+  const prArtifact = await f.client.publish(
+    "locked-pr",
+    {
+      name: "locked-pr",
+      title: "Locked PRs",
+      kind: "pull-requests",
+      mediaType: "text/html",
+      fileName: "inbox.html",
+      expectedRevision: 0,
+    },
+    Buffer.from("<h1>PRs</h1>"),
+  );
+  const prTabId = (await f.server.store.pullRequests.snapshot("locked-pr")).tabId;
+
+  // App-category artifacts cannot open in another tab type.
+  await expect(
+    f.lifecycle.openTab(
+      {
+        id: prTabId,
+        groupId,
+        type: "file",
+        title: "Locked PRs",
+        state: { version: 1, data: { artifactId: prArtifact.id } },
+      },
+      prArtifact.revision,
+    ),
+  ).rejects.toThrow("Built-in and app artifacts open only in their own tab type.");
+
+  const prTab = (await f.lifecycle.openTab(
+    {
+      id: prTabId,
+      groupId,
+      type: "pull-requests",
+      title: "Locked PRs",
+      state: { version: 1, data: { artifactId: prArtifact.id } },
+    },
+    prArtifact.revision,
+  ))!;
+
+  // Opening a non-trashed tab emits a retention snapshot with empty TrashSummary.
+  expect(snapshots.at(-1)?.trashSummary).toEqual(EMPTY_TRASH_SUMMARY);
+
+  // App-category tabs reject type changes on openTab and saveWorkspace.
+  const rewrittenPr = { ...prTab, type: "file" };
+  await expect(f.lifecycle.openTab(rewrittenPr)).rejects.toThrow(
+    "Built-in and app artifacts open only in their own tab type.",
+  );
+  await expect(
+    f.lifecycle.saveWorkspace({
+      ...(await f.lifecycle.workspace()),
+      tabs: [rewrittenPr],
+      selected: null,
+    }),
+  ).rejects.toThrow("type of a built-in or app tab cannot change");
+
+  const appTab = await f.lifecycle.createAppTab({ groupId, title: "Locked App" });
+  const rewrittenApp = { ...appTab, type: "canvas", state: { version: 1, data: {} } };
+  await expect(f.lifecycle.openTab(rewrittenApp)).rejects.toThrow(
+    "type of a built-in or app tab cannot change",
+  );
+  await expect(
+    f.lifecycle.saveWorkspace({
+      ...(await f.lifecycle.workspace()),
+      tabs: [prTab, rewrittenApp],
+      selected: null,
+    }),
+  ).rejects.toThrow("type of a built-in or app tab cannot change");
+
+  // Trashing the tab emits an updated TrashSummary on the retention snapshot.
+  await f.lifecycle.closeTab(prTab.id);
+  expect(snapshots.at(-1)?.trashSummary).toEqual({ ...EMPTY_TRASH_SUMMARY, tabs: 1 });
 });

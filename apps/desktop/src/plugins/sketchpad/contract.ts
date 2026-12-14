@@ -6,7 +6,7 @@ export const SketchpadTabState = Schema.Struct({
 });
 export const sketchpadTabContract = {
   type: "sketchpad",
-  singleton: true as const,
+  category: "builtin" as const,
   version: 1,
   state: SketchpadTabState,
 };
