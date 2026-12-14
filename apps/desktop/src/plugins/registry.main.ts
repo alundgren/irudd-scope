@@ -10,6 +10,9 @@ import type { MainPluginContext } from "./main-api.ts";
 import { registerFolderIpc } from "./folder/main.ts";
 import { registerHarnessesIpc } from "./harnesses/main.ts";
 import { registerSessionsIpc } from "./sessions/main.ts";
+import { cardImages } from "../card-chat/card-image.ts";
+import { registerCardChat } from "../card-chat/view.ts";
+import { findCardTools } from "./canvas/cards/registry.ts";
 import { registerCanvasIpc } from "./canvas/main.ts";
 import { createAppGitHubWorkspaceToolsProvider } from "../capabilities/github-workspace/agent-tools.ts";
 import { startGitHubWorkspaceSync } from "../capabilities/github-workspace/runtime.ts";
@@ -41,7 +44,10 @@ export function registerMainPlugins(context: MainPluginContext) {
     capabilities: apps.capabilities,
     workspace: context.workspace,
   });
-  const canvases = registerCanvasIpc(context, {
+  const images = cardImages();
+  const cardChat = registerCardChat(context, {
+    images,
+    findCardTools,
     onTurnChange: (event) => {
       apps.setAgentTurn({
         tabId: event.tabId,
@@ -56,6 +62,10 @@ export function registerMainPlugins(context: MainPluginContext) {
       ...(await appVfsTools(toolContext)),
       ...(await appGitHubTools(toolContext)),
     ],
+  });
+  registerCanvasIpc(context, {
+    images,
+    onCommitted: cardChat.sweepLater,
   });
   registerHarnessesIpc(context);
   const sessions = registerSessionsIpc(context);
@@ -76,7 +86,7 @@ export function registerMainPlugins(context: MainPluginContext) {
     cancelTabs: (ids: string[]) => {
       pullRequests.cancelTabs(ids);
       githubWorkspaceRuntime.cancelTabs(ids);
-      canvases.removed(ids);
+      cardChat.removed(ids);
       apps.cancelTabs(ids);
       folders.cancelTabs(ids);
     },
@@ -87,7 +97,8 @@ export function registerMainPlugins(context: MainPluginContext) {
     dispose: () => {
       folders.dispose();
       apps.dispose();
-      canvases.dispose();
+      cardChat.dispose();
+      images.close();
       retros.dispose();
       sessions.dispose();
       pullRequests.dispose();

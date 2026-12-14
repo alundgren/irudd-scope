@@ -13,7 +13,7 @@ import {
   type ChatProgramModels,
   type ChatState,
   type ChatTarget,
-} from "../../../card-chat/contract.ts";
+} from "./contract.ts";
 import { EDIT_INPUT, type CardToolService } from "./card-tools.ts";
 import { listProgram } from "./programs.ts";
 import type {

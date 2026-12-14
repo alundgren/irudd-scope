@@ -1,10 +1,5 @@
 import type { z } from "zod";
-import type {
-  ChatHarnessId,
-  ChatModel,
-  ChatTarget,
-  ToolAnswer,
-} from "../../../card-chat/contract.ts";
+import type { ChatHarnessId, ChatModel, ChatTarget, ToolAnswer } from "./contract.ts";
 
 /** What a running harness tells the panel. Text arrives in pieces and is joined per turn. */
 export type HarnessEvent =

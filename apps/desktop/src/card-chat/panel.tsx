@@ -1,15 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleAlert, PanelRightClose, Square, Wrench, X } from "lucide-react";
-import { Button } from "../../../renderer/components/ui/button.tsx";
-import { Textarea } from "../../../renderer/components/ui/textarea.tsx";
-import { Working } from "../../../renderer/components/ui/working.tsx";
-import { Markdown } from "../../../renderer/markdown.tsx";
-import {
-  MAX_MESSAGE,
-  type ChatItem,
-  type ChatState,
-  type ScopeChatBridge,
-} from "../../../card-chat/contract.ts";
+import { Button } from "../renderer/components/ui/button.tsx";
+import { Textarea } from "../renderer/components/ui/textarea.tsx";
+import { Working } from "../renderer/components/ui/working.tsx";
+import { Markdown } from "../renderer/markdown.tsx";
+import { MAX_MESSAGE, type ChatItem, type ChatState, type ScopeChatBridge } from "./contract.ts";
 
 declare global {
   interface Window {

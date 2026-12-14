@@ -3,17 +3,16 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import type { CardTools, FrameRun, ReadRun } from "../../../canvas-records/card-types.ts";
+import type { CardTools, FrameRun, ReadRun } from "../canvas-records/card-types.ts";
 import type {
   CanvasActor,
   CanvasTarget,
   CanvasWriteResult,
   CardContent,
   KeptField,
-} from "../../../canvas-records/contract.ts";
-import type { ChatTarget, ToolAnswer } from "../../../card-chat/contract.ts";
-import type { CanvasStore } from "../../../library/canvas-store.ts";
-import { findCardTools } from "../cards/registry.ts";
+} from "../canvas-records/contract.ts";
+import type { ChatTarget, ToolAnswer } from "./contract.ts";
+import type { CanvasStore } from "../library/canvas-store.ts";
 import type { CardImages } from "./card-image.ts";
 
 /** The parameters of every card type's edit tool. */
@@ -44,13 +43,16 @@ type Announce = (
 export function cardToolService(
   canvases: CanvasStore,
   announce: Announce,
-  images?: CardImages,
-  options?: { beforeEdit?: (target: ChatTarget) => string | null },
+  images: CardImages | undefined,
+  options: {
+    findCardTools: (type: string) => CardTools | undefined;
+    beforeEdit?: (target: ChatTarget) => string | null;
+  },
 ) {
   async function card({ tabId, cardId }: ChatTarget) {
     const snapshot = await canvases.snapshot(tabId);
     const row = snapshot?.cards[cardId];
-    const tools = row && findCardTools(row.type);
+    const tools = row && options.findCardTools(row.type);
     if (!row || !tools) return null;
     return { row, tools, title: snapshot.board.cards[cardId]?.title ?? "" };
   }

@@ -36,9 +36,8 @@ and stacking order; a card's editor changes only that card's content.
   at most one meta record. Shared prototype contracts, HTML assembly, tools,
   offscreen runs, ui-sdk runtime/catalog, frame constants, and frame reporting
   live in `../../prototype/`, shared record contracts, card-type contracts, and
-  change helpers in `../../canvas-records/`, and the shared chat slot and panel
-  state in `../../card-chat/`, so `plugins/canvas/` and `plugins/app/` share
-  them without importing each other. `assemble.ts` turns
+  change helpers in `../../canvas-records/`, and card chat in `../../card-chat/`,
+  so `plugins/canvas/` and `plugins/app/` share them without importing each other. `assemble.ts` turns
   records into one HTML document without React or Electron, so the editor,
   standalone apps, offscreen capture and export share it. Its import map points
   `@ui-sdk/core`, `@ui-sdk/web` and `@scope/prototype` at the bundle, so saved
@@ -53,18 +52,19 @@ and stacking order; a card's editor changes only that card's content.
   what keeps a prototype from reading the application's renderer files.
 - The tab type is `canvas`. Never use `diagram`: startup deletes old diagram
   tabs. Canvases start permanent.
-- Card chat lives in `chat/`. Its panel is a separate web view with its own
+- Card chat lives in `../../card-chat/` and is registered directly in
+  `../registry.main.ts`. Its panel is a separate web view with its own
   page and preload, because published pages can reach anything the workspace
   preload offers. Never add chat operations to `preload.ts` or `bridge.ts`;
   the workspace page only reports where the panel goes, and Settings only
   reads the programs' models and saves the choice. Main checks every chat call
   comes from the chat view.
-- Agents change cards only through the card tools in `chat/card-tools.ts`,
+- Agents change cards only through the card tools in `../../card-chat/card-tools.ts`,
   which commit through the store like any other change. Each card type
   registers its tools in `cards/registry.ts` (such as `cards/boxes/tools.ts`
   and `../../prototype/tools.ts`). It names its own read, edit and extra tools
-  there; `chat/claude.ts`, `chat/codex.ts` and `chat/harness.ts` never name a
-  card type's tools.
+  there; `../../card-chat/claude.ts`, `../../card-chat/codex.ts` and
+  `../../card-chat/harness.ts` never name a card type's tools.
 
 Test through real Electron with synthetic canvases, through the board UI and
 `window.scope` canvas operations.
