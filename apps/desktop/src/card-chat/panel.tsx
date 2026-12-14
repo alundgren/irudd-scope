@@ -333,6 +333,7 @@ function ChatComposer({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const rawDraft = draft;
     const text = draft.trim();
     const queued = pendingRef.current;
     if ((!text && queued.length === 0) || !state.harness || state.running || sending) return;
@@ -341,21 +342,33 @@ function ChatComposer({
       bytes,
       ...(name ? { name } : {}),
     }));
-    const sentKeys = new Set(queued.map((item) => item.key));
+    // Clear the composer right away so the person isn't blocked while a harness boots, but keep
+    // preview object URLs alive until send settles so a failed send can restore them cleanly.
+    pendingRef.current = [];
+    setPendingImages([]);
+    setDraft("");
     setSending(true);
     const sendPromise = window.scopeChat
       .send(images.length > 0 ? { text, images } : { text })
-      .then(() => {
-        if (!mountedRef.current) return;
-        for (const item of queued) {
-          URL.revokeObjectURL(item.previewUrl);
-          urlsRef.current.delete(item.previewUrl);
-        }
-        const remaining = pendingRef.current.filter((item) => !sentKeys.has(item.key));
-        pendingRef.current = remaining;
-        setPendingImages(remaining);
-        setDraft("");
-      })
+      .then(
+        () => {
+          for (const item of queued) {
+            URL.revokeObjectURL(item.previewUrl);
+            urlsRef.current.delete(item.previewUrl);
+          }
+        },
+        (reason) => {
+          if (mountedRef.current) {
+            setDraft((current) => current || rawDraft);
+            if (queued.length > 0) {
+              const restored = [...queued, ...pendingRef.current];
+              pendingRef.current = restored;
+              setPendingImages(restored);
+            }
+          }
+          throw reason;
+        },
+      )
       .finally(() => {
         if (mountedRef.current) setSending(false);
       });

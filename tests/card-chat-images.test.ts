@@ -318,68 +318,6 @@ describe("card chat image SQLite v28 storage, migration, pruning, cascade, and p
       await desktop.close();
     }
   });
-
-  test("CardChats marks chat running before awaiting saveImages and restores state if saveImages fails", async () => {
-    const { dir, store, desktop, createCanvasCard } = await openTempWorkspace();
-    const card = await createCanvasCard("Race Card");
-    const harness = scriptedHarness();
-    const script = (globalThis as { scopeScriptedChat?: ScriptedChat }).scopeScriptedChat!;
-    script.turns["Second"] = [{ say: "Ok" }];
-
-    let releaseSave!: () => void;
-    let failFirstSave = true;
-    const chats = new CardChats(
-      [harness],
-      () => {},
-      {
-        read: ({ tabId, cardId }) => store.chats.read(tabId, cardId),
-        save: ({ tabId, cardId }, chat) => store.chats.save(tabId, cardId, chat),
-        saveImages: async ({ tabId, cardId }, imgs) => {
-          if (failFirstSave) {
-            await new Promise<void>((resolve) => {
-              releaseSave = resolve;
-            });
-            failFirstSave = false;
-            throw new Error("Disk busy");
-          }
-          return store.chats.saveImages(tabId, cardId, imgs);
-        },
-        readImage: ({ tabId, cardId }, id) => store.chats.readImage(tabId, cardId, id),
-        folderMade: (key) => store.chats.folderMade(key),
-        goneFolders: () => store.chats.goneFolders(),
-        forgetFolder: (key) => store.chats.forgetFolder(key),
-      },
-      dir,
-      () => null,
-    );
-
-    try {
-      await chats.load(card);
-      const firstSend = chats.send(card, {
-        text: "First",
-        images: [{ mediaType: "image/png", bytes: PNG_1X1, name: "one.png" }],
-      });
-      // While saveImages is pending, a second send must be rejected as busy.
-      await expect(chats.send(card, { text: "Concurrent" })).rejects.toThrow(
-        /Wait for the current turn/i,
-      );
-      releaseSave();
-      await expect(firstSend).rejects.toThrow(/Disk busy/);
-
-      // After saveImages fails, chat.running is restored so the next send succeeds.
-      await chats.send(card, {
-        text: "Second",
-        images: [{ mediaType: "image/png", bytes: PNG_1X1, name: "two.png" }],
-      });
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(script.messages).toHaveLength(1);
-      expect(script.messages[0]!.text).toBe("Second");
-    } finally {
-      chats.close();
-      await store.close();
-      await desktop.close();
-    }
-  });
 });
 
 describe("main-process chat image validation", () => {

@@ -189,18 +189,14 @@ export function useChatImages(items: readonly ChatItem[]) {
         for (const id of removedIds) delete next[id];
         return next;
       });
-      setFailed((prev) => {
-        const next = { ...prev };
-        let changed = false;
-        for (const id of removedIds) {
-          if (id in next) {
-            delete next[id];
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
     }
+    setFailed((prev) => {
+      const stale = Object.keys(prev).filter((id) => !activeIds.has(id));
+      if (stale.length === 0) return prev;
+      const next = { ...prev };
+      for (const id of stale) delete next[id];
+      return next;
+    });
     if (typeof window.scopeChat?.image !== "function") return;
     for (const id of activeIds) {
       if (cache.has(id) || inflightRef.current.has(id)) continue;

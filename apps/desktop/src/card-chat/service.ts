@@ -373,9 +373,11 @@ export class CardChats {
     if (uploads.length > 0) {
       validateChatImages(uploads);
     }
+    let hadSaveTimer = false;
     if (chat.saveTimer) {
       clearTimeout(chat.saveTimer);
       chat.saveTimer = undefined;
+      hadSaveTimer = true;
     }
     // Mark the chat busy before awaiting image persistence so a second send cannot race through
     // and no delayed background save can prune newly inserted images before items references them.
@@ -400,6 +402,8 @@ export class CardChats {
         }));
       } catch (error) {
         chat.running = false;
+        if (hadSaveTimer) this.save(chat);
+        this.changed(target);
         throw error;
       }
     }

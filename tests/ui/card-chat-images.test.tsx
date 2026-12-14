@@ -414,7 +414,7 @@ describe("ChatPanel image paste, attachment, validation, and lightbox", () => {
     expect(richPaste.defaultPrevented).toBe(false);
     expect(screen.queryByAltText("cells.png")).toBeNull();
 
-    // Failed send must keep draft text and pending attachments intact.
+    // Failed send clears composer immediately while pending, then restores draft & attachments on rejection.
     const pasteEvent = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(pasteEvent, "clipboardData", {
       value: makePasteData([makeImageFile(PNG_BYTES, "keep.png")]),
@@ -426,14 +426,45 @@ describe("ChatPanel image paste, attachment, validation, and lightbox", () => {
       expect(screen.getByAltText("keep.png")).toBeTruthy();
     });
     await user.type(textbox, "Keep me on error");
-    sendMock.mockRejectedValueOnce(new Error("Temporary failure"));
+    let rejectSend!: (reason: Error) => void;
+    sendMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectSend = reject;
+        }),
+    );
     await user.click(screen.getByRole("button", { name: "Send" }));
 
+    // Immediately cleared while send is in flight.
+    expect((textbox as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByAltText("keep.png")).toBeNull();
+
+    await act(async () => {
+      rejectSend(new Error("Temporary failure"));
+      await Promise.resolve();
+    });
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain("Temporary failure");
     });
     expect((textbox as HTMLTextAreaElement).value).toBe("Keep me on error");
     expect(screen.getByAltText("keep.png")).toBeTruthy();
+
+    // Typing a follow-up while a slow send succeeds must NOT be wiped when send resolves.
+    let resolveSlowSend!: () => void;
+    sendMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSlowSend = resolve;
+        }),
+    );
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect((textbox as HTMLTextAreaElement).value).toBe("");
+    await user.type(textbox, "Next message");
+    await act(async () => {
+      resolveSlowSend();
+      await Promise.resolve();
+    });
+    expect((textbox as HTMLTextAreaElement).value).toBe("Next message");
 
     unmount();
     expect(new Set(revokedUrls)).toEqual(new Set(createdUrls));
