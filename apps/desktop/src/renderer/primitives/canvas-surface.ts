@@ -480,7 +480,9 @@ export function createCanvasSurface<
   Slot extends string = string,
 >(context: PrimitiveContext<Options, State, Slot>, config?: CreateCanvasSurfaceConfig<Slot>) {
   const surfaceSlot = (config?.slot ?? "root") as Slot;
-  const change = createChange(context);
+  const change = createChange(
+    context as unknown as PrimitiveContext<CanvasSurfaceOptions, CanvasSurfaceState, Slot>,
+  );
   let surfaceEl: HTMLElement | null = null;
   let pendingReason: CanvasSurfaceReason | null = null;
   let stopPanEnd: (() => void) | null = null;
@@ -528,11 +530,7 @@ export function createCanvasSurface<
     }
 
     const event = eventForReason(reason, details.event);
-    const committed = change(
-      "viewport" as keyof State & string,
-      next as State[keyof State & string],
-      { reason: reason as never, event },
-    );
+    const committed = change("viewport", next, { reason, event });
     if (!committed) return false;
 
     const after = context.store.get();

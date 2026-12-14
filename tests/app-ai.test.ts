@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { BrowserWindow } from "electron";
 import type { ElectronApplication, Page } from "@playwright/test";
 import {
   DEFAULT_AI_MAX_TOKENS,
@@ -235,7 +236,7 @@ async function createServiceHarness(options?: { aiToolTimeoutMs?: number; now?: 
   const fakeWin = createFakeWindow(() => registeredNames);
 
   const service = new AppCapabilitiesService({
-    window: fakeWin.window as never,
+    window: fakeWin.window as unknown as BrowserWindow,
     artifacts,
     store,
     workspace: async () => ({

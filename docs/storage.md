@@ -582,8 +582,8 @@ neither moved before committing the paired checkpoint volume, zero-copy live swa
 newer live writes. Checkpoint rollback zero-copy clones `"checkpoint:<id>"` back into
 `"live"` (leaving the checkpoint volume intact) and commits a new `canvas_cards` revision
 restoring the checkpointed code content in one transaction; reverting to the last matched code
-snapshot restores only the saved `canvas_cards` content matching live `data_version` without
-mutating VFS data. Both atomic volume commits and checkpoint restores replace the tab's
+snapshot restores the saved `canvas_cards` content matching live `data_version` and clears any
+stale `"staging"` volume without mutating live VFS data. Both atomic volume commits and checkpoint restores replace the tab's
 `"live"` entries, clear Recently Deleted soft-deleted entries and stale `"staging"` volumes,
 and clear `content_id` and `replaced_id` links on prior `app_vfs_revisions` rows so
 unreferenced blobs are reclaimed while preserving the revision audit trail. Older builds

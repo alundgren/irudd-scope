@@ -1,9 +1,3 @@
-import { promptsTabState } from "../plugins/prompts/contract.ts";
-import { memoryTabState } from "../plugins/memory/contract.ts";
-import { sketchpadTabState } from "../plugins/sketchpad/contract.ts";
-import { CANVAS_TAB_TYPE, canvasTabState } from "../plugins/canvas/contract.ts";
-import { harnessesTabState } from "../plugins/harnesses/contract.ts";
-import { sessionsTabState } from "../plugins/sessions/contract.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AppWindow,
@@ -59,7 +53,17 @@ import { flushWorkspace } from "./persistence.ts";
 import { PresentationPointer } from "./presentation-pointer.tsx";
 import { observeFrameKeyboard } from "./frame-documents.ts";
 import type { TabCommand } from "../plugins/api.ts";
-import { canTrashTab, isAlwaysPermanentTab } from "../plugins/registry.ts";
+import {
+  CANVAS_TAB_TYPE,
+  canTrashTab,
+  canvasTabState,
+  harnessesTabState,
+  isAlwaysPermanentTab,
+  memoryTabState,
+  promptsTabState,
+  sessionsTabState,
+  sketchpadTabState,
+} from "../plugins/registry.ts";
 import { pluginForArtifact, tabArtifactId } from "../plugins/registry.renderer.ts";
 
 type FullscreenMode = "edit" | "view" | "present";

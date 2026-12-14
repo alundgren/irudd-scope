@@ -11,8 +11,7 @@ import {
 import type { ChatItem } from "../card-chat/contract.ts";
 import { PROTOTYPE_CARD_TYPE } from "../prototype/contract.ts";
 import { Tab } from "../workspace/contract.ts";
-import { findCardType } from "../plugins/canvas/cards/registry.ts";
-import { appTabState } from "../plugins/app/contract.ts";
+import { appTabState, findCardType } from "../plugins/registry.ts";
 import { initAppDataStateInTx } from "./app-migration-store.ts";
 import { newIds } from "./canvas-store.ts";
 

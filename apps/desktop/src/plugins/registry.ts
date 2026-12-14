@@ -58,6 +58,25 @@ export function canTrashTab(tab: Pick<Tab, "type">): boolean {
   return !isBuiltinTab(tab);
 }
 
+export { findCardType } from "./canvas/cards/registry.ts";
+export { appTabState } from "./app/contract.ts";
+export { CANVAS_TAB_TYPE, canvasTabState } from "./canvas/contract.ts";
+export {
+  FOLDER_TAB_TYPE,
+  FolderTabState,
+  folderName,
+  folderTabState,
+  mergeFolderTab,
+  selectFolderFile,
+  type FolderSelection,
+  type FolderTabOpened,
+} from "./folder/contract.ts";
+export { harnessesTabState } from "./harnesses/contract.ts";
+export { memoryTabState } from "./memory/contract.ts";
+export { PromptDraft, promptsTabState } from "./prompts/contract.ts";
+export { sessionsTabState } from "./sessions/contract.ts";
+export { SketchpadDraft, sketchpadTabState } from "./sketchpad/contract.ts";
+
 /** Tabs that start permanent, so the Trashcan rule for unseen temporary tabs never moves them. */
 export function createsPermanentTab(tab: Pick<Tab, "type">): boolean {
   const contract = contracts.find((entry) => entry.type === tab.type);

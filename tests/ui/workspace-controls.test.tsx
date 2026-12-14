@@ -5,6 +5,7 @@ import { createAgent } from "@ui-sdk/react/agent";
 import { useRef, useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { Artifact } from "@irudd-scope/protocol";
+import type { TabCommand } from "../../apps/desktop/src/plugins/api.ts";
 import type { Tab } from "../../apps/desktop/src/workspace/contract.ts";
 import {
   EMPTY_TRASH_SUMMARY,
@@ -15,7 +16,9 @@ import { EmptyTrash } from "../../apps/desktop/src/workspace/empty-trash.tsx";
 import { WorkspaceSearch } from "../../apps/desktop/src/workspace/search.tsx";
 import { TabBar } from "../../apps/desktop/src/workspace/tab-bar.tsx";
 
-const StubIcon = ((props: Record<string, unknown>) => <svg {...props} />) as never;
+const StubIcon = ((props: Record<string, unknown>) => (
+  <svg {...props} />
+)) as unknown as TabCommand["icon"];
 
 let approveConfirm = false;
 const agent = createAgent({

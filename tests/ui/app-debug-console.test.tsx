@@ -39,6 +39,7 @@ import { appTabState, type AppTabState } from "../../apps/desktop/src/plugins/ap
 import { AppView } from "../../apps/desktop/src/plugins/app/view.tsx";
 import type { TabCommand, TabContext } from "../../apps/desktop/src/plugins/api.ts";
 import { SettingsContext } from "../../apps/desktop/src/renderer/settings-context.tsx";
+import type { SettingsView } from "../../apps/desktop/src/settings.ts";
 import type { Tab, TabState } from "../../apps/desktop/src/workspace/contract.ts";
 
 const TAB_ID = "00000000-0000-4000-8000-000000000042";
@@ -1312,7 +1313,7 @@ describe("AppDebugConsole component tabs", () => {
       };
       return (
         <SettingsContext.Provider
-          value={{ settings: { cardChatEnabled: false } as never, openSettings: () => {} }}
+          value={{ settings: { cardChatEnabled: false } as SettingsView, openSettings: () => {} }}
         >
           <AppView tab={tab} active viewing={viewing} context={ctx} />
         </SettingsContext.Provider>

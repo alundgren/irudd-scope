@@ -193,8 +193,8 @@ async function codexSender(options: AgentNotificationOptions, signal: AbortSigna
     );
   });
   let sequence = 0;
-  function rpc(method: string, params: unknown) {
-    return new Promise<any>((resolve, reject) => {
+  function rpc<T = unknown>(method: string, params: unknown) {
+    return new Promise<T>((resolve, reject) => {
       const id = ++sequence;
       const timer = setTimeout(
         () =>
@@ -207,16 +207,20 @@ async function codexSender(options: AgentNotificationOptions, signal: AbortSigna
       );
       const closed = () => finish(new Error("Codex App Server disconnected."));
       const receive = (event: MessageEvent) => {
-        const message = JSON.parse(String(event.data));
+        const message = JSON.parse(String(event.data)) as {
+          id?: number;
+          error?: { message?: string };
+          result?: T;
+        };
         if (message.id === id)
           finish(message.error ? new Error(message.error.message) : undefined, message.result);
       };
-      function finish(error?: Error, value?: unknown) {
+      function finish(error?: Error, value?: T) {
         clearTimeout(timer);
         socket.removeEventListener("message", receive);
         socket.removeEventListener("close", closed);
         if (error) reject(error);
-        else resolve(value);
+        else resolve(value as T);
       }
       socket.addEventListener("message", receive);
       socket.addEventListener("close", closed, { once: true });
@@ -231,10 +235,11 @@ async function codexSender(options: AgentNotificationOptions, signal: AbortSigna
   const threadId = options["codex-thread"]!;
   await rpc("thread/read", { threadId, includeTurns: false });
   return async (text: string) => {
-    const snapshot = await rpc("thread/read", { threadId, includeTurns: true });
-    const active = snapshot.thread.turns?.findLast(
-      (turn: { status: string }) => turn.status === "inProgress",
+    const snapshot = await rpc<{ thread: { turns?: { id: string; status: string }[] } }>(
+      "thread/read",
+      { threadId, includeTurns: true },
     );
+    const active = snapshot.thread.turns?.findLast((turn) => turn.status === "inProgress");
     const input = [{ type: "text", text, text_elements: [] }];
     if (active) await rpc("turn/steer", { threadId, expectedTurnId: active.id, input });
     else await rpc("turn/start", { threadId, input });

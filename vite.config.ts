@@ -9,14 +9,25 @@ const plugins = readdirSync(new URL("./apps/desktop/src/plugins/", import.meta.u
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name);
 
+const pluginFolderPatterns = plugins.flatMap((plugin) => [
+  `../plugins/${plugin}/**`,
+  `**/plugins/${plugin}/**`,
+]);
+
 const remoteUpdateTests = ["tests/remote-updates*.test.ts"];
 
 export default defineConfig({
   fmt: {},
   lint: {
-    jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
+    jsPlugins: [
+      { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
+      { name: "guardrails", specifier: "./tools/lint-guardrails.ts" },
+    ],
     rules: {
       "vite-plus/prefer-vite-plus-imports": "error",
+      "guardrails/no-reexport-shim": "error",
+      "guardrails/no-never-cast": "error",
+      "typescript/no-explicit-any": "error",
       "no-restricted-properties": [
         "error",
         {
@@ -54,6 +65,49 @@ export default defineConfig({
           ] as ["error", { patterns: { group: string[]; message: string }[] }],
         },
       })),
+      {
+        files: [
+          "apps/desktop/src/library/**",
+          "apps/desktop/src/workspace/**",
+          "apps/desktop/src/renderer/**",
+        ],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: pluginFolderPatterns,
+                  message:
+                    "Import plugin contracts or views through plugins/registry*.ts rather than directly from a plugin directory.",
+                },
+              ],
+            },
+          ] as ["error", { patterns: { group: string[]; message: string }[] }],
+        },
+      },
+      {
+        files: [
+          "apps/desktop/src/capabilities/**",
+          "apps/desktop/src/card-chat/**",
+          "apps/desktop/src/canvas-records/**",
+          "apps/desktop/src/prototype/**",
+        ],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: ["../plugins/registry*", "**/plugins/registry*", ...pluginFolderPatterns],
+                  message:
+                    "Shared desktop areas must not depend on plugin directories or plugin registries; use shared contracts or plugins/main-api.ts.",
+                },
+              ],
+            },
+          ] as ["error", { patterns: { group: string[]; message: string }[] }],
+        },
+      },
     ],
   },
   test: {

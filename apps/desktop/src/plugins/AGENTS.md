@@ -7,8 +7,10 @@ handlers. Add entries to `registry.ts`, `registry.renderer.ts`, and, when needed
 them; plugins pass bytes, a kind, a media type, and a title.
 
 - Import shared contracts, library operations, and renderer controls directly.
-  Plugins must not import another plugin's implementation. Only registries
-  compose plugins. Lint enforces this for the registered plugin directories.
+  Plugins must not import another plugin's implementation, and non-plugin
+  desktop areas must not import from a plugin directory directly. Only
+  registries compose plugins and expose shared plugin contracts/views. Lint
+  enforces both directions.
 - Keep state contracts free of React, Electron, storage, and provider imports.
   Renderer entries import renderer code; main entries import main code.
 - Use `TabContext.events` for communication with sibling tabs. Define the

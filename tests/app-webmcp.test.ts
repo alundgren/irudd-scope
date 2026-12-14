@@ -4,11 +4,13 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { BrowserWindow } from "electron";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { decodeLocalConnection, ScopeError } from "@irudd-scope/protocol";
 import { ScopeClient } from "@irudd-scope/protocol/client";
 import { appFrameName } from "../apps/desktop/src/capabilities/contract.ts";
 import { AppCapabilitiesService } from "../apps/desktop/src/capabilities/service.ts";
+import type { Tab } from "../apps/desktop/src/workspace/contract.ts";
 import { ArtifactStore } from "../apps/desktop/src/library/store.ts";
 import { startHub } from "../apps/hub/src/server.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
@@ -650,12 +652,12 @@ test("AppCapabilitiesService evicts stale frame registrations, requires verified
     };
 
     service = new AppCapabilitiesService({
-      window: fakeWindow as never,
+      window: fakeWindow as unknown as BrowserWindow,
       artifacts: store,
       workspace: async () => ({
         version: 3,
         groups: [{ id: GROUP_ID, owner: { kind: "workspace", id: GROUP_ID } }],
-        tabs: [validTab, malformedTab as never],
+        tabs: [validTab, malformedTab as unknown as Tab],
         selected: validTab.id,
       }),
       openExternal: async () => {},

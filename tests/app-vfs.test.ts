@@ -2,7 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { ArtifactStore } from "../apps/desktop/src/library/store.ts";
 import { AppVfsStore } from "../apps/desktop/src/library/app-vfs-store.ts";
@@ -25,7 +25,7 @@ import {
   buildAppVfsAgentTools,
   compileGlobMatcher,
 } from "../apps/desktop/src/capabilities/vfs/agent-tools.ts";
-import type { VfsChangeEvent } from "../apps/desktop/src/capabilities/vfs/types.ts";
+import type { VfsChangeEvent, VfsOp } from "../apps/desktop/src/capabilities/vfs/types.ts";
 import { codexSchema } from "../apps/desktop/src/card-chat/codex.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
 import { pane } from "./canvas-fixture.ts";
@@ -35,11 +35,11 @@ const GROUP_ID = "00000000-0000-4000-8000-000000000001";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-function queryDb<T>(settingsDir: string, sql: string, ...params: unknown[]): T[] {
+function queryDb<T>(settingsDir: string, sql: string, ...params: SQLInputValue[]): T[] {
   const db = new DatabaseSync(join(settingsDir, "artifacts/scope.db"));
   try {
     db.exec("PRAGMA busy_timeout = 5000");
-    return db.prepare(sql).all(...(params as never[])) as T[];
+    return db.prepare(sql).all(...params) as T[];
   } finally {
     db.close();
   }
@@ -590,13 +590,13 @@ test("SQLite VFS reclaims bytes on overwrite-moves and repeated overwrites, enfo
 
     // 4. Removing and pruning a folder with >1,000 entries succeeds via json_each without bind limits.
     const bulkTab = await store.createAppTab({ groupId: GROUP_ID, title: "Bulk Folder Tab" });
-    const bulkOps = [{ op: "mkdir" as const, path: "/bulk", parents: false }];
+    const bulkOps: VfsOp[] = [{ op: "mkdir", path: "/bulk", parents: false }];
     for (let i = 0; i < 1050; i++) {
       bulkOps.push({
-        op: "write" as const,
+        op: "write",
         ref: `/bulk/f-${String(i).padStart(4, "0")}.txt`,
         bytes: encoder.encode("x"),
-      } as never);
+      });
     }
     await store.appVfs.apply(bulkTab.id, bulkOps, "app");
     await store.appVfs.apply(bulkTab.id, [{ op: "remove", ref: "/bulk", recursive: true }], "app");
@@ -737,13 +737,13 @@ test("VFS agent tools cap vfs_read and vfs_list output and resist glob/grep ReDo
     expect(mainTicks).toBeGreaterThanOrEqual(5);
 
     // 4. vfs_list caps output at 500 entries with total count and truncation note.
-    const listOps = [{ op: "mkdir" as const, path: "/many", parents: false }];
+    const listOps: VfsOp[] = [{ op: "mkdir", path: "/many", parents: false }];
     for (let i = 0; i < 520; i++) {
       listOps.push({
-        op: "write" as const,
+        op: "write",
         ref: `/many/item-${String(i).padStart(4, "0")}.txt`,
         bytes: encoder.encode("1"),
-      } as never);
+      });
     }
     await store.appVfs.apply(tab.id, listOps, "app");
     const listReply = await byName.get("vfs_list")!.call({ path: "/many" });

@@ -52,19 +52,10 @@ and stacking order; a card's editor changes only that card's content.
   what keeps a prototype from reading the application's renderer files.
 - The tab type is `canvas`. Never use `diagram`: startup deletes old diagram
   tabs. Canvases start permanent.
-- Card chat lives in `../../card-chat/` and is registered directly in
-  `../registry.main.ts`. Its panel is a separate web view with its own
-  page and preload, because published pages can reach anything the workspace
-  preload offers. Never add chat operations to `preload.ts` or `bridge.ts`;
-  the workspace page only reports where the panel goes, and Settings only
-  reads the programs' models and saves the choice. Main checks every chat call
-  comes from the chat view.
-- Agents change cards only through the card tools in `../../card-chat/card-tools.ts`,
-  which commit through the store like any other change. Each card type
-  registers its tools in `cards/registry.ts` (such as `cards/boxes/tools.ts`
-  and `../../prototype/tools.ts`). It names its own read, edit and extra tools
-  there; `../../card-chat/claude.ts`, `../../card-chat/codex.ts` and
-  `../../card-chat/harness.ts` never name a card type's tools.
+- Card chat lives in `../../card-chat/` (see `../../card-chat/AGENTS.md` for
+  its preload isolation and harness rules). Each card type registers its tools
+  in `cards/registry.ts` (such as `cards/boxes/tools.ts` and
+  `../../prototype/tools.ts`), naming its own read, edit, and extra tools there.
 
 Test through real Electron with synthetic canvases, through the board UI and
 `window.scope` canvas operations.

@@ -788,7 +788,9 @@ describe("@scope/app SDK preview mode and in-frame hash scrolling", () => {
         preview: true,
       });
       await expect(
-        sdk.windows.open({ screen: "details", html: "<p>raw</p>" } as never),
+        sdk.windows.open({ screen: "details", html: "<p>raw</p>" } as Parameters<
+          typeof sdk.windows.open
+        >[0]),
       ).rejects.toThrow(/do not accept raw HTML/);
 
       const received: unknown[] = [];

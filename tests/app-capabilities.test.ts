@@ -2,7 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { ArtifactStore } from "../apps/desktop/src/library/store.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
@@ -160,11 +160,11 @@ const demoScript = `
   });
 `;
 
-function queryDb<T>(settingsDir: string, sql: string, ...params: unknown[]): T[] {
+function queryDb<T>(settingsDir: string, sql: string, ...params: SQLInputValue[]): T[] {
   const db = new DatabaseSync(join(settingsDir, "artifacts/scope.db"));
   try {
     db.exec("PRAGMA busy_timeout = 5000");
-    return db.prepare(sql).all(...(params as never[])) as T[];
+    return db.prepare(sql).all(...params) as T[];
   } finally {
     db.close();
   }

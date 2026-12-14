@@ -14,6 +14,7 @@ import type {
 } from "../../apps/desktop/src/canvas-records/contract.ts";
 import { saveCanvasToolbarState } from "../../apps/desktop/src/plugins/canvas/toolbar-state.ts";
 import { SettingsContext } from "../../apps/desktop/src/renderer/settings-context.tsx";
+import type { SettingsView } from "../../apps/desktop/src/settings.ts";
 
 const agent = createAgent();
 
@@ -656,7 +657,7 @@ describe("CardEditor Resizable ChatResizer", () => {
     const { container } = render(
       <SettingsContext.Provider
         value={{
-          settings: { cardChatEnabled: true } as never,
+          settings: { cardChatEnabled: true } as SettingsView,
           openSettings: vi.fn(),
         }}
       >
@@ -776,7 +777,7 @@ describe("CardEditor Resizable ChatResizer", () => {
     const { container } = render(
       <SettingsContext.Provider
         value={{
-          settings: { cardChatEnabled: true } as never,
+          settings: { cardChatEnabled: true } as SettingsView,
           openSettings: vi.fn(),
         }}
       >
