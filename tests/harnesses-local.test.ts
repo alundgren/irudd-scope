@@ -59,7 +59,6 @@ test(
   async () => {
     const fixture = await harnessHome({ cursor: true, grokStub: true, linkedFolders: true });
     const { launch, cli, connectionFile, settingsDirectory, stderr } = await desktopFixture({
-      hideInitialPrompts: true,
       env: fixture.env,
     });
     const before = await snapshot(fixture.home);

@@ -26,13 +26,6 @@ import { RELAY_ORIGIN_HEADER, type Remote, type RemoteStatus } from "./remote-co
 import { synchronizeRemote } from "./remote-updates.ts";
 
 type Connection = { controller: AbortController; task: Promise<void> };
-/** An authenticated request to a connected hub's relay API, valid until the session ends. */
-export type RemoteCall = (
-  method: "GET" | "PUT" | "POST",
-  path: string,
-  body?: unknown,
-) => Promise<Response>;
-type SessionListener = (remote: Remote, call: RemoteCall, signal: AbortSignal) => void;
 type Session = {
   endpoint: string;
   token: string;
@@ -74,7 +67,6 @@ export class Remotes {
   private readonly connections = new Map<string, Connection>();
   private readonly updating = new Map<string, Connection>();
   private readonly pairing = new AbortController();
-  private readonly sessionListeners = new Set<SessionListener>();
   private readonly sessions = new Map<string, Session>();
   private pending = Promise.resolve();
   private closed = false;
@@ -167,12 +159,6 @@ export class Remotes {
       controller.abort();
       throw error;
     }
-  }
-  onSession(listener: SessionListener) {
-    this.sessionListeners.add(listener);
-    return () => {
-      this.sessionListeners.delete(listener);
-    };
   }
   private status(remote: Remote, connection: RemoteStatus["connection"], message: string) {
     this.statuses.set(remote.id, {
@@ -374,21 +360,6 @@ export class Remotes {
                 active: { requests: 0, feeds: 0 },
               });
               this.updateRemote(remote, token, sessionSignal);
-              const call: RemoteCall = (method, path, body) =>
-                fetch(`${endpoint}${path}`, {
-                  method,
-                  headers: {
-                    Authorization: `Bearer ${token}`,
-                    ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-                  },
-                  ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-                  redirect: "error",
-                  signal: AbortSignal.any([
-                    sessionSignal,
-                    AbortSignal.timeout(path === "/v1/relay/memory/sync" ? 300_000 : 15_000),
-                  ]),
-                });
-              for (const listener of this.sessionListeners) listener(remote, call, sessionSignal);
             }
             return;
           }

@@ -261,7 +261,6 @@ export async function scaleTabs(s: Session, count: number) {
 export async function restart(s: Session) {
   s.feature = "workspace.restart";
   const before = await s.page.evaluate(() => window.scope.workspace());
-  const prompt = await (await s.client()).prompts({ action: "read-workspace" });
   const inbox = await (await s.client()).pullRequests({ action: "read", name: "performance-pr" });
   const sketchpadId = before?.tabs.find((tab) => tab.type === "sketchpad")?.id;
   await s.run("close", "interaction", () => s.close());
@@ -291,17 +290,12 @@ export async function restart(s: Session) {
         )?.content.includes("rectangle"),
         "Sketchpad drawing missing after restart",
       );
-    const restoredPrompt = await (await s.client()).prompts({ action: "read-workspace" });
-    check(
-      JSON.stringify(prompt) === JSON.stringify(restoredPrompt),
-      "Prompt workspace changed after restart",
-    );
     await s.open("Performance text");
     await s.page.getByRole("tabpanel", { name: "Performance text" }).locator("pre").waitFor();
   });
   s.status(
     s.feature,
     "measured",
-    "Equivalent tab count, group and current prompt survive graceful Electron restart",
+    "Equivalent tab count and groups survive graceful Electron restart",
   );
 }

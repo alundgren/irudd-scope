@@ -1,5 +1,3 @@
-import { initializeBuiltinPlugins } from "./plugins/registry.main.ts";
-import { VoiceService } from "./voice/service.ts";
 import {
   app,
   BrowserWindow,
@@ -27,8 +25,6 @@ import { WINDOWS_APP_ID } from "./windows-installation.ts";
 import { AppUpdates } from "./updates.ts";
 import { AgentTools } from "./agent-tools.ts";
 import { Remotes } from "./remotes.ts";
-import { MemoryService } from "./memory.ts";
-import { LibrarianService } from "./librarian.ts";
 import { HarnessesService } from "./harnesses.ts";
 import { createApplicationMenu } from "./menu.ts";
 import { registerExternalLinks } from "./external-links.ts";
@@ -79,40 +75,23 @@ async function main() {
       : undefined,
   );
   await store.load();
-  const voice = new VoiceService(store);
-  await voice.start();
   // Scope has one look, so the title bar and pages that follow the system scheme are dark
   // whatever the device prefers.
   nativeTheme.themeSource = "dark";
   let lifecycle: DesktopLifecycle;
-  let memory: MemoryService | undefined;
-  let librarian: LibrarianService | undefined;
   let harnesses: HarnessesService | undefined;
   let folderCommand: ReturnType<typeof registerDesktopIpc>["folderCommand"] | undefined;
   let watchFolder: ReturnType<typeof registerDesktopIpc>["watchFolder"] | undefined;
   let appsCommand: ReturnType<typeof registerDesktopIpc>["appsCommand"] | undefined;
-  const startedMemory = () => {
-    if (!memory) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
-    return memory;
-  };
   const startedHarnesses = () => {
     if (!harnesses) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
     return harnesses;
   };
   const artifacts = await startLocalArtifacts({
-    librarian: (command) => {
-      if (!librarian) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
-      return librarian.command(command);
-    },
-    voice,
     harnesses: {
       read: () => startedHarnesses().read(),
       scan: async () => ({ machines: [await startedHarnesses().scan()] }),
       file: (request) => startedHarnesses().file(request),
-    },
-    memory: {
-      status: () => startedMemory().read(),
-      connect: (repository) => startedMemory().connect(repository),
     },
     retroConfiguration: {
       read: () => store.retroConfiguration(),
@@ -121,7 +100,6 @@ async function main() {
     initialize: async (artifacts) => {
       lifecycle = new DesktopLifecycle(artifacts, store);
       await lifecycle.recover();
-      await initializeBuiltinPlugins(lifecycle);
     },
     deleteArtifact: (id) => lifecycle.deleteArtifact(id),
     folders: (command, input, machineId) => {
@@ -147,7 +125,6 @@ async function main() {
       defaultConnectionFile(process.platform, homedir(), process.env.LOCALAPPDATA),
     port: process.env.SCOPE_PORT ? Number(process.env.SCOPE_PORT) : undefined,
   }).catch(async (error: unknown) => {
-    await voice.close();
     await store.close();
     throw error;
   });
@@ -194,14 +171,6 @@ async function main() {
     },
     installation?.commit,
   );
-  memory = new MemoryService(store, remotes, (status) => {
-    if (!window.isDestroyed()) window.webContents.send("scope:memory-changed", status);
-  });
-  await memory.start();
-  librarian = new LibrarianService(store, memory, (state) => {
-    if (!window.isDestroyed()) window.webContents.send("scope:librarian-changed", state);
-  });
-  await librarian.start();
   harnesses = new HarnessesService(store.harnessScans, (state) => {
     if (!window.isDestroyed()) window.webContents.send("scope:harnesses-changed", state);
   });
@@ -211,7 +180,6 @@ async function main() {
     void store.maintenance.check();
     void artifacts.store.maintenance.check();
     void remotes.resume().catch(() => console.error("Could not reconnect remotes after waking."));
-    void memory?.retry().catch(() => console.error("Could not sync memory after waking."));
   });
   const updates = new AppUpdates(
     installation,
@@ -239,8 +207,6 @@ async function main() {
     updates,
     agentTools,
     remotes,
-    memory,
-    librarian,
     harnesses,
     setSketchpadMenu,
     onRestartToUpdate: async () => {
@@ -312,10 +278,7 @@ async function main() {
       externalLinks.dispose();
       library.close();
       await remotes.close();
-      await librarian?.close();
-      await memory?.close();
       await harnesses?.close();
-      await voice.close();
       await Promise.all([artifacts.close(), store.close()]);
       closed = true;
       if (executable) app.relaunch({ execPath: executable, args: [] });

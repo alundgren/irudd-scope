@@ -26,7 +26,6 @@ afterEach(() => {
 
 function installMinimalScopeBridge() {
   const settings = {
-    voiceGenerationEnabled: false,
     cardChatEnabled: false,
     cardChatProgram: null,
     hasApiKey: false,
@@ -47,13 +46,6 @@ function installMinimalScopeBridge() {
       memory: { enabled: false, destinations: [] },
     }),
     onRetroChange: noopUnsub,
-    memory: async () => ({
-      configuration: { enabled: false, repository: null },
-      okfInstalled: false,
-      machines: [],
-      conflicts: [],
-    }),
-    onMemoryChange: noopUnsub,
     updates: async () => ({
       phase: "idle",
       message: "Scope is up to date.",
@@ -67,18 +59,6 @@ function installMinimalScopeBridge() {
       skillTargets: [],
     }),
     onAgentToolsChange: noopUnsub,
-    librarianRead: async () => ({
-      version: 1,
-      uiRevision: 1,
-      view: "browse",
-      query: "",
-      directory: "",
-      offset: 0,
-      displayed: null,
-      history: [],
-      reminder: { enabled: false, dueAt: "2099-01-01T00:00:00.000Z" },
-    }),
-    onLibrarianChange: noopUnsub,
   } as unknown as ScopeBridge;
 }
 
@@ -197,9 +177,9 @@ describe("interaction-state jsdom contracts", () => {
             onOpenArtifact={() => {}}
             actions={[
               {
-                id: "prompts",
-                title: "Prompts",
-                keywords: "prompts",
+                id: "sketchpad",
+                title: "Sketchpad",
+                keywords: "sketchpad",
                 icon: (() => <svg aria-hidden="true" />) as unknown as ComponentProps<
                   typeof WorkspaceSearch
                 >["actions"][number]["icon"],
@@ -225,12 +205,12 @@ describe("interaction-state jsdom contracts", () => {
     await user.click(trigger);
     const commandRoot = document.querySelector<HTMLElement>(".search-command")!;
     const input = screen.getByLabelText("Search artifacts");
-    const promptsTile = screen.getByRole("option", { name: "Prompts" });
+    const sketchpadTile = screen.getByRole("option", { name: "Sketchpad" });
     await assertPointerKeyboardModality({
       user,
       commandRoot,
       input,
-      pointerTarget: promptsTile,
+      pointerTarget: sketchpadTile,
     });
   });
 });

@@ -8,7 +8,6 @@ import { CardChatSettings } from "./card-chat-settings.tsx";
 import { InstallationSettings } from "./installation-settings.tsx";
 import { RemoteSettings } from "./remote-settings.tsx";
 import { RetroSettings } from "./retro-settings.tsx";
-import { MemorySettings } from "./memory-settings.tsx";
 import { ProviderSettings } from "./provider-settings.tsx";
 import { matchingSettings, SettingsSection } from "./settings-section.tsx";
 
@@ -116,37 +115,6 @@ export function SettingsViewPanel({
             </>
           )}
         </SettingsSection>
-        <SettingsSection id="voice" query={query}>
-          <Switch
-            label="Voice generation"
-            checked={settings?.voiceGenerationEnabled ?? false}
-            disabled={busy || !settings}
-            describedBy="voice-generation-description"
-            onCheckedChange={(enabled) => void save({ voiceGenerationEnabled: enabled })}
-          />
-          <p className="secondary" id="voice-generation-description">
-            Coding agents use your shared OpenRouter key to generate narration audio. Turning this
-            off blocks new generations. Submitted requests may still finish and incur a charge.
-          </p>
-          <dl className="provider-details">
-            <div>
-              <dt>Provider</dt>
-              <dd>OpenRouter</dd>
-            </div>
-            <div>
-              <dt>Model</dt>
-              <dd>Gemini 3.8 Flash TTS</dd>
-            </div>
-            <div>
-              <dt>Default voice</dt>
-              <dd>Aoede</dd>
-            </div>
-          </dl>
-          <p className="secondary">
-            Restrained conversational delivery by default. For two speakers, agents use Aoede to
-            lead and Leda to reply.
-          </p>
-        </SettingsSection>
         <SettingsSection id="app-models" query={query}>
           {(active) => (
             <AppModelsSettings active={active} settings={settings} busy={busy} onSave={save} />
@@ -167,7 +135,6 @@ export function SettingsViewPanel({
         </SettingsSection>
         <RemoteSettings query={query} />
         <RetroSettings query={query} />
-        <MemorySettings query={query} />
         <InstallationSettings query={query} />
       </div>
     </>

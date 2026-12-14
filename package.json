@@ -22,7 +22,6 @@
   },
   "devDependencies": {
     "@electron/packager": "catalog:",
-    "@irudd-scope/memory-sync": "workspace:*",
     "@irudd-scope/protocol": "workspace:*",
     "@playwright/test": "catalog:",
     "@testing-library/dom": "catalog:",
@@ -35,7 +34,6 @@
     "@ui-sdk/react": "catalog:",
     "@vitejs/plugin-react": "catalog:",
     "cross-spawn": "catalog:",
-    "fflate": "catalog:",
     "jsdom": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",

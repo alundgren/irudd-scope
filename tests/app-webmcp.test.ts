@@ -188,7 +188,7 @@ function readDbRows<T>(dbPath: string, query: string, ...params: unknown[]): T[]
 }
 
 test("WebMCP registry, live UI driving (chat + HTTP/CLI + hub), causal tracing, and CLI VFS", async () => {
-  const fixture = await desktopFixture({ hideInitialPrompts: true });
+  const fixture = await desktopFixture();
   const application = await fixture.launch();
 
   try {

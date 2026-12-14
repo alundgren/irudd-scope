@@ -1,20 +1,10 @@
 import {
-  PromptCommand,
-  PromptReply,
-  PromptItemId,
-  MAX_PROMPT_REQUEST_BYTES,
-  MAX_PROMPT_REPLY_BYTES,
-  MAX_PROMPT_IMAGE_BYTES,
-  MAX_PROMPT_EXPORT_BYTES,
-} from "./prompts.ts";
-import {
   RetroCommand,
   RetroReply,
   MAX_RETRO_REQUEST_BYTES,
   MAX_RETRO_REPLY_BYTES,
 } from "./retro.ts";
 import { Schema } from "effect";
-import { LibrarianCommand, LibrarianReplyEnvelope, type LibrarianReply } from "./librarian.ts";
 import {
   PullRequestsCommand,
   PullRequestsReply,
@@ -28,13 +18,6 @@ import {
   MAX_WORKSPACE_REPLY_BYTES,
 } from "./github-workspace.ts";
 import { AppsCommand, AppsReply, MAX_APPS_REQUEST_BYTES, MAX_APPS_REPLY_BYTES } from "./apps.ts";
-import {
-  VoiceRequest,
-  VoiceRequestId,
-  VoiceReceipt,
-  MAX_VOICE_AUDIO_BYTES,
-  MAX_VOICE_REQUEST_BYTES,
-} from "./voice.ts";
 import { readRemoteJson } from "./remote.ts";
 import {
   FOLDER_COMMAND_ROUTES,
@@ -60,12 +43,6 @@ import {
   type HarnessesTarget,
 } from "./harnesses.ts";
 import {
-  MemoryConnectRequest,
-  MemoryMachineStatus,
-  MemoryStatus,
-  MAX_MEMORY_STATUS_BYTES,
-} from "./memory.ts";
-import {
   ShrinkRequest,
   ShrinkReceipt,
   MaintenanceStatus,
@@ -75,7 +52,6 @@ import {
   Artifact,
   ArtifactId,
   ArtifactName,
-  BlobId,
   ArtifactPage,
   ArtifactWrite,
   BlobReceipt,
@@ -276,74 +252,6 @@ export class ScopeClient {
     );
   }
 
-  async prompts(input: PromptCommand): Promise<PromptReply> {
-    const body = JSON.stringify(decode(PromptCommand, input));
-    if (new TextEncoder().encode(body).byteLength > MAX_PROMPT_REQUEST_BYTES)
-      throw new Error("Prompt command exceeds 12 MiB.");
-    return decode(
-      PromptReply,
-      await readRemoteJson(
-        await this.request("/v1/prompts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body,
-        }),
-        MAX_PROMPT_REPLY_BYTES,
-      ),
-    );
-  }
-  async promptImage(itemId: string, imageId: string): Promise<Uint8Array> {
-    return this.promptBytes(
-      `/v1/prompts/items/${decode(PromptItemId, itemId)}/images/${decode(BlobId, imageId)}`,
-      MAX_PROMPT_IMAGE_BYTES,
-    );
-  }
-  async exportPromptLibrary(): Promise<Uint8Array> {
-    return this.promptBytes("/v1/prompts/export", MAX_PROMPT_EXPORT_BYTES);
-  }
-  private async promptBytes(path: string, limit: number): Promise<Uint8Array> {
-    const response = await this.request(path);
-    if (!response.body) throw new Error("Scope returned empty prompt content.");
-    const reader = response.body.getReader();
-    const parts: Uint8Array[] = [];
-    let size = 0;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > limit) throw new Error("Scope returned oversized prompt content.");
-        parts.push(value);
-      }
-    } finally {
-      await reader.cancel().catch(() => {});
-    }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const part of parts) {
-      bytes.set(part, offset);
-      offset += part.byteLength;
-    }
-    return bytes;
-  }
-
-  async librarian(input: LibrarianCommand): Promise<LibrarianReply> {
-    const body = JSON.stringify(decode(LibrarianCommand, input));
-    if (new TextEncoder().encode(body).byteLength > 2 * 1024 * 1024)
-      throw new Error("Librarian command exceeds 2 MiB.");
-    const reply = await readRemoteJson(
-      await this.request("/v1/librarian", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-      }),
-      16 * 1024 * 1024,
-    );
-    // A newer desktop can add views and fields; strict decoding would make this CLI unusable.
-    Schema.decodeUnknownSync(LibrarianReplyEnvelope)(reply);
-    return reply as LibrarianReply;
-  }
-
   async pullRequests(input: PullRequestsCommand): Promise<PullRequestsReply> {
     const body = JSON.stringify(decode(PullRequestsCommand, input));
     if (new TextEncoder().encode(body).byteLength > MAX_PULL_REQUESTS_REQUEST_BYTES)
@@ -394,78 +302,6 @@ export class ScopeClient {
         MAX_APPS_REPLY_BYTES,
       ),
     );
-  }
-
-  async submitVoice(input: VoiceRequest): Promise<VoiceReceipt> {
-    const body = JSON.stringify(decode(VoiceRequest, input));
-    if (new TextEncoder().encode(body).byteLength > MAX_VOICE_REQUEST_BYTES)
-      throw new Error("Speech request exceeds 128 KiB.");
-    return decode(
-      VoiceReceipt,
-      await readRemoteJson(
-        await this.request("/v1/voice", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body,
-        }),
-      ),
-    );
-  }
-
-  async voiceStatus(requestId: string): Promise<VoiceReceipt> {
-    return decode(
-      VoiceReceipt,
-      await readRemoteJson(await this.request(`/v1/voice/${decode(VoiceRequestId, requestId)}`)),
-    );
-  }
-
-  async refreshVoiceBilling(requestId: string): Promise<VoiceReceipt> {
-    return decode(
-      VoiceReceipt,
-      await readRemoteJson(
-        await this.request(`/v1/voice/${decode(VoiceRequestId, requestId)}/billing`, {
-          method: "POST",
-        }),
-      ),
-    );
-  }
-
-  async cancelVoice(requestId: string): Promise<VoiceReceipt> {
-    return decode(
-      VoiceReceipt,
-      await readRemoteJson(
-        await this.request(`/v1/voice/${decode(VoiceRequestId, requestId)}`, { method: "DELETE" }),
-      ),
-    );
-  }
-
-  async voiceResult(requestId: string): Promise<Uint8Array> {
-    const response = await this.request(`/v1/voice/${decode(VoiceRequestId, requestId)}/result`);
-    if (response.headers.get("content-type") !== "audio/wav")
-      throw new Error("Scope returned an unexpected speech media type.");
-    const reader = response.body?.getReader();
-    if (!reader) throw new Error("Scope returned no audio.");
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      while (true) {
-        const next = await reader.read();
-        if (next.done) break;
-        size += next.value.byteLength;
-        if (size > MAX_VOICE_AUDIO_BYTES) throw new Error("Speech result exceeds 16 MiB.");
-        chunks.push(next.value);
-      }
-    } finally {
-      await reader.cancel().catch(() => {});
-      reader.releaseLock();
-    }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return bytes;
   }
 
   async named(name: string): Promise<Artifact> {
@@ -550,31 +386,6 @@ export class ScopeClient {
     );
   }
 
-  async memory(): Promise<MemoryStatus> {
-    return decode(
-      MemoryStatus,
-      await readRemoteJson(await this.request("/v1/memory"), MAX_MEMORY_STATUS_BYTES),
-    );
-  }
-  async connectMemory(repository: string): Promise<MemoryStatus> {
-    return decode(
-      MemoryStatus,
-      await readRemoteJson(
-        await this.request("/v1/memory/connection", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(decode(MemoryConnectRequest, { repository })),
-        }),
-        MAX_MEMORY_STATUS_BYTES,
-      ),
-    );
-  }
-  async hubMemory(): Promise<MemoryMachineStatus> {
-    return decode(
-      MemoryMachineStatus,
-      await readRemoteJson(await this.request("/v1/hub/memory"), MAX_MEMORY_STATUS_BYTES),
-    );
-  }
   async hubQueue(): Promise<HubQueue> {
     return decode(HubQueue, await readRemoteJson(await this.request("/v1/hub/queue"), 128 * 1024));
   }

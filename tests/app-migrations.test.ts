@@ -373,7 +373,7 @@ test(
   "real Electron: api: 1 fixture compatibility and unsupported old api read-only safe state",
   { timeout: 90_000 },
   async () => {
-    const fixture = await desktopFixture({ hideInitialPrompts: true });
+    const fixture = await desktopFixture();
     let application: ElectronApplication | undefined;
     try {
       application = await fixture.launch();
@@ -522,7 +522,6 @@ test(
   { timeout: 120_000 },
   async () => {
     const fixture = await desktopFixture({
-      hideInitialPrompts: true,
       env: {
         SCOPE_TEST_MIGRATION_TIMEOUT_MS: "5000",
       },
@@ -977,7 +976,7 @@ test(
   "real Electron: AI-assisted staging copy migration routes agent vfs_* tools to copy, shows diff, and supports Discard and Apply",
   { timeout: 120_000 },
   async () => {
-    const fixture = await desktopFixture({ hideInitialPrompts: true });
+    const fixture = await desktopFixture();
     let application: ElectronApplication | undefined;
     try {
       application = await fixture.launch();
@@ -1683,7 +1682,6 @@ test(
   { timeout: 90_000 },
   async () => {
     const fixture = await desktopFixture({
-      hideInitialPrompts: true,
       env: { SCOPE_TEST_MIGRATION_TIMEOUT_MS: "3500" },
     });
     let application: ElectronApplication | undefined;

@@ -12,7 +12,6 @@ export type Options = {
   runDir: string;
   durationMs: number;
   smoke: boolean;
-  okfBinary?: string;
   injectFailure: boolean;
 };
 function options(): Options {
@@ -24,10 +23,10 @@ function options(): Options {
       throw new Error(`Missing ${key} value`);
     return args[index + 1];
   };
-  const known = new Set(["--run-dir", "--duration", "--okf-binary", "--smoke", "--inject-failure"]);
+  const known = new Set(["--run-dir", "--duration", "--smoke", "--inject-failure"]);
   for (let i = 0; i < args.length; i++) {
     if (!known.has(args[i])) throw new Error(`Unknown argument ${args[i]}`);
-    if (["--run-dir", "--duration", "--okf-binary"].includes(args[i])) i++;
+    if (["--run-dir", "--duration"].includes(args[i])) i++;
   }
   const runDir = value("--run-dir");
   if (!runDir || !isAbsolute(runDir)) throw new Error("--run-dir must be a new absolute directory");
@@ -38,10 +37,7 @@ function options(): Options {
   const durationMs = Number(match[1]) * { s: 1000, m: 60_000, h: 3_600_000 }[match[2]]!;
   if (durationMs < 10_000 || durationMs > 24 * 3_600_000)
     throw new Error("Duration must be between 10s and 24h");
-  const okfBinary = value("--okf-binary");
-  if (okfBinary && (!isAbsolute(okfBinary) || !existsSync(okfBinary)))
-    throw new Error("--okf-binary must name an existing absolute executable");
-  return { runDir, durationMs, smoke, okfBinary, injectFailure: args.includes("--inject-failure") };
+  return { runDir, durationMs, smoke, injectFailure: args.includes("--inject-failure") };
 }
 export async function directoryBytes(root: string): Promise<number> {
   let bytes = 0;
@@ -61,7 +57,7 @@ export async function directoryBytes(root: string): Promise<number> {
 async function controller() {
   if (process.argv.includes("--help")) {
     console.log(
-      "vp exec node tools/performance.ts --run-dir /absolute/new/directory [--duration 8h] [--smoke] [--okf-binary /absolute/irudd-okf] [--inject-failure]",
+      "vp exec node tools/performance.ts --run-dir /absolute/new/directory [--duration 8h] [--smoke] [--inject-failure]",
     );
     return;
   }
@@ -124,8 +120,6 @@ export async function runPerformance(
       generatedBytes: 2 * 1024 ** 3,
       logBytes: 2 * 1024 ** 3,
       openTabs: 200,
-      prompts: 1000,
-      memories: 1000,
       minFreeDiskBytes: 8 * 1024 ** 3,
       minAvailableRamBytes: 512 * 1024 ** 2,
       operationMs: 30_000,

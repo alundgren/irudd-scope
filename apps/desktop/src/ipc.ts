@@ -1,4 +1,4 @@
-import { clipboard, dialog, ipcMain, type BrowserWindow } from "electron";
+import { dialog, ipcMain, type BrowserWindow } from "electron";
 import { writeFile } from "node:fs/promises";
 import { Schema } from "effect";
 import { ArtifactId, Revision, decode } from "@irudd-scope/protocol";
@@ -15,8 +15,6 @@ import { TabEventEnvelope } from "./plugins/events.ts";
 import type { AgentTools } from "./agent-tools.ts";
 import type { AppUpdates } from "./updates.ts";
 import type { Remotes } from "./remotes.ts";
-import type { MemoryService } from "./memory.ts";
-import type { LibrarianService } from "./librarian.ts";
 import type { HarnessesService } from "./harnesses.ts";
 import { RemoteId } from "@irudd-scope/protocol/remote";
 import { openKeychainAccess } from "./signing.ts";
@@ -32,8 +30,6 @@ export function registerDesktopIpc({
   updates,
   agentTools,
   remotes,
-  memory,
-  librarian,
   harnesses,
   hideTestWindow = false,
   onRestartToUpdate,
@@ -48,8 +44,6 @@ export function registerDesktopIpc({
   updates: AppUpdates;
   agentTools: AgentTools;
   remotes: Remotes;
-  memory: MemoryService;
-  librarian: LibrarianService;
   harnesses: HarnessesService;
   hideTestWindow?: boolean;
   onRestartToUpdate: () => Promise<void>;
@@ -79,17 +73,34 @@ export function registerDesktopIpc({
   handle("scope:set-sketchpad-menu", (input) =>
     setSketchpadMenu(decode(SketchpadMenuState, input)),
   );
+  // macOS ignores setFullScreen calls while a fullscreen transition is in flight, so reconcile on completion.
+  let desiredFullscreen: boolean | null = null;
   handle("scope:set-fullscreen", (input) => {
-    const fullscreen = decode(Schema.Boolean, input);
+    const enabled = decode(Schema.Boolean, input);
     // setFullScreen() on a hidden macOS window forces it visible into a Space.
     if (hideTestWindow) {
-      if (!window.isDestroyed()) window.webContents.send("scope:fullscreen-changed", fullscreen);
+      if (!window.isDestroyed()) window.webContents.send("scope:fullscreen-changed", enabled);
       return;
     }
-    window.setFullScreen(fullscreen);
+    desiredFullscreen = enabled;
+    if (window.isFullScreen() !== enabled) window.setFullScreen(enabled);
   });
-  const enteredFullscreen = () => window.webContents.send("scope:fullscreen-changed", true);
-  const leftFullscreen = () => window.webContents.send("scope:fullscreen-changed", false);
+  const enteredFullscreen = () => {
+    if (desiredFullscreen === false) {
+      window.setFullScreen(false);
+      return;
+    }
+    desiredFullscreen = null;
+    window.webContents.send("scope:fullscreen-changed", true);
+  };
+  const leftFullscreen = () => {
+    if (desiredFullscreen === true) {
+      window.setFullScreen(true);
+      return;
+    }
+    desiredFullscreen = null;
+    window.webContents.send("scope:fullscreen-changed", false);
+  };
   window.on("enter-full-screen", enteredFullscreen);
   window.on("leave-full-screen", leftFullscreen);
   const stopFullscreenShortcut = leaveFullscreenOnShortcut(window, window.webContents);
@@ -99,18 +110,11 @@ export function registerDesktopIpc({
     handle,
     store,
     client,
-    memory,
     harnesses,
     lifecycle,
     remotes,
     artifacts: lifecycle.artifacts,
     workspace: () => lifecycle.workspace(),
-  });
-  const stopPromptEvents = library.onPromptsChanged((event) => {
-    if (!window.isDestroyed()) window.webContents.send("scope:prompts-changed", event);
-  });
-  const stopPromptReconnects = library.onPromptsReconnected(() => {
-    if (!window.isDestroyed()) window.webContents.send("scope:prompts-reconnected");
   });
   const stopRetroEvents = library.onRetroChanged((event) => {
     if (!window.isDestroyed()) window.webContents.send("scope:retro-changed", event);
@@ -140,25 +144,6 @@ export function registerDesktopIpc({
   });
   handle("scope:remove-remote", (input) => remotes.remove(decode(RemoteId, input)));
   handle("scope:retry-remote-update", (input) => remotes.retryUpdate(decode(RemoteId, input)));
-  handle("scope:memory", () => memory.read());
-  handle("scope:librarian-read", () => librarian.projected());
-  handle("scope:librarian-human", (input) => librarian.human(input));
-  handle("scope:choose-memory-folder", async () => {
-    const selected = await dialog.showOpenDialog(window, { properties: ["openDirectory"] });
-    if (!selected.canceled && selected.filePaths[0])
-      await librarian.command({ action: "local", root: selected.filePaths[0], initialize: false });
-    return memory.read();
-  });
-  handle("scope:set-memory-enabled", (input) => memory.setEnabled(decode(Schema.Boolean, input)));
-  handle("scope:set-memory-sync-enabled", (input) =>
-    memory.setSyncEnabled(decode(Schema.Boolean, input)),
-  );
-  handle("scope:retry-memory", () => memory.retry());
-  handle("scope:copy-memory-request", (input) =>
-    clipboard.writeText(
-      memory.agentRequest(decode(Schema.Literals(["create", "conflicts"]), input)),
-    ),
-  );
   handle("scope:updates", () => updates.snapshot());
   handle("scope:check-for-updates", () => {
     if (agentTools.isBusy()) throw new Error("Wait for the agent tools installation to finish.");
@@ -267,8 +252,6 @@ export function registerDesktopIpc({
     watchFolder: plugins.watchFolder,
     appsCommand: plugins.appsCommand,
     dispose: () => {
-      stopPromptEvents();
-      stopPromptReconnects();
       stopRetroEvents();
       stopRetroReconnects();
       stopPullRequestsEvents();

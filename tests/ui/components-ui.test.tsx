@@ -277,7 +277,7 @@ function WorkbenchShowcase({ onDeleted }: { onDeleted: () => void }) {
         <CommandEmpty>No matching commands.</CommandEmpty>
         <CommandList>
           <CommandItem value="open-settings">Open settings</CommandItem>
-          <CommandItem value="open-prompts">Open prompts</CommandItem>
+          <CommandItem value="open-sketchpad">Open sketchpad</CommandItem>
         </CommandList>
       </Command>
 
@@ -407,9 +407,9 @@ describe("Workshop Bench @ui-sdk/react shared controls", () => {
     expect(document.activeElement).toBe(menuTrigger);
 
     // Command
-    await user.type(screen.getByRole("combobox", { name: "Search commands" }), "prompts");
-    await user.click(screen.getByRole("option", { name: "Open prompts" }));
-    expect(JSON.parse(screen.getByTestId("state").textContent!).lastCommand).toBe("open-prompts");
+    await user.type(screen.getByRole("combobox", { name: "Search commands" }), "sketchpad");
+    await user.click(screen.getByRole("option", { name: "Open sketchpad" }));
+    expect(JSON.parse(screen.getByTestId("state").textContent!).lastCommand).toBe("open-sketchpad");
 
     // Resizable & Progress
     expect(screen.getByRole("separator", { name: "Resize files pane" })).toBeTruthy();

@@ -162,7 +162,7 @@ export async function seedSyntheticArtifacts(client: ScopeClient, folderDir: str
 export async function closeOverlays(page: Page) {
   for (let i = 0; i < 4; i++) {
     const visible = await page
-      .locator("[role='dialog'], .tab-overflow-popup, .fm-popover, .fm-menu, .prompt-menu")
+      .locator("[role='dialog'], .tab-overflow-popup, .fm-popover, .fm-menu")
       .first()
       .isVisible()
       .catch(() => false);
@@ -278,12 +278,6 @@ export function scopeStates(): Record<string, StateStep> {
         state: "visible",
       });
     },
-    prompts: async ({ page }) => {
-      await closeOverlays(page);
-      await page.getByRole("button", { name: "Search and controls" }).click();
-      await clickSearchAction(page, "Prompts");
-      await page.locator(".prompts-view").waitFor({ state: "visible" });
-    },
     harnesses: async ({ page }) => {
       await closeOverlays(page);
       await page.getByRole("button", { name: "Search and controls" }).click();
@@ -396,7 +390,6 @@ export async function launchIsolatedScope(
     SCOPE_DATA_DIR: join(settingsDir, "artifacts"),
     SCOPE_PORT: "0",
     SCOPE_SESSION_CREDENTIALS: "1",
-    SCOPE_MEMORY_DIR: join(dataDir, "memory"),
     SCOPE_TEST_SCRIPTED_CHAT: "1",
     SCOPE_TEST_HIDE_WINDOW: (options?.hidden ?? process.platform === "darwin") ? "1" : "0",
   });

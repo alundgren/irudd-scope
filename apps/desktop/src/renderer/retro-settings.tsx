@@ -15,8 +15,6 @@ import { Working } from "./components/ui/working.tsx";
 import { SettingsSection } from "./settings-section.tsx";
 import { RetroHistory } from "./retro-history.tsx";
 import { retroError } from "./retro-error.ts";
-import { isPersonalMemoryDestination } from "../memory-contract.ts";
-import { useMemory } from "./memory-state.ts";
 
 const REPOSITORY_CHOICE_ITEMS = [
   { value: "include", label: "Include" },
@@ -33,8 +31,6 @@ const destinationLabel = {
   okf: "irudd-okf",
 };
 export function RetroSettings({ query }: { query: string }) {
-  const { status: memoryStatus } = useMemory();
-  const okfEnabled = memoryStatus?.configuration.enabled ?? false;
   const [configuration, setConfiguration] = useState<RetroConfiguration>();
   const [dirty, setDirty] = useState(false);
   const [notice, setNotice] = useState("");
@@ -59,49 +55,6 @@ export function RetroSettings({ query }: { query: string }) {
   useEffect(() => {
     void load();
   }, []);
-  useEffect(() => {
-    let request = 0;
-    let active = true;
-    const unsubscribe = window.scope.onMemoryChange(() => {
-      const id = ++request;
-      void window.scope
-        .retroConfiguration()
-        .then((next) => {
-          if (!active || id !== request) return;
-          setConfiguration((current) =>
-            current
-              ? {
-                  ...current,
-                  memory: {
-                    ...current.memory,
-                    destinations: [
-                      ...current.memory.destinations.filter(
-                        (destination) =>
-                          !isPersonalMemoryDestination(destination) &&
-                          (dirty || destination.type !== "okf"),
-                      ),
-                      ...next.memory.destinations.filter(
-                        (destination) =>
-                          destination.type === "okf" &&
-                          (!dirty || isPersonalMemoryDestination(destination)) &&
-                          current.sources.some((source) => source.id === destination.sourceId),
-                      ),
-                    ],
-                  },
-                }
-              : next,
-          );
-        })
-        .catch((failure: unknown) => {
-          if (active && id === request)
-            setError(retroError(failure, "Could not refresh retrospective memory destinations."));
-        });
-    });
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [dirty]);
   useEffect(
     () =>
       window.scope.onRemotesChange((remotes) => {
@@ -328,55 +281,44 @@ export function RetroSettings({ query }: { query: string }) {
               <p className="secondary">
                 Ask your agent to verify an instructions file or Claude memory directory before
                 adding a permitted destination. Codex instructions are editable; its generated
-                native memory uses the runtime's own controls. Turn on Memory sync to use a synced
-                irudd-okf personal bundle.
+                native memory uses the runtime's own controls.
               </p>
-              {configuration.memory.destinations
-                .filter(
-                  (destination) =>
-                    destination.type !== "okf" || (okfEnabled && destination.available),
-                )
-                .map((destination) => (
-                  <div className="retro-memory-destination" key={destination.id}>
-                    <div>
-                      <strong>{destinationLabel[destination.type]}</strong>
-                      <p>
-                        {destination.scope === "operator" ? "Personal" : "Project"} ·{" "}
-                        {configuration.sources.find((source) => source.id === destination.sourceId)
-                          ?.name ?? destination.sourceId}
-                      </p>
-                      <p className="secondary">{destination.path}</p>
-                      {!destination.available && (
-                        <p role="status">Unavailable. Ask the agent to check this destination.</p>
-                      )}
-                    </div>
-                    {!isPersonalMemoryDestination(destination) && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        disabled={busy}
-                        data-agent-confirm={`Removes memory destination ${destination.path} from retrospective settings`}
-                        onClick={() =>
-                          change({
-                            ...configuration,
-                            memory: {
-                              ...configuration.memory,
-                              destinations: configuration.memory.destinations.filter(
-                                (entry) => entry.id !== destination.id,
-                              ),
-                            },
-                          })
-                        }
-                      >
-                        Remove destination
-                      </Button>
+              {configuration.memory.destinations.map((destination) => (
+                <div className="retro-memory-destination" key={destination.id}>
+                  <div>
+                    <strong>{destinationLabel[destination.type]}</strong>
+                    <p>
+                      {destination.scope === "operator" ? "Personal" : "Project"} ·{" "}
+                      {configuration.sources.find((source) => source.id === destination.sourceId)
+                        ?.name ?? destination.sourceId}
+                    </p>
+                    <p className="secondary">{destination.path}</p>
+                    {!destination.available && (
+                      <p role="status">Unavailable. Ask the agent to check this destination.</p>
                     )}
                   </div>
-                ))}
-              {configuration.memory.destinations.filter(
-                (destination) =>
-                  destination.type !== "okf" || (okfEnabled && destination.available),
-              ).length === 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={busy}
+                    data-agent-confirm={`Removes memory destination ${destination.path} from retrospective settings`}
+                    onClick={() =>
+                      change({
+                        ...configuration,
+                        memory: {
+                          ...configuration.memory,
+                          destinations: configuration.memory.destinations.filter(
+                            (entry) => entry.id !== destination.id,
+                          ),
+                        },
+                      })
+                    }
+                  >
+                    Remove destination
+                  </Button>
+                </div>
+              ))}
+              {configuration.memory.destinations.length === 0 && (
                 <p className="secondary">
                   No permitted destinations. The agent can still propose general corrections.
                 </p>

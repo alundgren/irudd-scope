@@ -13,19 +13,6 @@ const settingsSections = [
       "retro sources machines locations remotes codex claude SSH sessions runtime roots directories include exclude memory instructions rules agent history",
   },
   {
-    id: "memory",
-    title: "Memory",
-    description: "Sync a personal irudd-okf memory repository",
-    terms:
-      "okf irudd-okf memory personal knowledge github repository sync conflicts bundle remotes",
-  },
-  {
-    id: "voice",
-    title: "Voice generation",
-    description: "Let coding agents generate narration audio",
-    terms: "speech tts text audio gemini aoede leda kore conversational podcast openrouter",
-  },
-  {
     id: "app-models",
     title: "App AI models",
     description: "Let apps run OpenRouter models with role defaults and daily spend cap",
@@ -42,7 +29,7 @@ const settingsSections = [
     id: "credentials",
     title: "OpenRouter",
     description: "Save, replace, or remove the shared API key",
-    terms: "provider credentials key keychain windows dpapi gemini voice speech tts ai models app",
+    terms: "provider credentials key keychain windows dpapi ai models app",
   },
   {
     id: "remotes",

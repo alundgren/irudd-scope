@@ -255,9 +255,6 @@ catalogs:
     electron:
       specifier: 45.6.1
       version: 45.6.1
-    fflate:
-      specifier: 0.8.3
-      version: 0.8.3
     ignore:
       specifier: 7.0.17
       version: 7.0.17
@@ -318,9 +315,6 @@ importers:
       '@electron/packager':
         specifier: 'catalog:'
         version: 20.3.1
-      '@irudd-scope/memory-sync':
-        specifier: workspace:*
-        version: link:packages/memory-sync
       '@irudd-scope/protocol':
         specifier: workspace:*
         version: link:packages/protocol
@@ -357,9 +351,6 @@ importers:
       cross-spawn:
         specifier: 'catalog:'
         version: 8.0.0
-      fflate:
-        specifier: 'catalog:'
-        version: 0.8.3
       jsdom:
         specifier: 'catalog:'
         version: 31.0.1
@@ -399,9 +390,6 @@ importers:
       '@irudd-scope/harnesses':
         specifier: workspace:*
         version: link:../../packages/harnesses
-      '@irudd-scope/memory-sync':
-        specifier: workspace:*
-        version: link:../../packages/memory-sync
       '@irudd-scope/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -438,9 +426,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.0
-      fflate:
-        specifier: 'catalog:'
-        version: 0.8.3
       image-size:
         specifier: 'catalog:'
         version: 2.3.0
@@ -493,9 +478,6 @@ importers:
       '@irudd-scope/folder':
         specifier: workspace:*
         version: link:../../packages/folder
-      '@irudd-scope/memory-sync':
-        specifier: workspace:*
-        version: link:../../packages/memory-sync
       '@irudd-scope/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -535,15 +517,6 @@ importers:
       smol-toml:
         specifier: 'catalog:'
         version: 1.9.1
-
-  packages/memory-sync:
-    dependencies:
-      '@irudd-scope/protocol':
-        specifier: workspace:*
-        version: link:../protocol
-      cross-spawn:
-        specifier: 'catalog:'
-        version: 8.0.0
 
   packages/protocol:
     dependencies:

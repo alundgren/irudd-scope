@@ -1,5 +1,3 @@
-import type { PromptEvent } from "@irudd-scope/protocol";
-import type { PromptReply, PromptImage } from "@irudd-scope/protocol/prompts";
 import type {
   CreateAppRequest,
   FolderDropChoice,
@@ -17,9 +15,6 @@ import type {
   HarnessJsonRequest,
   HarnessesState,
   PromotePrototypeRequest,
-  PromptDesktopCommand,
-  PromptDraft,
-  PromptResult,
   PullRequestsCancelReads,
   PullRequestsDetailUpdate,
   PullRequestsExternalLink,
@@ -70,10 +65,8 @@ import type {
 } from "./canvas-records/contract.ts";
 import type { AgentToolStatus, SigningCertificate, UpdateStatus } from "./installation-contract.ts";
 import type { RemoteStatus } from "./remote-contract.ts";
-import type { MemoryStatus } from "@irudd-scope/protocol/memory";
 import type { HarnessFileReply, HarnessFileRequest } from "@irudd-scope/protocol/harnesses";
 import type { SessionsReply } from "@irudd-scope/sessions/contract";
-import type { LibrarianView, LibrarianHumanCommand } from "@irudd-scope/protocol/librarian";
 import type { SketchpadMenuAction, SketchpadMenuState } from "./menu-contract.ts";
 
 export type ArtifactLibrarySnapshot = {
@@ -158,17 +151,6 @@ export type ScopeBridge = {
   /** Shows the native menu for a file or folder in a Folder tab. */
   showFolderFileMenu: (input: { tabId: string; path: string; directory: boolean }) => Promise<void>;
   onFolderTransfer: (listener: (transfer: FolderTransfer) => void) => () => void;
-  promptCommand: (input: PromptDesktopCommand) => Promise<PromptResult<PromptReply>>;
-  promptImage: (input: {
-    itemId: string;
-    imageId: string;
-  }) => Promise<{ image: PromptImage; bytes: Uint8Array }>;
-  loadPromptDraft: (tabId: string) => Promise<PromptDraft | null>;
-  savePromptDraft: (tabId: string, draft: PromptDraft | null) => Promise<void>;
-  copyPrompt: (text: string) => Promise<void>;
-  exportPromptLibrary: () => Promise<boolean>;
-  onPromptsChanged: (listener: (event: PromptEvent) => void) => () => void;
-  onPromptsReconnected: (listener: () => void) => () => void;
   onRetroFinishFlush: (
     listener: (request: { tabId: string; requestId: string }) => Promise<void>,
   ) => () => void;
@@ -218,11 +200,6 @@ export type ScopeBridge = {
   setFullscreen: (enabled: boolean) => Promise<void>;
   onFullscreenChange: (listener: (enabled: boolean) => void) => () => void;
   remotes: () => Promise<RemoteStatus[]>;
-  copyMemoryDraft: (raw: string) => Promise<void>;
-  openMemoryLink: (url: string) => Promise<void>;
-  librarianRead: () => Promise<LibrarianView>;
-  librarianHuman: (command: LibrarianHumanCommand) => Promise<LibrarianView>;
-  onLibrarianChange: (listener: (state: LibrarianView) => void) => () => void;
   /** Answers at once; a scan still running is reported as `scanning`. */
   harnesses: () => Promise<HarnessesState>;
   /** Starts a scan of this computer; progress and failure arrive through onHarnessesChange. */
@@ -237,13 +214,6 @@ export type ScopeBridge = {
   onHarnessesChange: (listener: (state: HarnessesState) => void) => () => void;
   /** Reads this computer's T3 Code threads and harness logs; nothing is stored. */
   readSessions: (request: SessionsReadRequest) => Promise<SessionsReply>;
-  memory: () => Promise<MemoryStatus>;
-  setMemorySyncEnabled: (enabled: boolean) => Promise<MemoryStatus>;
-  chooseMemoryFolder: () => Promise<MemoryStatus>;
-  setMemoryEnabled: (enabled: boolean) => Promise<MemoryStatus>;
-  retryMemory: () => Promise<MemoryStatus>;
-  copyMemoryRequest: (kind: "create" | "conflicts") => Promise<void>;
-  onMemoryChange: (listener: (status: MemoryStatus) => void) => () => void;
   pairRemote: (url: string) => Promise<void>;
   setRemoteEnabled: (id: string, enabled: boolean) => Promise<void>;
   removeRemote: (id: string) => Promise<void>;

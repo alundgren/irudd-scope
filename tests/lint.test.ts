@@ -246,8 +246,6 @@ test("rejects inward plugin imports from non-plugin desktop areas while allowing
       'import { canvasTabState } from "../plugins/canvas/contract.ts";\nexport const x = canvasTabState;\n',
     "apps/desktop/src/prototype/bad.ts":
       'import { appTabState } from "../plugins/app/contract.ts";\nexport const x = appTabState;\n',
-    "apps/desktop/src/voice/bad.ts":
-      'import { appTabState } from "../plugins/app/contract.ts";\nexport const x = appTabState;\n',
     "apps/desktop/src/plugins/canvas/cards/nested-bad-cross.ts":
       'import { appTabState } from "../../app/contract.ts";\nexport const x = appTabState;\n',
     "apps/desktop/src/plugins/canvas/cards/nested-bad-registry.ts":
@@ -275,7 +273,6 @@ test("rejects inward plugin imports from non-plugin desktop areas while allowing
       "apps/desktop/src/card-chat/bad-registry.ts",
       "apps/desktop/src/canvas-records/bad.ts",
       "apps/desktop/src/prototype/bad.ts",
-      "apps/desktop/src/voice/bad.ts",
       "apps/desktop/src/plugins/canvas/cards/nested-bad-cross.ts",
       "apps/desktop/src/plugins/canvas/cards/nested-bad-registry.ts",
     ];

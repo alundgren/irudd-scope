@@ -141,7 +141,6 @@ test("a Mac pairs once and receives live and buffered CLI publications over conn
 test("pairing credentials stay out of SQLite and removal revokes access without removing the provider key", async () => {
   const f = await fixture();
   await f.store.saveSettings({
-    voiceGenerationEnabled: true,
     apiKey: "synthetic-provider-secret",
   });
   await f.remotes.pair(f.state.pairUrl());

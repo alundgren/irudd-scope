@@ -1035,7 +1035,7 @@ test(
   "app VFS capability: grant enforcement, persistence across reload/restart, watch, toBlobUrl, preview isolation, agent vfs_* tools, and Trashcan cascade",
   { timeout: 120_000 },
   async () => {
-    const fixture = await desktopFixture({ hideInitialPrompts: true });
+    const fixture = await desktopFixture();
     let application: ElectronApplication | null = null;
     let tabId = "";
     try {

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AppWindow,
-  BookOpen,
   PencilLine,
   Download,
   Maximize2,
@@ -33,7 +32,6 @@ import { SettingsViewPanel } from "../renderer/settings-view.tsx";
 import { hasPrimaryModifier, primaryShortcut } from "../renderer/shortcuts.ts";
 import { SettingsDialog } from "../renderer/settings-dialog.tsx";
 import { UpdateNotice } from "../renderer/installation-settings.tsx";
-import { MemoryNotice } from "../renderer/memory-settings.tsx";
 import type { Artifact } from "@irudd-scope/protocol";
 import { SettingsContext } from "../renderer/settings-context.tsx";
 import type { SettingsView } from "../settings.ts";
@@ -59,8 +57,6 @@ import {
   canvasTabState,
   harnessesTabState,
   isAlwaysPermanentTab,
-  memoryTabState,
-  promptsTabState,
   sessionsTabState,
   sketchpadTabState,
 } from "../plugins/registry.ts";
@@ -99,7 +95,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   useEffect(
     () =>
       window.scope.onFullscreenChange((value) => {
-        setOverflow(false);
+        if (value) setOverflow(false);
         setFocus(value);
         if (!value) setFullscreenMode("edit");
       }),
@@ -325,7 +321,6 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
     )
       setSettings(false);
   }
-  const openMemoryTab = () => openBuiltinTab("memory", "Librarian", memoryTabState());
   function open(id: string) {
     const artifact = artifacts.get(id);
     if (!artifact) return;
@@ -579,7 +574,6 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
         </div>
       )}
       {!focus && <UpdateNotice />}
-      {!focus && <MemoryNotice />}
       <div className="workspace-content">
         {paneTabs.map((tab) => {
           const { id } = tab;
@@ -644,22 +638,8 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
         artifacts={activeArtifacts}
         onOpenArtifact={open}
         onOpenSettings={openSettings}
-        finalFocus={settings || details ? false : returnFocus}
+        finalFocus={settings || details || overflow ? false : returnFocus}
         actions={[
-          {
-            id: "personal-memory",
-            title: "Librarian",
-            keywords: "wiki notes knowledge graph search edit",
-            icon: BookOpen,
-            onSelect: () => void openMemoryTab(),
-          },
-          {
-            id: "prompts",
-            title: "Prompts",
-            keywords: "prompt text image library fragments",
-            icon: PencilLine,
-            onSelect: () => void openBuiltinTab("prompts", "Prompts", promptsTabState()),
-          },
           {
             id: "new-canvas",
             title: "New canvas",
@@ -797,7 +777,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
         }
       />
       <Dialog open={settings} onOpenChange={setSettings}>
-        <SettingsDialog finalFocus={search ? false : returnFocus}>
+        <SettingsDialog finalFocus={search || details || overflow ? false : returnFocus}>
           <SettingsViewPanel
             key={settingsQuery}
             initialQuery={settingsQuery}
@@ -806,7 +786,7 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
         </SettingsDialog>
       </Dialog>
       <Dialog open={details} onOpenChange={setDetails}>
-        <DialogContent finalFocus={search ? false : returnFocus}>
+        <DialogContent finalFocus={search || settings || overflow ? false : returnFocus}>
           <DialogHeader>
             <DialogTitle>{activeArtifact?.title ?? "Artifact"}</DialogTitle>
           </DialogHeader>
@@ -842,7 +822,6 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
     <SettingsContext.Provider value={{ settings: preferences, openSettings }}>
       <WorkspaceNavigationContext.Provider
         value={{
-          openMemoryTab,
           openSavedTab: async (id) => {
             const saved = retention.tabs.find((entry) => entry.tab.id === id);
             if (!saved) throw new Error("This saved report is no longer available.");

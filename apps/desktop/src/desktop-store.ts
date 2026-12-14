@@ -37,21 +37,12 @@ import {
 import { Remote, Remotes } from "./remote-contract.ts";
 import { RemoteToken } from "@irudd-scope/protocol/remote";
 import { machineRetroConfiguration } from "./retro-configuration.ts";
-import type { MemoryConfiguration } from "@irudd-scope/protocol/memory";
-import { LibrarianView, type LibrarianReply } from "@irudd-scope/protocol/librarian";
-import {
-  MemoryPreferences,
-  emptyMemoryPreferences,
-  withMemoryDestinations,
-  withoutMemoryDestinations,
-} from "./memory-contract.ts";
 
 // Older Scope builds require these provider fields in the saved settings document.
 const SAVED_PROVIDER = "openrouter";
 const SAVED_MODEL = "google/gemini-3.8-flash";
 const SavedSettings = Schema.Struct({
   version: Schema.Literal(2),
-  voiceGenerationEnabled: Schema.optionalKey(Schema.Boolean),
   provider: Schema.Literal(SAVED_PROVIDER),
   model: Schema.Literal(SAVED_MODEL),
 });
@@ -103,6 +94,8 @@ const LegacySettings = Schema.Struct({
   apiKey: Schema.optionalKey(Schema.String),
   // Removed diagram generation switch; read so older documents still load, then dropped.
   diagramGenerationEnabled: Schema.optionalKey(Schema.Boolean),
+  // Removed voice generation switch; read so older documents still load, then dropped.
+  voiceGenerationEnabled: Schema.optionalKey(Schema.Boolean),
   // Removed content color scheme choice; read so older documents still load, then dropped.
   appearance: Schema.optionalKey(Schema.Literals(["system", "light", "dark"])),
 });
@@ -242,7 +235,6 @@ export class DesktopStore {
           version: 2,
           provider: saved.provider,
           model: saved.model,
-          voiceGenerationEnabled: saved.voiceGenerationEnabled ?? false,
         };
       }
       const document = JSON.stringify(this.saved);
@@ -268,15 +260,7 @@ export class DesktopStore {
                 yield* sql`UPDATE preferences SET document = ${JSON.stringify({ ...imported, version: 2, closed })} WHERE name = 'workspace'`;
               }
             }
-            yield* sql`CREATE TABLE IF NOT EXISTS voice_requests (
-              request_id TEXT PRIMARY KEY,
-              payload_hash TEXT NOT NULL,
-              expires_at INTEGER NOT NULL,
-              receipt TEXT NOT NULL CHECK (json_valid(receipt)),
-              audio BLOB
-            ) STRICT`;
             yield* sql`CREATE TABLE IF NOT EXISTS retro_configuration_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
-            yield* sql`CREATE TABLE IF NOT EXISTS librarian_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
             yield* sql`CREATE TABLE IF NOT EXISTS app_ai_spend (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
               day_utc TEXT NOT NULL,
@@ -301,7 +285,9 @@ export class DesktopStore {
             yield* sql`DROP TABLE IF EXISTS guest_catalogs`;
             yield* sql`DROP TABLE IF EXISTS guest_recovery`;
             yield* sql`DROP TABLE IF EXISTS guest_folder_routes`;
-            yield* sql`DELETE FROM preferences WHERE name IN ('guest-device', 'guest-peers', 'guest-settings', 'guest-catalog-version')`;
+            yield* sql`DROP TABLE IF EXISTS voice_requests`;
+            yield* sql`DROP TABLE IF EXISTS librarian_receipts`;
+            yield* sql`DELETE FROM preferences WHERE name IN ('guest-device', 'guest-peers', 'guest-settings', 'guest-catalog-version', 'memory', 'librarian', 'librarian-memory-recovery')`;
             yield* sql`PRAGMA user_version = 8`;
           }),
         ),
@@ -331,22 +317,13 @@ export class DesktopStore {
     const saved = row
       ? decode(RetroConfiguration, JSON.parse(row.document))
       : emptyRetroConfiguration();
-    return withMemoryDestinations(
-      machineRetroConfiguration(saved, await this.remotes()),
-      await this.memory(),
-    );
+    return machineRetroConfiguration(saved, await this.remotes());
   }
 
-  async saveRetroConfiguration(
+  saveRetroConfiguration(
     input: Extract<RetroCommand, { action: "configure" }>,
   ): Promise<RetroConfiguration> {
-    return withMemoryDestinations(await this.storeRetroConfiguration(input), await this.memory());
-  }
-
-  private storeRetroConfiguration(
-    input: Extract<RetroCommand, { action: "configure" }>,
-  ): Promise<RetroConfiguration> {
-    const requested = withoutMemoryDestinations(decode(RetroConfiguration, input.configuration));
+    const command = decode(RetroConfiguration, input.configuration);
     const sql = this.sql!;
     const payload = createHash("sha256").update(JSON.stringify(input)).digest("hex");
     const task = this.pending.then(() =>
@@ -370,31 +347,6 @@ export class DesktopStore {
             const prior = row
               ? decode(RetroConfiguration, JSON.parse(row.document))
               : emptyRetroConfiguration();
-            const [memoryRow] = yield* sql<{
-              document: string;
-            }>`SELECT document FROM preferences WHERE name = 'memory'`;
-            const memory = memoryRow
-              ? decode(MemoryPreferences, JSON.parse(memoryRow.document))
-              : emptyMemoryPreferences();
-            const command = memory.enabled
-              ? requested
-              : {
-                  ...requested,
-                  memory: {
-                    ...requested.memory,
-                    destinations: [
-                      ...requested.memory.destinations,
-                      ...withoutMemoryDestinations(prior).memory.destinations.filter(
-                        (destination) =>
-                          destination.type === "okf" &&
-                          requested.sources.some((source) => source.id === destination.sourceId) &&
-                          !requested.memory.destinations.some(
-                            (entry) => entry.id === destination.id,
-                          ),
-                      ),
-                    ],
-                  },
-                };
             if (
               prior.version !== input.expectedVersion ||
               command.version !== input.expectedVersion
@@ -492,14 +444,6 @@ export class DesktopStore {
     return task;
   }
 
-  async memory(): Promise<MemoryPreferences> {
-    await this.pending;
-    const [row] = await this.run(
-      this.sql!<{ document: string }>`SELECT document FROM preferences WHERE name = 'memory'`,
-    );
-    return row ? decode(MemoryPreferences, JSON.parse(row.document)) : emptyMemoryPreferences();
-  }
-
   /** Whether the unified canvas toolbar is stowed, shared across every board and card. */
   async canvasToolbar(): Promise<CanvasToolbarState | null> {
     await this.pending;
@@ -550,109 +494,6 @@ export class DesktopStore {
     });
   }
 
-  async librarian(): Promise<LibrarianView> {
-    await this.pending;
-    const [row] = await this.run(
-      this.sql!<{ document: string }>`SELECT document FROM preferences WHERE name = 'librarian'`,
-    );
-    return row
-      ? decode(LibrarianView, JSON.parse(row.document))
-      : {
-          version: 1,
-          uiRevision: 0,
-          view: "browse",
-          query: "",
-          directory: "",
-          offset: 0,
-          displayed: null,
-          history: [],
-          reminder: {
-            enabled: true,
-            dueAt: new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString(),
-          },
-        };
-  }
-
-  preserveMemoryPreferences(): Promise<void> {
-    return this.enqueue(async () => {
-      await this.run(
-        this.sql!`INSERT OR IGNORE INTO preferences(name,document) SELECT 'librarian-memory-recovery',document FROM preferences WHERE name = 'memory'`,
-      );
-    });
-  }
-
-  async librarianReceipt(requestId: string, payload: string): Promise<LibrarianReply | undefined> {
-    await this.pending;
-    const [row] = await this.run(
-      this.sql!<{
-        payload: string;
-        document: string;
-      }>`SELECT payload,document FROM librarian_receipts WHERE request_id = ${requestId}`,
-    );
-    if (!row) return;
-    if (row.payload !== payload)
-      throw new ScopeError(
-        409,
-        "This request ID was already used for another Librarian operation.",
-      );
-    return JSON.parse(row.document) as LibrarianReply;
-  }
-
-  saveLibrarian(
-    next: LibrarianView,
-    request?: { id: string; payload: string; reply: LibrarianReply },
-  ): Promise<void> {
-    return this.enqueue(async () => {
-      const sql = this.sql!;
-      await this.run(
-        sql.withTransaction(
-          Effect.gen(function* () {
-            yield* sql`INSERT INTO preferences(name,document) VALUES ('librarian',${JSON.stringify(next)}) ON CONFLICT(name) DO UPDATE SET document = excluded.document`;
-            if (request) {
-              yield* sql`INSERT INTO librarian_receipts(request_id,payload,document) VALUES (${request.id},${request.payload},${JSON.stringify(request.reply)})`;
-            }
-          }),
-        ),
-      );
-    });
-  }
-
-  /** Applies one memory change; a null bundle root forgets that machine's registration. */
-  saveMemory(change: {
-    configuration?: MemoryConfiguration;
-    bundle?: { machine: string; root: string | null; verifiedAt: string; repository: string };
-  }): Promise<MemoryPreferences> {
-    return this.enqueue(async () => {
-      const [row] = await this.run(
-        this.sql!<{ document: string }>`SELECT document FROM preferences WHERE name = 'memory'`,
-      );
-      const prior = row
-        ? decode(MemoryPreferences, JSON.parse(row.document))
-        : emptyMemoryPreferences();
-      const bundles = { ...prior.bundles };
-      if (change.bundle && (prior.repository ?? "") === change.bundle.repository) {
-        const { machine, root, verifiedAt } = change.bundle;
-        if (root === null) delete bundles[machine];
-        else if (bundles[machine]?.root !== root) bundles[machine] = { root, verifiedAt };
-      }
-      const configuration = { ...prior, ...change.configuration };
-      if (configuration.repository) delete configuration.localRoot;
-      const next = decode(MemoryPreferences, {
-        ...configuration,
-        bundles:
-          change.configuration?.repository !== undefined &&
-          change.configuration.repository !== prior.repository
-            ? {}
-            : bundles,
-      });
-      if (JSON.stringify(next) !== JSON.stringify(prior))
-        await this.run(
-          this.sql!`INSERT INTO preferences(name, document) VALUES ('memory', ${JSON.stringify(next)}) ON CONFLICT(name) DO UPDATE SET document = excluded.document`,
-        );
-      return next;
-    });
-  }
-
   private async readProviderCredentials() {
     const secrets = { ...(await this.credentials.read()) };
     if (this.legacyApiKey) {
@@ -692,7 +533,6 @@ export class DesktopStore {
 
   settings(): SettingsView {
     return {
-      voiceGenerationEnabled: this.saved.voiceGenerationEnabled ?? false,
       appModelsEnabled: this.appModels.enabled,
       appModelRoles: { ...this.appModels.models },
       appModelsDailyCapUsd: this.appModels.dailyCapUsd,
@@ -723,8 +563,6 @@ export class DesktopStore {
     return this.enqueue(async () => {
       const input = decodeSettingsUpdate(value);
       const next = { ...this.saved };
-      if (input.voiceGenerationEnabled !== undefined)
-        next.voiceGenerationEnabled = input.voiceGenerationEnabled;
       if (input.removeApiKey && input.apiKey)
         throw new Error("Choose either replacing or removing the key.");
       if (input.apiKey !== undefined || input.removeApiKey) {
@@ -837,53 +675,6 @@ export class DesktopStore {
         globalUsd: Number(row?.global_usd ?? 0),
         appUsd: Number(row?.app_usd ?? 0),
       };
-    });
-  }
-
-  voiceRows(): Promise<
-    readonly { request_id: string; payload_hash: string; expires_at: number; receipt: string }[]
-  > {
-    return this.enqueue(() =>
-      this.run(
-        this.sql!<{
-          request_id: string;
-          payload_hash: string;
-          expires_at: number;
-          receipt: string;
-        }>`SELECT request_id, payload_hash, expires_at, receipt FROM voice_requests`,
-      ),
-    );
-  }
-
-  saveVoice(
-    requestId: string,
-    payloadHash: string,
-    expiresAt: number,
-    receipt: string,
-    audio?: Buffer,
-  ): Promise<void> {
-    return this.enqueue(async () => {
-      await this.run(this.sql!`INSERT INTO voice_requests(request_id, payload_hash, expires_at, receipt, audio)
-        VALUES (${requestId}, ${payloadHash}, ${expiresAt}, ${receipt}, ${audio ?? null})
-        ON CONFLICT(request_id) DO UPDATE SET receipt = excluded.receipt,
-        audio = COALESCE(excluded.audio, voice_requests.audio)`);
-    });
-  }
-
-  voiceAudio(requestId: string): Promise<Uint8Array | null> {
-    return this.enqueue(async () => {
-      const [row] = await this.run(
-        this.sql!<{
-          audio: Uint8Array | null;
-        }>`SELECT audio FROM voice_requests WHERE request_id = ${requestId}`,
-      );
-      return row?.audio ?? null;
-    });
-  }
-
-  expireVoice(now: number): Promise<void> {
-    return this.enqueue(async () => {
-      await this.run(this.sql!`DELETE FROM voice_requests WHERE expires_at <= ${now}`);
     });
   }
 

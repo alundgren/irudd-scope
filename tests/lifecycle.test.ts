@@ -377,7 +377,7 @@ test.for(["before-close-commit", "after-close-commit"])(
     let artifacts = await ArtifactStore.open(join(directory, "artifacts"));
     const desktop = new DesktopStore(directory);
     await desktop.load();
-    await desktop.saveSettings({ voiceGenerationEnabled: true });
+    await desktop.saveSettings({ cardChatEnabled: true });
     let lifecycle = new DesktopLifecycle(artifacts, desktop);
     await lifecycle.recover();
     const tabId = await artifacts.reserve("crash-test", 0);
@@ -408,7 +408,7 @@ test.for(["before-close-commit", "after-close-commit"])(
       expect((await lifecycle.workspace()).tabs.length).toBe(committed ? 0 : 1);
       expect((await artifacts.list()).items.length).toBe(committed ? 0 : 1);
       expect(draftCount(directory, tabId)).toBe(committed ? 0 : 1);
-      expect(restored.settings().voiceGenerationEnabled).toBe(true);
+      expect(restored.settings().cardChatEnabled).toBe(true);
       inspect(directory, (db) => {
         expect(db.prepare("SELECT count(*) AS n FROM blobs").get()?.n).toBe(committed ? 0 : 1);
       });

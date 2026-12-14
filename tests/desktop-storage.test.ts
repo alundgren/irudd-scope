@@ -27,12 +27,16 @@ function documents(directory: string): string {
     db.close();
   }
 }
-// Earlier builds saved a color scheme choice in the settings document.
-function storeRemovedAppearance(directory: string) {
+// Earlier builds saved a color scheme choice and voice toggle in the settings document.
+function storeRemovedSettingsFields(directory: string) {
   const db = new DatabaseSync(join(directory, "desktop.db"));
   try {
     const row = db.prepare("SELECT document FROM preferences WHERE name = 'settings'").get();
-    const document = JSON.stringify({ ...JSON.parse(String(row?.document)), appearance: "dark" });
+    const document = JSON.stringify({
+      ...JSON.parse(String(row?.document)),
+      appearance: "dark",
+      voiceGenerationEnabled: true,
+    });
     db.prepare("UPDATE preferences SET document = ? WHERE name = 'settings'").run(document);
   } finally {
     db.close();
@@ -109,7 +113,6 @@ test("tab state and Sketchpad drafts survive restart, empty drafts leave no row,
     await artifacts.deleteSketchpadDraft(tab.id);
     await artifacts.deleteSketchpadDraft(sketchpad.id);
     expect(await artifacts.sketchpadDraft(sketchpad.id)).toBeNull();
-    await artifacts.prompts.initialize();
     const db = new DatabaseSync(join(directory, "artifacts/scope.db"));
     try {
       expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(27);
@@ -124,9 +127,9 @@ test("tab state and Sketchpad drafts survive restart, empty drafts leave no row,
         .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
         .all()
         .map((row) => row.name);
-      expect(tables).toEqual(
-        expect.arrayContaining(["librarian_receipts", "retro_configuration_receipts"]),
-      );
+      expect(tables).toEqual(expect.arrayContaining(["retro_configuration_receipts"]));
+      expect(tables).not.toContain("librarian_receipts");
+      expect(tables).not.toContain("voice_requests");
     } finally {
       desktopDb.close();
     }
@@ -158,7 +161,7 @@ test("ordinary settings and tabs reopen from SQLite while credentials stay exclu
     ).toMatchObject({ state: "completed" });
     const secret = "synthetic-provider-secret";
     const view = await store.saveSettings({
-      voiceGenerationEnabled: true,
+      cardChatEnabled: true,
       apiKey: secret,
     });
     const workspace = importWorkspace({ tabs: ["architecture", "review"], selected: "review" });
@@ -171,7 +174,7 @@ test("ordinary settings and tabs reopen from SQLite while credentials stay exclu
     expect(documents(directory)).not.toContain('"apiKey"');
     expect(await readdir(directory)).not.toContain("settings.json");
     await store.close();
-    storeRemovedAppearance(directory);
+    storeRemovedSettingsFields(directory);
     reopened = new DesktopStore(directory, credentials);
     await reopened.load();
     expect(await reopened.folderOperations.status("local-peer", operation.requestId)).toMatchObject(
@@ -188,7 +191,7 @@ test("ordinary settings and tabs reopen from SQLite while credentials stay exclu
       ),
     ).toMatchObject({ state: "completed" });
     expect(await readFile(join(directory, "local.txt"), "utf8")).toBe("external local change");
-    expect(reopened.settings().voiceGenerationEnabled).toBe(true);
+    expect(reopened.settings().cardChatEnabled).toBe(true);
     expect(await reopened.layout()).toEqual({
       groups: workspace.groups,
       selected: workspace.selected,
@@ -224,7 +227,7 @@ test("a locked or failing Keychain remains visible and cannot silently remove a 
   const store = new DesktopStore(directory, credentials);
   try {
     await store.load();
-    await store.saveSettings({ voiceGenerationEnabled: true });
+    await store.saveSettings({ cardChatEnabled: true });
     await store.providerSettings();
     locked = true;
     await expect(store.saveSettings({ removeApiKey: true })).rejects.toThrow("Keychain locked");
@@ -239,6 +242,124 @@ test("a locked or failing Keychain remains visible and cannot silently remove a 
     expect(retried.hasApiKey).toBe(true);
     expect(await store.secret("apiKey")).toBe("existing-provider-key");
   } finally {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("reopening drops retired prompts, memory, librarian, and voice tables, preferences, and tabs", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "scope-retired-cleanup-"));
+  let store = new DesktopStore(directory);
+  let artifacts = await ArtifactStore.open(join(directory, "artifacts"));
+  try {
+    await store.load();
+    let lifecycle = new DesktopLifecycle(artifacts, store);
+    await lifecycle.recover();
+    const workspace = await lifecycle.workspace();
+    const keepTab = await lifecycle.openTab({
+      id: crypto.randomUUID(),
+      groupId: workspace.groups[0].id,
+      type: "sketchpad",
+      title: "Sketchpad",
+      state: { version: 1, data: {} },
+    });
+    if (!keepTab) throw new Error("Expected Sketchpad tab to open.");
+    await lifecycle.saveWorkspace({ ...workspace, tabs: [keepTab], selected: keepTab.id });
+    await artifacts.close();
+    await store.close();
+
+    // Seed retired prompts/memory tabs and legacy tables/preferences in both databases.
+    const scopeDb = new DatabaseSync(join(directory, "artifacts/scope.db"));
+    try {
+      scopeDb.exec(`
+        CREATE TABLE prompt_items (id TEXT PRIMARY KEY);
+        CREATE TABLE prompt_images (id TEXT PRIMARY KEY);
+        CREATE TABLE prompt_receipts (id TEXT PRIMARY KEY);
+        CREATE TABLE prompt_state (id INTEGER PRIMARY KEY);
+      `);
+      for (const [type, title] of [
+        ["prompts", "Prompts"],
+        ["memory", "Librarian"],
+      ]) {
+        const id = crypto.randomUUID();
+        scopeDb
+          .prepare(
+            "INSERT INTO live_tabs (id, opened, position, document, created_at, permanent, trashed_at) VALUES (?, 1, ?, ?, 1, 1, NULL)",
+          )
+          .run(
+            id,
+            10,
+            JSON.stringify({
+              id,
+              groupId: workspace.groups[0].id,
+              type,
+              title,
+              state: { version: 1, data: {} },
+            }),
+          );
+      }
+    } finally {
+      scopeDb.close();
+    }
+
+    const desktopDb = new DatabaseSync(join(directory, "desktop.db"));
+    try {
+      desktopDb.exec(`
+        CREATE TABLE voice_requests (id TEXT PRIMARY KEY);
+        CREATE TABLE librarian_receipts (id TEXT PRIMARY KEY);
+      `);
+      for (const name of ["memory", "librarian", "librarian-memory-recovery"]) {
+        desktopDb
+          .prepare("INSERT OR REPLACE INTO preferences (name, document) VALUES (?, ?)")
+          .run(name, "{}");
+      }
+    } finally {
+      desktopDb.close();
+    }
+
+    store = new DesktopStore(directory);
+    await store.load();
+    artifacts = await ArtifactStore.open(join(directory, "artifacts"));
+    lifecycle = new DesktopLifecycle(artifacts, store);
+    await lifecycle.recover();
+
+    expect((await lifecycle.workspace()).tabs).toEqual([keepTab]);
+
+    const verifyScopeDb = new DatabaseSync(join(directory, "artifacts/scope.db"), {
+      readOnly: true,
+    });
+    try {
+      const tables = verifyScopeDb
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        .all()
+        .map((row) => row.name);
+      for (const dropped of ["prompt_items", "prompt_images", "prompt_receipts", "prompt_state"])
+        expect(tables).not.toContain(dropped);
+      expect(verifyScopeDb.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      verifyScopeDb.close();
+    }
+
+    const verifyDesktopDb = new DatabaseSync(join(directory, "desktop.db"), { readOnly: true });
+    try {
+      const tables = verifyDesktopDb
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        .all()
+        .map((row) => row.name);
+      expect(tables).not.toContain("voice_requests");
+      expect(tables).not.toContain("librarian_receipts");
+      const prefs = verifyDesktopDb
+        .prepare("SELECT name FROM preferences")
+        .all()
+        .map((row) => row.name);
+      expect(prefs).not.toContain("memory");
+      expect(prefs).not.toContain("librarian");
+      expect(prefs).not.toContain("librarian-memory-recovery");
+    } finally {
+      verifyDesktopDb.close();
+    }
+  } finally {
+    await artifacts.close();
     await store.close();
     await rm(directory, { recursive: true, force: true });
   }

@@ -119,7 +119,7 @@ test(
   "app Debug Console: live Activity ledger, VFS browser with edit/conflict/history/restore, UI snapshot & errors, and Cmd+K toggle in Use mode",
   { timeout: 120_000 },
   async () => {
-    const fixture = await desktopFixture({ hideInitialPrompts: true });
+    const fixture = await desktopFixture();
     let application: ElectronApplication | null = null;
     try {
       application = await fixture.launch();

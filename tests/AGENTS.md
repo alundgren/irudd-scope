@@ -19,7 +19,7 @@ this trigger. Do not run it for unrelated changes or add it to `ready`.
 - `desktop-storage.test.ts` and `credentials.test.ts` cover preferences, drafts,
   and credential failures.
 - `desktop.test.ts`, `workspace.test.ts`, `folder-edit.test.ts`,
-  `canvas-prototype-runtime.test.ts`, `memory-viewer.test.ts`, `harnesses-local.test.ts`,
+  `canvas-prototype-runtime.test.ts`, `harnesses-local.test.ts`,
   and `sessions-local.test.ts` exercise real Electron through `desktop-fixture.ts`.
 - `tab-events.test.ts` checks group routing and subscription cleanup through the tab event API.
 

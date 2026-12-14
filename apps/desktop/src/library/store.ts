@@ -8,7 +8,6 @@ import {
 } from "./canvas-store.ts";
 import { releaseUnusedTabBlobs, unusedBlobBytes } from "./blob-references.ts";
 import { CHAT_SCHEMA_VERSION, CardChatStore } from "./card-chat-store.ts";
-import { PromptStore } from "./prompt-store.ts";
 import { RetroStore, initializeRetroTab } from "./retro-store.ts";
 import { PullRequestStore, initializePullRequestsTab } from "./pull-request-store.ts";
 import {
@@ -35,7 +34,6 @@ import {
   validateArtifactContent,
 } from "@irudd-scope/protocol";
 import {
-  PromptDraft,
   SketchpadDraft,
   canTrashTab,
   createsPermanentTab,
@@ -106,7 +104,6 @@ export type LiveTab = {
 
 export class ArtifactStore {
   maintenance!: DatabaseMaintenance;
-  prompts!: PromptStore;
   retros!: RetroStore;
   pullRequests!: PullRequestStore;
   githubWorkspaces!: GitHubWorkspaceStore;
@@ -166,12 +163,7 @@ export class ArtifactStore {
       await store.initializePullRequestAppState();
       await store.retros.initialize();
       await store.initializeBuiltinPullRequests();
-      store.prompts = new PromptStore({
-        sql,
-        run: (effect) => store.run(effect),
-        mutate: (effect, events) => store.mutate(effect, events),
-      });
-      await store.prompts.initialize();
+      await store.removePromptsData();
       await store.removePlanFeedback();
       await store.convertLegacyPlans();
       await store.pullRequests.recoverInterruptedSync();
@@ -443,6 +435,23 @@ export class ArtifactStore {
         Effect.gen(function* () {
           yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS artifacts_name ON artifacts(json_extract(document, '$.name')) WHERE json_extract(document, '$.name') IS NOT NULL`;
           yield* sql`PRAGMA user_version = 4`;
+        }),
+      ),
+    );
+  }
+
+  // Prompts were removed. Drop legacy prompt tables and keep historical schema progression.
+  private async removePromptsData(): Promise<void> {
+    const sql = this.sql;
+    await this.run(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`DROP TABLE IF EXISTS prompt_items`;
+          yield* sql`DROP TABLE IF EXISTS prompt_images`;
+          yield* sql`DROP TABLE IF EXISTS prompt_receipts`;
+          yield* sql`DROP TABLE IF EXISTS prompt_state`;
+          const [{ user_version }] = yield* sql<{ user_version: number }>`PRAGMA user_version`;
+          if (user_version < 14) yield* sql`PRAGMA user_version = 14`;
         }),
       ),
     );
@@ -1031,29 +1040,6 @@ export class ArtifactStore {
     );
   }
 
-  async promptDraft(id: string): Promise<PromptDraft | null> {
-    decode(Uuid, id);
-    const [row] = await this.run(this.sql<{ document: string }>`SELECT d.document FROM tab_drafts d
-      JOIN live_tabs t ON t.id = d.tab_id WHERE d.tab_id = ${id}
-      AND json_extract(t.document, '$.type') = 'prompts'`);
-    return row ? decode(PromptDraft, JSON.parse(row.document)) : null;
-  }
-
-  async savePromptDraft(id: string, value: PromptDraft | null): Promise<void> {
-    decode(Uuid, id);
-    const draft = value === null ? null : decode(PromptDraft, value);
-    if (draft === null) {
-      await this.run(this.sql`DELETE FROM tab_drafts WHERE tab_id = ${id} AND tab_id IN
-        (SELECT id FROM live_tabs WHERE json_extract(document, '$.type') = 'prompts')`);
-      return;
-    }
-    const rows = await this.run(this.sql`INSERT INTO tab_drafts(tab_id, document)
-      SELECT id, ${JSON.stringify(draft)} FROM live_tabs WHERE id = ${id}
-      AND json_extract(document, '$.type') = 'prompts'
-      ON CONFLICT(tab_id) DO UPDATE SET document = excluded.document RETURNING tab_id`);
-    if (!rows.length) throw new Error("This Prompts tab no longer exists.");
-  }
-
   async sketchpadDraft(id: string): Promise<SketchpadDraft | null> {
     decode(Uuid, id);
     const [row] = await this.run(
@@ -1099,6 +1085,13 @@ export class ArtifactStore {
         }),
       ),
       (ids) => ids.map((id) => ({ type: "deleted" as const, id })),
+    );
+  }
+
+  // Scope no longer has prompts or memory tabs. Remove saved rows and their drafts.
+  async removeRetiredBuiltinTabs(): Promise<void> {
+    await this.run(
+      this.sql`DELETE FROM live_tabs WHERE json_extract(document, '$.type') IN ('prompts', 'memory')`,
     );
   }
 

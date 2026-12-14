@@ -2,8 +2,6 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { settle } from "@ui-sdk/core/testing";
 import { createAgent } from "@ui-sdk/react/agent";
-import type { LibrarianView } from "@irudd-scope/protocol/librarian";
-import type { MemoryStatus } from "@irudd-scope/protocol/memory";
 import type { RetroConfiguration } from "@irudd-scope/protocol/retro";
 import { useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
@@ -82,7 +80,6 @@ function readBox(el: HTMLElement) {
 
 function createFakeScope(options?: { platform?: string; initialSettings?: Partial<SettingsView> }) {
   let settings: SettingsView = {
-    voiceGenerationEnabled: false,
     appModelsEnabled: false,
     appModelRoles: {
       fast: "google/gemini-2.5-flash",
@@ -169,23 +166,6 @@ function createFakeScope(options?: { platform?: string; initialSettings?: Partia
       ],
     },
   ];
-  const memory: MemoryStatus = {
-    configuration: { enabled: false, repository: null },
-    okfInstalled: true,
-    machines: [],
-    conflicts: [],
-  };
-  const librarian: LibrarianView = {
-    version: 1,
-    uiRevision: 1,
-    view: "browse",
-    query: "",
-    directory: "",
-    offset: 0,
-    displayed: null,
-    history: [],
-    reminder: { enabled: true, dueAt: "2099-01-01T00:00:00.000Z" },
-  };
   const updates: UpdateStatus = {
     phase: "idle",
     message: "Scope is up to date.",
@@ -204,9 +184,6 @@ function createFakeScope(options?: { platform?: string; initialSettings?: Partia
     saveSettings: vi.fn(async (input: SettingsUpdate) => {
       settings = {
         ...settings,
-        ...(input.voiceGenerationEnabled !== undefined
-          ? { voiceGenerationEnabled: input.voiceGenerationEnabled }
-          : {}),
         ...(input.appModelsEnabled !== undefined
           ? { appModelsEnabled: input.appModelsEnabled }
           : {}),
@@ -245,29 +222,6 @@ function createFakeScope(options?: { platform?: string; initialSettings?: Partia
     retroConfiguration: async () => retroConfig,
     saveRetroConfiguration: calls.saveRetroConfiguration,
     retroCommand: async () => ({ type: "history", entries: [], next: null }),
-    memory: async () => memory,
-    onMemoryChange: () => () => {},
-    setMemoryEnabled: async (enabled) => ({
-      ...memory,
-      configuration: { ...memory.configuration, enabled },
-    }),
-    setMemorySyncEnabled: async (syncEnabled) => ({
-      ...memory,
-      configuration: { ...memory.configuration, syncEnabled },
-    }),
-    chooseMemoryFolder: async () => memory,
-    retryMemory: async () => memory,
-    copyMemoryRequest: async () => {},
-    librarianRead: async () => librarian,
-    librarianHuman: async (command) => ({
-      ...librarian,
-      reminder: {
-        ...librarian.reminder,
-        enabled:
-          command.action === "reminder" ? (command.enabled ?? librarian.reminder.enabled) : true,
-      },
-    }),
-    onLibrarianChange: () => () => {},
     updates: async () => updates,
     onUpdatesChange: () => () => {},
     checkForUpdates: async () => {},
@@ -525,7 +479,7 @@ describe("SettingsSection with Collapsible", () => {
       return (
         <>
           <Input aria-label="Filter" value={query} onValueChange={setQuery} />
-          <SettingsSection id="voice" query={query}>
+          <SettingsSection id="chat" query={query}>
             <Input aria-label="Draft note" value={note} onValueChange={setNote} />
           </SettingsSection>
         </>
@@ -533,7 +487,7 @@ describe("SettingsSection with Collapsible", () => {
     }
 
     render(<SectionHarness />);
-    const toggle = screen.getByRole("button", { name: "Voice generation" });
+    const toggle = screen.getByRole("button", { name: "Card chat" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     const panelId = toggle.getAttribute("aria-controls");
     expect(panelId).toBeTruthy();
@@ -596,12 +550,10 @@ describe("SettingsViewPanel agent readiness", () => {
     const initialLabels = initialEntries.map((entry) => entry.label);
     expect(initialLabels).toContain("Search settings");
     expect(initialLabels).toContain("Card chat");
-    expect(initialLabels).toContain("Voice generation");
     expect(initialLabels).toContain("App AI models");
     expect(initialLabels).toContain("OpenRouter");
     expect(initialLabels).toContain("Remotes");
     expect(initialLabels).toContain("Retrospectives");
-    expect(initialLabels).toContain("Memory");
     expect(initialLabels).toContain("App updates");
     expect(initialLabels).toContain("Agent tools");
 
@@ -702,14 +654,6 @@ describe("SettingsViewPanel agent readiness", () => {
     const removedRemote = await agent.act(removeRemoteStep);
     expect(removedRemote.ok, removedRemote.error?.message).toBe(true);
     expect(fake.calls.removeRemote).toHaveBeenCalledWith("12345678-1234-1234-1234-123456789012");
-
-    const memoryAct = await agent.act({
-      steps: [
-        { ref: "Memory", action: "open" },
-        { ref: "Weekly dreaming reminder", action: "setChecked", args: [false] },
-      ],
-    });
-    expect(memoryAct.ok, memoryAct.error?.message).toBe(true);
     checkAllNamed();
   });
 

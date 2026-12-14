@@ -22,7 +22,7 @@ temporary tab flushes saves and moves it to Trashcan. Closing a permanent tab
 hides it from the strip, moves it to the end of the saved workspace order, and
 selects another visible tab when available. Hidden tabs stay mounted and reopen
 from the drawer with their saved UUID and position. Built-in tabs (`category: "builtin"`:
-`memory`, `prompts`, `sketchpad`, `harnesses`, `sessions`) are single-instance,
+`sketchpad`, `harnesses`, `sessions`) are single-instance,
 always permanent, excluded from the drawer, and close by hiding; they cannot
 enter Trashcan. App-category tabs (`category: "app"`: `pull-requests`,
 `github-workspace`, `app`) are multi-instance and always permanent: they close
