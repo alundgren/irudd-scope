@@ -4,10 +4,13 @@ import { decode, type DeleteReceipt } from "@irudd-scope/protocol";
 import { Tab, decodeWorkspace, emptyWorkspace, type Workspace } from "./workspace/contract.ts";
 import type { ArtifactStore } from "./library/store.ts";
 import type { DesktopStore } from "./desktop-store.ts";
-import { validateTabState } from "./plugins/registry.ts";
-import { LegacyMemoryTabState } from "./plugins/memory/contract.ts";
+import {
+  LegacyMemoryTabState,
+  validateTabState,
+  type FolderSelection,
+  type FolderTabOpened,
+} from "./plugins/registry.ts";
 import type { FolderIdentity } from "@irudd-scope/protocol/folder";
-import type { FolderSelection, FolderTabOpened } from "./plugins/folder/contract.ts";
 
 export class DesktopLifecycle {
   private pending = Promise.resolve();

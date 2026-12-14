@@ -14,4 +14,5 @@ and is registered in `../plugins/registry.main.ts`.
   name a card type's tools; tool definitions are injected through
   `findCardTools` and `extraTools` from `../plugins/registry.main.ts`.
 - Keep `card-chat/` free of imports from `../plugins/<name>/**` and
-  `../plugins/registry*`; only `../plugins/main-api.ts` is allowed.
+  `../plugins/registry*`; only shared plugin API/event types (`../plugins/main-api.ts`,
+  `../plugins/api.ts`, `../plugins/events.ts`) are allowed.

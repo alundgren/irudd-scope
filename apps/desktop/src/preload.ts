@@ -9,10 +9,12 @@ import type { MemoryStatus } from "@irudd-scope/protocol/memory";
 import type { SketchpadMenuAction } from "./menu-contract.ts";
 
 import type { PullRequestsEvent } from "@irudd-scope/protocol/pull-requests";
-import type { PullRequestsDetailUpdate } from "./plugins/pull-requests/interest.ts";
-import type { PullRequestsLinkResult } from "./plugins/pull-requests/contract.ts";
 import type { GitHubWorkspaceEvent } from "@irudd-scope/protocol";
-import type { WorkspaceLinkResult } from "./plugins/github-workspace/contract.ts";
+import type {
+  PullRequestsDetailUpdate,
+  PullRequestsLinkResult,
+  WorkspaceLinkResult,
+} from "./plugins/registry.ts";
 
 const retroFinishListeners = new Set<Parameters<ScopeBridge["onRetroFinishFlush"]>[0]>();
 ipcRenderer.on(

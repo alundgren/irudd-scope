@@ -10,9 +10,26 @@ const plugins = readdirSync(new URL("./apps/desktop/src/plugins/", import.meta.u
   .map((entry) => entry.name);
 
 const pluginFolderPatterns = plugins.flatMap((plugin) => [
+  `./plugins/${plugin}/**`,
   `../plugins/${plugin}/**`,
   `**/plugins/${plugin}/**`,
 ]);
+
+const nonCanvasPluginPatterns = plugins
+  .filter((plugin) => plugin !== "canvas")
+  .flatMap((plugin) => [
+    `./plugins/${plugin}/**`,
+    `../plugins/${plugin}/**`,
+    `**/plugins/${plugin}/**`,
+  ]);
+
+const parentRegistryPatterns = [
+  "../registry*",
+  "../../registry*",
+  "../../../registry*",
+  "../../../../registry*",
+  "**/plugins/registry*",
+];
 
 const remoteUpdateTests = ["tests/remote-updates*.test.ts"];
 
@@ -51,11 +68,16 @@ export default defineConfig({
               patterns: [
                 {
                   group: [
-                    "../registry*",
-                    "**/plugins/registry*",
+                    ...parentRegistryPatterns,
                     ...plugins
                       .filter((other) => other !== plugin)
-                      .flatMap((other) => [`../${other}/**`, `**/plugins/${other}/**`]),
+                      .flatMap((other) => [
+                        `../${other}/**`,
+                        `../../${other}/**`,
+                        `../../../${other}/**`,
+                        `../../../../${other}/**`,
+                        `**/plugins/${other}/**`,
+                      ]),
                   ],
                   message:
                     "Use the shared plugin API or an event contract; plugin implementations are independent.",
@@ -67,6 +89,7 @@ export default defineConfig({
       })),
       {
         files: [
+          "apps/desktop/src/*.{ts,tsx}",
           "apps/desktop/src/library/**",
           "apps/desktop/src/workspace/**",
           "apps/desktop/src/renderer/**",
@@ -87,11 +110,35 @@ export default defineConfig({
         },
       },
       {
+        // Offscreen card-image page renders canvas card thumbnails only; importing
+        // plugins/registry.renderer.ts would pull every plugin's views and CSS into its bundle.
+        files: ["apps/desktop/src/renderer/card-image.tsx"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: [
+                    "../plugins/registry*",
+                    "**/plugins/registry*",
+                    ...nonCanvasPluginPatterns,
+                  ],
+                  message:
+                    "card-image.tsx must stay small and may only import canvas card views, not other plugins or registry.renderer.ts.",
+                },
+              ],
+            },
+          ] as ["error", { patterns: { group: string[]; message: string }[] }],
+        },
+      },
+      {
         files: [
           "apps/desktop/src/capabilities/**",
           "apps/desktop/src/card-chat/**",
           "apps/desktop/src/canvas-records/**",
           "apps/desktop/src/prototype/**",
+          "apps/desktop/src/voice/**",
         ],
         rules: {
           "no-restricted-imports": [

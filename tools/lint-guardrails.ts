@@ -1,7 +1,9 @@
 import { definePlugin, defineRule, type ESTree } from "vite-plus/lint/plugins";
 
 function isInternalSpecifier(specifier: string): boolean {
-  return specifier.startsWith(".") || specifier.startsWith("@irudd-scope/");
+  return (
+    specifier.startsWith(".") || specifier.startsWith("@irudd-scope/") || specifier.startsWith("@/")
+  );
 }
 
 function isPackageRootEntrypoint(filename: string): boolean {
@@ -28,7 +30,10 @@ function isDisallowedNeverType(typeNode: ESTree.TSAsExpression["typeAnnotation"]
     case "TSArrayType":
       return isDisallowedNeverType(typeNode.elementType);
     case "TSTypeOperator":
-      return Boolean(typeNode.typeAnnotation && isDisallowedNeverType(typeNode.typeAnnotation));
+      return (
+        typeNode.operator === "readonly" &&
+        Boolean(typeNode.typeAnnotation && isDisallowedNeverType(typeNode.typeAnnotation))
+      );
     case "TSTypeReference":
       return isNeverArrayReference(typeNode);
     default:
@@ -46,10 +51,21 @@ function classifyShimStatement(statement: ESTree.Statement): ShimStatementKind |
     const source = statement.source?.value;
     return { kind: "export", internal: Boolean(source && isInternalSpecifier(source)) };
   }
+  if (statement.type === "ExportDefaultDeclaration") {
+    return statement.declaration.type === "Identifier" ? { kind: "export", internal: false } : null;
+  }
   if (statement.type === "ImportDeclaration" && statement.specifiers.length > 0) {
     return { kind: "import", internal: isInternalSpecifier(statement.source.value) };
   }
   return null;
+}
+
+function isDirectiveStatement(statement: ESTree.Statement): boolean {
+  return (
+    statement.type === "ExpressionStatement" &&
+    "directive" in statement &&
+    typeof statement.directive === "string"
+  );
 }
 
 const noReexportShimRule = defineRule({
@@ -73,7 +89,9 @@ const noReexportShimRule = defineRule({
       },
       Program(program) {
         if (isPackageRootEntrypoint(context.filename)) return;
-        const statements = program.body.filter((statement) => statement.type !== "EmptyStatement");
+        const statements = program.body.filter(
+          (statement) => statement.type !== "EmptyStatement" && !isDirectiveStatement(statement),
+        );
         if (statements.length === 0) return;
 
         const classified = statements.map(classifyShimStatement);

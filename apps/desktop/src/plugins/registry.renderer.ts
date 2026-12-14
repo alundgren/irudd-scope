@@ -43,8 +43,6 @@ export function tabLabel(tab: Tab, context: TabLabelContext): TabLabel | undefin
     return undefined;
   }
 }
-export { findCardView } from "./canvas/cards/views.ts";
-
 export function tabArtifactId(tab: Tab): string | undefined {
   try {
     return findPlugin(tab.type)?.publication?.artifactId(tab.state);
