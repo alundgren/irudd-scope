@@ -789,6 +789,7 @@ test("SQLite schema upgrades cleanly from v22 to v23 and trashSummary counts VFS
       db.exec("DROP TABLE IF EXISTS app_data_state");
       db.exec("DROP TABLE app_vfs_revisions");
       db.exec("DROP TABLE app_vfs_entries");
+      db.exec("DROP TABLE IF EXISTS app_vfs_volumes");
       db.exec("DROP TABLE app_vfs_chunks");
       db.exec("DROP TABLE app_vfs_contents");
       db.exec("DROP TABLE app_vfs_state");
@@ -800,7 +801,7 @@ test("SQLite schema upgrades cleanly from v22 to v23 and trashSummary counts VFS
     store = await ArtifactStore.open(dir);
     const verify = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(25);
+      expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(26);
       expect(verify.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       const tables = verify
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -809,6 +810,7 @@ test("SQLite schema upgrades cleanly from v22 to v23 and trashSummary counts VFS
       expect(tables).toEqual(
         expect.arrayContaining([
           "app_vfs_state",
+          "app_vfs_volumes",
           "app_vfs_entries",
           "app_vfs_contents",
           "app_vfs_chunks",
@@ -854,6 +856,7 @@ test("SQLite schema upgrades cleanly from v22 to v23 and trashSummary counts VFS
       expect(afterCascade.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       for (const table of [
         "app_vfs_state",
+        "app_vfs_volumes",
         "app_vfs_entries",
         "app_vfs_contents",
         "app_vfs_chunks",
@@ -1312,6 +1315,7 @@ test(
 
       for (const table of [
         "app_vfs_state",
+        "app_vfs_volumes",
         "app_vfs_entries",
         "app_vfs_contents",
         "app_vfs_chunks",

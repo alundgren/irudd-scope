@@ -198,7 +198,7 @@ token. The library and preferences remain intact.
 
 ## Supported data imports
 
-Scope reads artifact schema version 25, desktop schema version 8, and hub schema
+Scope reads artifact schema version 26, desktop schema version 8, and hub schema
 version 4. It rejects
 newer schema versions. Back up the complete data directories before an upgrade
 when you need the option to return to an older desktop.
@@ -530,53 +530,64 @@ restore a complete pre-upgrade backup to downgrade.
 
 ## App virtual filesystem
 
-Artifact schema 23 adds per-app SQLite VFS tables in `scope.db`: `app_vfs_state`
-(monotonic per-tab ID and sequence counters), `app_vfs_entries` (live and
-soft-deleted files and folders keyed by `(tab_id, id)` with unique live sibling
-names), `app_vfs_contents` (immutable content metadata and SHA-256),
-`app_vfs_chunks` (1 MiB `BLOB` chunks supporting partial range reads), and
-`app_vfs_revisions` (append-only entry history with explicit `author` attribution).
-All five tables reference `live_tabs(id) ON DELETE CASCADE`, so trashed app tabs
-retain their files until Trashcan is emptied or expires, and Empty Trashcan
-displays the live VFS file count alongside trashed apps before cascading deletion.
-Per-file size is capped at 16 MiB, per-app retained content at 128 MiB, live
-entries at 50,000 per app, and batched `apply` payloads at 32 MiB. Overwriting a
-live file or hard-deleting an overwritten target clears superseded revision
-content links and reclaims unreferenced content and chunks immediately while
-retaining the revision audit trail. Soft deletes keep the 10 newest delete
-revisions per tab; pruning deletes expired entry rows and reclaims unreferenced
-content and chunks while retaining revision audit rows with `content_id` and
-`replaced_id` cleared. Older builds reject schema 23; restore a complete
-pre-upgrade backup to downgrade.
+Artifact schema 23 added per-app SQLite VFS tables in `scope.db`, and artifact schema 26
+upgrades them to volume-keyed storage: `app_vfs_state` (tab-wide monotonic `next_content_id`
+and `next_revision_id` allocators), `app_vfs_volumes` (per-volume `next_entry_id`, `seq`,
+and optional JSON `metadata` keyed by `(tab_id, volume_id)` for `"live"`, persistent
+`"staging"`, ephemeral `"migrate:<runId>"` and `"smoke:<runId>"`, and read-only
+`"checkpoint:<checkpointId>"`), `app_vfs_entries` (files and folders keyed by
+`(tab_id, volume_id, id)` referencing `app_vfs_volumes(tab_id, volume_id) ON DELETE CASCADE`
+with unique live sibling names per volume), `app_vfs_contents` (immutable content metadata
+and SHA-256 shared across all volumes of a tab), `app_vfs_chunks` (1 MiB `BLOB` chunks
+supporting partial range reads), and `app_vfs_revisions` (append-only live entry history with
+explicit `author` attribution). All six tables reference `live_tabs(id) ON DELETE CASCADE`,
+so trashed app tabs retain their volumes and files until Trashcan is emptied or expires, and
+Empty Trashcan displays the live VFS file count (`volume_id = 'live'`) alongside trashed apps
+before cascading deletion. Per-file size is capped at 16 MiB, per-volume retained content at
+128 MiB, live entries at 50,000 per volume, and batched `apply` payloads at 32 MiB.
+`app_vfs_revisions` and soft-delete retention apply only to `volume_id = 'live'`; non-live
+volumes (`staging`, `migrate:*`, `smoke:*`) delete entries directly without revision rows or
+soft deletes and reclaim unreferenced content immediately. Overwriting a live file or
+hard-deleting an overwritten target clears superseded revision content links and reclaims
+unreferenced content and chunks immediately while retaining the revision audit trail. Soft
+deletes keep the 10 newest delete revisions per tab; pruning deletes expired entry rows and
+reclaims unreferenced content and chunks while retaining revision audit rows with `content_id`
+and `replaced_id` cleared.
 
 ## App migrations and paired checkpoints
 
-Artifact schema 24 adds `app_data_state` (host-owned per-tab `data_version`, last matched
+Artifact schema 24 added `app_data_state` (host-owned per-tab `data_version`, last matched
 code snapshot recorded atomically on matching card commits and backfilled at startup, and
-timestamp; never writable by app scripts), `app_checkpoints` (paired
-code revision and VFS summary snapshots with bounded retention of the 5 newest checkpoints
-per tab), and `app_checkpoint_entries` (entry metadata pointing at immutable
-`app_vfs_contents` rows so checkpoints share binary blobs without duplicating chunks). All
-three tables reference `live_tabs(id) ON DELETE CASCADE`. VFS content garbage collection
-retains any `app_vfs_contents` row still referenced by `app_vfs_entries` or
-`app_checkpoint_entries`, reclaiming chunks automatically when older checkpoints prune,
-when a person manually deletes a checkpoint, or when a trashed app tab is permanently
-deleted. Checkpoint-only `app_vfs_contents` rows do not count toward the app's 128 MiB
-live VFS quota; only content referenced by `app_vfs_entries` counts toward that quota.
-Deterministic migrations and AI-assisted staging-copy applications capture both
-`app_data_state.data_version` and `app_vfs_state.seq` when cloning live files, verify
-neither moved before committing the paired checkpoint, live VFS swap, and `data_version`
-update in one SQLite transaction, and fail on conflict rather than overwriting newer live
-writes. Checkpoint rollback restores both the checkpointed VFS entries and a new
-`canvas_cards` revision restoring the checkpointed code content in one transaction;
-reverting to the last matched code snapshot restores only the saved `canvas_cards` content
-matching live `data_version` without mutating VFS data. Both atomic migration swaps and
-checkpoint restores replace the tab's `app_vfs_entries`: any soft-deleted entries in
-Recently Deleted are cleared, prior `app_vfs_revisions` rows have their `content_id` and
-`replaced_id` links cleared (keeping the revision audit trail while allowing unreferenced
-blobs to be reclaimed), and migrated or restored files receive new numeric entry IDs
-rather than preserving pre-swap IDs. Older builds reject schema 24; restore a complete
-pre-upgrade backup to downgrade.
+timestamp; never writable by app scripts) and `app_checkpoints` (paired code revision and VFS
+summary snapshots with bounded retention of the 5 newest checkpoints per tab). Artifact schema
+26 drops the separate `app_checkpoint_entries` table (migrating any existing checkpoint rows
+into `"checkpoint:<id>"` volumes in `app_vfs_volumes` / `app_vfs_entries` during upgrade) so
+checkpoints store their file trees as read-only SQLite volumes sharing immutable
+`app_vfs_contents` rows directly. Single-table blob garbage collection retains any
+`app_vfs_contents` row still referenced by `app_vfs_entries` (across all volumes of that tab)
+or `app_vfs_revisions`, reclaiming chunks automatically when older checkpoints prune, when a
+person deletes a checkpoint or discards a staging volume, when ephemeral migration volumes are
+removed, or when a trashed app tab is permanently deleted. Because the 128 MiB storage cap is
+enforced per `(tab_id, volume_id)`, checkpoints and sibling volumes do not consume live quota.
+Deterministic migrations zero-copy clone `"live"` into `"migrate:<runId>"`, run migration
+steps over main-validated SQLite volume IPC, smoke-boot against a throwaway zero-copy
+`"smoke:<runId>"` clone, and delete both ephemeral volumes on completion or failure; leftover
+`"migrate:*"` and `"smoke:*"` volumes from a prior crash are deleted and garbage-collected on
+startup. AI-assisted staging copies zero-copy clone `"live"` into the persistent `"staging"`
+volume with base metadata in `app_vfs_volumes.metadata`, surviving desktop restarts until
+applied or discarded. Both deterministic migrations and staging applications capture
+`app_data_state.data_version` and live `app_vfs_volumes.seq` when cloning live files, verify
+neither moved before committing the paired checkpoint volume, zero-copy live swap, and
+`data_version` update in one SQLite transaction, and fail on conflict rather than overwriting
+newer live writes. Checkpoint rollback zero-copy clones `"checkpoint:<id>"` back into
+`"live"` (leaving the checkpoint volume intact) and commits a new `canvas_cards` revision
+restoring the checkpointed code content in one transaction; reverting to the last matched code
+snapshot restores only the saved `canvas_cards` content matching live `data_version` without
+mutating VFS data. Both atomic volume commits and checkpoint restores replace the tab's
+`"live"` entries, clear Recently Deleted soft-deleted entries and stale `"staging"` volumes,
+and clear `content_id` and `replaced_id` links on prior `app_vfs_revisions` rows so
+unreferenced blobs are reclaimed while preserving the revision audit trail. Older builds
+reject schema 26; restore a complete pre-upgrade backup to downgrade.
 
 ## Retained external publication records
 

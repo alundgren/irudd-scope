@@ -1,28 +1,33 @@
-import type { MemoryVfsSerializedEntry } from "../vfs/memory.ts";
 import type { VfsDiff, VfsDiffEntry } from "./contract.ts";
 
-function bytesEqual(a: Uint8Array | undefined, b: Uint8Array | undefined): boolean {
-  const left = a ?? new Uint8Array(0);
-  const right = b ?? new Uint8Array(0);
-  if (left.byteLength !== right.byteLength) return false;
-  for (let i = 0; i < left.byteLength; i++) {
-    if (left[i] !== right[i]) return false;
-  }
-  return true;
+export type VolumeDiffItem = {
+  readonly path: string;
+  readonly folder: boolean;
+  readonly contentId: number | null;
+  readonly size: number;
+  readonly version: number;
+  readonly sha256: string | null;
+};
+
+function filesEqual(prev: VolumeDiffItem, next: VolumeDiffItem): boolean {
+  if (prev.contentId !== null && prev.contentId === next.contentId) return true;
+  if (prev.size === 0 && next.size === 0) return true;
+  if (prev.size !== next.size) return false;
+  return prev.sha256 !== null && prev.sha256 === next.sha256;
 }
 
 /**
- * Computes a deterministic file/folder diff between two VFS snapshots (`before` vs `after`).
- * Folders present in both snapshots are treated as unchanged; files are compared by exact bytes.
+ * Computes a deterministic file/folder diff between two SQLite volume trees (`before` vs `after`)
+ * using entry metadata and content hashes without reading blob chunk bytes.
  */
-export function computeVfsDiff(
-  before: readonly MemoryVfsSerializedEntry[],
-  after: readonly MemoryVfsSerializedEntry[],
+export function computeVolumeDiff(
+  before: readonly VolumeDiffItem[],
+  after: readonly VolumeDiffItem[],
 ): VfsDiff {
-  const beforeMap = new Map<string, MemoryVfsSerializedEntry>();
+  const beforeMap = new Map<string, VolumeDiffItem>();
   for (const entry of before) beforeMap.set(entry.path, entry);
 
-  const afterMap = new Map<string, MemoryVfsSerializedEntry>();
+  const afterMap = new Map<string, VolumeDiffItem>();
   for (const entry of after) afterMap.set(entry.path, entry);
 
   const added: VfsDiffEntry[] = [];
@@ -36,7 +41,7 @@ export function computeVfsDiff(
       added.push({
         path,
         folder: next.folder,
-        afterSize: next.folder ? 0 : (next.bytes?.byteLength ?? 0),
+        afterSize: next.folder ? 0 : next.size,
         afterVersion: next.version,
       });
       continue;
@@ -45,8 +50,8 @@ export function computeVfsDiff(
       modified.push({
         path,
         folder: next.folder,
-        beforeSize: prev.folder ? 0 : (prev.bytes?.byteLength ?? 0),
-        afterSize: next.folder ? 0 : (next.bytes?.byteLength ?? 0),
+        beforeSize: prev.folder ? 0 : prev.size,
+        afterSize: next.folder ? 0 : next.size,
         beforeVersion: prev.version,
         afterVersion: next.version,
       });
@@ -56,12 +61,12 @@ export function computeVfsDiff(
       unchangedCount += 1;
       continue;
     }
-    if (!bytesEqual(prev.bytes, next.bytes)) {
+    if (!filesEqual(prev, next)) {
       modified.push({
         path,
         folder: false,
-        beforeSize: prev.bytes?.byteLength ?? 0,
-        afterSize: next.bytes?.byteLength ?? 0,
+        beforeSize: prev.size,
+        afterSize: next.size,
         beforeVersion: prev.version,
         afterVersion: next.version,
       });
@@ -75,7 +80,7 @@ export function computeVfsDiff(
       deleted.push({
         path,
         folder: prev.folder,
-        beforeSize: prev.folder ? 0 : (prev.bytes?.byteLength ?? 0),
+        beforeSize: prev.folder ? 0 : prev.size,
         beforeVersion: prev.version,
       });
     }

@@ -98,14 +98,6 @@ function decodeBase64(encoded: string): Uint8Array {
   return bytes;
 }
 
-export type MemoryVfsSerializedEntry = {
-  readonly path: string;
-  readonly folder: boolean;
-  readonly bytes?: Uint8Array;
-  readonly version: number;
-  readonly modified: number;
-};
-
 /**
  * Ephemeral in-memory VFS matching the SQLite VFS API and semantics.
  * Used by `@scope/app` in Canvas preview and offscreen inspection runs so
@@ -175,121 +167,6 @@ export class MemoryVfs {
     if (ops.length > 0) {
       this.applySync(ops, "person", false);
     }
-  }
-
-  /** Replaces in-memory contents with a lossless snapshot of live folders and files. */
-  loadEntries(entries: readonly MemoryVfsSerializedEntry[]): void {
-    const sorted = [...entries].sort((a, b) => {
-      const aDepth = parsePath(a.path).length;
-      const bDepth = parsePath(b.path).length;
-      if (aDepth !== bDepth) return aDepth - bDepth;
-      return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
-    });
-    const next: MemState = {
-      entries: new Map(),
-      contents: new Map(),
-      revisions: [],
-      nextEntryId: 1,
-      nextContentId: 1,
-      nextRevisionId: 1,
-      seq: 0,
-    };
-    const idByPath = new Map<string, number>();
-    for (const item of sorted) {
-      const segments = parsePath(item.path);
-      if (segments.length === 0) continue;
-      let parentId: number | null = null;
-      for (let i = 0; i < segments.length - 1; i++) {
-        const prefix = formatPath(segments.slice(0, i + 1));
-        let existingId = idByPath.get(prefix);
-        if (existingId === undefined) {
-          existingId = next.nextEntryId++;
-          next.entries.set(existingId, {
-            id: existingId,
-            parent: parentId,
-            name: segments[i]!,
-            folder: true,
-            contentId: null,
-            size: 0,
-            version: 0,
-            modified: item.modified,
-            deleted: null,
-          });
-          idByPath.set(prefix, existingId);
-        }
-        parentId = existingId;
-      }
-      const fullPath = formatPath(segments);
-      const name = segments.at(-1)!;
-      if (item.folder) {
-        if (!idByPath.has(fullPath)) {
-          const id = next.nextEntryId++;
-          next.entries.set(id, {
-            id,
-            parent: parentId,
-            name,
-            folder: true,
-            contentId: null,
-            size: 0,
-            version: 0,
-            modified: item.modified,
-            deleted: null,
-          });
-          idByPath.set(fullPath, id);
-        }
-        continue;
-      }
-      const bytes = item.bytes ? new Uint8Array(item.bytes) : new Uint8Array(0);
-      const contentId = next.nextContentId++;
-      next.contents.set(contentId, { id: contentId, bytes });
-      const id = next.nextEntryId++;
-      next.entries.set(id, {
-        id,
-        parent: parentId,
-        name,
-        folder: false,
-        contentId,
-        size: bytes.byteLength,
-        version: Math.max(1, item.version),
-        modified: item.modified,
-        deleted: null,
-      });
-      idByPath.set(fullPath, id);
-    }
-    this.state = next;
-  }
-
-  /** Exports every live folder and file with its bytes, version, and modified timestamp. */
-  exportEntries(): MemoryVfsSerializedEntry[] {
-    const out: MemoryVfsSerializedEntry[] = [];
-    for (const entry of this.walk("/")) {
-      if (entry.folder) {
-        out.push({
-          path: entry.path,
-          folder: true,
-          version: entry.version,
-          modified: entry.modified,
-        });
-      } else {
-        const raw = this.state.entries.get(entry.id);
-        const content = raw?.contentId ? this.state.contents.get(raw.contentId) : undefined;
-        out.push({
-          path: entry.path,
-          folder: false,
-          bytes: content ? new Uint8Array(content.bytes) : new Uint8Array(0),
-          version: entry.version,
-          modified: entry.modified,
-        });
-      }
-    }
-    return out;
-  }
-
-  /** Creates an isolated copy sharing immutable file payload references. */
-  clone(): MemoryVfs {
-    const copy = new MemoryVfs(this.limits);
-    copy.state = cloneState(this.state);
-    return copy;
   }
 
   stat(ref: VfsRef): VfsEntry {

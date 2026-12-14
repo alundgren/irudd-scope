@@ -5,6 +5,15 @@ import type { VfsEntry } from "../vfs/types.ts";
 
 export const MAX_APP_CHECKPOINTS_PER_TAB = 5;
 export const DEFAULT_MIGRATION_STEP_TIMEOUT_MS = 15_000;
+export const MIGRATION_VFS_CHANNEL = "scope:migration-vfs";
+
+export type MigrationVfsReply =
+  | { readonly ok: true; readonly result: unknown }
+  | { readonly ok: false; readonly error: string; readonly code?: string; readonly path?: string };
+
+export type ScopeMigrationBridge = {
+  readonly callVfs: (token: string, method: string, args: unknown) => Promise<MigrationVfsReply>;
+};
 
 export type VfsDiffEntry = {
   readonly path: string;

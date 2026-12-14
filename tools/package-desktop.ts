@@ -70,6 +70,7 @@ try {
     "main.mjs",
     "preload.cjs",
     "chat-preload.cjs",
+    "migration-preload.cjs",
     "folder-writer.mjs",
     "sessions-reader.mjs",
     "renderer",

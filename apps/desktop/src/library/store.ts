@@ -54,7 +54,12 @@ import {
 } from "./folder-tab-store.ts";
 import { createAppTab, promotePrototypeToApp } from "./app-tab-store.ts";
 import { APP_CAPABILITIES_SCHEMA_VERSION, AppCapabilityStore } from "./app-capability-store.ts";
-import { APP_VFS_SCHEMA_VERSION, AppVfsStore } from "./app-vfs-store.ts";
+import {
+  APP_VFS_SCHEMA_VERSION,
+  APP_VFS_VOLUME_SCHEMA_VERSION,
+  AppVfsStore,
+  LIVE_VOLUME_ID,
+} from "./app-vfs-store.ts";
 import { APP_MIGRATIONS_SCHEMA_VERSION, AppMigrationStore } from "./app-migration-store.ts";
 import { FolderIdentity } from "@irudd-scope/protocol/folder";
 import type { FolderSelection } from "../plugins/folder/contract.ts";
@@ -195,6 +200,7 @@ export class ArtifactStore {
       );
       await store.appMigrations.initialize();
       await store.canvases.migrateForeignKeys();
+      await store.appVfs.migrateToVolumes();
       store.maintenance = new DatabaseMaintenance(filename, "scope.db", () => store.reclaim());
       return store;
     } catch (error) {
@@ -284,6 +290,7 @@ export class ArtifactStore {
         GITHUB_WORKSPACE_SCHEMA_VERSION,
         APP_CAPABILITIES_SCHEMA_VERSION,
         APP_VFS_SCHEMA_VERSION,
+        APP_VFS_VOLUME_SCHEMA_VERSION,
         APP_MIGRATIONS_SCHEMA_VERSION,
         CANVAS_TAB_FK_SCHEMA_VERSION,
       )
@@ -597,7 +604,7 @@ export class ArtifactStore {
             : [{ cards: 0 }];
           const [vfsCounts] = appTabIds.length
             ? yield* sql<{ vfsFiles: number }>`
-                SELECT count(*) AS vfsFiles FROM app_vfs_entries WHERE ${sql.in("tab_id", appTabIds)} AND folder = 0 AND deleted IS NULL`
+                SELECT count(*) AS vfsFiles FROM app_vfs_entries WHERE ${sql.in("tab_id", appTabIds)} AND volume_id = ${LIVE_VOLUME_ID} AND folder = 0 AND deleted IS NULL`
             : [{ vfsFiles: 0 }];
           return {
             tabs,

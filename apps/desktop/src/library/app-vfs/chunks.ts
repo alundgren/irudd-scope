@@ -70,10 +70,16 @@ export function insertContentWithChunksInTx(
   });
 }
 
+/**
+ * Stores a file's content chunks while enforcing `maxFileBytes` and the per-volume
+ * `maxAppBytes` quota strictly against `(tab_id, volume_id)` so checkpoints and sibling
+ * volumes never consume live quota.
+ */
 export function storeContentWithQuotaInTx(
   sql: Sql,
   {
     tabId,
+    volumeId,
     bytes,
     path,
     limits,
@@ -81,6 +87,7 @@ export function storeContentWithQuotaInTx(
     allocateContentId,
   }: {
     tabId: string;
+    volumeId: string;
     bytes: Uint8Array;
     path: string;
     limits: VfsLimits;
@@ -105,14 +112,14 @@ export function storeContentWithQuotaInTx(
         AND c.id IN (
           SELECT DISTINCT content_id
           FROM app_vfs_entries
-          WHERE tab_id = ${tabId} AND content_id IS NOT NULL
+          WHERE tab_id = ${tabId} AND volume_id = ${volumeId} AND content_id IS NOT NULL
         )`;
     let reclaimable = 0;
     if (replacedContentId !== null) {
       const [refs] = yield* sql<{ n: number }>`
         SELECT count(*) AS n
         FROM app_vfs_entries
-        WHERE tab_id = ${tabId} AND content_id = ${replacedContentId}`;
+        WHERE tab_id = ${tabId} AND volume_id = ${volumeId} AND content_id = ${replacedContentId}`;
       if (Number(refs.n) <= 1) {
         const [oldContent] = yield* sql<{ size: number }>`
           SELECT size FROM app_vfs_contents
@@ -136,8 +143,9 @@ export function storeContentWithQuotaInTx(
 }
 
 /**
- * Single-owner blob garbage collection: removes any `app_vfs_contents` row (and its cascading
- * `app_vfs_chunks`) no longer referenced by live/trashed `app_vfs_entries` or `app_checkpoint_entries`.
+ * Single-table blob garbage collection: removes any `app_vfs_contents` row (and its cascading
+ * `app_vfs_chunks`) no longer referenced by `app_vfs_entries` (across all volumes of `tabId`)
+ * or `app_vfs_revisions`.
  */
 export function gcUnreferencedContentsInTx(sql: Sql, tabId: string) {
   return sql`DELETE FROM app_vfs_contents
@@ -147,7 +155,7 @@ export function gcUnreferencedContentsInTx(sql: Sql, tabId: string) {
         WHERE e.tab_id = app_vfs_contents.tab_id AND e.content_id = app_vfs_contents.id
       )
       AND NOT EXISTS (
-        SELECT 1 FROM app_checkpoint_entries ce
-        WHERE ce.tab_id = app_vfs_contents.tab_id AND ce.content_id = app_vfs_contents.id
+        SELECT 1 FROM app_vfs_revisions r
+        WHERE r.tab_id = app_vfs_contents.tab_id AND r.content_id = app_vfs_contents.id
       )`;
 }

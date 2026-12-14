@@ -535,7 +535,7 @@ export type VfsBackendResolution =
 export type VfsBackendResolver = (
   tabId: string,
   turnId?: string | null,
-) => VfsBackendResolution | null;
+) => VfsBackendResolution | null | Promise<VfsBackendResolution | null>;
 
 export type ResolvedVfsBackend =
   | { readonly ok: true; readonly backend: AppVfsBackend; readonly staging: boolean }
@@ -1081,7 +1081,7 @@ export async function executeAppVfsOperation({
   causeId?: string | null;
   pausePolicy?: VfsPausePolicy;
   checkPaused?: () => Promise<string | null>;
-  resolveBackend?: (turnId: string | null) => ResolvedVfsBackend;
+  resolveBackend?: (turnId: string | null) => ResolvedVfsBackend | Promise<ResolvedVfsBackend>;
 }): Promise<VfsToolExecutionResult> {
   const spec = findVfsToolSpec(op);
   if (!spec) {
@@ -1090,7 +1090,7 @@ export async function executeAppVfsOperation({
   const started = Date.now();
   const toolName = spec.name;
   const resolved: ResolvedVfsBackend = resolveBackend
-    ? resolveBackend(causeId)
+    ? await resolveBackend(causeId)
     : { ok: true, backend: artifacts.appVfs, staging: false };
   const loggedArgs = resolved.staging
     ? { ...summarizeArgs(toolName, input), staging: true }
@@ -1230,18 +1230,25 @@ export function buildAppVfsAgentTools({
   // falls back to live VFS if the staging session disappears mid-turn.
   const turnStagingBindings = new Map<string, string | null>();
   const initialTurnId = getTurnId();
-  if (initialTurnId !== undefined && resolveVfsBackend) {
-    const initial = resolveVfsBackend(tabId, initialTurnId);
-    if (initial && !("error" in initial) && initial.staging) {
-      turnStagingBindings.set(initialTurnId, initial.sessionId ?? "staging");
-    } else if (!initial || (!("error" in initial) && !initial.staging)) {
-      turnStagingBindings.set(initialTurnId, null);
-    }
-  }
+  const initialBindingPromise =
+    initialTurnId !== undefined && resolveVfsBackend
+      ? Promise.resolve(resolveVfsBackend(tabId, initialTurnId)).then(
+          (initial) => {
+            if (turnStagingBindings.has(initialTurnId)) return;
+            if (initial && !("error" in initial) && initial.staging) {
+              turnStagingBindings.set(initialTurnId, initial.sessionId ?? "staging");
+            } else if (!initial || (!("error" in initial) && !initial.staging)) {
+              turnStagingBindings.set(initialTurnId, null);
+            }
+          },
+          () => {},
+        )
+      : Promise.resolve();
 
-  const resolveBackend = (turnId: string | null): ResolvedVfsBackend => {
+  const resolveBackend = async (turnId: string | null): Promise<ResolvedVfsBackend> => {
+    await initialBindingPromise;
     const turnKey = turnId ?? "__untracked__";
-    const resolved = resolveVfsBackend?.(tabId, turnId) ?? null;
+    const resolved = (await resolveVfsBackend?.(tabId, turnId)) ?? null;
     if (resolved && "error" in resolved) {
       return { ok: false, error: resolved.error, staging: true };
     }

@@ -7,7 +7,6 @@ import type {
   RevertMatchedCodeResult,
 } from "../capabilities/migrations/contract.ts";
 import { MAX_APP_CHECKPOINTS_PER_TAB } from "../capabilities/migrations/contract.ts";
-import type { MemoryVfsSerializedEntry } from "../capabilities/vfs/memory.ts";
 import { APP_CARD_ID, APP_TAB_TYPE, type CardContent } from "../canvas-records/contract.ts";
 import { prototypeParts } from "../prototype/assemble.ts";
 import {
@@ -17,7 +16,7 @@ import {
   checkPrototypeContent,
   validatePrototypeRecord,
 } from "../prototype/contract.ts";
-import type { AppVfsStore } from "./app-vfs-store.ts";
+import { LIVE_VOLUME_ID, STAGING_VOLUME_ID, type AppVfsStore } from "./app-vfs-store.ts";
 import type { CanvasStore, CardCommittedEvent } from "./canvas-store.ts";
 
 export const APP_MIGRATIONS_SCHEMA_VERSION = 24;
@@ -134,27 +133,8 @@ export function createAppMigrationTables(sql: Sql) {
         created_at INTEGER NOT NULL
       ) STRICT`;
 
-      yield* sql`CREATE TABLE IF NOT EXISTS app_checkpoint_entries (
-        checkpoint_id INTEGER NOT NULL REFERENCES app_checkpoints(id) ON DELETE CASCADE,
-        tab_id TEXT NOT NULL REFERENCES live_tabs(id) ON DELETE CASCADE,
-        entry_id INTEGER NOT NULL CHECK (entry_id >= 1),
-        parent INTEGER,
-        name TEXT NOT NULL,
-        path TEXT NOT NULL,
-        folder INTEGER NOT NULL CHECK (folder IN (0, 1)),
-        content_id INTEGER,
-        size INTEGER NOT NULL DEFAULT 0 CHECK (size >= 0),
-        version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
-        modified INTEGER NOT NULL,
-        PRIMARY KEY (checkpoint_id, entry_id),
-        FOREIGN KEY (tab_id, content_id) REFERENCES app_vfs_contents(tab_id, id) ON DELETE CASCADE
-      ) STRICT`;
-
       yield* sql`CREATE INDEX IF NOT EXISTS app_checkpoints_tab_idx
         ON app_checkpoints(tab_id, id DESC)`;
-      yield* sql`CREATE INDEX IF NOT EXISTS app_checkpoint_entries_content_idx
-        ON app_checkpoint_entries(tab_id, content_id)
-        WHERE content_id IS NOT NULL`;
 
       if (user_version < APP_MIGRATIONS_SCHEMA_VERSION) {
         yield* sql`PRAGMA user_version = ${sql.literal(String(APP_MIGRATIONS_SCHEMA_VERSION))}`;
@@ -291,56 +271,70 @@ export class AppMigrationStore {
     return this.appVfs.listCheckpoints(tabId);
   }
 
-  exportLiveVfsSnapshot(tabId: string): Promise<{
-    entries: MemoryVfsSerializedEntry[];
-    vfsSeq: number;
-    dataVersion: number;
-  }> {
-    const { sql, run } = this.database;
+  /**
+   * Atomically captures `(dataVersion, vfsSeq)` and zero-copy clones `'live'` into
+   * `targetVolumeId` in one SQLite transaction.
+   */
+  cloneLiveToVolume<M = unknown>(
+    tabId: string,
+    targetVolumeId: string,
+    options: {
+      buildMetadata?: (info: { vfsSeq: number; dataVersion: number; now: number }) => M;
+    } = {},
+  ): Promise<{ vfsSeq: number; dataVersion: number; entryCount: number; metadata: M | null }> {
     const appVfs = this.appVfs;
-    return run(
-      sql.withTransaction(
-        Effect.gen(function* () {
-          const [stateRow] = yield* sql<{ data_version: number }>`
-            SELECT data_version FROM app_data_state WHERE tab_id = ${tabId}`;
-          const snapshot = yield* appVfs.exportLiveSnapshotInTx(sql, tabId);
-          return {
-            entries: snapshot.entries,
-            vfsSeq: snapshot.vfsSeq,
-            dataVersion: stateRow?.data_version ?? DEFAULT_DATA_VERSION,
-          };
-        }),
-      ),
+    const now = Date.now();
+    return appVfs.withExclusiveTransaction(tabId, (sql) =>
+      Effect.gen(function* () {
+        const [tabRow] = yield* sql<{ id: string }>`
+          SELECT id FROM live_tabs WHERE id = ${tabId} AND trashed_at IS NULL`;
+        if (!tabRow) {
+          return yield* Effect.fail(new Error("This app tab is no longer open."));
+        }
+        const [stateRow] = yield* sql<{ data_version: number }>`
+          SELECT data_version FROM app_data_state WHERE tab_id = ${tabId}`;
+        const dataVersion = stateRow?.data_version ?? DEFAULT_DATA_VERSION;
+        const vfsSeq = yield* appVfs.readLiveSeqInTx(sql, tabId);
+        const metadata = options.buildMetadata
+          ? options.buildMetadata({ vfsSeq, dataVersion, now })
+          : null;
+        const cloned = yield* appVfs.cloneVolumeInTx(sql, tabId, LIVE_VOLUME_ID, targetVolumeId, {
+          now,
+          metadata,
+        });
+        return {
+          vfsSeq,
+          dataVersion,
+          entryCount: cloned.entryCount,
+          metadata,
+        };
+      }),
     );
   }
 
-  async exportLiveVfsEntries(tabId: string): Promise<MemoryVfsSerializedEntry[]> {
-    const snapshot = await this.exportLiveVfsSnapshot(tabId);
-    return snapshot.entries;
-  }
-
   /**
-   * Atomically snapshots the prior live VFS + matching code revision into a paired checkpoint,
-   * swaps live VFS entries with `migratedEntries`, bumps `app_data_state.data_version`, prunes
-   * checkpoints beyond `maxCheckpoints`, and garbage-collects unreferenced content chunks.
+   * Atomically verifies `data_version`, live VFS `seq`, and card revision, snapshots the prior
+   * live VFS + matching code revision into a zero-copy paired checkpoint volume, swaps `'live'`
+   * entries from `sourceVolumeId`, bumps `app_data_state.data_version`, deletes `sourceVolumeId`,
+   * prunes checkpoints beyond `maxCheckpoints`, and runs single-table blob GC.
    */
-  atomicSwapWithCheckpoint({
+  commitVolumeWithCheckpoint({
     tabId,
+    sourceVolumeId,
     expectedDataVersion,
     expectedVfsSeq,
     expectedCardVersion,
     targetDataVersion,
     label,
-    migratedEntries,
     maxCheckpoints = MAX_APP_CHECKPOINTS_PER_TAB,
   }: {
     tabId: string;
+    sourceVolumeId: string;
     expectedDataVersion: number;
     expectedVfsSeq: number;
     expectedCardVersion?: number;
     targetDataVersion: number;
     label: string;
-    migratedEntries: readonly MemoryVfsSerializedEntry[];
     maxCheckpoints?: number;
   }): Promise<{ checkpoint: AppCheckpointSummary; seq: number }> {
     const appVfs = this.appVfs;
@@ -367,15 +361,6 @@ export class AppMigrationStore {
           );
         }
 
-        const currentVfsSeq = yield* appVfs.readLiveSeqInTx(sql, tabId);
-        if (currentVfsSeq !== expectedVfsSeq) {
-          return yield* Effect.fail(
-            new Error(
-              `Live app files changed since the migration copy was taken (expected VFS seq ${expectedVfsSeq}, found ${currentVfsSeq}). Discard or re-run on a fresh copy so newer live writes are not lost.`,
-            ),
-          );
-        }
-
         const card = yield* canvases.readCardInTx(sql, tabId, APP_CARD_ID);
         if (!card) {
           return yield* Effect.fail(new Error("This app card is no longer available."));
@@ -388,8 +373,6 @@ export class AppMigrationStore {
           );
         }
 
-        yield* appVfs.validateMigratedEntries(migratedEntries);
-
         const priorCode = resolvePriorCodeForCheckpoint(
           card.version,
           card.content,
@@ -397,21 +380,18 @@ export class AppMigrationStore {
           currentDataVersion,
           stateRow,
         );
-        const checkpoint = yield* appVfs.captureCheckpointInTx(sql, {
+        const committed = yield* appVfs.commitVolumeToLiveInTx(sql, {
           tabId,
+          sourceVolumeId,
+          expectedLiveSeq: expectedVfsSeq,
           label,
           codeVersion: priorCode.codeVersion,
           dataVersion: currentDataVersion,
           codeContentJson: priorCode.codeContentJson,
+          maxCheckpoints,
           now,
         });
-        const swapped = yield* appVfs.replaceLiveVfsInTx(sql, {
-          tabId,
-          expectedVfsSeq,
-          migratedEntries,
-          now,
-        });
-        markReset(swapped.seq);
+        markReset(committed.seq);
 
         yield* sql`INSERT INTO app_data_state(tab_id, data_version, last_matched_code_version, last_matched_code_content, updated_at)
           VALUES (${tabId}, ${targetDataVersion}, ${card.version}, ${card.serializedContent}, ${now})
@@ -421,16 +401,15 @@ export class AppMigrationStore {
             last_matched_code_content = excluded.last_matched_code_content,
             updated_at = excluded.updated_at`;
 
-        yield* appVfs.pruneCheckpointsInTx(sql, tabId, maxCheckpoints);
-        return { checkpoint, seq: swapped.seq };
+        return committed;
       }),
     );
   }
 
   /**
-   * Atomically restores a paired checkpoint: replaces live VFS entries from the checkpoint's
-   * immutable content references, commits a new card revision restoring the checkpoint's code
-   * content (if changed), updates `app_data_state.data_version`, and runs chunk GC.
+   * Atomically restores a paired checkpoint: zero-copy clones `'checkpoint:<id>'` back into
+   * `'live'` (leaving the checkpoint volume intact), commits a new card revision restoring the
+   * checkpoint's code content (if changed), updates `app_data_state.data_version`, and runs GC.
    */
   async restoreCheckpoint({
     tabId,
@@ -459,7 +438,7 @@ export class AppMigrationStore {
           const targetCodeContent = JSON.parse(stored.codeContentJson) as CardContent;
           yield* validateSavedCodeContent(targetCodeContent, "Checkpoint code is invalid");
 
-          const restoredVfs = yield* appVfs.restoreCheckpointVfsInTx(sql, {
+          const restoredVfs = yield* appVfs.restoreCheckpointInTx(sql, {
             tabId,
             checkpointId,
             now,
@@ -570,6 +549,7 @@ export class AppMigrationStore {
             SET last_matched_code_version = ${replaced.version},
                 updated_at = ${now}
             WHERE tab_id = ${tabId}`;
+          yield* appVfs.deleteVolumeInTx(sql, tabId, STAGING_VOLUME_ID);
 
           return {
             dataVersion: hostDataVersion,
@@ -593,8 +573,8 @@ export class AppMigrationStore {
   }
 
   /**
-   * Deletes one checkpoint and immediately garbage-collects any content chunks that are
-   * no longer referenced by live/trashed VFS entries or remaining checkpoints.
+   * Deletes one checkpoint and its `'checkpoint:<id>'` volume, immediately garbage-collecting
+   * any content chunks no longer referenced by remaining volumes or revisions.
    */
   async deleteCheckpoint({
     tabId,

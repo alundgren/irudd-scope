@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { BrowserWindow } from "electron";
 import { APP_CARD_ID, type CanvasChanged } from "../../canvas-records/contract.ts";
+import {
+  LIVE_VOLUME_ID,
+  STAGING_VOLUME_ID,
+  migrateVolumeId,
+  smokeVolumeId,
+} from "../../library/app-vfs-store.ts";
 import type { ArtifactStore } from "../../library/store.ts";
 import { assemblePrototypeHtml, prototypeParts } from "../../prototype/assemble.ts";
 import { CURRENT_API, MIN_SUPPORTED_API, missingMigrationSteps } from "../../prototype/contract.ts";
@@ -16,10 +22,10 @@ import {
 import type { AppAgentTurnUpdate } from "../contract.ts";
 import { CAPABILITIES } from "../registry.ts";
 import type { VfsBackendResolution } from "../vfs/agent-tools.ts";
+import { bindVfsBackend, dispatchVfsMethod } from "../vfs/dispatch.ts";
 import { parseVfsRef } from "../vfs/helpers.ts";
-import { MemoryVfs, type MemoryVfsSerializedEntry } from "../vfs/memory.ts";
 import { FileError } from "../vfs/paths.ts";
-import type { AppVfsBackend, VfsAuthor, VfsOp, VfsReadResult } from "../vfs/types.ts";
+import type { VfsReadResult } from "../vfs/types.ts";
 import {
   DEFAULT_MIGRATION_STEP_TIMEOUT_MS,
   type AppMigrationStatus,
@@ -31,77 +37,37 @@ import {
   type RevertMatchedCodeResult,
   type StagingActionResult,
 } from "./contract.ts";
-import { computeVfsDiff } from "./diff.ts";
 import type { MigrationExecutor } from "./runner.ts";
 
-type StagingSession = {
+export type StagingVolumeMetadata = {
   readonly id: string;
-  readonly tabId: string;
-  readonly startedAt: number;
-  readonly baseDataVersion: number;
   readonly baseVfsSeq: number;
-  readonly baseEntries: readonly MemoryVfsSerializedEntry[];
-  readonly vfs: MemoryVfs;
-  readonly backend: AppVfsBackend;
+  readonly baseDataVersion: number;
+  readonly startedAt: number;
 };
 
-function createStagingBackend(
-  expectedTabId: string,
-  vfs: MemoryVfs,
-  onMutated: () => void,
-): AppVfsBackend {
-  const checkTab = (tabId: string) => {
-    if (tabId !== expectedTabId) {
-      throw new FileError("InvalidOperation", "/", "Staging VFS belongs to another tab.");
-    }
-  };
+function parseStagingMetadata(raw: unknown): StagingVolumeMetadata | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.id !== "string" ||
+    !obj.id ||
+    typeof obj.baseVfsSeq !== "number" ||
+    !Number.isInteger(obj.baseVfsSeq) ||
+    obj.baseVfsSeq < 0 ||
+    typeof obj.baseDataVersion !== "number" ||
+    !Number.isInteger(obj.baseDataVersion) ||
+    obj.baseDataVersion < 1 ||
+    typeof obj.startedAt !== "number" ||
+    !Number.isFinite(obj.startedAt)
+  ) {
+    return null;
+  }
   return {
-    stat: async (tabId, ref) => {
-      checkTab(tabId);
-      return vfs.stat(ref);
-    },
-    list: async (tabId, ref = "/") => {
-      checkTab(tabId);
-      return vfs.list(ref);
-    },
-    walk: async (tabId, ref = "/") => {
-      checkTab(tabId);
-      return vfs.walk(ref);
-    },
-    read: async (tabId, ref, limit) => {
-      checkTab(tabId);
-      return vfs.read(ref, limit);
-    },
-    readRange: async (tabId, ref, start, length) => {
-      checkTab(tabId);
-      return vfs.readRange(ref, start, length);
-    },
-    history: async (tabId, ref) => {
-      checkTab(tabId);
-      return vfs.history(ref);
-    },
-    snapshot: async (tabId) => {
-      checkTab(tabId);
-      return vfs.snapshot();
-    },
-    recentDeletes: async (tabId) => {
-      checkTab(tabId);
-      return vfs.recentDeletes();
-    },
-    apply: async (tabId, ops: readonly VfsOp[], author: VfsAuthor) => {
-      checkTab(tabId);
-      const res = vfs.apply(ops, author);
-      onMutated();
-      return res;
-    },
-    watch: (tabId, listener) => {
-      checkTab(tabId);
-      return vfs.watch(listener);
-    },
-    watchDeleted: (tabId, listener) => {
-      checkTab(tabId);
-      return vfs.watchDeleted(listener);
-    },
+    id: obj.id,
+    baseVfsSeq: obj.baseVfsSeq,
+    baseDataVersion: obj.baseDataVersion,
+    startedAt: obj.startedAt,
   };
 }
 
@@ -116,15 +82,24 @@ export type AppMigrationServiceDeps = {
 };
 
 export class AppMigrationService {
-  private readonly staging = new Map<string, StagingSession>();
   private readonly activeMigrations = new Set<string>();
   private readonly agentTurns: AppAgentTurnTracker;
   private readonly stepTimeoutMs: number;
   private readonly smokeTimeoutMs: number;
+  private readonly unsubscribeStagingChanges: () => void;
 
   constructor(private readonly deps: AppMigrationServiceDeps) {
     this.agentTurns = deps.agentTurns ?? new AppAgentTurnTracker();
-    this.agentTurns.setStagingIdResolver((tabId) => this.staging.get(tabId)?.id ?? null);
+    this.agentTurns.setStagingIdResolver(async (tabId) => {
+      const staging = await this.readStagingMetadata(tabId);
+      return staging?.id ?? null;
+    });
+    this.unsubscribeStagingChanges = deps.artifacts.appVfs.onVolumeChange(
+      STAGING_VOLUME_ID,
+      (tabId) => {
+        this.emitChanged(tabId);
+      },
+    );
     const envTimeout = Number(process.env.SCOPE_TEST_MIGRATION_TIMEOUT_MS);
     this.stepTimeoutMs =
       deps.stepTimeoutMs ??
@@ -132,6 +107,11 @@ export class AppMigrationService {
         ? envTimeout
         : DEFAULT_MIGRATION_STEP_TIMEOUT_MS);
     this.smokeTimeoutMs = Math.min(this.stepTimeoutMs, 10_000);
+  }
+
+  private async readStagingMetadata(tabId: string): Promise<StagingVolumeMetadata | null> {
+    const info = await this.deps.artifacts.appVfs.readVolumeMetadata(tabId, STAGING_VOLUME_ID);
+    return info ? parseStagingMetadata(info.metadata) : null;
   }
 
   private activeAgentTurnError(tabId: string, actionLabel: string): string | null {
@@ -160,13 +140,15 @@ export class AppMigrationService {
     }
   }
 
-  private buildStagingSummary(
-    session: StagingSession,
+  private async buildStagingSummary(
+    tabId: string,
+    session: StagingVolumeMetadata,
     targetDataVersion: number,
-  ): AppStagingSummary {
-    const currentEntries = session.vfs.exportEntries();
-    const diff = computeVfsDiff(session.baseEntries, currentEntries);
-    const snapshot = session.vfs.snapshot();
+  ): Promise<AppStagingSummary> {
+    const [diff, snapshot] = await Promise.all([
+      this.deps.artifacts.appVfs.diffVolumes(tabId, LIVE_VOLUME_ID, STAGING_VOLUME_ID),
+      this.deps.artifacts.appVfs.snapshot(tabId, STAGING_VOLUME_ID),
+    ]);
     let fileCount = 0;
     let totalBytes = 0;
     for (const entry of snapshot.entries) {
@@ -187,19 +169,27 @@ export class AppMigrationService {
     };
   }
 
-  /** Resolves the staging VFS backend for Edit-mode agent `vfs_*` tools when staging is active. */
-  resolveAgentVfsBackend(tabId: string, _turnId?: string | null): VfsBackendResolution | null {
+  /** Resolves the SQLite `'staging'` VFS backend for Edit-mode agent `vfs_*` tools when staging is active. */
+  async resolveAgentVfsBackend(
+    tabId: string,
+    _turnId?: string | null,
+  ): Promise<VfsBackendResolution | null> {
     const turn = this.agentTurns.get(tabId);
-    const session = this.staging.get(tabId);
+    const session = await this.readStagingMetadata(tabId);
     if (turn) {
-      if (turn.boundStagingId !== null) {
-        if (!session || session.id !== turn.boundStagingId) {
+      const boundStagingId = await turn.boundStagingId;
+      if (boundStagingId !== null) {
+        if (!session || session.id !== boundStagingId) {
           return {
             error:
               "The staging migration copy for this turn is no longer active. Refusing to fall back to live app files.",
           };
         }
-        return { backend: session.backend, staging: true, sessionId: session.id };
+        return {
+          backend: this.deps.artifacts.appVfs.volumeBackend(tabId, STAGING_VOLUME_ID),
+          staging: true,
+          sessionId: session.id,
+        };
       }
       if (session) {
         return {
@@ -210,15 +200,20 @@ export class AppMigrationService {
       return null;
     }
     if (!session) return null;
-    return { backend: session.backend, staging: true, sessionId: session.id };
+    return {
+      backend: this.deps.artifacts.appVfs.volumeBackend(tabId, STAGING_VOLUME_ID),
+      staging: true,
+      sessionId: session.id,
+    };
   }
 
   async getStatus(tabId: string): Promise<AppMigrationStatus> {
     const { card } = await resolveAppCard(this.deps.workspace, this.deps.artifacts, tabId);
     const content = card?.content ?? {};
-    const [dataState, checkpoints] = await Promise.all([
+    const [dataState, checkpoints, stagingMetadata] = await Promise.all([
       this.deps.artifacts.appMigrations.readDataState(tabId),
       this.deps.artifacts.appMigrations.listCheckpoints(tabId),
+      this.readStagingMetadata(tabId),
     ]);
     const compat = evaluateAppCompatibility(content, dataState.dataVersion);
 
@@ -235,7 +230,10 @@ export class AppMigrationService {
 
     const matchingCheckpoint =
       checkpoints.find((cp) => cp.dataVersion === compat.codeDataVersion) ?? null;
-    const stagingSession = this.staging.get(tabId);
+
+    const staging = stagingMetadata
+      ? await this.buildStagingSummary(tabId, stagingMetadata, compat.codeDataVersion)
+      : null;
 
     return {
       tabId,
@@ -251,9 +249,7 @@ export class AppMigrationService {
       checkpoints,
       matchingCheckpointId: matchingCheckpoint?.id ?? null,
       canRevertToMatchedCode: dataState.hasMatchedCode,
-      staging: stagingSession
-        ? this.buildStagingSummary(stagingSession, compat.codeDataVersion)
-        : null,
+      staging,
     };
   }
 
@@ -287,16 +283,22 @@ export class AppMigrationService {
     }
 
     this.activeMigrations.add(tabId);
+    const runId = randomUUID();
+    const migrateVol = migrateVolumeId(runId);
+    const smokeVol = smokeVolumeId(runId);
+    let migrateVolumeCreated = false;
     try {
       await requireAppTab(this.deps.workspace, tabId);
-      const liveSnapshot = await this.deps.artifacts.appMigrations.exportLiveVfsSnapshot(tabId);
-      const hostDataVersion = liveSnapshot.dataVersion;
-      const card = await this.deps.artifacts.canvases.card(tabId, APP_CARD_ID);
+      const [dataState, card] = await Promise.all([
+        this.deps.artifacts.appMigrations.readDataState(tabId),
+        this.deps.artifacts.canvases.card(tabId, APP_CARD_ID),
+      ]);
+      const initialHostDataVersion = dataState.dataVersion;
       if (!card) {
         return {
           ok: false,
-          fromVersion: hostDataVersion,
-          toVersion: hostDataVersion,
+          fromVersion: initialHostDataVersion,
+          toVersion: initialHostDataVersion,
           phase: "prepare",
           failedStep: null,
           error: "This app card is no longer available.",
@@ -304,12 +306,12 @@ export class AppMigrationService {
         };
       }
 
-      const compat = evaluateAppCompatibility(card.content, hostDataVersion);
+      const compat = evaluateAppCompatibility(card.content, initialHostDataVersion);
       const { parts, codeDataVersion } = compat;
       if (compat.apiStatus !== "supported") {
         return {
           ok: false,
-          fromVersion: hostDataVersion,
+          fromVersion: initialHostDataVersion,
           toVersion: codeDataVersion,
           phase: "prepare",
           failedStep: null,
@@ -317,27 +319,43 @@ export class AppMigrationService {
           durationMs: Date.now() - started,
         };
       }
-      if (codeDataVersion <= hostDataVersion) {
+      if (codeDataVersion <= initialHostDataVersion) {
+        return {
+          ok: false,
+          fromVersion: initialHostDataVersion,
+          toVersion: codeDataVersion,
+          phase: "prepare",
+          failedStep: null,
+          error: `No forward migration is needed (code v${codeDataVersion}, live data v${initialHostDataVersion}).`,
+          durationMs: Date.now() - started,
+        };
+      }
+
+      const missing = missingMigrationSteps(card.content, initialHostDataVersion, codeDataVersion);
+      if (missing.length > 0) {
+        return {
+          ok: false,
+          fromVersion: initialHostDataVersion,
+          toVersion: codeDataVersion,
+          phase: "prepare",
+          failedStep: missing[0]!,
+          error: `Missing migration script(s) for version(s): ${missing.join(", ")}.`,
+          durationMs: Date.now() - started,
+        };
+      }
+
+      // 1. Atomically capture (dataVersion, vfsSeq) and zero-copy clone 'live' -> 'migrate:<runId>'.
+      const cloned = await this.deps.artifacts.appMigrations.cloneLiveToVolume(tabId, migrateVol);
+      migrateVolumeCreated = true;
+      const hostDataVersion = cloned.dataVersion;
+      if (hostDataVersion !== initialHostDataVersion) {
         return {
           ok: false,
           fromVersion: hostDataVersion,
           toVersion: codeDataVersion,
           phase: "prepare",
           failedStep: null,
-          error: `No forward migration is needed (code v${codeDataVersion}, live data v${hostDataVersion}).`,
-          durationMs: Date.now() - started,
-        };
-      }
-
-      const missing = missingMigrationSteps(card.content, hostDataVersion, codeDataVersion);
-      if (missing.length > 0) {
-        return {
-          ok: false,
-          fromVersion: hostDataVersion,
-          toVersion: codeDataVersion,
-          phase: "prepare",
-          failedStep: missing[0]!,
-          error: `Missing migration script(s) for version(s): ${missing.join(", ")}.`,
+          error: `Live data version changed while preparing migration (expected v${initialHostDataVersion}, found v${hostDataVersion}). Retry the migration.`,
           durationMs: Date.now() - started,
         };
       }
@@ -349,10 +367,7 @@ export class AppMigrationService {
         steps.push({ targetVersion: step, js: record.js });
       }
 
-      // 1. Live VFS snapshot was cloned atomically with its seq & data_version above.
-      const beforeEntries = liveSnapshot.entries;
-
-      // 2. Prepare offscreen smoke-boot HTML for the new app code against the migrated clone.
+      // 2. Prepare offscreen smoke-boot HTML for the new app code against a throwaway SQLite clone.
       const grantsSnapshot = await this.deps.artifacts.appCapabilities.readGrants(tabId);
       const smokeGrants: Record<string, boolean> = {};
       for (const def of CAPABILITIES) {
@@ -371,13 +386,42 @@ export class AppMigrationService {
             })
           : undefined;
 
-      // 3. Run pending migration scripts in VFS-only sandbox + smoke-boot offscreen.
+      const callVfs = (volumeId: string, method: string, args: unknown): Promise<unknown> => {
+        if (volumeId !== migrateVol && volumeId !== smokeVol) {
+          return Promise.reject(
+            new FileError("InvalidOperation", "/", "Unauthorized migration VFS volume."),
+          );
+        }
+        return dispatchVfsMethod(
+          bindVfsBackend(this.deps.artifacts.appVfs.volumeBackend(tabId, volumeId), tabId),
+          method,
+          args,
+          { author: "person", allowRestore: false },
+        );
+      };
+
+      // 3. Run pending migration scripts in VFS-only sandbox + smoke-boot offscreen over SQLite volumes.
       const outcome = await this.deps.executor.run({
-        entries: beforeEntries,
+        tabId,
+        migrateVolumeId: migrateVol,
         steps,
-        ...(smokeHtml ? { smokeHtml, smokeChannel, smokeGrants } : {}),
+        ...(smokeHtml && smokeChannel
+          ? {
+              smokeVolumeId: smokeVol,
+              smokeHtml,
+              smokeChannel,
+              smokeGrants,
+              prepareSmokeVolume: async () => {
+                await this.deps.artifacts.appVfs.cloneVolume(tabId, migrateVol, smokeVol);
+              },
+              cleanupSmokeVolume: async () => {
+                await this.deps.artifacts.appVfs.deleteVolume(tabId, smokeVol);
+              },
+            }
+          : {}),
         stepTimeoutMs: this.stepTimeoutMs,
         smokeTimeoutMs: this.smokeTimeoutMs,
+        callVfs,
       });
 
       if (!outcome.ok) {
@@ -409,7 +453,7 @@ export class AppMigrationService {
         };
       }
 
-      const diff = computeVfsDiff(beforeEntries, outcome.entries);
+      const diff = await this.deps.artifacts.appVfs.diffVolumes(tabId, LIVE_VOLUME_ID, migrateVol);
       const stepsRun = steps.map((s) => s.targetVersion);
 
       if (dryRun) {
@@ -454,18 +498,17 @@ export class AppMigrationService {
         };
       }
 
-      // 5. Atomic swap: verify data_version, VFS seq, and card revision, then commit.
+      // 5. Atomic swap: verify data_version, VFS seq, and card revision, then commit volume to live.
       try {
-        const swapped = await this.deps.artifacts.appMigrations.atomicSwapWithCheckpoint({
+        const swapped = await this.deps.artifacts.appMigrations.commitVolumeWithCheckpoint({
           tabId,
-          expectedDataVersion: liveSnapshot.dataVersion,
-          expectedVfsSeq: liveSnapshot.vfsSeq,
+          sourceVolumeId: migrateVol,
+          expectedDataVersion: cloned.dataVersion,
+          expectedVfsSeq: cloned.vfsSeq,
           expectedCardVersion: card.version,
           targetDataVersion: codeDataVersion,
           label: `Before migration v${hostDataVersion} → v${codeDataVersion}`,
-          migratedEntries: outcome.entries,
         });
-        this.staging.delete(tabId);
         const durationMs = Date.now() - started;
         await this.deps.artifacts.appCapabilities.recordLog({
           tabId,
@@ -518,6 +561,10 @@ export class AppMigrationService {
         };
       }
     } finally {
+      if (migrateVolumeCreated) {
+        await this.deps.artifacts.appVfs.deleteVolume(tabId, smokeVol).catch(() => {});
+        await this.deps.artifacts.appVfs.deleteVolume(tabId, migrateVol).catch(() => {});
+      }
       this.activeMigrations.delete(tabId);
     }
   }
@@ -551,7 +598,6 @@ export class AppMigrationService {
         return result;
       }
 
-      this.staging.delete(tabId);
       if (result.codeChanged) {
         this.emitCanvasChanged(tabId, result.cardVersion);
       }
@@ -603,7 +649,6 @@ export class AppMigrationService {
         return result;
       }
 
-      this.staging.delete(tabId);
       if (result.codeChanged) {
         this.emitCanvasChanged(tabId, result.cardVersion);
       }
@@ -679,34 +724,32 @@ export class AppMigrationService {
     this.activeMigrations.add(tabId);
     try {
       await requireAppTab(this.deps.workspace, tabId);
-      if (this.staging.has(tabId)) {
+      const existing = await this.readStagingMetadata(tabId);
+      if (existing) {
         return { ok: true, status: await this.getStatus(tabId) };
       }
-      const snapshot = await this.deps.artifacts.appMigrations.exportLiveVfsSnapshot(tabId);
-      const vfs = new MemoryVfs();
-      vfs.loadEntries(snapshot.entries);
-      const backend = createStagingBackend(tabId, vfs, () => {
-        this.emitChanged(tabId);
-      });
-      this.staging.set(tabId, {
-        id: randomUUID(),
-        tabId,
-        startedAt: Date.now(),
-        baseDataVersion: snapshot.dataVersion,
-        baseVfsSeq: snapshot.vfsSeq,
-        baseEntries: snapshot.entries,
-        vfs,
-        backend,
-      });
+      const cloned =
+        await this.deps.artifacts.appMigrations.cloneLiveToVolume<StagingVolumeMetadata>(
+          tabId,
+          STAGING_VOLUME_ID,
+          {
+            buildMetadata: ({ vfsSeq, dataVersion, now }) => ({
+              id: randomUUID(),
+              baseVfsSeq: vfsSeq,
+              baseDataVersion: dataVersion,
+              startedAt: now,
+            }),
+          },
+        );
       await this.deps.artifacts.appCapabilities.recordLog({
         tabId,
         actor: "person",
         capability: "migration",
         method: "staging_start",
         args: {
-          baseDataVersion: snapshot.dataVersion,
-          baseVfsSeq: snapshot.vfsSeq,
-          entryCount: snapshot.entries.length,
+          baseDataVersion: cloned.dataVersion,
+          baseVfsSeq: cloned.vfsSeq,
+          entryCount: cloned.entryCount,
         },
         durationMs: Date.now() - started,
         status: "ok",
@@ -732,12 +775,17 @@ export class AppMigrationService {
     | { readonly ok: false; readonly error: string; readonly code?: string }
   > {
     await requireAppTab(this.deps.workspace, tabId);
-    const session = this.staging.get(tabId);
+    const session = await this.readStagingMetadata(tabId);
     if (!session) {
       return { ok: false, error: "No active staging migration copy for this app." };
     }
     try {
-      const result = session.vfs.read(parseVfsRef(rawRef), limit);
+      const result = await this.deps.artifacts.appVfs.read(
+        tabId,
+        parseVfsRef(rawRef),
+        limit,
+        STAGING_VOLUME_ID,
+      );
       return { ok: true, result };
     } catch (failure) {
       return {
@@ -759,27 +807,29 @@ export class AppMigrationService {
     this.activeMigrations.add(tabId);
     try {
       const { card } = await resolveAppCard(this.deps.workspace, this.deps.artifacts, tabId);
-      const session = this.staging.get(tabId);
+      const session = await this.readStagingMetadata(tabId);
       if (!session) {
         return { ok: false, error: "No active staging migration copy to apply." };
       }
       if (!card) return { ok: false, error: "This app card is no longer available." };
       const codeDataVersion = prototypeParts(card.content).meta.dataVersion;
-      const migratedEntries = session.vfs.exportEntries();
-      const diff = computeVfsDiff(session.baseEntries, migratedEntries);
+      const diff = await this.deps.artifacts.appVfs.diffVolumes(
+        tabId,
+        LIVE_VOLUME_ID,
+        STAGING_VOLUME_ID,
+      );
       const label =
         codeDataVersion !== session.baseDataVersion
           ? `Before agent copy migration (v${session.baseDataVersion} → v${codeDataVersion})`
           : `Before agent copy migration (v${session.baseDataVersion})`;
-      const swapped = await this.deps.artifacts.appMigrations.atomicSwapWithCheckpoint({
+      const swapped = await this.deps.artifacts.appMigrations.commitVolumeWithCheckpoint({
         tabId,
+        sourceVolumeId: STAGING_VOLUME_ID,
         expectedDataVersion: session.baseDataVersion,
         expectedVfsSeq: session.baseVfsSeq,
         targetDataVersion: codeDataVersion,
         label,
-        migratedEntries,
       });
-      this.staging.delete(tabId);
       await this.deps.artifacts.appCapabilities.recordLog({
         tabId,
         actor: "person",
@@ -828,7 +878,7 @@ export class AppMigrationService {
     this.activeMigrations.add(tabId);
     try {
       await requireAppTab(this.deps.workspace, tabId);
-      const existed = this.staging.delete(tabId);
+      const existed = await this.deps.artifacts.appVfs.deleteVolume(tabId, STAGING_VOLUME_ID);
       if (existed) {
         await this.deps.artifacts.appCapabilities.recordLog({
           tabId,
@@ -848,14 +898,11 @@ export class AppMigrationService {
   }
 
   cancelTabs(ids: readonly string[]): void {
-    for (const id of ids) {
-      this.staging.delete(id);
-    }
     this.agentTurns.clearTabs(ids);
   }
 
   dispose(): void {
-    this.staging.clear();
+    this.unsubscribeStagingChanges();
     this.agentTurns.setStagingIdResolver(null);
     this.agentTurns.clear();
     this.deps.executor.close();

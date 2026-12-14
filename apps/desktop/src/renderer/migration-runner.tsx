@@ -1,39 +1,31 @@
 import { createPreviewGitHubWorkspaceSnapshot } from "../capabilities/github-workspace/types.ts";
-import { dispatchVfsMethod } from "../capabilities/vfs/dispatch.ts";
-import { MemoryVfs, type MemoryVfsSerializedEntry } from "../capabilities/vfs/memory.ts";
-import { FileError } from "../capabilities/vfs/paths.ts";
+import type { ScopeMigrationBridge } from "../capabilities/migrations/contract.ts";
 import { escapeHtmlAttribute, escapeJsonText, escapeScriptText } from "../prototype/assemble.ts";
 import { PROTOTYPE_ASSETS, PROTOTYPE_FRAME_POLICY, PROTOTYPE_SANDBOX } from "../prototype/frame.ts";
 
-// Main loads this page in a hidden offscreen BrowserWindow with no preload and calls
-// `runMigrationPipeline` via executeJavaScript. The page has zero IPC access to Scope.
+// Main loads this page in a hidden offscreen BrowserWindow with a minimal preload exposing ONLY
+// `window.scopeMigration.callVfs(token, method, args)` on the main frame. Each sandboxed iframe
+// inside has no preload, an opaque origin, and a per-run channel nonce.
 
 const MIGRATION_SANDBOX = "allow-scripts";
 const MIGRATION_CSP = "default-src 'none'; script-src scope://ui-sdk 'unsafe-inline'";
 
-export type WireVfsEntry = {
-  readonly path: string;
-  readonly folder: boolean;
-  readonly base64?: string;
-  readonly version: number;
-  readonly modified: number;
+export type MigrationStepsInput = {
+  readonly token: string;
+  readonly steps: readonly { readonly targetVersion: number; readonly js: string }[];
+  readonly stepTimeoutMs: number;
 };
 
-export type MigrationPipelineInput = {
-  readonly entries: readonly WireVfsEntry[];
-  readonly steps: readonly { readonly targetVersion: number; readonly js: string }[];
-  readonly smokeHtml?: string;
-  readonly smokeChannel?: string;
-  readonly smokeGrants?: Record<string, boolean>;
-  readonly stepTimeoutMs: number;
+export type MigrationSmokeBootInput = {
+  readonly token: string;
+  readonly smokeHtml: string;
+  readonly smokeChannel: string;
+  readonly smokeGrants: Record<string, boolean>;
   readonly smokeTimeoutMs: number;
 };
 
-export type MigrationPipelineOutput =
-  | {
-      readonly ok: true;
-      readonly entries: WireVfsEntry[];
-    }
+export type MigrationPhaseOutput =
+  | { readonly ok: true }
   | {
       readonly ok: false;
       readonly phase: "migrate" | "smoke-boot";
@@ -41,43 +33,6 @@ export type MigrationPipelineOutput =
       readonly error: string;
       readonly errors?: string[];
     };
-
-function decodeBase64(encoded: string): Uint8Array {
-  const binary = atob(encoded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-function encodeBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
-    const slice = bytes.subarray(i, Math.min(bytes.byteLength, i + chunkSize));
-    binary += String.fromCharCode(...slice);
-  }
-  return btoa(binary);
-}
-
-function fromWireEntries(wire: readonly WireVfsEntry[]): MemoryVfsSerializedEntry[] {
-  return wire.map((item) => ({
-    path: item.path,
-    folder: item.folder,
-    ...(item.folder ? {} : { bytes: item.base64 ? decodeBase64(item.base64) : new Uint8Array(0) }),
-    version: item.version,
-    modified: item.modified,
-  }));
-}
-
-function toWireEntries(entries: readonly MemoryVfsSerializedEntry[]): WireVfsEntry[] {
-  return entries.map((item) => ({
-    path: item.path,
-    folder: item.folder,
-    ...(item.folder ? {} : { base64: encodeBase64(item.bytes ?? new Uint8Array(0)) }),
-    version: item.version,
-    modified: item.modified,
-  }));
-}
 
 function assembleMigrationStepHtml(js: string, channel: string): string {
   const fnName = `__scopeRun_${channel.replaceAll("-", "")}`;
@@ -110,14 +65,28 @@ function handleVfsMessage(
   iframe: HTMLIFrameElement,
   channel: string,
   id: string,
-  vfs: MemoryVfs,
+  token: string,
   method: string,
   args: unknown,
 ): void {
-  void dispatchVfsMethod(vfs, method, args, { author: "person", allowRestore: false }).then(
-    (result) => {
+  const bridge = (window as Window & { scopeMigration?: ScopeMigrationBridge }).scopeMigration;
+  if (!bridge) {
+    iframe.contentWindow?.postMessage(
+      {
+        type: "scope:capability-result",
+        channel,
+        id,
+        ok: false,
+        error: "Migration VFS bridge is unavailable.",
+      },
+      "*",
+    );
+    return;
+  }
+  void bridge.callVfs(token, method, args).then(
+    (reply) => {
       iframe.contentWindow?.postMessage(
-        { type: "scope:capability-result", channel, id, ok: true, result },
+        { type: "scope:capability-result", channel, id, ...reply },
         "*",
       );
     },
@@ -129,7 +98,6 @@ function handleVfsMessage(
           id,
           ok: false,
           error: error instanceof Error ? error.message : String(error),
-          ...(error instanceof FileError ? { code: error.reason, path: error.path } : {}),
         },
         "*",
       );
@@ -142,7 +110,7 @@ function clearFrames() {
 }
 
 function runStepInSandbox(
-  vfs: MemoryVfs,
+  token: string,
   step: { readonly targetVersion: number; readonly js: string },
   timeoutMs: number,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -209,7 +177,7 @@ function runStepInSandbox(
           );
           return;
         }
-        handleVfsMessage(iframe, channel, data.id, vfs, data.method, data.args);
+        handleVfsMessage(iframe, channel, data.id, token, data.method, data.args);
       }
     };
 
@@ -229,16 +197,26 @@ function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
   ]).finally(() => clearTimeout(timer));
 }
 
-async function runSmokeBoot(
-  migratedVfs: MemoryVfs,
-  smokeHtml: string,
-  channel: string,
-  grants: Record<string, boolean>,
-  timeoutMs: number,
-): Promise<{ ok: true } | { ok: false; error: string; errors: string[] }> {
+async function runMigrationSteps(input: MigrationStepsInput): Promise<MigrationPhaseOutput> {
+  for (const step of input.steps) {
+    const stepResult = await runStepInSandbox(input.token, step, input.stepTimeoutMs);
+    if (!stepResult.ok) {
+      return {
+        ok: false,
+        phase: "migrate",
+        failedStep: step.targetVersion,
+        error: stepResult.error,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+async function runMigrationSmokeBoot(
+  input: MigrationSmokeBootInput,
+): Promise<MigrationPhaseOutput> {
   clearFrames();
-  // Clone so smoke-boot reads the migrated VFS without mutating the snapshot to be swapped in.
-  const smokeVfs = migratedVfs.clone();
+  const { token, smokeHtml, smokeChannel: channel, smokeGrants: grants, smokeTimeoutMs } = input;
   const iframe = document.createElement("iframe");
   iframe.setAttribute("sandbox", PROTOTYPE_SANDBOX);
   iframe.setAttribute("csp", PROTOTYPE_FRAME_POLICY);
@@ -302,7 +280,7 @@ async function runSmokeBoot(
           );
           return;
         }
-        handleVfsMessage(iframe, channel, data.id, smokeVfs, data.method, data.args);
+        handleVfsMessage(iframe, channel, data.id, token, data.method, data.args);
         return;
       }
       if (data.capability === "github-workspace") {
@@ -355,12 +333,14 @@ async function runSmokeBoot(
 
     const started = await within(
       Promise.all([ready, loaded]).then(() => true),
-      timeoutMs,
+      smokeTimeoutMs,
       false,
     );
     if (!started) {
       return {
         ok: false,
+        phase: "smoke-boot",
+        failedStep: null,
         error: "Smoke-boot timed out before the app finished starting.",
         errors,
       };
@@ -372,7 +352,7 @@ async function runSmokeBoot(
         waiting.set(id, resolve);
       });
       iframe.contentWindow?.postMessage({ type, id, channel }, "*");
-      return within(promise, Math.min(timeoutMs, 10_000), {
+      return within(promise, Math.min(smokeTimeoutMs, 10_000), {
         ok: false,
         error: `Smoke-boot command ${type} timed out.`,
       }).finally(() => waiting.delete(id));
@@ -382,6 +362,8 @@ async function runSmokeBoot(
     if (!settleReply.ok) {
       return {
         ok: false,
+        phase: "smoke-boot",
+        failedStep: null,
         error: settleReply.error ?? "Smoke-boot failed to settle.",
         errors,
       };
@@ -392,6 +374,8 @@ async function runSmokeBoot(
     if (!errorsReply.ok) {
       return {
         ok: false,
+        phase: "smoke-boot",
+        failedStep: null,
         error: errorsReply.error ?? "Smoke-boot failed to report startup errors.",
         errors,
       };
@@ -404,6 +388,8 @@ async function runSmokeBoot(
     if (allErrors.length > 0) {
       return {
         ok: false,
+        phase: "smoke-boot",
+        failedStep: null,
         error: `Smoke-boot reported ${allErrors.length} startup error${allErrors.length === 1 ? "" : "s"}: ${allErrors[0]}`,
         errors: allErrors,
       };
@@ -415,47 +401,4 @@ async function runSmokeBoot(
   }
 }
 
-async function runMigrationPipeline(
-  input: MigrationPipelineInput,
-): Promise<MigrationPipelineOutput> {
-  const vfs = new MemoryVfs();
-  vfs.loadEntries(fromWireEntries(input.entries));
-
-  for (const step of input.steps) {
-    const stepResult = await runStepInSandbox(vfs, step, input.stepTimeoutMs);
-    if (!stepResult.ok) {
-      return {
-        ok: false,
-        phase: "migrate",
-        failedStep: step.targetVersion,
-        error: stepResult.error,
-      };
-    }
-  }
-
-  if (input.smokeHtml && input.smokeChannel) {
-    const smokeResult = await runSmokeBoot(
-      vfs,
-      input.smokeHtml,
-      input.smokeChannel,
-      input.smokeGrants ?? { vfs: true },
-      input.smokeTimeoutMs,
-    );
-    if (!smokeResult.ok) {
-      return {
-        ok: false,
-        phase: "smoke-boot",
-        failedStep: null,
-        error: smokeResult.error,
-        errors: smokeResult.errors,
-      };
-    }
-  }
-
-  return {
-    ok: true,
-    entries: toWireEntries(vfs.exportEntries()),
-  };
-}
-
-Object.assign(window, { runMigrationPipeline });
+Object.assign(window, { runMigrationSteps, runMigrationSmokeBoot });

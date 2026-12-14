@@ -154,5 +154,15 @@ export default defineConfig({
       deps: { neverBundle: ["electron"] },
       outExtensions: () => ({ js: ".cjs" }),
     },
+    {
+      entry: { "migration-preload": "src/capabilities/migrations/preload.ts" },
+      outDir: "dist",
+      clean: false,
+      format: "cjs",
+      target: "node24",
+      platform: "node",
+      deps: { neverBundle: ["electron"] },
+      outExtensions: () => ({ js: ".cjs" }),
+    },
   ],
 });
