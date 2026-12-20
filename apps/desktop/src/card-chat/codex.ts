@@ -11,7 +11,7 @@ import {
   type HarnessStart,
   type HarnessTool,
 } from "./harness.ts";
-import { startProgram, stopGroup, untilAborted } from "./process.ts";
+import { envWithPath, startProgram, stopGroup, untilAborted } from "./process.ts";
 
 /** Dynamic tools and their requests are experimental in Codex; older versions lack them. */
 export const MIN_CODEX = [0, 169, 0] as const;
@@ -144,7 +144,7 @@ async function listModels(
   if (signal.aborted) throw new Error("Codex stopped before it listed its models.");
   const child = startProgram(binary, ["app-server"], {
     cwd: folder,
-    env: { ...process.env, PATH: path },
+    env: envWithPath(path),
   });
   const stop = () => stopGroup(child);
   signal.addEventListener("abort", stop, { once: true });
@@ -335,8 +335,9 @@ export function codexHarness({
   path,
 }: {
   program: () => Promise<string | null>;
-  path: string;
+  path: string | (() => Promise<string>);
 }): ChatHarness {
+  const resolvePath = async () => (typeof path === "function" ? path() : path);
   return {
     id: "codex",
     label: "Codex",
@@ -344,14 +345,14 @@ export function codexHarness({
     async models(folder, signal) {
       const binary = await program();
       if (!binary) throw new Error("Scope can't find the codex program.");
-      return listModels(binary, folder, path, signal);
+      return listModels(binary, folder, await resolvePath(), signal);
     },
     async start({ folder, resume, tools, onEvent }: HarnessStart) {
       const binary = await program();
       if (!binary) throw new Error("Scope can't find the codex program.");
       const child = startProgram(binary, ["app-server"], {
         cwd: folder,
-        env: { ...process.env, PATH: path },
+        env: envWithPath(await resolvePath()),
       });
       const emit = (event: HarnessEvent) => onEvent(event);
       const waiting = new Map<number, { resolve: (result: Message) => void }>();

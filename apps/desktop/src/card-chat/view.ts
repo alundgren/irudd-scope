@@ -12,7 +12,7 @@ import type {
   CanvasWriteResult,
 } from "../canvas-records/contract.ts";
 import { leaveFullscreenOnShortcut } from "../fullscreen-shortcut.ts";
-import { harnessPath } from "../harnesses.ts";
+import { resolveHarnessPath } from "../harnesses.ts";
 import type { MainPluginContext } from "../plugins/main-api.ts";
 import {
   ChatApprove,
@@ -57,14 +57,20 @@ function testTiming(): ListTiming {
 }
 
 function defaultHarnesses(): ChatHarness[] {
-  const path = harnessPath();
+  const path = () => resolveHarnessPath();
   // Tests chat with a scripted agent, so the person's own programs are never looked for or started.
   const scripted = !app.isPackaged && process.env.SCOPE_TEST_SCRIPTED_CHAT === "1";
   return scripted
     ? [scriptedHarness()]
     : [
-        claudeHarness({ program: () => findProgram("claude", homedir(), path), path }),
-        codexHarness({ program: () => findProgram("codex", homedir(), path), path }),
+        claudeHarness({
+          program: async () => findProgram("claude", homedir(), await path()),
+          path,
+        }),
+        codexHarness({
+          program: async () => findProgram("codex", homedir(), await path()),
+          path,
+        }),
       ];
 }
 

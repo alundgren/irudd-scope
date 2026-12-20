@@ -21,7 +21,7 @@ import {
   type HarnessStart,
   type HarnessTool,
 } from "./harness.ts";
-import { startProgram, stopGroup, untilAborted } from "./process.ts";
+import { envWithPath, startProgram, stopGroup, untilAborted } from "./process.ts";
 
 /** Chat runs only on a Claude plan login, never on an API key or another provider. */
 export function planName(account: AccountInfo): string | null {
@@ -202,8 +202,9 @@ export function claudeHarness({
   /** Finds the person's claude program, or null when it is not installed. */
   program: () => Promise<string | null>;
   /** PATH for the program, including folders a GUI launch leaves out. */
-  path: string;
+  path: string | (() => Promise<string>);
 }): ChatHarness {
+  const resolvePath = async () => (typeof path === "function" ? path() : path);
   return {
     id: "claude",
     label: "Claude Code",
@@ -222,7 +223,7 @@ export function claudeHarness({
         options: {
           pathToClaudeCodeExecutable: binary,
           cwd: folder,
-          env: { ...process.env, PATH: path },
+          env: envWithPath(await resolvePath()),
           spawnClaudeCodeProcess: spawner(folder, children),
         },
       });
@@ -259,7 +260,7 @@ export function claudeHarness({
           ...(first.model ? { model: first.model } : {}),
           ...(effort ? { effort } : {}),
           ...(fastMode !== undefined ? { settings: { fastMode } } : {}),
-          env: { ...process.env, PATH: path },
+          env: envWithPath(await resolvePath()),
           mcpServers: { scope: cardServer(tools) },
           canUseTool: (name, input, { signal }) =>
             new Promise((resolve) => {
