@@ -42,6 +42,13 @@ export function stopGroup(child: ChildProcess) {
   }
 }
 
+/** Returns a copy of `env` with a single `PATH` entry, clearing case variants on Windows. */
+export function envWithPath(path: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...env };
+  for (const key of Object.keys(next)) if (key.toUpperCase() === "PATH") delete next[key];
+  return { ...next, PATH: path };
+}
+
 /** Fails once `signal` aborts, so a request to a program that hangs can be given up. */
 export function untilAborted(signal: AbortSignal, message: string): Promise<never> {
   const aborted = new Promise<never>((_resolve, reject) => {
