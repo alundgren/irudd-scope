@@ -287,6 +287,7 @@ async function createServiceHarness() {
     async cleanup() {
       service.dispose();
       await artifacts.close();
+      await store.close();
       await fake.close();
       rmSync(dir, { recursive: true, force: true });
     },
@@ -1486,7 +1487,7 @@ test("Electron E2E: web_search tool loop, preview lock, link preview pill, and e
 
     // Enable `vfs` and `web-search` (auto-enabling `ai`) in Capabilities popover, verify recommendation notice!
     await pane(page).getByRole("button", { name: "Capabilities" }).click();
-    const popover = page.getByRole("dialog", { name: "Capabilities" });
+    const popover = page.getByRole("dialog", { name: "App capabilities" });
     await popover.getByRole("switch", { name: "App files" }).click();
     await expect
       .poll(() => popover.getByRole("switch", { name: "App files" }).getAttribute("aria-checked"))

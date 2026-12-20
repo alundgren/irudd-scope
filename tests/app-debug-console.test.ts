@@ -106,7 +106,7 @@ async function openNewApp(page: Page): Promise<string> {
 async function toggleVfsCapability(page: Page, tabId: string, expected: boolean) {
   const toolbar = page.locator(`#pane-${tabId}`).getByRole("toolbar", { name: "App" });
   await toolbar.getByRole("button", { name: "Capabilities", exact: true }).click();
-  const popover = page.getByRole("dialog", { name: "Capabilities", exact: true });
+  const popover = page.getByRole("dialog", { name: "App capabilities", exact: true });
   await popover.waitFor();
   const vfsSwitch = popover.getByRole("switch", { name: "App files", exact: true });
   await vfsSwitch.click();

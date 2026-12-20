@@ -11,17 +11,18 @@ vp install --frozen-lockfile
 vp run ready
 ```
 
-Direct dependencies use exact catalog versions. Vite+ and Effect use pinned
-release candidates; other dependencies use stable releases. Alpha, beta,
-nightly, and canary versions require a specific project decision. Update
-manifests, catalog, and lockfile together through Vite+.
+Direct dependencies use exact catalog versions and stable releases. Alpha,
+beta, nightly, and canary versions require a specific project decision. Current
+decisions: `@ui-sdk/*` publishes only betas, Electron stays on the 46 beta until
+46.0.0 ships, and Vite+ bundles a `tsrs` release candidate. Update manifests,
+catalog, and lockfile together through Vite+.
 
-`patches/@ui-sdk__core@0.1.0-beta.24.patch` patches `@ui-sdk/core`'s `bindDrag`,
+`patches/@ui-sdk__core@0.1.0-beta.26.patch` patches `@ui-sdk/core`'s `bindDrag`,
 `createReorder`, and `createViewport` (`pointerdown`) so Electron pointer-capture
-drags tear down cleanly on `window` `blur`, `visibilitychange`, and
-`lostpointercapture` (while `createReorder` opts into `recaptureOnLost` so
-DOM-moving reorders keep capture). Rebase or remove the patch whenever upgrading
-`@ui-sdk/core`.
+drags tear down cleanly on `visibilitychange` and `lostpointercapture`, and on
+`window` `blur` in `createViewport` (upstream `bindDrag` handles `blur` itself).
+`createReorder` opts into `recaptureOnLost` so DOM-moving reorders keep capture.
+Rebase or remove the patch whenever upgrading `@ui-sdk/core`.
 
 ## Validation and tests
 

@@ -191,6 +191,11 @@ export async function chatTurn(chat: Page, message: string) {
   const turns = chat.locator(".chat-turn");
   const before = await turns.count();
   const field = chat.getByLabel("Message", { exact: true });
+  // Main drops the chat's card while a dialog covers the panel and sets it again a moment after
+  // the dialog closes. A message sent in between fails with "Open a card to chat about it."
+  await expect
+    .poll(() => chat.evaluate(async () => (await window.scopeChat.state()).target !== null))
+    .toBe(true);
   await expect.poll(() => field.isEnabled()).toBe(true);
   await field.fill(message);
   await field.press("Enter");

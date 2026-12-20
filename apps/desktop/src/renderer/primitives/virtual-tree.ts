@@ -681,15 +681,21 @@ export function createVirtualTree<
     return true;
   }
 
-  function reveal(key: string, options?: VirtualTreeRevealOptions): boolean {
+  // A deferred reveal returns text instead of false so the agent bridge reports it as
+  // waiting rather than failing with "changed nothing".
+  function reveal(key: string, options?: VirtualTreeRevealOptions): boolean | string {
     const align = options?.align ?? "auto";
     const shouldFocus = options?.focus ?? false;
     const state = context.store.get();
     const idx = indexOf(state, key);
     const height = viewportEl ? measureViewportHeight(viewportEl) : 0;
-    if (idx < 0 || height <= 0 || isRowHidden(state, key)) {
+    if (idx < 0) {
       pendingReveal = { key, align, focus: shouldFocus };
       return false;
+    }
+    if (height <= 0 || isRowHidden(state, key)) {
+      pendingReveal = { key, align, focus: shouldFocus };
+      return `${key} scrolls into view once the tree shows it.`;
     }
     pendingReveal = null;
     if (shouldFocus) roving.focus(key);

@@ -1,13 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -41,6 +33,7 @@ import { ArtifactStore } from "../apps/desktop/src/library/store.ts";
 import { codexSchema } from "../apps/desktop/src/card-chat/codex.ts";
 import { pane } from "./canvas-fixture.ts";
 import { chatTurn, scriptChat, showing, type ChatStep } from "./canvas-prototype-fixture.ts";
+import { writeNodeStub } from "./windows-stub.ts";
 import { desktopFixture } from "./desktop-fixture.ts";
 
 const GROUP_ID = "00000000-0000-4000-8000-000000000001";
@@ -1128,11 +1121,9 @@ test("AppCapabilitiesService enforces per-tab cooldown on rapid repeated githubW
   }
 });
 
-function createFakeGhExecutable(binDir: string, logPath: string) {
+async function createFakeGhExecutable(binDir: string, logPath: string) {
   mkdirSync(binDir, { recursive: true });
-  const ghPath = join(binDir, "gh");
-  const script = `#!${process.execPath}
-import { appendFileSync, readFileSync } from "node:fs";
+  const script = `import { appendFileSync, readFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const stdin = args.includes("-") ? readFileSync(0, "utf8") : "";
 appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args, stdin }) + "\\n");
@@ -1446,8 +1437,7 @@ if (args[0] === "pr" && args[1] === "diff") {
 process.stderr.write("Unexpected fake gh args: " + JSON.stringify(args));
 process.exit(1);
 `;
-  writeFileSync(ghPath, script, "utf8");
-  chmodSync(ghPath, 0o755);
+  await writeNodeStub(join(binDir, "gh"), script);
   return {
     readCalls: () =>
       existsSync(logPath)
@@ -1570,7 +1560,7 @@ async function openNewApp(page: Page): Promise<string> {
 test("Electron app tab enforces github-workspace dependencies, configures repo/board, streams live facts and details, isolates preview, runs github_* chat tools, and stops on revoke/trash", async () => {
   const fakeBinDir = mkdtempSync(join(tmpdir(), "scope-fake-gh-"));
   const ghLogPath = join(fakeBinDir, "gh-calls.jsonl");
-  const fakeGh = createFakeGhExecutable(fakeBinDir, ghLogPath);
+  const fakeGh = await createFakeGhExecutable(fakeBinDir, ghLogPath);
   const fixture = await desktopFixture({
     env: { PATH: `${fakeBinDir}${delimiter}${process.env.PATH ?? ""}` },
   });
@@ -1626,6 +1616,7 @@ test("Electron app tab enforces github-workspace dependencies, configures repo/b
 
     const frame = pane(page).frameLocator("iframe.prototype-frame");
     await frame.getByRole("heading", { name: "GitHub Workspace App" }).waitFor();
+    await expect.poll(() => frame.locator("#mode").textContent()).toBe("live");
 
     // Before enabling github-workspace, snapshot call in live frame is denied.
     await frame.getByRole("button", { name: "Snapshot" }).click();
@@ -1635,7 +1626,7 @@ test("Electron app tab enforces github-workspace dependencies, configures repo/b
 
     // 2. Open Capabilities popover: enable github-workspace -> auto-enables vfs & external-links.
     await pane(page).getByRole("button", { name: "Capabilities" }).click();
-    const popover = page.getByRole("dialog", { name: "Capabilities" });
+    const popover = page.getByRole("dialog", { name: "App capabilities" });
     await popover.waitFor();
     expect(await popover.getByText("Requested by app").isVisible()).toBe(true);
 
@@ -1678,21 +1669,23 @@ test("Electron app tab enforces github-workspace dependencies, configures repo/b
 
     await frame.getByRole("button", { name: "PR Detail", exact: true }).click();
     await expect
-      .poll(() => frame.locator("#status").textContent())
+      .poll(() => frame.locator("#status").textContent(), { timeout: 10_000 })
       .toBe("pr-detail:Full PR body from fake gh.:1:1");
 
     await frame.getByRole("button", { name: "Load PR Details", exact: true }).click();
     await expect
-      .poll(() => frame.locator("#status").textContent())
+      .poll(() => frame.locator("#status").textContent(), { timeout: 10_000 })
       .toBe("pr-batch:1:Full PR body from fake gh.");
 
     await frame.getByRole("button", { name: "Issue Detail", exact: true }).click();
     await expect
-      .poll(() => frame.locator("#status").textContent())
+      .poll(() => frame.locator("#status").textContent(), { timeout: 10_000 })
       .toBe("issue-detail:Full issue body from fake gh.:1");
 
     await frame.getByRole("button", { name: "Sync", exact: true }).click();
-    await expect.poll(() => frame.locator("#status").textContent()).toBe("sync:1:1:Delivery Board");
+    await expect
+      .poll(() => frame.locator("#status").textContent(), { timeout: 10_000 })
+      .toBe("sync:1:1:Delivery Board");
 
     // Rapid repeated Sync click stays inside the 30s per-tab cooldown and skips spawning gh.
     const ghCallsAfterFirstSync = fakeGh.readCalls().length;

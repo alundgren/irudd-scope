@@ -1,14 +1,16 @@
 import { expect, test } from "vite-plus/test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { inspect } from "node:util";
 import { macCredentials } from "../apps/desktop/src/credentials.ts";
+import { writeNodeStub } from "./windows-stub.ts";
 
 async function fixture(source: string) {
   const directory = await mkdtemp(join(tmpdir(), "scope-credential-client-"));
-  const executable = join(directory, "credential-helper.cjs");
-  await writeFile(executable, `#!${process.execPath}\n${source}`, { mode: 0o700 });
+  const executable = await writeNodeStub(join(directory, "credential-helper.cjs"), source, {
+    ext: ".cjs",
+  });
   return { directory, executable };
 }
 

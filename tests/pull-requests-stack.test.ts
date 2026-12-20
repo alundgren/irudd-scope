@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitHubProcess } from "../apps/desktop/src/plugins/pull-requests/gh-process.ts";
 import { GitHubPullRequests } from "../apps/desktop/src/plugins/pull-requests/gh.ts";
+import { writeNodeStub } from "./windows-stub.ts";
 
 const repository = { owner: "example", name: "project" };
 const head = "a".repeat(40),
@@ -114,13 +115,11 @@ async function fakeGh(
     threadHead: head,
     memberReviews: {} as Record<string, ReturnType<typeof sourcePr> | null>,
   };
-  const path = join(directory, "gh.mjs"),
-    data = join(directory, "responses.json"),
+  const data = join(directory, "responses.json"),
     log = join(directory, "calls.jsonl");
-  await writeFile(
-    path,
-    `#!${process.execPath}
-import {readFileSync,appendFileSync} from 'node:fs';
+  const path = await writeNodeStub(
+    join(directory, "gh.mjs"),
+    `import {readFileSync,appendFileSync} from 'node:fs';
 const args=process.argv.slice(2), data=JSON.parse(readFileSync(${JSON.stringify(data)},'utf8'));
 appendFileSync(${JSON.stringify(log)},JSON.stringify(args)+'\\n');
 const query=args.find(a=>a.startsWith('query='))||'', number=args.find(a=>a.startsWith('number='))?.slice(7), later=args.some(a=>a.startsWith('cursor='));
@@ -141,7 +140,6 @@ else if(query.includes('ScopePullRequestOpinions')) emit(data.opinions[number]);
 else emit({data:{repository:{pullRequest:{id:'PR_'+number,state:'OPEN',headRefOid:data.threadHead,baseRefOid:'${base}',reviewThreads:{nodes:[],pageInfo:${JSON.stringify(complete)}}}}}});
 
 `,
-    { mode: 0o700 },
   );
   const update = () => writeFile(data, JSON.stringify(payload));
   await update();
