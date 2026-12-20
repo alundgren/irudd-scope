@@ -51,6 +51,17 @@ function saveWindowsOnFailure(application: ElectronApplication, closedTrees: () 
   });
 }
 
+// A hidden window on Windows drops iframe clicks, and a shown one steals focus from parallel
+// test runs, so show it without taking focus, taskbar room or anything visible.
+async function showInvisibly(application: ElectronApplication) {
+  await application.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0]!;
+    window.setSkipTaskbar(true);
+    window.setOpacity(0);
+    window.showInactive();
+  });
+}
+
 export async function desktopFixture(
   options: {
     disableGpu?: boolean;
@@ -166,14 +177,8 @@ export async function desktopFixture(
         }, expectHidden);
       }
       const page = await application.firstWindow();
-      if (process.platform === "win32" && !showWindow) {
-        await application.evaluate(({ BrowserWindow }) => {
-          const window = BrowserWindow.getAllWindows()[0]!;
-          window.setSkipTaskbar(true);
-          window.setOpacity(0);
-          window.showInactive();
-        });
-      } else if (process.platform === "linux" || showWindow) {
+      if (process.platform === "win32" && !showWindow) await showInvisibly(application);
+      else if (process.platform === "linux" || showWindow) {
         await application.evaluate(({ BrowserWindow }) => {
           const window = BrowserWindow.getAllWindows()[0]!;
           if (window.isVisible()) return;
