@@ -422,11 +422,11 @@ describe("virtualTree 50,000-row virtualization, focus retention, hidden reveal,
       expect(viewportNode!.scrollTop).toBe(0);
 
       // Reveal while hidden (0x0) must defer and not scroll yet.
-      let revealedNow = true;
+      let revealedNow: boolean | string = true;
       act(() => {
         revealedNow = ctrlRef!.reveal("item-150");
       });
-      expect(revealedNow).toBe(false);
+      expect(revealedNow).toBe("item-150 scrolls into view once the tree shows it.");
       expect(viewportNode!.scrollTop).toBe(0);
 
       // Tab becomes visible -> ResizeObserver fires with 260px height -> pending reveal flushes.

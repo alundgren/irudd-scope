@@ -2029,7 +2029,7 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
 
     // Grant `vfs` and `ai` in Capabilities popover.
     await pane(page).getByRole("button", { name: "Capabilities" }).click();
-    const popover = page.getByRole("dialog", { name: "Capabilities" });
+    const popover = page.getByRole("dialog", { name: "App capabilities" });
     await popover.getByRole("switch", { name: "App files" }).click();
     await expect
       .poll(() => popover.getByRole("switch", { name: "App files" }).getAttribute("aria-checked"))
@@ -2132,7 +2132,7 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
 
     // Lower per-app daily spend cap below recorded spend (which includes the conservative reload-abort charge) and verify cap blocks next run before HTTP.
     await pane(page).getByRole("button", { name: "Capabilities" }).click();
-    const capPopover = page.getByRole("dialog", { name: "Capabilities" });
+    const capPopover = page.getByRole("dialog", { name: "App capabilities" });
     const aiForm = capPopover.getByRole("form", { name: "AI models configuration" });
     await aiForm.getByLabel("Per-app daily spend cap (USD)").fill("0.10");
     await aiForm.getByRole("button", { name: "Save", exact: true }).click();

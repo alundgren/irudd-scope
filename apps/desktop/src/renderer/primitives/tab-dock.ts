@@ -256,11 +256,11 @@ export function createDropTargets<
     stopSession = () => cleanup(true);
   }
 
-  function cancel(): boolean {
-    if (!stopSession) return false;
+  // Text instead of false tells the agent bridge that cancelling with no drag is not a failure.
+  function cancel(): true | string {
     const wasActive = active;
-    stopSession();
-    return wasActive;
+    stopSession?.();
+    return wasActive || "No tab is being dragged.";
   }
 
   return {

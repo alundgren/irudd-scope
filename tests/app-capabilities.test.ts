@@ -332,7 +332,7 @@ async function verifyExternalLinksAndOptionA(
   // Turn off External links via Capabilities popover -> calls denied and logged.
   const toolbar = appPane.getByRole("toolbar", { name: "App" });
   await toolbar.getByRole("button", { name: "Capabilities", exact: true }).click();
-  const popover = page.getByRole("dialog", { name: "Capabilities", exact: true });
+  const popover = page.getByRole("dialog", { name: "App capabilities", exact: true });
   await popover.waitFor();
   expect(await popover.getByText("Requested by app").count()).toBe(2);
   const linksSwitch = popover.getByRole("switch", { name: "External links", exact: true });
@@ -513,7 +513,7 @@ async function verifyFloatingWindowsAndCascade(page: Page, tabId: string, settin
   // Turning off Floating windows closes all open windows and denies new calls.
   const toolbar = appPane.getByRole("toolbar", { name: "App" });
   await toolbar.getByRole("button", { name: "Capabilities", exact: true }).click();
-  const popover = page.getByRole("dialog", { name: "Capabilities", exact: true });
+  const popover = page.getByRole("dialog", { name: "App capabilities", exact: true });
   await popover.waitFor();
   const windowsSwitch = popover.getByRole("switch", { name: "Floating windows", exact: true });
   await windowsSwitch.click();

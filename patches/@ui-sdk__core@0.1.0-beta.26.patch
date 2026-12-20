@@ -86,7 +86,7 @@ index 82ecbd8..8be2c32 100644
      },
      /** `+` and `-` zoom at the center, `0` goes back to 100%. Returns whether it handled the key. */
 diff --git a/dist/foundation/drag-and-drop/pointer.js b/dist/foundation/drag-and-drop/pointer.js
-index 8cb639b..e772b78 100644
+index 3f50dcc..0f023c6 100644
 --- a/dist/foundation/drag-and-drop/pointer.js
 +++ b/dist/foundation/drag-and-drop/pointer.js
 @@ -2,7 +2,8 @@
@@ -112,7 +112,7 @@ index 8cb639b..e772b78 100644
      } catch {
      }
    };
-@@ -93,6 +97,30 @@ function bindDrag(el, down, options) {
+@@ -93,6 +97,27 @@ function bindDrag(el, down, options) {
        end(event, true);
      }
    };
@@ -132,9 +132,6 @@ index 8cb639b..e772b78 100644
 +    }
 +    end(pending.event, true);
 +  };
-+  const onAway = () => {
-+    end(pending.event, true);
-+  };
 +  const onHidden = () => {
 +    if (doc.visibilityState === "hidden") {
 +      end(pending.event, true);
@@ -143,29 +140,29 @@ index 8cb639b..e772b78 100644
    const onEscape = (event) => {
      if (event.key !== "Escape") {
        return;
-@@ -112,10 +140,14 @@ function bindDrag(el, down, options) {
+@@ -113,11 +138,14 @@ function bindDrag(el, down, options) {
    for (const [type, listener] of listeners) {
      el.ownerDocument.addEventListener(type, listener);
    }
 +  el.addEventListener("lostpointercapture", onLost);
-+  view.addEventListener("blur", onAway);
 +  doc.addEventListener("visibilitychange", onHidden);
    if (started && options.cancelOnEscape) {
      el.ownerDocument.addEventListener("keydown", onEscape, true);
    }
+   view.addEventListener("blur", onBlur);
    function stop() {
 +    ended = true;
      if (frame) {
        view.cancelAnimationFrame(frame);
      }
-@@ -123,15 +155,26 @@ function bindDrag(el, down, options) {
+@@ -125,16 +153,26 @@ function bindDrag(el, down, options) {
      for (const [type, listener] of listeners) {
        el.ownerDocument.removeEventListener(type, listener);
      }
 +    el.removeEventListener("lostpointercapture", onLost);
-+    view.removeEventListener("blur", onAway);
 +    doc.removeEventListener("visibilitychange", onHidden);
      el.ownerDocument.removeEventListener("keydown", onEscape, true);
+     view.removeEventListener("blur", onBlur);
 +    captured = false;
      if (el.hasPointerCapture?.(pointerId)) {
 -      el.releasePointerCapture(pointerId);
@@ -187,10 +184,10 @@ index 8cb639b..e772b78 100644
      stop();
      options.onEnd(event, canceled);
 diff --git a/dist/foundation/drag-and-drop/reorder.js b/dist/foundation/drag-and-drop/reorder.js
-index bbac799..c8917a3 100644
+index 4df99cc..bc568b5 100644
 --- a/dist/foundation/drag-and-drop/reorder.js
 +++ b/dist/foundation/drag-and-drop/reorder.js
-@@ -264,6 +264,7 @@ function createReorder(context, options) {
+@@ -276,6 +276,7 @@ function createReorder(context, options) {
      drags.start(el, event, {
        threshold: dragThreshold,
        cancelOnEscape: true,

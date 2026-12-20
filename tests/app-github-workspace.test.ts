@@ -1635,7 +1635,7 @@ test("Electron app tab enforces github-workspace dependencies, configures repo/b
 
     // 2. Open Capabilities popover: enable github-workspace -> auto-enables vfs & external-links.
     await pane(page).getByRole("button", { name: "Capabilities" }).click();
-    const popover = page.getByRole("dialog", { name: "Capabilities" });
+    const popover = page.getByRole("dialog", { name: "App capabilities" });
     await popover.waitFor();
     expect(await popover.getByText("Requested by app").isVisible()).toBe(true);
 
