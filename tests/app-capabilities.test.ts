@@ -758,9 +758,11 @@ async function verifyStartupNavigationBlockedAndNestedShadowSafe(
               name: "startup",
               js: `
                 import { openExternal } from "@scope/app";
-                document.getElementById("startup-link-btn")?.addEventListener("click", () => {
+                const btn = document.getElementById("startup-link-btn");
+                btn?.addEventListener("click", () => {
                   void openExternal("https://example.com/after-shadow");
                 });
+                btn?.setAttribute("data-ready", "true");
               `,
             },
           ],
@@ -797,6 +799,7 @@ async function verifyStartupNavigationBlockedAndNestedShadowSafe(
   const shadowTurn = await chatTurn(chat, "add shadow iframe");
   expect(await shadowTurn.getAttribute("data-state")).toBe("done");
   await frame.getByRole("heading", { name: "Shadow Safe Alive" }).waitFor({ timeout: 10_000 });
+  await frame.locator('#startup-link-btn[data-ready="true"]').waitFor({ timeout: 10_000 });
   await frame.locator("#startup-link-btn").click();
   await expect
     .poll(() => readOpenedUrls(application), { timeout: 10_000 })

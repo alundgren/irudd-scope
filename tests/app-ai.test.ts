@@ -1578,7 +1578,8 @@ const e2eScript = `
       setText("preview-out", JSON.stringify({ preview: res.preview, cost: res.usage.costUsd }));
     });
   } else if (windows.window.openerId !== null) {
-    document.getElementById("win-run-btn")?.addEventListener("click", async () => {
+    const winRunBtn = document.getElementById("win-run-btn");
+    winRunBtn?.addEventListener("click", async () => {
       try {
         const res = await ai.complete({ role: "fast", prompt: "from-window" });
         setText("win-status", "ok:" + res.text);
@@ -1586,6 +1587,7 @@ const e2eScript = `
         setText("win-status", "err:" + (error instanceof Error ? error.message : String(error)));
       }
     });
+    winRunBtn?.setAttribute("data-ready", "true");
   } else {
     void navigator.modelContext.registerTool({
       name: "append_note",
@@ -1713,6 +1715,7 @@ const e2eScript = `
       await windows.open({ screen: "worker", title: "Worker" });
       setText("ai-status", "win-opened");
     });
+    document.getElementById("complete-btn")?.setAttribute("data-ready", "true");
   }
 `;
 
@@ -2042,6 +2045,7 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
 
     const mainFrame = pane(page).frameLocator("iframe.prototype-frame").first();
     await mainFrame.getByRole("heading", { name: "AI App E2E" }).waitFor({ timeout: 10_000 });
+    await mainFrame.locator('#complete-btn[data-ready="true"]').waitFor({ timeout: 10_000 });
 
     // Streaming `ai.complete` from inside the sandboxed frame.
     await mainFrame.locator("#complete-btn").click();
@@ -2110,6 +2114,7 @@ test("Electron E2E: streaming ai.complete, VFS+WebMCP tool loop, Option A extern
     await floatingFrame
       .getByRole("heading", { name: "Worker Window" })
       .waitFor({ timeout: 10_000 });
+    await floatingFrame.locator('#win-run-btn[data-ready="true"]').waitFor({ timeout: 10_000 });
 
     // Concurrent start from floating window fails immediately without hitting OpenRouter.
     const requestsBeforeConcurrent = fake.chatRequests.length;

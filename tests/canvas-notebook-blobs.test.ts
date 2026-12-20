@@ -62,7 +62,7 @@ async function openTempStore() {
 
 describe("canvas_blobs SQLite lifecycle and undo-safe GC", () => {
   test("stores, deduplicates, reads, survives reclaim, supports undo, and reclaims after history drops", async () => {
-    const { dir, store, tabId, cardId } = await openTempStore();
+    const { dir, store, desktop, tabId, cardId } = await openTempStore();
     try {
       const t0 = 1_700_000_000_000;
       const stored = await store.canvases.storeBlob(tabId, cardId, PNG_1X1, "image/png", t0);
@@ -201,6 +201,7 @@ describe("canvas_blobs SQLite lifecycle and undo-safe GC", () => {
       }
     } finally {
       await store.close().catch(() => {});
+      await desktop.close().catch(() => {});
     }
   });
 
@@ -235,7 +236,7 @@ describe("canvas_blobs SQLite lifecycle and undo-safe GC", () => {
       return Buffer.concat([ftyp, meta]);
     };
 
-    const { store, tabId, cardId } = await openTempStore();
+    const { store, desktop, tabId, cardId } = await openTempStore();
     try {
       const t0 = 1_700_000_000_000;
       const directAvif = await store.canvases.storeBlob(
@@ -267,6 +268,7 @@ describe("canvas_blobs SQLite lifecycle and undo-safe GC", () => {
       ).rejects.toThrow(/media type/i);
     } finally {
       await store.close().catch(() => {});
+      await desktop.close().catch(() => {});
     }
   });
 });

@@ -32,7 +32,9 @@ test(
         "--kind",
         "markdown",
       );
-      expect((await stat(connectionFile)).mode & 0o777).toBe(0o600);
+      // Windows NTFS does not expose POSIX mode bits through stat().mode.
+      if (process.platform !== "win32")
+        expect((await stat(connectionFile)).mode & 0o777).toBe(0o600);
       await page.getByRole("heading", { name: "Actual report" }).waitFor();
       await page.getByRole("button", { name: "Search and controls" }).click();
       await page.getByRole("option", { name: "Fullscreen", exact: true }).click();

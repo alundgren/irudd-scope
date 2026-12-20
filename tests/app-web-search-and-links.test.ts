@@ -287,6 +287,7 @@ async function createServiceHarness() {
     async cleanup() {
       service.dispose();
       await artifacts.close();
+      await store.close();
       await fake.close();
       rmSync(dir, { recursive: true, force: true });
     },

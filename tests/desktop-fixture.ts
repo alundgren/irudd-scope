@@ -73,6 +73,7 @@ export async function desktopFixture(
     // Card chat talks to a scripted agent in main, so no test starts the person's claude or codex.
     SCOPE_TEST_SCRIPTED_CHAT: "1",
     // Hidden Linux windows stall CSS animations and prevent dialogs from closing.
+    // Hidden Windows windows in Electron 46 drop iframe clicks and stall layout updates.
     SCOPE_TEST_HIDE_WINDOW: showWindow || process.platform === "linux" ? "0" : "1",
     ...options.env,
   };
@@ -146,7 +147,7 @@ export async function desktopFixture(
     };
     try {
       if (!showWindow) {
-        const expectHidden = env.SCOPE_TEST_HIDE_WINDOW === "1";
+        const expectHidden = env.SCOPE_TEST_HIDE_WINDOW === "1" && process.platform !== "win32";
         await application.evaluate(({ app, BrowserWindow, dialog }, hidden) => {
           dialog.showMessageBox = async (windowOrOptions, options?: Electron.MessageBoxOptions) => {
             const message = options ?? (windowOrOptions as Electron.MessageBoxOptions);
@@ -165,7 +166,14 @@ export async function desktopFixture(
         }, expectHidden);
       }
       const page = await application.firstWindow();
-      if (process.platform === "linux" || showWindow) {
+      if (process.platform === "win32" && !showWindow) {
+        await application.evaluate(({ BrowserWindow }) => {
+          const window = BrowserWindow.getAllWindows()[0]!;
+          window.setSkipTaskbar(true);
+          window.setOpacity(0);
+          window.showInactive();
+        });
+      } else if (process.platform === "linux" || showWindow) {
         await application.evaluate(({ BrowserWindow }) => {
           const window = BrowserWindow.getAllWindows()[0]!;
           if (window.isVisible()) return;

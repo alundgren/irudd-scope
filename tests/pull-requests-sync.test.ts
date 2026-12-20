@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { PullRequestsReply } from "@irudd-scope/protocol/pull-requests";
 import { decode } from "@irudd-scope/protocol";
 import { ArtifactStore } from "../apps/desktop/src/library/store.ts";
+import { writeNodeStub } from "./windows-stub.ts";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -22,12 +23,10 @@ afterEach(async () => {
 async function fakeGh(handler: string, options: { timeoutMs?: number; maxBytes?: number } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "scope-gh-test-"));
   directories.push(directory);
-  const path = join(directory, "gh.mjs");
   const log = join(directory, "calls.jsonl");
-  await writeFile(
-    path,
-    `#!${process.execPath}\nimport { appendFileSync } from 'node:fs';\nconst args = process.argv.slice(2);\nappendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');\n${handler}\n`,
-    { mode: 0o755 },
+  const path = await writeNodeStub(
+    join(directory, "gh.mjs"),
+    `import { appendFileSync } from 'node:fs';\nconst args = process.argv.slice(2);\nappendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');\n${handler}\n`,
   );
   return {
     process: new GitHubProcess(path, options.timeoutMs ?? 2000, options.maxBytes),

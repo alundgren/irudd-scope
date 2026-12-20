@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import type { HarnessReport, HarnessesReply } from "@irudd-scope/protocol/harnesses";
+import { writeNodeStub } from "./windows-stub.ts";
 
 type Writer = {
   home: string;
@@ -201,8 +202,14 @@ async function writeGrok(w: Writer, grokStub: boolean, linked: string | null) {
     await w.file(".grok/bundled/roles/plan.toml", 'model = "synthetic"\n');
   }
   await w.file(".grok/sessions/one/chat.jsonl", `${w.secret("grok-session")}\n`);
-  if (grokStub) await w.file(".grok/bin/grok", stub("echo 'grok-build 1.3.0 (synthetic)'"), 0o755);
-  else {
+  if (grokStub) {
+    if (process.platform === "win32")
+      await writeNodeStub(
+        join(w.home, ".grok/bin/grok"),
+        "console.log('grok-build 1.3.0 (synthetic)');\n",
+      );
+    else await w.file(".grok/bin/grok", stub("echo 'grok-build 1.3.0 (synthetic)'"), 0o755);
+  } else {
     await w.file(".grok/bin/grok-1.2.3", "binary", 0o755);
     await w.link(".grok/bin/grok", "grok-1.2.3");
   }
