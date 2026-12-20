@@ -73,3 +73,6 @@ ignoredOptionalDependencies:
   - "@anthropic-ai/claude-agent-sdk-linux-arm64-musl"
 allowBuilds:
   electron: true
+permissions:
+  "@ui-sdk/core":
+    skills: true
