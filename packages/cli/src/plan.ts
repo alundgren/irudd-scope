@@ -24,7 +24,7 @@ export const PlanGuide = {
     presentation:
       "Keep the existing plan format. Keep technical lookup details in agent context and item context or constraints. Explain problems and choices to the person in plain words without file names, line numbers or review reports.",
     delegation:
-      "Use the coding session's delegation tools and scout/reviewer launch rules, including model-settings when available. Report unavailable delegation instead of silently skipping a check. Scope does not launch agents.",
+      "Use the coding session's delegation tools and scout/reviewer launch rules. Report unavailable delegation instead of silently skipping a check. Scope does not launch agents.",
   },
   workflow:
     "Planning agents draft and revise the whole plan with plan read and plan publish. Implementing agents never need the whole document: plan next NAME returns a short item list and the packet for the first item that is not done and whose dependencies are done; plan item NAME ITEM_ID returns one packet. Build the item, record evidence for each of its checks, then run plan done NAME ITEM_ID. Mark an item done only when its checks have current evidence.",
