@@ -35,8 +35,7 @@ The person's presentation stays in plain words, without file names, line
 numbers or review reports. These checks add no required plan fields or views.
 
 Use the coding session's delegation tools and follow its scout and reviewer
-launch rules. When available, use `model-settings` for model selection and
-launches. If delegation is unavailable, report the missing check instead of
+launch rules. If delegation is unavailable, report the missing check instead of
 silently skipping it. Scope stores the plan; it does not launch these agents.
 
 ## Explain the outcome
