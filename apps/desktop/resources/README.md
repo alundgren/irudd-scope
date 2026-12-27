@@ -1,15 +1,15 @@
 # Scope icon
 
-The Scope icon is an open window with a blue breeze on a pale sky-blue tile. The tile stays opaque on both light and dark backgrounds; the outer padding is transparent.
+The Scope icon is an open window with a blue breeze on a pale sky-blue tile (`#D8ECF7`). The tile uses the standard macOS continuous rounded-rectangle mask at 824×824 px centred on a transparent 1024×1024 px canvas (100 px padding on every side, no outer outline or stray pixels) so it stays opaque on both light and dark backgrounds and displays without a system frame on macOS 26+.
 
 | File             | Use                                                                                                                                        |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `icon.png`       | 1024px artwork for the Electron Dock, window icon, and repository README.                                                                  |
+| `icon.png`       | 1024px artwork for unpackaged Electron Dock launches, the window icon, and repository README.                                              |
 | `icon-small.png` | 1024px compact master without the circle, for 16px and 32px icons.                                                                         |
 | `icon.icns`      | Mac icon archive with standard and Retina representations from 16px through 1024px. The two smallest logical sizes use the compact master. |
 | `icon.ico`       | Windows icon archive from 16px through 256px, trimmed to the tile. Sizes up to 32px use the compact master, sharpened for the title bar.   |
 
-The desktop launch sets its Mac icon through [Electron's Dock API](https://www.electronjs.org/docs/latest/api/dock#dockseticonimage-macos). The local [packaging command](../../../tools/package-desktop.ts) includes `icon.icns` in `Scope.app`; checkout launches use `icon.png`. On Windows the window and the packaged `Scope.exe` use `icon.ico`.
+Packaged `Scope.app` builds use the bundled `icon.icns` from the local [packaging command](../../../tools/package-desktop.ts) without calling `app.dock.setIcon`. Unpackaged checkout launches on macOS set `icon.png` through [Electron's Dock API](https://www.electronjs.org/docs/latest/api/dock#dockseticonimage-macos) so they do not show the default Electron icon. On Windows the window and the packaged `Scope.exe` use `icon.ico`.
 
 ## Export the Mac archive
 
