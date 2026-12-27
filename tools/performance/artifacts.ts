@@ -25,15 +25,6 @@ export async function seedArtifacts(s: Session, f: Fixtures) {
     "Performance inbox",
   );
   await s.cli("pull-requests", "configure", "performance-pr", "synthetic/project");
-  await s.cli(
-    "add",
-    f.files.retro,
-    "--retro",
-    "--name",
-    "performance-retro",
-    "--title",
-    "Performance retro",
-  );
 }
 export async function viewers(s: Session) {
   for (const kind of [...kinds, "large"]) {

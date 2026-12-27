@@ -78,7 +78,6 @@ export function artifactRequest(method: string, path: string): boolean {
   const url = new URL(path, "http://127.0.0.1");
   if (method === "GET" && ["/v1/events", "/v1/artifacts"].includes(url.pathname)) return true;
   if (method === "GET" && path === "/v1/maintenance/status") return true;
-  if (method === "POST" && path === "/v1/retros") return true;
   if (method === "POST" && path === "/v1/pull-requests") return true;
   if (method === "POST" && path === "/v1/github-workspace") return true;
   if (method === "POST" && path === "/v1/apps") return true;

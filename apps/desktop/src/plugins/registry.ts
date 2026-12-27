@@ -6,9 +6,7 @@ import { planTabContract } from "./plan/contract.ts";
 
 import { pullRequestsTabContract } from "./pull-requests/contract.ts";
 import { githubWorkspaceTabContract } from "./github-workspace/contract.ts";
-import { retroTabContract } from "./retro/contract.ts";
 import { folderTabContract } from "./folder/contract.ts";
-import { harnessesTabContract } from "./harnesses/contract.ts";
 import { sessionsTabContract } from "./sessions/contract.ts";
 import { canvasTabContract } from "./canvas/contract.ts";
 import { appTabContract } from "./app/contract.ts";
@@ -19,9 +17,7 @@ const contracts = [
   planTabContract,
   pullRequestsTabContract,
   githubWorkspaceTabContract,
-  retroTabContract,
   folderTabContract,
-  harnessesTabContract,
   sessionsTabContract,
   canvasTabContract,
   appTabContract,
@@ -97,12 +93,6 @@ export {
   type WorkspaceInterestPayload,
   type WorkspaceLinkResult,
 } from "./github-workspace/contract.ts";
-export {
-  harnessesTabState,
-  type HarnessFileCopyRequest,
-  type HarnessJsonRequest,
-  type HarnessesState,
-} from "./harnesses/contract.ts";
 export {
   type PullRequestsExternalLink,
   type PullRequestsFrame,

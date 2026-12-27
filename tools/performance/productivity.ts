@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Session, check, until } from "./session.ts";
 import { rows } from "./report.ts";
-import type { RetroReport } from "@irudd-scope/protocol/retro";
 
 export async function pullRequests(s: Session, knownDelay = false) {
   s.feature = knownDelay
@@ -175,48 +174,5 @@ export async function sketchpad(s: Session) {
     s.feature,
     "measured",
     "Real canvas pointer edit, persisted draft and fullscreen view/present",
-  );
-}
-export async function retro(s: Session) {
-  s.feature = "retro.reports";
-  const client = await s.client();
-  const report: RetroReport = {
-    summary: "Synthetic performance retrospective",
-    agent: { sourceId: "local", runtime: "codex", sessionId: "synthetic" },
-    sources: [],
-    destinations: [],
-    findings: [
-      {
-        id: "synthetic",
-        category: "efficiency",
-        title: "Synthetic finding",
-        text: "Generated performance fixture",
-        evidence: ["Synthetic input"],
-        sessions: [],
-      },
-    ],
-    metrics: [],
-  };
-  await s.run("publish-visible-report", "interaction", async () => {
-    await s.open("Performance retro");
-    const reply = await client.retro({ action: "read", name: "performance-retro" });
-    check(reply.type === "snapshot", "Expected retro snapshot");
-    await client.retro({
-      action: "publish",
-      name: "performance-retro",
-      tabId: reply.snapshot.tabId,
-      requestId: randomUUID(),
-      expectedVersion: reply.snapshot.version,
-      report,
-    });
-    await s.page
-      .frameLocator(".retro-document")
-      .getByRole("heading", { name: "Synthetic finding", exact: true })
-      .waitFor();
-  });
-  s.status(
-    s.feature,
-    "measured",
-    "Real report API publication and visible report. Real session discovery/SSH excluded.",
   );
 }

@@ -24,8 +24,7 @@ from a failure without leaving the dialog.
 - **Movable and resizable.** Drag the head to move and the edges or corners to resize; the
   grip and resize control take arrow keys, Shift for larger steps. It stays inside the window
   and keeps its size and position for the app session.
-- **There is no Save button for the dialog.** Levers apply at once. Retrospectives uses
-  checkboxes and Save settings to apply the section's changes together. A typed key saves with
+- **There is no Save button for the dialog.** Levers apply at once. A typed key saves with
   Save key.
 - **No Appearance section.** Scope has one look.
 - **Fixed values are flush text.** A provider or model with one supported value is never drawn
@@ -72,14 +71,12 @@ from a failure without leaving the dialog.
   conflicting path and recovery commands.
 - **Remote and pairing errors never block the workspace.**
 
-### Card chat and retrospectives
+### Card chat
 
 - **Card chat is off until its lever is on,** then offers Program, Model, Reasoning and Speed.
   Program lists only installed programs; Reasoning and Speed are omitted when the model offers
   no choice. Each change saves at once and applies from the next message
   ([canvases.md](./canvases.md)).
-- **Retrospective settings list this machine and paired remotes automatically.** Machines are
-  added only through Remotes. Memory suggestions default off ([retrospectives.md](./retrospectives.md)).
 
 ## Left out
 

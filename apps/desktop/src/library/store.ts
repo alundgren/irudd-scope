@@ -12,7 +12,6 @@ import {
   CHAT_SCHEMA_VERSION,
   CardChatStore,
 } from "./card-chat-store.ts";
-import { RetroStore, initializeRetroTab } from "./retro-store.ts";
 import { PullRequestStore, initializePullRequestsTab } from "./pull-request-store.ts";
 import {
   GITHUB_WORKSPACE_SCHEMA_VERSION,
@@ -108,7 +107,6 @@ export type LiveTab = {
 
 export class ArtifactStore {
   maintenance!: DatabaseMaintenance;
-  retros!: RetroStore;
   pullRequests!: PullRequestStore;
   githubWorkspaces!: GitHubWorkspaceStore;
   canvases!: CanvasStore;
@@ -150,11 +148,6 @@ export class ArtifactStore {
       await store.initializeNames();
       await store.initializeRetention();
       await store.run(createFolderTabs(sql));
-      store.retros = new RetroStore({
-        sql,
-        run: (effect) => store.run(effect),
-        mutate: (effect, events) => store.mutate(effect, events),
-      });
 
       store.pullRequests = new PullRequestStore({
         sql,
@@ -165,7 +158,7 @@ export class ArtifactStore {
       await store.initializePublicationHistory();
       await store.initializePullRequestsAppState();
       await store.initializePullRequestAppState();
-      await store.retros.initialize();
+      await store.removeRetroData();
       await store.initializeBuiltinPullRequests();
       await store.removePromptsData();
       await store.removePlanFeedback();
@@ -441,6 +434,24 @@ export class ArtifactStore {
         Effect.gen(function* () {
           yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS artifacts_name ON artifacts(json_extract(document, '$.name')) WHERE json_extract(document, '$.name') IS NOT NULL`;
           yield* sql`PRAGMA user_version = 4`;
+        }),
+      ),
+    );
+  }
+
+  // Retrospectives were removed. Drop legacy retro tables and keep historical schema progression.
+  private async removeRetroData(): Promise<void> {
+    const sql = this.sql;
+    await this.run(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`DROP TABLE IF EXISTS retro_reports`;
+          yield* sql`DROP TABLE IF EXISTS retro_sessions`;
+          yield* sql`DROP TABLE IF EXISTS retro_receipts`;
+          yield* sql`DROP TABLE IF EXISTS retro_audits`;
+          yield* sql`DROP TABLE IF EXISTS retro_initialization`;
+          const [{ user_version }] = yield* sql<{ user_version: number }>`PRAGMA user_version`;
+          if (user_version < 12) yield* sql`PRAGMA user_version = 12`;
         }),
       ),
     );
@@ -1073,14 +1084,14 @@ export class ArtifactStore {
       AND tab_id IN (SELECT id FROM live_tabs WHERE json_extract(document, '$.type') = 'sketchpad')`);
   }
 
-  // Scope no longer has diagram tabs. Remove saved ones with their artifacts and drafts.
+  // Scope no longer has diagram or retro tabs. Remove saved ones with their artifacts and drafts.
   async removeDiagramTabs(): Promise<string[]> {
     const sql = this.sql;
     return this.mutate(
       sql.withTransaction(
         Effect.gen(function* () {
           const rows = yield* sql<{ id: string; artifact_id: string | null }>`SELECT id, artifact_id
-            FROM live_tabs WHERE json_extract(document, '$.type') = 'diagram'`;
+            FROM live_tabs WHERE json_extract(document, '$.type') IN ('diagram', 'retro')`;
           if (!rows.length) return [];
           for (const row of rows)
             yield* row.artifact_id
@@ -1094,10 +1105,10 @@ export class ArtifactStore {
     );
   }
 
-  // Scope no longer has prompts or memory tabs. Remove saved rows and their drafts.
+  // Scope no longer has prompts, memory, or harnesses tabs. Remove saved rows and their drafts.
   async removeRetiredBuiltinTabs(): Promise<void> {
     await this.run(
-      this.sql`DELETE FROM live_tabs WHERE json_extract(document, '$.type') IN ('prompts', 'memory')`,
+      this.sql`DELETE FROM live_tabs WHERE json_extract(document, '$.type') IN ('prompts', 'memory', 'harnesses')`,
     );
   }
 
@@ -1211,21 +1222,6 @@ export class ArtifactStore {
             return yield* Effect.fail(
               new ScopeError(409, "Artifact changed. Read the current revision before updating."),
             );
-          if (previous?.kind === "retro") {
-            if (input.kind !== "retro")
-              return yield* Effect.fail(
-                new ScopeError(409, "A retrospective's kind cannot change."),
-              );
-            const [report] = yield* sql<{
-              document: string;
-            }>`SELECT document FROM retro_reports WHERE tab_id = ${input.tabId}`;
-            if (report && JSON.parse(report.document).status === "finished")
-              return yield* Effect.fail(
-                new ScopeError(409, "Finished retrospectives are read-only."),
-              );
-          }
-          if (input.kind === "retro" && !(previous?.name ?? input.name))
-            return yield* Effect.fail(new ScopeError(400, "Retrospectives require a tab name."));
           if (previous?.kind === "pull-requests" && input.kind !== "pull-requests")
             return yield* Effect.fail(
               new ScopeError(409, "A pull request tab's kind cannot change."),
@@ -1315,12 +1311,10 @@ export class ArtifactStore {
           });
           yield* sql`INSERT INTO artifacts(id, revision, document, tab_id, blob_id) VALUES (${id}, ${revision}, ${JSON.stringify(artifact)}, ${tabId}, ${stored.blob})
         ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, document = excluded.document, blob_id = excluded.blob_id`;
-          yield* initializeRetroTab(sql, tabId, artifact);
           yield* initializePullRequestsTab(sql, tabId, artifact);
           yield* initializeGitHubWorkspaceTab(sql, tabId, artifact);
           if (
             (input.kind === "plan" && !previous) ||
-            (artifact.kind === "retro" && previous?.kind !== "retro") ||
             (artifact.kind === "pull-requests" && previous?.kind !== "pull-requests") ||
             (artifact.kind === "github-workspace" && previous?.kind !== "github-workspace")
           )
@@ -1355,15 +1349,6 @@ export class ArtifactStore {
             return yield* Effect.fail(
               new ScopeError(409, "Use structured plan publication with an explicit revision."),
             );
-          if (previous.kind === "retro") {
-            const [report] = yield* sql<{
-              document: string;
-            }>`SELECT document FROM retro_reports WHERE tab_id = ${row.tab_id}`;
-            if (report && JSON.parse(report.document).status === "finished")
-              return yield* Effect.fail(
-                new ScopeError(409, "Finished retrospectives are read-only."),
-              );
-          }
           if (previous.revision !== expectedRevision)
             return yield* Effect.fail(
               new ScopeError(409, "Artifact changed. Read the current revision before updating."),

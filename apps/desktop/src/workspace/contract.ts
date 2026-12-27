@@ -123,7 +123,7 @@ export function importedClosedArtifacts(value: unknown): string[] {
 }
 
 export function tabArtifactId(tab: Tab): string | undefined {
-  // Legacy diagram tabs keep their artifact reference until startup removes them.
+  // Legacy diagram and retro tabs keep their artifact reference until startup removes them.
   if (!["file", "diagram", "plan", "pull-requests", "github-workspace", "retro"].includes(tab.type))
     return undefined;
   const id = tab.state.data.artifactId;

@@ -127,7 +127,8 @@ test("tab state and Sketchpad drafts survive restart, empty drafts leave no row,
         .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
         .all()
         .map((row) => row.name);
-      expect(tables).toEqual(expect.arrayContaining(["retro_configuration_receipts"]));
+      expect(tables).not.toContain("retro_configuration_receipts");
+      expect(tables).not.toContain("harness_scans");
       expect(tables).not.toContain("librarian_receipts");
       expect(tables).not.toContain("voice_requests");
     } finally {

@@ -21,7 +21,6 @@ only what differs from its parents.
 | `packages/cli/`                  | File detection, provenance, and publication commands.                 |
 | `packages/sqlite/`               | SQLite shrinking and maintenance scheduling.                          |
 | `packages/folder/`               | Folder tab file access, containment, ignore rules, and watching.      |
-| `packages/harnesses/`            | Read-only coding agent harness detection and scanning.                |
 | `packages/sessions/`             | Read-only T3 Code history and harness log reading for Agent sessions. |
 | `packages/protocol/`             | Shared validated artifact contracts and HTTP client.                  |
 | `tests/`                         | User journeys, integration tests, and synthetic fixtures.             |

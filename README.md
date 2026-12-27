@@ -98,7 +98,7 @@ The project pins Node and pnpm through Vite+. Linux supports development and tes
 macOS and Windows 11 x64 are desktop deployment targets. Native Windows builds
 use PowerShell; the remote hub remains a Linux systemd service.
 
-Native prerequisites include `gh` for PR inboxes and Python 3 for agent retrospectives.
+Native prerequisites include `gh` for PR inboxes.
 
 Scope displays text, Markdown, raster images, interactive HTML, and downloadable
 files. Published `.excalidraw` files are downloadable files. The built-in

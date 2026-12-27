@@ -1,7 +1,4 @@
 import { httpInputDeadline } from "@irudd-scope/protocol/http-input";
-import { handleHarnessesHttp, type HarnessesHttp } from "./harnesses-http.ts";
-import { RetroCommand, RetroReply, MAX_RETRO_REQUEST_BYTES } from "@irudd-scope/protocol/retro";
-import type { RetroConfiguration } from "@irudd-scope/protocol/retro";
 import { handlePullRequestsHttp } from "./pull-requests-http.ts";
 import { handleGitHubWorkspaceHttp } from "./github-workspace-http.ts";
 import { handleAppsHttp, type AppsHttpHandler } from "./apps-http.ts";
@@ -38,14 +35,6 @@ import { ArtifactStore } from "./store.ts";
 import { ArtifactName } from "@irudd-scope/protocol";
 
 export async function startArtifactServer(options: {
-  retroConfiguration?: {
-    read: () => Promise<RetroConfiguration>;
-    configure: (
-      command: Extract<RetroCommand, { action: "configure" }>,
-    ) => Promise<RetroConfiguration>;
-  };
-  /** Reads and starts harness scans for agents on this computer. */
-  harnesses?: HarnessesHttp;
   /** Runs external agent commands against standalone app tabs (`POST /v1/apps`). */
   apps?: AppsHttpHandler;
   directory: string;
@@ -72,7 +61,6 @@ export async function startArtifactServer(options: {
   if (options.token.length < 24 || /[\r\n]/.test(options.token))
     throw new Error("Use a publishing token with at least 24 characters and no newlines.");
   const store = await ArtifactStore.open(options.directory);
-  store.retros.setConfiguration(options.retroConfiguration);
   try {
     await options.initialize?.(store);
     await store.reclaim();
@@ -131,21 +119,10 @@ export async function startArtifactServer(options: {
       return;
     }
     authenticate(request, options.token);
-    if (route === "POST /v1/retros" && !url.search) {
-      const body = await readJson(
-        request,
-        MAX_RETRO_REQUEST_BYTES,
-        "Retrospective request exceeds 2 MiB.",
-      );
-      const input = validate(() => decode(RetroCommand, body));
-      json(response, 200, decode(RetroReply, await store.retros.command(input)));
-      return;
-    }
     if (url.pathname.startsWith("/v1/folders/")) {
       await folderCommand(request, response, url);
       return;
     }
-    if (await handleHarnessesHttp(request, response, url, options.harnesses)) return;
     if (await handlePullRequestsHttp(request, response, url, store.pullRequests)) return;
     if (await handleGitHubWorkspaceHttp(request, response, url, store.githubWorkspaces)) return;
     if (await handleAppsHttp(request, response, url, options.apps)) return;

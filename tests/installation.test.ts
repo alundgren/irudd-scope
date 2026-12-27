@@ -78,7 +78,7 @@ async function fixture(signingIdentity?: string) {
     const executable = join(build, "Scope.app/Contents/MacOS/Scope");
     await mkdir(join(app, "bin"), { recursive: true });
     await mkdir(join(app, "cli"));
-    for (const name of ["irudd-scope", "irudd-scope-retro"]) {
+    for (const name of ["irudd-scope"]) {
       const skill = join(app, "skills", name);
       await mkdir(join(skill, "references"), { recursive: true });
       await writeFile(join(skill, "SKILL.md"), `${name} ${sha}`);
@@ -239,9 +239,6 @@ test("Mac skills follow activation and rollback, repair partial links, and stay 
     await activateBuild(f.root, second);
     expect(await readFile(join(claude, "SKILL.md"), "utf8")).toBe(`irudd-scope ${next}`);
     expect(await readFile(join(shared, "references/guide.md"), "utf8")).toBe(`Guide ${next}`);
-    expect(await readFile(join(f.home, ".agents/skills/irudd-scope-retro/SKILL.md"), "utf8")).toBe(
-      `irudd-scope-retro ${next}`,
-    );
     await activateBuild(f.root, f.first);
     expect(await readFile(join(claude, "SKILL.md"), "utf8")).toBe(`irudd-scope ${f.initial}`);
     await rm(claude);

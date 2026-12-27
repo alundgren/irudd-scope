@@ -2,9 +2,12 @@ import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, test } from "vite-plus/test";
-import { findProgram } from "../packages/harnesses/src/program.ts";
 import { codexHarness } from "../apps/desktop/src/card-chat/codex.ts";
-import { harnessPath, readLoginShellPath } from "../apps/desktop/src/harnesses.ts";
+import {
+  findProgram,
+  harnessPath,
+  readLoginShellPath,
+} from "../apps/desktop/src/card-chat/program-path.ts";
 import { writeNodeStub } from "./windows-stub.ts";
 
 const tempRoots: string[] = [];

@@ -4,14 +4,14 @@ Electron main owns Scope's persistent data. The first table gives macOS defaults
 Use the [development environment variables](development.md#isolated-development)
 to select separate directories for development.
 
-| Data                | Location                                                       | Contents                                                                                                                                                                                                                                                    |
-| ------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Artifact library    | `~/Library/Application Support/irudd-scope/artifacts/scope.db` | Active, queued, and trashed tabs, retention timestamps, published metadata, content references, bytes, the Sketchpad drawing, canvases, retro reports and independent session tracking.                                                                     |
-| Desktop preferences | `~/Library/Application Support/irudd-scope/desktop.db`         | Provider settings, app AI model roles and spend ledger, the card chat switch and its program choice, whether the unified canvas toolbar is stowed, workspace groups and selection, remote and retro configuration, and the latest harness scan per machine. |
-| Provider API key    | macOS Keychain                                                 | One credential entry per desktop profile.                                                                                                                                                                                                                   |
-| Remote credentials  | macOS Keychain                                                 | Connection tokens keyed by hub ID, in the desktop profile's credential entry.                                                                                                                                                                               |
-| CLI discovery       | `~/.config/irudd-scope/desktop.json`                           | Versioned loopback endpoint and publishing token, mode `0600`.                                                                                                                                                                                              |
-| Hub settings        | `~/.local/share/irudd-scope/hub/hub.db` on the remote          | Hub identity, listener configuration, credential hashes, pairing expiry, remote update status, buffered publication bytes/metadata, and recently observed artifact metadata.                                                                                |
+| Data                | Location                                                       | Contents                                                                                                                                                                                                     |
+| ------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Artifact library    | `~/Library/Application Support/irudd-scope/artifacts/scope.db` | Active, queued, and trashed tabs, retention timestamps, published metadata, content references, bytes, the Sketchpad drawing, and canvases.                                                                  |
+| Desktop preferences | `~/Library/Application Support/irudd-scope/desktop.db`         | Provider settings, app AI model roles and spend ledger, the card chat switch and its program choice, whether the unified canvas toolbar is stowed, workspace groups and selection, and remote configuration. |
+| Provider API key    | macOS Keychain                                                 | One credential entry per desktop profile.                                                                                                                                                                    |
+| Remote credentials  | macOS Keychain                                                 | Connection tokens keyed by hub ID, in the desktop profile's credential entry.                                                                                                                                |
+| CLI discovery       | `~/.config/irudd-scope/desktop.json`                           | Versioned loopback endpoint and publishing token, mode `0600`.                                                                                                                                               |
+| Hub settings        | `~/.local/share/irudd-scope/hub/hub.db` on the remote          | Hub identity, listener configuration, credential hashes, pairing expiry, remote update status, buffered publication bytes/metadata, and recently observed artifact metadata.                                 |
 
 Windows 11 x64 uses an independent profile with these defaults:
 
@@ -302,26 +302,6 @@ an older backup also removes its newer operation evidence; clients must treat
 missing status as uncertain. Folder files remain authoritative on their original
 filesystem and are not replicated into SQLite.
 
-## Harness scans
-
-The desktop's `harness_scans` table in `desktop.db` keeps the latest harness
-scan for each machine: one row per machine key (`local`, and later
-`remote:ID`) with a JSON document that SQLite checks with
-`json_valid` and a 262,144-byte limit. The document is the scan that
-`irudd-scope harnesses read` returns, including `scannedAt`. It holds names,
-versions, sign-in state, folder sizes and instruction file fingerprints; it
-never holds tokens, keys, MCP commands, URLs, headers or environment values,
-account emails or names, or instruction text. The scanner shortens long lists
-so a scan fits the limit and marks them `truncated`; a document over the limit
-is never saved.
-
-The table is created with `CREATE TABLE IF NOT EXISTS` and does not change the
-desktop database schema version, so older Scope versions open the database and
-ignore it. A saved scan that no longer validates is ignored and replaced by the
-next scan. The desktop scans at every start, so deleting the table or its rows
-loses nothing that a scan cannot rebuild. Scope never writes in the harness
-folders it reads.
-
 ## App AI model settings and spend ledger
 
 Desktop schema version 8 adds `app_ai_spend` in `desktop.db` (keyed by autoincrement `id`
@@ -588,42 +568,6 @@ tab removes them. Include `scope.db` in backups to preserve the stored records.
 Older builds that support only schema 7 reject these databases; restore a
 complete pre-upgrade backup to use those builds.
 
-## Retro reports and tracking
-
-Schema 11 adds retrospective report and tracking tables without removing
-existing data. Desktop builds that support only schema 10 or earlier reject
-this database after upgrade; restore a complete pre-upgrade backup to use an
-older build.
-
-Schema 12 expands initialization modes to include `from-date`, preserving all
-existing initialization rows and cutoffs. Builds supporting only schema 11 reject
-the upgraded database; restore a complete pre-upgrade backup to downgrade.
-
-Retro review records belong to their tab in `scope.db`: normalized session
-inventory, findings, decisions, notes, requests, applied outcomes and authored
-JSON state. Native transcripts remain on their source hosts. Reports may
-contain short evidence excerpts and metrics with their methods and coverage.
-
-Separate source/runtime records persist audited native session IDs, first-use
-initialization, Start now and historical cutoffs and recorded retro-agent identities. They
-have no foreign key to a report tab. Finishing writes the final review status
-and successful tracking updates in one local transaction. Unavailable sources
-and unfinished retros do not commit reviewed-session markers or initialization.
-Publishing a report records its explicit retro-agent exclusion even if the
-retro never finishes. Whole audited sessions remain skipped after resumption.
-
-History opens the tab's retained final HTML and decisions. Closing a permanent
-retro preserves it. Trash follows normal retention; deleting its content
-removes its history entry without removing tracking or source preferences.
-There is no hidden second report copy. Finished report content and review
-state are immutable.
-
-Source names, SSH aliases, runtime roots, canonical origin inclusion choices,
-and optional memory destinations are desktop preferences in `desktop.db`.
-They contain no SSH credentials. Back up both desktop databases to retain
-configuration and tracking. Restoring an older backup can repeat a review.
-Tracking is owned by one Scope desktop and is not replicated through paired hubs.
-
 ## Workspace layout
 
 The `workspace_layout` preference in `desktop.db` holds tab groups, the selected
@@ -641,9 +585,15 @@ lifecycle row, and keeps schema version 17. The `live_tabs.guest_version` column
 stays unused so an older desktop can still open the database. In `desktop.db` it
 drops `guest_tabs`, `guest_catalogs`, `guest_recovery` and `guest_folder_routes`,
 deletes the `guest-device`, `guest-peers`, `guest-settings` and
-`guest-catalog-version` preferences, and recreates an older `harness_scans` table
-that accepted `guest:` machine keys. Shared tab references, their reading
+`guest-catalog-version` preferences. Shared tab references, their reading
 positions and any unsent input saved for another desktop are discarded.
+
+Upgrading also removes data stored by the removed retrospectives and harnesses
+features: in `scope.db` it drops `retro_reports`, `retro_sessions`,
+`retro_receipts`, `retro_audits` and `retro_initialization` and removes saved
+`retro` and `harnesses` tabs; in `desktop.db` it drops
+`retro_configuration_receipts` and `harness_scans` and deletes the
+`retro-configuration` preference.
 
 Protected credential reads discard retired pairing fields, including `guestPairs`,
 before strictly validating retained provider keys and hub tokens. Reading leaves

@@ -278,12 +278,6 @@ export function scopeStates(): Record<string, StateStep> {
         state: "visible",
       });
     },
-    harnesses: async ({ page }) => {
-      await closeOverlays(page);
-      await page.getByRole("button", { name: "Search and controls" }).click();
-      await clickSearchAction(page, "Harnesses");
-      await page.locator(".harnesses-matrix").waitFor({ state: "visible", timeout: 10_000 });
-    },
     sessions: async ({ page }) => {
       await closeOverlays(page);
       await page.getByRole("button", { name: "Search and controls" }).click();

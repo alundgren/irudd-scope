@@ -818,8 +818,8 @@ test("trashing one shared-repo github-workspace tab mid-sync clears its syncing 
   expect(restoredAgain.sync.error).toBeNull();
 });
 
-test("tab categories classify all 11 plugins and enforce app type-locking and retention snapshots", async () => {
-  for (const type of ["harnesses", "sessions", "sketchpad"]) {
+test("tab categories classify all 9 plugins and enforce app type-locking and retention snapshots", async () => {
+  for (const type of ["sessions", "sketchpad"]) {
     expect(tabCategory({ type }), type).toBe("builtin");
     expect(isBuiltinTab({ type }), type).toBe(true);
     expect(isAlwaysPermanentTab({ type }), type).toBe(true);
@@ -833,7 +833,7 @@ test("tab categories classify all 11 plugins and enforce app type-locking and re
     expect(canTrashTab({ type }), type).toBe(true);
     expect(createsPermanentTab({ type }), type).toBe(true);
   }
-  for (const type of ["file", "folder", "plan", "retro", "canvas"]) {
+  for (const type of ["file", "folder", "plan", "canvas"]) {
     expect(tabCategory({ type }), type).toBe("document");
     expect(isBuiltinTab({ type }), type).toBe(false);
     expect(isAlwaysPermanentTab({ type }), type).toBe(false);

@@ -1,11 +1,9 @@
-import { registerRetroIpc } from "./retro/main.ts";
 import { registerPlanIpc } from "./plan/main.ts";
 import { registerSketchpadIpc } from "./sketchpad/main.ts";
 import { registerPullRequestsIpc } from "./pull-requests/main.ts";
 import { registerGitHubWorkspaceIpc } from "./github-workspace/main.ts";
 import type { MainPluginContext } from "./main-api.ts";
 import { registerFolderIpc } from "./folder/main.ts";
-import { registerHarnessesIpc } from "./harnesses/main.ts";
 import { registerSessionsIpc } from "./sessions/main.ts";
 import { cardImages } from "../card-chat/card-image.ts";
 import { registerCardChat } from "../card-chat/view.ts";
@@ -19,7 +17,6 @@ import { registerAppIpc } from "./app/main.ts";
 
 export function registerMainPlugins(context: MainPluginContext) {
   registerPlanIpc(context);
-  const retros = registerRetroIpc(context);
   registerSketchpadIpc(context);
   const githubWorkspaceRuntime = startGitHubWorkspaceSync({
     artifacts: context.artifacts,
@@ -62,7 +59,6 @@ export function registerMainPlugins(context: MainPluginContext) {
     images,
     onCommitted: cardChat.sweepLater,
   });
-  registerHarnessesIpc(context);
   const sessions = registerSessionsIpc(context);
   const pullRequests = registerPullRequestsIpc(context);
   const githubWorkspaces = registerGitHubWorkspaceIpc(context, githubWorkspaceRuntime.sync);
@@ -94,7 +90,6 @@ export function registerMainPlugins(context: MainPluginContext) {
       apps.dispose();
       cardChat.dispose();
       images.close();
-      retros.dispose();
       sessions.dispose();
       pullRequests.dispose();
       githubWorkspaces.dispose();

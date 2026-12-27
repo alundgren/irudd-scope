@@ -146,7 +146,7 @@ universal static CSS and JSX checks (`var(--fm-*)` resolution, `transition: all`
 with a browser `title`: hover text there comes from the shared `Tooltip`, so every hint
 shows after the same wait.
 `vp run ui:inspect` launches an isolated synthetic Scope session across workspace,
-drawer, trashcan, search, settings, harnesses, sessions, canvas, boxes,
+drawer, trashcan, search, settings, sessions, canvas, boxes,
 notebook page, notebook tree, and folder states; by default it auto-discovers distinct visible interactive controls
 on each screen and runs hover/leave round-trips, keyboard `:focus-visible`/blur
 round-trips, open-dialog focus checks, and slider track-bounds checks (`--no-probes`
@@ -319,40 +319,6 @@ commands only while the desktop is connected.
 Standard PR tests use a fake `gh` and isolated databases. They require no
 GitHub credentials and perform no live GitHub mutations.
 
-## Agent retrospectives
-
-Start a normal coding session and ask for a Scope retro. The packaged Scope
-skill provides the [collection and review workflow](../.agents/skills/irudd-scope/references/retros.md).
-The public [irudd-scope-retro skill](../.agents/skills/irudd-scope-retro/SKILL.md)
-provides metadata discovery and explicit historical-session snapshots. Both
-Scope skills install together for Codex and Claude Code. Resolve the bundled
-Python 3 helper relative to the loaded retro skill on each source host,
-including SSH hosts.
-Scope does not install a source service or use paired hub endpoints as SSH
-aliases.
-
-```sh
-irudd-scope retro guide
-irudd-scope retro settings
-irudd-scope add report.html --retro --name retro-checks
-irudd-scope retro read retro-checks
-irudd-scope retro apply command.json
-irudd-scope retro history
-```
-
-Configure source/runtime roots and canonical origin inclusion choices in Scope
-settings or through validated retro configuration commands. For first-use
-history the agent asks Start now, Check first, or All. Interactive commands need
-the desktop connected. Retro HTML runs freely with a scoped review SDK and
-contains no Finish button. The operator tells the agent to finish after agreed
-changes and their outcomes are recorded.
-
-Native source histories can be absent, cleaned up, encrypted or incomplete.
-Represent missing evidence honestly. Unavailable sources need an explicit
-coverage override to continue; their tracking remains unchanged. Standard
-checks use synthetic native records, repositories and source commands without
-credentials, live agents or personal sessions.
-
 ## Run locally
 
 `vp run desktop` builds and opens Electron. Main starts the local publishing
@@ -398,7 +364,7 @@ file in place but stops publication.
 Open Settings from the search panel or Command-comma. The search button and
 Command-K open workspace controls, current-tab actions, and artifact search.
 Search also finds settings such as OpenRouter and card chat. Scope has one look and no
-color scheme setting; plans, pull request inboxes, retrospectives, and HTML
+color scheme setting; plans, pull request inboxes, and HTML
 artifacts that set no colors of their own get dark pages. Standalone apps use the
 shared key saved in Settings → OpenRouter when AI models or web search are enabled.
 On macOS keys live in Keychain. Windows stores them with DPAPI
@@ -544,7 +510,7 @@ new terminal to pick up PATH changes. Other shells need `~/.local/bin` added
 to PATH manually. The launcher uses Electron's bundled Node runtime; no
 separate Node installation is needed to publish.
 
-The Mac app bundles `irudd-scope` and `irudd-scope-retro` from the same commit
+The Mac app bundles `irudd-scope` from the same commit
 as its CLI. Install skill creates global links for Codex and Claude Code;
 those links follow the active app build, including updates and rollback.
 Installation and Repair skill need no network access. Refresh or start a new

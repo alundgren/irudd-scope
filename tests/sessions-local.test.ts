@@ -1,8 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { rm } from "node:fs/promises";
 import { desktopFixture } from "./desktop-fixture.ts";
-import { snapshot } from "./harnesses-fixture.ts";
-import { sessionsHome } from "./sessions-fixture.ts";
+import { sessionsHome, snapshot } from "./sessions-fixture.ts";
 
 test(
   "Agent sessions shows threads, tool calls and failure causes without changing session data",

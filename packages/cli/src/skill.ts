@@ -10,10 +10,7 @@ function skillRoot() {
   return root;
 }
 
-const bundles = [
-  { name: "irudd-scope", directory: "skill" },
-  { name: "irudd-scope-retro", directory: "retro-skill" },
-];
+const bundles = [{ name: "irudd-scope", directory: "skill" }];
 
 async function links(root: string) {
   const home = process.env.SCOPE_SETUP_HOME ?? homedir();

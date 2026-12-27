@@ -11,9 +11,6 @@ import type {
   FolderTabOpened,
   FolderTransfer,
   FolderViewEvent,
-  HarnessFileCopyRequest,
-  HarnessJsonRequest,
-  HarnessesState,
   PromotePrototypeRequest,
   PullRequestsCancelReads,
   PullRequestsDetailUpdate,
@@ -29,8 +26,6 @@ import type {
   WorkspaceInterestPayload,
   WorkspaceLinkResult,
 } from "./plugins/registry.ts";
-import type { RetroCommand, RetroReply, RetroConfiguration } from "@irudd-scope/protocol/retro";
-import type { RetroEvent } from "@irudd-scope/protocol";
 import type { Artifact } from "@irudd-scope/protocol";
 import type { SettingsUpdate, SettingsView } from "./settings.ts";
 import type {
@@ -65,7 +60,6 @@ import type {
 } from "./canvas-records/contract.ts";
 import type { AgentToolStatus, SigningCertificate, UpdateStatus } from "./installation-contract.ts";
 import type { RemoteStatus } from "./remote-contract.ts";
-import type { HarnessFileReply, HarnessFileRequest } from "@irudd-scope/protocol/harnesses";
 import type { SessionsReply } from "@irudd-scope/sessions/contract";
 import type { SketchpadMenuAction, SketchpadMenuState } from "./menu-contract.ts";
 
@@ -151,16 +145,6 @@ export type ScopeBridge = {
   /** Shows the native menu for a file or folder in a Folder tab. */
   showFolderFileMenu: (input: { tabId: string; path: string; directory: boolean }) => Promise<void>;
   onFolderTransfer: (listener: (transfer: FolderTransfer) => void) => () => void;
-  onRetroFinishFlush: (
-    listener: (request: { tabId: string; requestId: string }) => Promise<void>,
-  ) => () => void;
-  retroCommand: (command: RetroCommand) => Promise<RetroReply>;
-  retroConfiguration: () => Promise<RetroConfiguration>;
-  saveRetroConfiguration: (
-    input: Omit<Extract<RetroCommand, { action: "configure" }>, "action">,
-  ) => Promise<RetroConfiguration>;
-  onRetroChanged: (listener: (event: RetroEvent) => void) => () => void;
-  onRetroReconnected: (listener: () => void) => () => void;
   createPullRequests: (input: {
     name: string;
     title: string;
@@ -200,18 +184,6 @@ export type ScopeBridge = {
   setFullscreen: (enabled: boolean) => Promise<void>;
   onFullscreenChange: (listener: (enabled: boolean) => void) => () => void;
   remotes: () => Promise<RemoteStatus[]>;
-  /** Answers at once; a scan still running is reported as `scanning`. */
-  harnesses: () => Promise<HarnessesState>;
-  /** Starts a scan of this computer; progress and failure arrive through onHarnessesChange. */
-  scanHarnesses: () => Promise<void>;
-  copyHarnessesRequest: () => Promise<void>;
-  /** Copies one harness's, or the shared skill folder's, report from the latest scan. */
-  copyHarnessJson: (request: HarnessJsonRequest) => Promise<void>;
-  /** Reads one instruction file or SKILL.md that the latest scan lists. */
-  harnessFile: (request: HarnessFileRequest) => Promise<HarnessFileReply>;
-  /** Copies the current text; `changed` is true when it differs from the text shown. */
-  copyHarnessFile: (request: HarnessFileCopyRequest) => Promise<{ changed: boolean }>;
-  onHarnessesChange: (listener: (state: HarnessesState) => void) => () => void;
   /** Reads this computer's T3 Code threads and harness logs; nothing is stored. */
   readSessions: (request: SessionsReadRequest) => Promise<SessionsReply>;
   pairRemote: (url: string) => Promise<void>;

@@ -148,22 +148,12 @@ export const GitHubWorkspaceEvent = Schema.Struct({
   nodeStateChange: Schema.optionalKey(WorkspaceNodeStateChange),
 });
 export type GitHubWorkspaceEvent = typeof GitHubWorkspaceEvent.Type;
-export const RetroEvent = Schema.Struct({
-  type: Schema.Literal("retro"),
-  name: ArtifactName,
-  id: ArtifactId,
-  tabId: PublicationTabId,
-  version: Revision,
-  event: Schema.Literals(["changed", "decision", "comment", "request", "finished"]),
-});
-export type RetroEvent = typeof RetroEvent.Type;
 export const LiveEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("ready") }),
   Schema.Struct({ type: Schema.Literal("artifact"), artifact: Artifact }),
   Schema.Struct({ type: Schema.Literal("deleted"), id: ArtifactId }),
   PullRequestsEvent,
   GitHubWorkspaceEvent,
-  RetroEvent,
 ]);
 export type LiveEvent = typeof LiveEvent.Type;
 const LIVE_EVENT_TYPES = new Set([
@@ -172,9 +162,8 @@ const LIVE_EVENT_TYPES = new Set([
   "deleted",
   "pull-requests",
   "github-workspace",
-  "retro",
 ]);
-// Older desktops can send event types this version no longer reads, such as removed diagram and plan events.
+// Older desktops can send event types this version no longer reads, such as removed diagram, plan, and retro events.
 export function decodeLiveEvent(value: unknown): LiveEvent | undefined {
   if (
     value &&
@@ -230,7 +219,6 @@ export function validateArtifactContent(artifact: Pick<Artifact, "kind" | "media
     markdown: ["text/markdown"],
     html: ["text/html"],
     plan: ["text/html", "application/json"],
-    retro: ["text/html"],
     "pull-requests": ["text/html"],
     "github-workspace": ["text/html"],
     image: ["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif"],

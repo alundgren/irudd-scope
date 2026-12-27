@@ -25,7 +25,6 @@ import { WINDOWS_APP_ID } from "./windows-installation.ts";
 import { AppUpdates } from "./updates.ts";
 import { AgentTools } from "./agent-tools.ts";
 import { Remotes } from "./remotes.ts";
-import { HarnessesService } from "./harnesses.ts";
 import { createApplicationMenu } from "./menu.ts";
 import { registerExternalLinks } from "./external-links.ts";
 
@@ -80,24 +79,10 @@ async function main() {
   // whatever the device prefers.
   nativeTheme.themeSource = "dark";
   let lifecycle: DesktopLifecycle;
-  let harnesses: HarnessesService | undefined;
   let folderCommand: ReturnType<typeof registerDesktopIpc>["folderCommand"] | undefined;
   let watchFolder: ReturnType<typeof registerDesktopIpc>["watchFolder"] | undefined;
   let appsCommand: ReturnType<typeof registerDesktopIpc>["appsCommand"] | undefined;
-  const startedHarnesses = () => {
-    if (!harnesses) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
-    return harnesses;
-  };
   const artifacts = await startLocalArtifacts({
-    harnesses: {
-      read: () => startedHarnesses().read(),
-      scan: async () => ({ machines: [await startedHarnesses().scan()] }),
-      file: (request) => startedHarnesses().file(request),
-    },
-    retroConfiguration: {
-      read: () => store.retroConfiguration(),
-      configure: (command) => store.saveRetroConfiguration(command),
-    },
     initialize: async (artifacts) => {
       lifecycle = new DesktopLifecycle(artifacts, store);
       await lifecycle.recover();
@@ -172,10 +157,6 @@ async function main() {
     },
     installation?.commit,
   );
-  harnesses = new HarnessesService(store.harnessScans, (state) => {
-    if (!window.isDestroyed()) window.webContents.send("scope:harnesses-changed", state);
-  });
-  await harnesses.start();
   await remotes.start();
   powerMonitor.on("resume", () => {
     void store.maintenance.check();
@@ -208,7 +189,6 @@ async function main() {
     updates,
     agentTools,
     remotes,
-    harnesses,
     setSketchpadMenu,
     onRestartToUpdate: async () => {
       if (updates.snapshot().phase !== "ready") throw new Error("No update is ready.");
@@ -279,7 +259,6 @@ async function main() {
       externalLinks.dispose();
       library.close();
       await remotes.close();
-      await harnesses?.close();
       await Promise.all([artifacts.close(), store.close()]);
       closed = true;
       if (executable) app.relaunch({ execPath: executable, args: [] });

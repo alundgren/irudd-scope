@@ -67,7 +67,7 @@ async function fixture() {
       join(app, "cli/main.mjs"),
       `console.log(JSON.stringify({commit:${JSON.stringify(commit)}, args:process.argv.slice(2)}));`,
     );
-    for (const name of ["irudd-scope", "irudd-scope-retro"]) {
+    for (const name of ["irudd-scope"]) {
       await mkdir(join(app, "skills", name), { recursive: true });
       await writeFile(join(app, "skills", name, "SKILL.md"), `${name} ${commit}`);
     }

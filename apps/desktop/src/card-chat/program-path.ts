@@ -1,163 +1,96 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { access, stat } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { basename, delimiter, join } from "node:path";
-import { readHarnessFile, scanMachine } from "@irudd-scope/harnesses";
-import type {
-  HarnessFileReply,
-  HarnessFileRequest,
-  HarnessMachine,
-  HarnessScan,
-  HarnessesReply,
-} from "@irudd-scope/protocol/harnesses";
-import type { HarnessScanStore } from "./harness-scans.ts";
-import type { HarnessesState } from "./plugins/registry.ts";
-
-const SCAN_FAILED = "Scope could not scan this computer's harnesses.";
 
 /**
- * Scans this computer's harnesses at startup and on request, and keeps the latest scan in
- * desktop.db. A scan answers once every fact except folder sizes is known; sizes are counted
- * afterwards and saved when they finish. There is no periodic scan. `onChange` reports each
- * started, finished or failed scan and each finished size count.
+ * Fallback user install folders below `home` when a GUI launch or minimal PATH omits them.
+ * Order matches priority: Vite+ shims and `~/.local/bin` first, Vite+ `fallback-bin` last.
  */
-export class HarnessesService {
-  private latest: HarnessScan | null = null;
-  private running: Promise<HarnessScan> | null = null;
-  private sizes: { controller: AbortController; done: Promise<void> } | null = null;
-  private error: string | null = null;
-  private readonly closing = new AbortController();
-
-  constructor(
-    private readonly store: HarnessScanStore,
-    private readonly onChange: (state: HarnessesState) => void = () => {},
-    private readonly home = homedir(),
-    private readonly path: string | (() => Promise<string>) = () => resolveHarnessPath(),
-  ) {}
-
-  async start(): Promise<void> {
-    this.latest = await this.store.read("local");
-    void this.scan().catch(() => console.error("Scope could not scan harnesses."));
+function fallbackFolders(name: string, home: string, platform: NodeJS.Platform): string[] {
+  if (platform === "win32") {
+    return [
+      join(home, "AppData", "Local", "vite-plus", "bin"),
+      join(home, ".vite-plus", "bin"),
+      join(home, ".local", "bin"),
+      ...(name === "codex" ? [join(home, ".codex", "packages", "standalone", "current")] : []),
+    ];
   }
+  return [
+    join(home, ".local", "share", "vite-plus", "bin"),
+    join(home, ".vite-plus", "bin"),
+    join(home, ".local", "bin"),
+    ...(name === "codex" ? [join(home, ".codex", "packages", "standalone", "current")] : []),
+    join(home, ".bun", "bin"),
+    ...(platform === "darwin" ? [join(home, "Library", "pnpm")] : []),
+    join(home, ".local", "share", "pnpm"),
+    join(home, ".volta", "bin"),
+    join(home, ".local", "share", "mise", "shims"),
+    join(home, ".asdf", "shims"),
+    ...(platform === "darwin"
+      ? [join(home, "Library", "Application Support", "fnm", "aliases", "default", "bin")]
+      : []),
+    join(home, ".local", "share", "fnm", "aliases", "default", "bin"),
+    join(home, ".npm-global", "bin"),
+    join(home, ".cargo", "bin"),
+    join(home, ".local", "share", "vite-plus", "fallback-bin"),
+    join(home, ".vite-plus", "fallback-bin"),
+  ];
+}
 
-  async read(): Promise<HarnessesReply> {
-    if (!this.latest && this.running) await this.running.catch(() => {});
-    return this.reply();
+function searchFolders(
+  name: string,
+  home: string,
+  path: string,
+  platform: NodeJS.Platform,
+): string[] {
+  const sep = platform === "win32" ? ";" : delimiter;
+  const seen = new Set<string>();
+  const folders: string[] = [];
+  for (const folder of [...path.split(sep), ...fallbackFolders(name, home, platform)]) {
+    if (!folder || seen.has(folder)) continue;
+    seen.add(folder);
+    folders.push(folder);
   }
+  return folders;
+}
 
-  /** Answers at once, without waiting for a running scan. */
-  state(): HarnessesState {
-    return {
-      reply: this.reply(),
-      scanning: this.running !== null,
-      error: this.error,
-    };
+/**
+ * Checks that `file` points to a runnable file without replacing symlink paths, because shims
+ * such as Vite+'s `codex -> .../vp` dispatch on `argv[0]`.
+ */
+async function isRunnable(file: string, platform: NodeJS.Platform): Promise<boolean> {
+  const info = await stat(file).catch(() => null);
+  if (!info?.isFile()) return false;
+  if (platform === "win32") return true;
+  try {
+    await access(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
   }
+}
 
-  /** The latest scan of one machine. This desktop scans only its own computer. */
-  latestScan(machine: HarnessMachine): HarnessScan | null {
-    return machine === "local" ? this.latest : null;
+/**
+ * Finds a runnable harness program by name along PATH and common user install folders below
+ * `home`. Skips directories, broken links and non-executable files; never runs the program. A
+ * name with a path in it finds nothing.
+ */
+export async function findProgram(
+  name: string,
+  home: string,
+  path: string,
+): Promise<string | null> {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) return null;
+  const platform = process.platform;
+  const candidate = platform === "win32" ? `${name}.exe` : name;
+  for (const folder of searchFolders(name, home, path, platform)) {
+    const file = join(folder, candidate);
+    if (await isRunnable(file, platform)) return file;
   }
-
-  /**
-   * Reads one instruction file or SKILL.md that the latest scan lists. The text is returned
-   * only to the caller; it is never saved or logged.
-   */
-  async file(request: HarnessFileRequest): Promise<HarnessFileReply> {
-    if (!this.latest && this.running) await this.running.catch(() => {});
-    return readHarnessFile({
-      home: this.home,
-      scan: this.latestScan(request.machine),
-      harness: request.harness,
-      path: request.path,
-    });
-  }
-
-  /** Concurrent requests share one scan. A new scan replaces a size count still running. */
-  scan(): Promise<HarnessScan> {
-    if (this.closing.signal.aborted) return Promise.reject(new Error("Scope is closing."));
-    if (this.running) return this.running;
-    this.error = null;
-    this.running = this.run().then(
-      (scan) => {
-        this.running = null;
-        this.changed();
-        return scan;
-      },
-      (error: unknown) => {
-        this.running = null;
-        if (!this.closing.signal.aborted) this.error = SCAN_FAILED;
-        this.changed();
-        throw error;
-      },
-    );
-    this.changed();
-    return this.running;
-  }
-
-  async close(): Promise<void> {
-    this.closing.abort();
-    this.sizes?.controller.abort();
-    await this.running?.catch(() => {});
-    await this.sizes?.done;
-  }
-
-  /** The scanner validates each scan, so an invalid scan never replaces the latest one. */
-  private async run(): Promise<HarnessScan> {
-    const resolvedPath = typeof this.path === "function" ? await this.path() : this.path;
-    const run = await scanMachine({
-      home: this.home,
-      path: resolvedPath,
-      signal: this.closing.signal,
-    });
-    // Quitting stops version calls early, so this scan's versions may be wrong.
-    if (this.closing.signal.aborted) return run.scan;
-    this.sizes?.controller.abort();
-    await this.sizes?.done;
-    this.latest = run.scan;
-    await this.save(run.scan);
-    if (this.closing.signal.aborted) return run.scan;
-    const controller = new AbortController();
-    const sizes = {
-      controller,
-      done: run
-        .sizes(controller.signal)
-        .then(async (scan) => {
-          if (controller.signal.aborted) return;
-          this.latest = scan;
-          this.changed();
-          await this.save(scan);
-        })
-        // The saved scan keeps its pending sizes until the next scan. The tab shows no sizes,
-        // so a failed count is only logged.
-        .catch(() => {
-          if (!controller.signal.aborted) console.error("Scope could not count harness folders.");
-        })
-        .finally(() => {
-          if (this.sizes === sizes) this.sizes = null;
-        }),
-    };
-    this.sizes = sizes;
-    return run.scan;
-  }
-
-  private reply(): HarnessesReply {
-    return { machines: this.latest ? [this.latest] : [] };
-  }
-
-  private changed() {
-    if (!this.closing.signal.aborted) this.onChange(this.state());
-  }
-
-  /** A scan that cannot be saved is still shown; the next scan tries again. */
-  private async save(scan: HarnessScan): Promise<void> {
-    try {
-      if (!(await this.store.save(scan)))
-        console.error("The harness scan exceeds 256 KiB and was not saved.");
-    } catch {
-      console.error("Scope could not save the harness scan.");
-    }
-  }
+  return null;
 }
 
 export type HarnessPathOptions = {

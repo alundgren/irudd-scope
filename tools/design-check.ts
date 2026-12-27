@@ -151,7 +151,6 @@ const CONTRAST_PAIRS: readonly ContrastCheck[] = [
   ...[
     "--fm-kind-canvas-light",
     "--fm-kind-plan-light",
-    "--fm-kind-retro-light",
     "--fm-kind-folder-light",
     "--fm-kind-document-light",
     "--fm-kind-pulls-light",
@@ -195,7 +194,6 @@ const CONTRAST_PAIRS: readonly ContrastCheck[] = [
   ...[
     "--fm-kind-canvas-ink",
     "--fm-kind-plan-ink",
-    "--fm-kind-retro-ink",
     "--fm-kind-folder-ink",
     "--fm-kind-document-ink",
     "--fm-kind-pulls-ink",
@@ -219,7 +217,6 @@ const CONTRAST_PAIRS: readonly ContrastCheck[] = [
   { fg: "--fm-kind-folder-glyph", bg: "--fm-kind-folder", floor: 3.0 },
   { fg: "#ffffff", bg: "--fm-kind-canvas", floor: 3.0 },
   { fg: "#ffffff", bg: "--fm-kind-plan", floor: 3.0 },
-  { fg: "#ffffff", bg: "--fm-kind-retro", floor: 3.0 },
   { fg: "#ffffff", bg: "--fm-kind-document", floor: 3.0 },
   { fg: "#ffffff", bg: "--fm-kind-pulls", floor: 3.0 },
   { fg: "#ffffff", bg: "--fm-kind-tool", floor: 3.0 },

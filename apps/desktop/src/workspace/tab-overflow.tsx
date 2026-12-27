@@ -7,7 +7,6 @@ import {
   FileCode,
   FileText,
   GitPullRequest,
-  History,
   Image,
   ListChecks,
   PanelLeft,
@@ -50,7 +49,6 @@ const STRIP_INSET = 6;
 
 const TAB_TYPE_ICONS: Record<string, LucideIcon> = {
   plan: ListChecks,
-  retro: History,
   "pull-requests": GitPullRequest,
   "github-workspace": GitPullRequest,
 };
@@ -63,7 +61,6 @@ const ARTIFACT_KIND_ICONS: Record<string, LucideIcon> = {
 const TAB_TYPE_KINDS: Record<string, string> = {
   canvas: "canvas",
   plan: "plan",
-  retro: "retro",
   folder: "folder",
   file: "document",
   "pull-requests": "pulls",

@@ -15,7 +15,6 @@ import { TabEventEnvelope } from "./plugins/events.ts";
 import type { AgentTools } from "./agent-tools.ts";
 import type { AppUpdates } from "./updates.ts";
 import type { Remotes } from "./remotes.ts";
-import type { HarnessesService } from "./harnesses.ts";
 import { RemoteId } from "@irudd-scope/protocol/remote";
 import { openKeychainAccess } from "./signing.ts";
 import { SketchpadMenuState } from "./menu-contract.ts";
@@ -30,7 +29,6 @@ export function registerDesktopIpc({
   updates,
   agentTools,
   remotes,
-  harnesses,
   hideTestWindow = false,
   onRestartToUpdate,
   setSketchpadMenu,
@@ -44,7 +42,6 @@ export function registerDesktopIpc({
   updates: AppUpdates;
   agentTools: AgentTools;
   remotes: Remotes;
-  harnesses: HarnessesService;
   hideTestWindow?: boolean;
   onRestartToUpdate: () => Promise<void>;
   setSketchpadMenu: (state: SketchpadMenuState) => void;
@@ -110,17 +107,10 @@ export function registerDesktopIpc({
     handle,
     store,
     client,
-    harnesses,
     lifecycle,
     remotes,
     artifacts: lifecycle.artifacts,
     workspace: () => lifecycle.workspace(),
-  });
-  const stopRetroEvents = library.onRetroChanged((event) => {
-    if (!window.isDestroyed()) window.webContents.send("scope:retro-changed", event);
-  });
-  const stopRetroReconnects = library.onRetroReconnected(() => {
-    if (!window.isDestroyed()) window.webContents.send("scope:retro-reconnected");
   });
   const stopPullRequestsEvents = library.onPullRequestsChanged((event) => {
     if (!window.isDestroyed()) window.webContents.send("scope:pull-requests-changed", event);
@@ -252,8 +242,6 @@ export function registerDesktopIpc({
     watchFolder: plugins.watchFolder,
     appsCommand: plugins.appsCommand,
     dispose: () => {
-      stopRetroEvents();
-      stopRetroReconnects();
       stopPullRequestsEvents();
       stopPullRequestsReconnects();
       stopGitHubWorkspaceEvents();
