@@ -7,9 +7,7 @@ import { planPlugin } from "./plan/renderer.tsx";
 
 import { pullRequestsPlugin } from "./pull-requests/renderer.tsx";
 import { githubWorkspacePlugin } from "./github-workspace/renderer.tsx";
-import { retroPlugin } from "./retro/renderer.tsx";
 import { folderPlugin } from "./folder/renderer.tsx";
-import { harnessesPlugin } from "./harnesses/renderer.tsx";
 import { sessionsPlugin } from "./sessions/renderer.tsx";
 import { canvasPlugin } from "./canvas/renderer.tsx";
 import { appPlugin } from "./app/renderer.tsx";
@@ -19,9 +17,7 @@ export const tabPlugins = [
   planPlugin,
   pullRequestsPlugin,
   githubWorkspacePlugin,
-  retroPlugin,
   folderPlugin,
-  harnessesPlugin,
   sessionsPlugin,
   canvasPlugin,
   appPlugin,

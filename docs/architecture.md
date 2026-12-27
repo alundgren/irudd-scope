@@ -16,7 +16,7 @@ flowchart LR
     Hub -->|requests on existing relay| Desktop
     Hub --> HubSettings[hub.db: configuration, credential hashes, and buffered publications]
     Desktop --> Artifacts[scope.db: tabs, artifacts, drafts, and bytes]
-    Desktop --> Preferences[desktop.db: settings, workspace layout, and harness scans]
+    Desktop --> Preferences[desktop.db: settings and workspace layout]
     Desktop --> Keychain[macOS Keychain]
     Desktop --> DPAPI[Windows DPAPI]
     DPAPI -->|encrypted credentials| Preferences
@@ -47,8 +47,6 @@ code from `tools/` at runtime.
     staged atomic writes shared by desktop main (local) and hub (remote) without SQLite.
   - `packages/sqlite`: Out-of-process SQLite shrinking and maintenance scheduling shared by
     desktop and hub without owning application records.
-  - `packages/harnesses`: Read-only, symlink-safe detection and non-secret scanning of local
-    coding agent harnesses.
   - `packages/sessions`: Out-of-process, read-only inspection of local T3 Code history and
     harness logs on demand without persisting results.
 
@@ -103,7 +101,7 @@ renderer `localStorage`:
   per-app VFS, capability grants/logs, and repository caches) linked by foreign keys with
   cascading deletion.
 - **`desktop.db` (desktop)**: Desktop preferences, workspace layout and groups, encrypted
-  Windows credentials, harness scans, and app AI spend tracking.
+  Windows credentials, and app AI spend tracking.
 - **`hub.db` (optional paired hub)**: Hub configuration, credential hashes, remote update
   status, up to 50 buffered pending publications, and up to 1,000 recently observed artifact
   metadata records (both expiring after 48 hours). Delivered artifacts belong to the desktop.
@@ -127,11 +125,11 @@ route transiently to other open tabs in the same group with no sender echo or re
 Every tab belongs to one of three lifecycle categories:
 
 - **`builtin`**: Single-instance workspace controls (Sketchpad,
-  Harnesses, Agent sessions)—always permanent, type-locked, excluded from the drawer, and
+  Agent sessions)—always permanent, type-locked, excluded from the drawer, and
   never trashable.
 - **`app`**: Multi-instance, always permanent, type-locked apps (standalone apps, PR inboxes,
   GitHub workspaces)—normal close hides to the drawer; explicit trash moves to Trashcan.
-- **Document and artifact tabs**: Files, folders, plans, retros, and canvases—support
+- **Document and artifact tabs**: Files, folders, plans, and canvases—support
   permanence toggles, with temporary tabs entering Trashcan after 24 hours outside the strip.
 
 Moving a trashable tab to Trashcan cancels active background sync or chats while retaining its

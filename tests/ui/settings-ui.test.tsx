@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { settle } from "@ui-sdk/core/testing";
 import { createAgent } from "@ui-sdk/react/agent";
-import type { RetroConfiguration } from "@irudd-scope/protocol/retro";
 import { useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { ScopeBridge } from "../../apps/desktop/src/bridge.ts";
@@ -91,22 +90,6 @@ function createFakeScope(options?: { platform?: string; initialSettings?: Partia
     hasApiKey: true,
     keyStorage: "windows",
     ...options?.initialSettings,
-  };
-  let retroConfig: RetroConfiguration = {
-    version: 1,
-    sources: [
-      {
-        id: "desktop-1",
-        name: "This PC",
-        sshAlias: null,
-        location: { type: "desktop", hostname: "bench-pc" },
-        included: true,
-        runtimeRoots: { codex: null, claude: null },
-        runtimes: ["codex", "claude"],
-      },
-    ],
-    repositories: [{ repository: "owner/repo", included: true }],
-    memory: { enabled: false, destinations: [] },
   };
   const remotes: RemoteStatus[] = [
     {
@@ -198,10 +181,6 @@ function createFakeScope(options?: { platform?: string; initialSettings?: Partia
       };
       return settings;
     }),
-    saveRetroConfiguration: vi.fn(async (input: { configuration: RetroConfiguration }) => {
-      retroConfig = { ...input.configuration, version: retroConfig.version + 1 };
-      return retroConfig;
-    }),
     removeRemote: vi.fn(async () => {}),
     setRemoteEnabled: vi.fn(async () => {}),
     pairRemote: vi.fn(async () => {}),
@@ -219,9 +198,6 @@ function createFakeScope(options?: { platform?: string; initialSettings?: Partia
     setRemoteEnabled: calls.setRemoteEnabled,
     removeRemote: calls.removeRemote,
     retryRemoteUpdate: async () => {},
-    retroConfiguration: async () => retroConfig,
-    saveRetroConfiguration: calls.saveRetroConfiguration,
-    retroCommand: async () => ({ type: "history", entries: [], next: null }),
     updates: async () => updates,
     onUpdatesChange: () => () => {},
     checkForUpdates: async () => {},
@@ -553,7 +529,6 @@ describe("SettingsViewPanel agent readiness", () => {
     expect(initialLabels).toContain("App AI models");
     expect(initialLabels).toContain("OpenRouter");
     expect(initialLabels).toContain("Remotes");
-    expect(initialLabels).toContain("Retrospectives");
     expect(initialLabels).toContain("App updates");
     expect(initialLabels).toContain("Agent tools");
 
@@ -590,23 +565,6 @@ describe("SettingsViewPanel agent readiness", () => {
         cardChatProgram: expect.objectContaining({ harness: "claude", model: "claude-opus" }),
       }),
     );
-
-    const retroSearch = await agent.act({
-      steps: [{ ref: "Search settings", action: "setValue", args: ["retrospectives"] }],
-    });
-    expect(retroSearch.ok, retroSearch.error?.message).toBe(true);
-    await act(settle);
-    checkAllNamed();
-
-    const retroAct = await agent.act({
-      steps: [
-        { ref: "Memory suggestions", action: "setChecked", args: [true] },
-        { ref: "Review owner/repo", action: "setValue", args: ["Exclude"] },
-        { ref: "Save settings", action: "press" },
-      ],
-    });
-    expect(retroAct.ok, retroAct.error?.message).toBe(true);
-    expect(fake.calls.saveRetroConfiguration).toHaveBeenCalled();
 
     const openRouterSearch = await agent.act({
       steps: [{ ref: "Search settings", action: "setValue", args: ["openrouter"] }],

@@ -24,7 +24,7 @@ const ScopeSource = Schema.Struct({
 type Registry = { data: typeof ObjectData.Type; skills: Record<string, unknown> };
 type ChangedLink = { path: string; existing?: string; backup?: string };
 
-const names = ["irudd-scope", "irudd-scope-retro"];
+const names = ["irudd-scope"];
 
 function missing(error: NodeJS.ErrnoException) {
   if (error.code !== "ENOENT") throw error;

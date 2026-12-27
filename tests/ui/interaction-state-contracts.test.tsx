@@ -39,13 +39,6 @@ function installMinimalScopeBridge() {
     cardChatModels: async () => [],
     remotes: async () => [],
     onRemotesChange: noopUnsub,
-    retroConfiguration: async () => ({
-      version: 1,
-      sources: [],
-      repositories: [],
-      memory: { enabled: false, destinations: [] },
-    }),
-    onRetroChange: noopUnsub,
     updates: async () => ({
       phase: "idle",
       message: "Scope is up to date.",

@@ -5,8 +5,6 @@ import { decodeLocalConnection } from "@irudd-scope/protocol";
 import { startArtifactServer } from "./server.ts";
 
 export async function startLocalArtifacts(options: {
-  retroConfiguration?: Parameters<typeof startArtifactServer>[0]["retroConfiguration"];
-  harnesses?: Parameters<typeof startArtifactServer>[0]["harnesses"];
   apps?: Parameters<typeof startArtifactServer>[0]["apps"];
   directory: string;
   connectionFile: string;

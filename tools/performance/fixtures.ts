@@ -69,7 +69,7 @@ child.on('exit', (code, signal) => { let usage = null; try { usage = JSON.parse(
     files.plan,
     "<!doctype html><h1>Performance plan</h1><p>Review synthetic work.</p>",
   );
-  for (const kind of ["pull-requests", "retro"]) {
+  for (const kind of ["pull-requests"]) {
     files[kind] = join(directory, `${kind}.html`);
     const html = await readFile(`apps/desktop/src/plugins/${kind}/starter.html`, "utf8");
     await writeFile(

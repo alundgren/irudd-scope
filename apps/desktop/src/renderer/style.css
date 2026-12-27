@@ -2029,11 +2029,6 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   --kind-ink: var(--fm-kind-plan-ink);
   --kind-light: var(--fm-kind-plan-light);
 }
-[data-kind="retro"] {
-  --kind: var(--fm-kind-retro);
-  --kind-ink: var(--fm-kind-retro-ink);
-  --kind-light: var(--fm-kind-retro-light);
-}
 [data-kind="folder"] {
   --kind: var(--fm-kind-folder);
   --kind-ink: var(--fm-kind-folder-ink);
@@ -3177,11 +3172,10 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   line-height: var(--fm-leading-detail);
 }
 
-/* ---------- Plan and retrospective ---------- */
+/* ---------- Plan ---------- */
 
 /* A bar of tools inside a tab: a cast-iron rail over the mat. */
 .plan-toolbar,
-.retro-status,
 .folder-bar,
 .folder-preview-bar {
   display: flex;
@@ -3374,113 +3368,6 @@ progress:not(.excalidraw *)::-webkit-progress-value {
   --plan-glyph: var(--fm-glyph-warning);
   border-color: var(--fm-warning);
   color: var(--fm-bone);
-}
-.retro-view {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-}
-.retro-status {
-  justify-content: space-between;
-  color: var(--fm-bone-dim);
-  font-size: var(--fm-text-detail);
-}
-.retro-status-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--fm-space-1);
-}
-.retro-document {
-  flex: 1;
-  min-height: 0;
-}
-.retro-notice {
-  margin: 0;
-  padding: var(--fm-space-2) var(--fm-space-3);
-  border-bottom: 1px solid #000;
-  background: var(--fm-mat-iron);
-}
-.retro-source {
-  display: grid;
-  gap: var(--fm-space-3);
-  min-width: 0;
-  margin: 0;
-  padding: var(--fm-space-3) 0 var(--fm-space-4);
-  border: 0;
-  border-bottom: 1px solid var(--fm-scribe-dark);
-}
-.retro-source legend {
-  font-weight: var(--fm-weight-strong);
-}
-.retro-source label,
-.retro-source details {
-  display: grid;
-  gap: var(--fm-space-2);
-}
-.settings-form label.retro-option,
-.retro-source label.retro-option {
-  display: flex;
-  align-items: center;
-  gap: var(--fm-space-2);
-  cursor: pointer;
-}
-.retro-source summary {
-  cursor: pointer;
-}
-.retro-source > p {
-  overflow-wrap: anywhere;
-}
-.retro-runtime-choices {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--fm-space-3) var(--fm-space-6);
-}
-.retro-repository,
-.retro-memory-destination {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--fm-space-3);
-}
-.retro-repository > span,
-.retro-memory-destination > div {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.fm-dialog.retro-history-dialog {
-  display: flex;
-  flex-direction: column;
-  width: 560px;
-}
-.retro-history-list {
-  min-height: 0;
-  overflow: auto;
-}
-.retro-history-row {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: var(--fm-space-4);
-  padding: var(--fm-space-4) 0;
-  border-bottom: 1px solid var(--fm-scribe-dark);
-}
-.retro-history-row > div {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.retro-history-row p {
-  margin: var(--fm-space-1) 0 0;
-}
-@media (max-width: 640px) {
-  .retro-runtime-choices,
-  .retro-status,
-  .retro-history-row {
-    align-items: stretch;
-    flex-direction: column;
-  }
 }
 
 /* ---------- Folder ---------- */

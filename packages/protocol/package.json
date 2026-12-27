@@ -12,11 +12,9 @@
     "./pull-requests": "./src/pull-requests.ts",
     "./github-workspace": "./src/github-workspace.ts",
     "./apps": "./src/apps.ts",
-    "./retro": "./src/retro.ts",
     "./plan": "./src/plan.ts",
     "./folder": "./src/folder.ts",
-    "./folder-operation": "./src/folder-operation.ts",
-    "./harnesses": "./src/harnesses.ts"
+    "./folder-operation": "./src/folder-operation.ts"
   },
   "dependencies": {
     "effect": "catalog:"

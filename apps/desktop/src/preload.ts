@@ -1,4 +1,3 @@
-import type { RetroEvent } from "@irudd-scope/protocol";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { ScopeBridge, ArtifactLibrarySnapshot } from "./bridge.ts";
 import type { AgentToolStatus, UpdateStatus } from "./installation-contract.ts";
@@ -14,28 +13,6 @@ import type {
   WorkspaceLinkResult,
 } from "./plugins/registry.ts";
 
-const retroFinishListeners = new Set<Parameters<ScopeBridge["onRetroFinishFlush"]>[0]>();
-ipcRenderer.on(
-  "scope:retro-finish-flush",
-  (_event, request: { tabId: string; requestId: string }) => {
-    void Promise.all(
-      [...retroFinishListeners].map((listener) => Promise.resolve().then(() => listener(request))),
-    )
-      .then(
-        () => ipcRenderer.invoke("scope:retro-finish-flushed", { ...request, success: true }),
-        (error: unknown) =>
-          ipcRenderer.invoke("scope:retro-finish-flushed", {
-            ...request,
-            success: false,
-            error: (error instanceof Error
-              ? error.message
-              : "Could not save retrospective edits."
-            ).slice(0, 1024),
-          }),
-      )
-      .catch(() => {});
-  },
-);
 function subscribe<T>(channel: string, listener: (value: T) => void) {
   const receive = (_event: unknown, value: T) => listener(value);
   ipcRenderer.on(channel, receive);
@@ -69,25 +46,6 @@ const bridge: ScopeBridge = {
   cancelFolderTransfer: (id) => ipcRenderer.invoke("scope:folder-transfer-cancel", id),
   showFolderFileMenu: (input) => ipcRenderer.invoke("scope:folder-file-menu", input),
   onFolderTransfer: (listener) => subscribe("scope:folder-transfer", listener),
-  onRetroFinishFlush: (listener) => {
-    retroFinishListeners.add(listener);
-    return () => {
-      retroFinishListeners.delete(listener);
-    };
-  },
-  retroCommand: (input) => ipcRenderer.invoke("scope:retro-command", input),
-  retroConfiguration: () => ipcRenderer.invoke("scope:retro-configuration"),
-  saveRetroConfiguration: (input) => ipcRenderer.invoke("scope:save-retro-configuration", input),
-  onRetroChanged: (listener) => {
-    const receive = (_event: unknown, event: RetroEvent) => listener(event);
-    ipcRenderer.on("scope:retro-changed", receive);
-    return () => ipcRenderer.removeListener("scope:retro-changed", receive);
-  },
-  onRetroReconnected: (listener) => {
-    const receive = () => listener();
-    ipcRenderer.on("scope:retro-reconnected", receive);
-    return () => ipcRenderer.removeListener("scope:retro-reconnected", receive);
-  },
   createPullRequests: (input) => ipcRenderer.invoke("scope:create-pull-requests", input),
   pullRequestsCommand: (input) => ipcRenderer.invoke("scope:pull-requests-command", input),
   pullRequestsInterest: (input) => ipcRenderer.invoke("scope:pull-requests-interest", input),
@@ -157,13 +115,6 @@ const bridge: ScopeBridge = {
     return () => ipcRenderer.removeListener("scope:fullscreen-changed", receive);
   },
   remotes: () => ipcRenderer.invoke("scope:remotes"),
-  harnesses: () => ipcRenderer.invoke("scope:harnesses"),
-  scanHarnesses: () => ipcRenderer.invoke("scope:scan-harnesses"),
-  copyHarnessesRequest: () => ipcRenderer.invoke("scope:copy-harnesses-request"),
-  copyHarnessJson: (request) => ipcRenderer.invoke("scope:copy-harness-json", request),
-  harnessFile: (request) => ipcRenderer.invoke("scope:harness-file", request),
-  copyHarnessFile: (request) => ipcRenderer.invoke("scope:copy-harness-file", request),
-  onHarnessesChange: (listener) => subscribe("scope:harnesses-changed", listener),
   readSessions: (request) => ipcRenderer.invoke("scope:sessions-read", request),
   pairRemote: (url) => ipcRenderer.invoke("scope:pair-remote", url),
   setRemoteEnabled: (id, enabled) =>

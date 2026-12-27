@@ -6,7 +6,7 @@ import { Report } from "./report.ts";
 import { Session } from "./session.ts";
 import { fixtures } from "./fixtures.ts";
 import { publications, restart, scaleTabs, seedArtifacts, tabs, viewers } from "./artifacts.ts";
-import { pullRequests, retro, sketchpad } from "./productivity.ts";
+import { pullRequests, sketchpad } from "./productivity.ts";
 import { hubFixture, maintenance, relay, settings } from "./integrations.ts";
 import { desktopFixture } from "../../tests/desktop-fixture.ts";
 
@@ -58,7 +58,6 @@ async function main() {
     "plans",
     "publication.direct",
     "pull-requests.inventory-detail-state-windows",
-    "retro.reports",
     "sketchpad.edit-autosave-present",
     "workspace.tabs-search-trash-restore",
     "workspace.groups",
@@ -70,7 +69,7 @@ async function main() {
   ];
   report.event("inventory", {
     required: expected,
-    registeredPlugins: ["sketchpad", "plan", "pull-requests", "retro", "file"],
+    registeredPlugins: ["sketchpad", "plan", "pull-requests", "file"],
   });
   for (const feature of expected) s.status(feature, "unmeasured", "Not reached yet");
   for (const feature of [
@@ -155,7 +154,6 @@ async function main() {
       await scenario("viewers", () => viewers(s));
       await scenario("publication.direct", () => publications(s, f));
       await scenario("pull-requests.inventory-detail-state-windows", () => pullRequests(s));
-      await scenario("retro.reports", () => retro(s));
       await scenario("sketchpad.edit-autosave-present", () => sketchpad(s));
       await scenario("workspace", () => tabs(s));
       await scenario("settings", () => settings(s));

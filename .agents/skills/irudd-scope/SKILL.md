@@ -1,6 +1,6 @@
 ---
 name: irudd-scope
-description: Create native structured plans, retrospectives, and GitHub PR inbox apps in Scope. Also publish or update artifacts and show the agent's working folder as a Folder tab when the person asks. Honor an explicitly requested planning tool or output format.
+description: Create native structured plans and GitHub PR inbox apps in Scope. Also publish or update artifacts and show the agent's working folder as a Folder tab when the person asks. Honor an explicitly requested planning tool or output format.
 ---
 
 # Use Scope CLI
@@ -55,43 +55,6 @@ local, and agent data separately from HTML. Use `update NAME inbox.html` to
 change an existing app while keeping that data. Scope runs the desktop user's
 `gh` for reads; inbox operations never mutate GitHub. Use
 `pull-requests guide` for the installed CLI's exact validated command schema.
-
-### Agent retrospectives
-
-When asked to do a Scope retro, read [retro workflow and authoring](references/retros.md).
-Start in the existing coding session; Scope does not start one for a retro. Use
-`retro guide` for the installed command schemas and the public
-`irudd-scope-retro` skill bundled in this repository for local or SSH histories. Publish a named HTML report
-with `add report.html --retro --name RETRO_NAME`, then connect `retro watch`
-to this session before reporting that feedback is connected.
-
-The HTML SDK records decisions, notes and investigation requests. Acceptance
-does not write files. Apply approved corrections and agreed commits last,
-then finish only after the person's conversational instruction. Finished
-reports remain available in history; audited whole native session IDs prevent
-repeat selection. Memory suggestions default off and verified optional
-destinations never change the runtime's native memory settings.
-
-### Agent harnesses
-
-When asked which coding agent tools are installed or how they differ, run
-`irudd-scope harnesses guide`, then `irudd-scope harnesses read --machine local`.
-Run `irudd-scope harnesses scan` first when the person wants current facts. The
-JSON lists Codex, Claude Code, Cursor and Grok Build with version, sign-in
-state, folder size, skills, agents, MCP server names and instruction file
-fingerprints, plus the shared `~/.agents/skills` folder. A size of
-`{"state":"pending"}` means the desktop is still counting; read again. `truncated: true` means
-some entries were left out to keep the scan small, and `linked: true` means
-Scope saw a link and did not read its target. Scope
-only reads these folders and never returns secrets. It reports skills by
-folder and makes no claim about which harness loads another harness's folders.
-To read an instruction file or a skill's `SKILL.md`, run
-`irudd-scope harnesses file HARNESS PATH`, where HARNESS is a harness id or
-`shared` for `~/.agents/skills` and PATH is relative to that folder, for example
-`claude-code CLAUDE.md`, `codex skills/review/SKILL.md` or
-`shared review/SKILL.md`. Scope returns only files the latest scan lists and
-refuses everything else, including links and files over 256 KiB.
-Only `--machine local` works in this version and the desktop must be open.
 
 ### Native plans
 

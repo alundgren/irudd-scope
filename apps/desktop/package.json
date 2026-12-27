@@ -14,7 +14,6 @@
     "@effect/sql-sqlite-node": "catalog:",
     "@excalidraw/excalidraw": "catalog:",
     "@irudd-scope/folder": "workspace:*",
-    "@irudd-scope/harnesses": "workspace:*",
     "@irudd-scope/protocol": "workspace:*",
     "@irudd-scope/sessions": "workspace:*",
     "@irudd-scope/sqlite": "workspace:*",

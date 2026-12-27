@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-import { RetroGuide, retroCommand } from "./retro.ts";
-import { watchRetro } from "./retro-watch.ts";
 import { PullRequestsGuide, pullRequestsCommand } from "./pull-requests.ts";
 import { GitHubWorkspaceGuide, githubWorkspaceCommand } from "./github-workspace.ts";
 import { AppsGuide, appCommand } from "./apps.ts";
@@ -30,16 +28,13 @@ import { checkSkill, installSkill, syncSkill } from "./skill.ts";
 import { PlanGuide, planCommand } from "./plan.ts";
 import { folderCommand, watchFolderCommand } from "./folder.ts";
 import { FolderGuide } from "@irudd-scope/protocol/folder";
-import { HarnessesGuide } from "@irudd-scope/protocol/harnesses";
-import { harnessesCommand } from "./harnesses.ts";
 
-const help = `irudd-scope add FILE [--title TITLE] [--id ID] [--named | --name NAME] [--plan | --pull-requests | --github-workspace | --retro]
+const help = `irudd-scope add FILE [--title TITLE] [--id ID] [--named | --name NAME] [--plan | --pull-requests | --github-workspace]
 irudd-scope text TEXT [--title TITLE] [--id ID] [--kind text|markdown]
 irudd-scope update ID_OR_NAME FILE [--title TITLE]
 irudd-scope pull-requests guide|read|configure|sync|detail|apply [NAME_OR_FILE] [OWNER/REPO_OR_NODE_ID]
 irudd-scope github-workspace guide|read|configure|sync|pr-detail|issue-detail|apply [NAME_OR_FILE] [OWNER/REPO_OR_NODE_ID] [BOARD]
 irudd-scope app guide|list|tools|drive|vfs|apply [TAB_ID] [...]
-irudd-scope retro guide|settings|read NAME|apply REQUEST.json|history|watch NAME
 irudd-scope plan guide
 irudd-scope plan publish NAME PLAN.json OVERVIEW.html [--expected-revision REVISION]
 irudd-scope plan read NAME
@@ -55,8 +50,6 @@ irudd-scope folder find [PATH]
 irudd-scope folder select PATH FILE [--lines START[-END]] [--title TITLE]
 irudd-scope folder watch [PATH]
 irudd-scope folder guide
-irudd-scope harnesses guide|scan|read [--machine local]
-irudd-scope harnesses file [--machine local] HARNESS PATH
 irudd-scope list
 irudd-scope get ID
 irudd-scope delete ID
@@ -79,8 +72,6 @@ Queued publications return an expiry receipt. Use hub queue to inspect them or h
 Folder open shows a folder on this machine as a Folder tab in Scope, once per folder. It is never queued.
 Folder find reports whether the folder's tab is open. Folder select opens the tab if needed and selects FILE, a path relative to PATH; --lines highlights lines in it.
 Folder watch prints one JSON line per event and exits 0 when the tab closes.
-Harnesses scan and read report agent harnesses on this computer without changing them. Never queued.
-Harnesses file prints one instruction file or own skill's SKILL.md from the latest scan; see harnesses guide.
 `;
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -172,16 +163,9 @@ function parseOptions() {
     options: {
       named: { type: "boolean" },
       plan: { type: "boolean" },
-      retro: { type: "boolean" },
       "pull-requests": { type: "boolean" },
       "github-workspace": { type: "boolean" },
       name: { type: "string" },
-      "claude-channel": { type: "boolean" },
-      "t3-thread": { type: "string" },
-      "t3-endpoint": { type: "string" },
-      "t3-token-file": { type: "string" },
-      "codex-thread": { type: "string" },
-      "codex-url": { type: "string" },
       output: { type: "string" },
       "expected-revision": { type: "string" },
       result: { type: "string" },
@@ -193,7 +177,6 @@ function parseOptions() {
       help: { type: "boolean", short: "h" },
       title: { type: "string" },
       lines: { type: "string" },
-      machine: { type: "string" },
       id: { type: "string" },
       kind: { type: "string" },
       endpoint: { type: "string" },
@@ -369,14 +352,8 @@ async function preparePublication(
     throw new Error("Use --pull-requests when adding an HTML file.");
   if (values["github-workspace"] && command !== "add")
     throw new Error("Use --github-workspace when adding an HTML file.");
-  if (values.retro && command !== "add") throw new Error("Use --retro when adding an HTML file.");
-  if (
-    [values.plan, values["pull-requests"], values["github-workspace"], values.retro].filter(Boolean)
-      .length > 1
-  )
+  if ([values.plan, values["pull-requests"], values["github-workspace"]].filter(Boolean).length > 1)
     throw new Error("Choose one tab kind.");
-  const isRetro = values.retro || current?.kind === "retro";
-  if (isRetro && mediaType !== "text/html") throw new Error("Retrospectives require an HTML file.");
   const isPullRequests = values["pull-requests"] || current?.kind === "pull-requests";
   const isGitHubWorkspace = values["github-workspace"] || current?.kind === "github-workspace";
   const isPlan = values.plan || current?.kind === "plan";
@@ -391,21 +368,19 @@ async function preparePublication(
   if (isPlan && mediaType !== "text/html") throw new Error("Plans require an HTML file.");
   const name =
     current?.name ??
-    artifactName((isPlan || isRetro) && !values.name ? { ...values, named: true } : values, title);
+    artifactName(isPlan && !values.name ? { ...values, named: true } : values, title);
   return {
     id,
     input: {
       title,
       ...(name ? { name } : {}),
-      kind: isRetro
-        ? "retro"
-        : isPullRequests
-          ? "pull-requests"
-          : isGitHubWorkspace
-            ? "github-workspace"
-            : isPlan
-              ? "plan"
-              : kind,
+      kind: isPullRequests
+        ? "pull-requests"
+        : isGitHubWorkspace
+          ? "github-workspace"
+          : isPlan
+            ? "plan"
+            : kind,
       mediaType,
       fileName,
       source,
@@ -510,48 +485,6 @@ async function main() {
         2,
       ),
     );
-    return;
-  }
-  if (command === "retro") {
-    if (argument === "guide") {
-      console.log(JSON.stringify(RetroGuide, null, 2));
-      return;
-    }
-    if (argument === "watch") {
-      if (!replacement) throw new Error("Provide the retrospective name.");
-      const controller = new AbortController();
-      const stop = () => controller.abort();
-      process.once("SIGINT", stop);
-      process.once("SIGTERM", stop);
-      try {
-        await watchRetro(await connect(values, controller.signal), replacement, values, controller);
-      } finally {
-        controller.abort();
-      }
-    } else {
-      const signal = AbortSignal.timeout(parseTimeout(values["timeout-ms"]));
-      console.log(
-        JSON.stringify(
-          await retroCommand(await connect(values, signal), positionals, signal),
-          null,
-          2,
-        ),
-      );
-    }
-    return;
-  }
-  if (command === "harnesses") {
-    if (argument === "guide") {
-      console.log(JSON.stringify(HarnessesGuide, null, 2));
-      return;
-    }
-    const signal = AbortSignal.timeout(parseTimeout(values["timeout-ms"]));
-    const reply = await harnessesCommand(
-      () => connect(values, signal),
-      positionals,
-      values.machine,
-    );
-    console.log(JSON.stringify(reply, null, 2));
     return;
   }
   if (command === "folder") {

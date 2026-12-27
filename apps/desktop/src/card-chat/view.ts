@@ -2,7 +2,6 @@ import { app, ipcMain, WebContentsView, type IpcMainInvokeEvent } from "electron
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { Schema } from "effect";
-import { findProgram } from "@irudd-scope/harnesses";
 import { decode } from "@irudd-scope/protocol";
 import type { CardTools } from "../canvas-records/card-types.ts";
 import type {
@@ -12,7 +11,7 @@ import type {
   CanvasWriteResult,
 } from "../canvas-records/contract.ts";
 import { leaveFullscreenOnShortcut } from "../fullscreen-shortcut.ts";
-import { resolveHarnessPath } from "../harnesses.ts";
+import { findProgram, resolveHarnessPath } from "./program-path.ts";
 import type { MainPluginContext } from "../plugins/main-api.ts";
 import {
   ChatApprove,

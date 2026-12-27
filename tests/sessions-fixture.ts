@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -215,4 +215,31 @@ export async function sessionsHome() {
     agentLog.map((line) => JSON.stringify(line)).join("\n"),
   );
   return { root, home, markers, env: { HOME: home, USERPROFILE: home } as NodeJS.ProcessEnv };
+}
+
+/**
+ * Hashes, sizes and modification times of every entry under `folders`, with link
+ * targets instead of bytes.
+ */
+export async function snapshot(
+  home: string,
+  folders: readonly string[],
+): Promise<Record<string, string>> {
+  const entries: Record<string, string> = {};
+  const visit = async (path: string) => {
+    const info = await lstat(path).catch(() => null);
+    if (!info) return;
+    if (info.isSymbolicLink()) entries[path] = `link ${await readlink(path)} ${info.mtimeMs}`;
+    else if (info.isDirectory()) {
+      entries[path] = `dir ${info.mtimeMs}`;
+      for (const name of await readdir(path)) await visit(join(path, name));
+    } else {
+      const hash = createHash("sha256")
+        .update(await readFile(path))
+        .digest("hex");
+      entries[path] = `file ${hash} ${info.size} ${info.mtimeMs}`;
+    }
+  };
+  for (const folder of folders) await visit(join(home, folder));
+  return entries;
 }

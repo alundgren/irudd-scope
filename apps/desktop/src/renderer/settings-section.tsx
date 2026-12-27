@@ -6,13 +6,6 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "./components/
 
 const settingsSections = [
   {
-    id: "retros",
-    title: "Retrospectives",
-    description: "Session locations, repository choices, memory, and history",
-    terms:
-      "retro sources machines locations remotes codex claude SSH sessions runtime roots directories include exclude memory instructions rules agent history",
-  },
-  {
     id: "app-models",
     title: "App AI models",
     description: "Let apps run OpenRouter models with role defaults and daily spend cap",

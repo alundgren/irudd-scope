@@ -7,7 +7,6 @@ import { AppModelsSettings } from "./app-models-settings.tsx";
 import { CardChatSettings } from "./card-chat-settings.tsx";
 import { InstallationSettings } from "./installation-settings.tsx";
 import { RemoteSettings } from "./remote-settings.tsx";
-import { RetroSettings } from "./retro-settings.tsx";
 import { ProviderSettings } from "./provider-settings.tsx";
 import { matchingSettings, SettingsSection } from "./settings-section.tsx";
 
@@ -134,7 +133,6 @@ export function SettingsViewPanel({
           )}
         </SettingsSection>
         <RemoteSettings query={query} />
-        <RetroSettings query={query} />
         <InstallationSettings query={query} />
       </div>
     </>

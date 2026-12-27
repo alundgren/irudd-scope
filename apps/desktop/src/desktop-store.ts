@@ -1,12 +1,4 @@
-import { HarnessScanStore } from "./harness-scans.ts";
 import { FolderOperations } from "@irudd-scope/folder";
-import {
-  RetroConfiguration,
-  emptyRetroConfiguration,
-  type RetroCommand,
-} from "@irudd-scope/protocol/retro";
-import { ScopeError } from "@irudd-scope/protocol";
-import { createHash } from "node:crypto";
 import { DatabaseMaintenance } from "@irudd-scope/sqlite";
 import { chmod, mkdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -36,7 +28,6 @@ import {
 } from "./workspace/contract.ts";
 import { Remote, Remotes } from "./remote-contract.ts";
 import { RemoteToken } from "@irudd-scope/protocol/remote";
-import { machineRetroConfiguration } from "./retro-configuration.ts";
 
 // Older Scope builds require these provider fields in the saved settings document.
 const SAVED_PROVIDER = "openrouter";
@@ -103,7 +94,6 @@ const databaseRuntime = (filename: string) => ManagedRuntime.make(SqliteClient.l
 
 export class DesktopStore {
   maintenance!: DatabaseMaintenance;
-  harnessScans!: HarnessScanStore;
   readonly folderOperations = new FolderOperations({
     read: async () => {
       await this.pending;
@@ -181,12 +171,6 @@ export class DesktopStore {
       const sql = (this.sql = await this.runtime.runPromise(SqliteClient.SqliteClient));
       await chmod(filename, 0o600);
       await this.run(sql`PRAGMA busy_timeout = 50`);
-      this.harnessScans = new HarnessScanStore({
-        sql,
-        run: (effect) => this.run(effect),
-        enqueue: (action) => this.enqueue(action),
-      });
-      await this.harnessScans.initialize();
 
       const [{ user_version: version }] = await this.run(
         sql<{ user_version: number }>`PRAGMA user_version`,
@@ -260,7 +244,6 @@ export class DesktopStore {
                 yield* sql`UPDATE preferences SET document = ${JSON.stringify({ ...imported, version: 2, closed })} WHERE name = 'workspace'`;
               }
             }
-            yield* sql`CREATE TABLE IF NOT EXISTS retro_configuration_receipts(request_id TEXT PRIMARY KEY,payload TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document))) STRICT`;
             yield* sql`CREATE TABLE IF NOT EXISTS app_ai_spend (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
               day_utc TEXT NOT NULL,
@@ -287,7 +270,9 @@ export class DesktopStore {
             yield* sql`DROP TABLE IF EXISTS guest_folder_routes`;
             yield* sql`DROP TABLE IF EXISTS voice_requests`;
             yield* sql`DROP TABLE IF EXISTS librarian_receipts`;
-            yield* sql`DELETE FROM preferences WHERE name IN ('guest-device', 'guest-peers', 'guest-settings', 'guest-catalog-version', 'memory', 'librarian', 'librarian-memory-recovery')`;
+            yield* sql`DROP TABLE IF EXISTS retro_configuration_receipts`;
+            yield* sql`DROP TABLE IF EXISTS harness_scans`;
+            yield* sql`DELETE FROM preferences WHERE name IN ('guest-device', 'guest-peers', 'guest-settings', 'guest-catalog-version', 'memory', 'librarian', 'librarian-memory-recovery', 'retro-configuration')`;
             yield* sql`PRAGMA user_version = 8`;
           }),
         ),
@@ -305,143 +290,6 @@ export class DesktopStore {
     await this.maintenance?.idle();
     if (!this.runtime) throw new Error("Desktop preferences are not open.");
     return this.runtime.runPromise(effect);
-  }
-
-  async retroConfiguration(): Promise<RetroConfiguration> {
-    await this.pending;
-    const [row] = await this.run(
-      this.sql!<{
-        document: string;
-      }>`SELECT document FROM preferences WHERE name = 'retro-configuration'`,
-    );
-    const saved = row
-      ? decode(RetroConfiguration, JSON.parse(row.document))
-      : emptyRetroConfiguration();
-    return machineRetroConfiguration(saved, await this.remotes());
-  }
-
-  saveRetroConfiguration(
-    input: Extract<RetroCommand, { action: "configure" }>,
-  ): Promise<RetroConfiguration> {
-    const command = decode(RetroConfiguration, input.configuration);
-    const sql = this.sql!;
-    const payload = createHash("sha256").update(JSON.stringify(input)).digest("hex");
-    const task = this.pending.then(() =>
-      this.run(
-        sql.withTransaction(
-          Effect.gen(function* () {
-            const [receipt] = yield* sql<{
-              payload: string;
-              document: string;
-            }>`SELECT payload,document FROM retro_configuration_receipts WHERE request_id = ${input.requestId}`;
-            if (receipt) {
-              if (receipt.payload !== payload)
-                return yield* Effect.fail(
-                  new ScopeError(409, "This request ID was already used with different content."),
-                );
-              return decode(RetroConfiguration, JSON.parse(receipt.document));
-            }
-            const [row] = yield* sql<{
-              document: string;
-            }>`SELECT document FROM preferences WHERE name = 'retro-configuration'`;
-            const prior = row
-              ? decode(RetroConfiguration, JSON.parse(row.document))
-              : emptyRetroConfiguration();
-            if (
-              prior.version !== input.expectedVersion ||
-              command.version !== input.expectedVersion
-            )
-              return yield* Effect.fail(
-                new ScopeError(
-                  409,
-                  "Retrospective configuration changed. Read the current version.",
-                ),
-              );
-            if (
-              new Set(command.sources.map((s) => s.id)).size !== command.sources.length ||
-              new Set(command.repositories.map((r) => r.repository)).size !==
-                command.repositories.length ||
-              new Set(command.memory.destinations.map((d) => d.id)).size !==
-                command.memory.destinations.length
-            )
-              return yield* Effect.fail(
-                new ScopeError(400, "Source, repository and destination IDs must be distinct."),
-              );
-            const [remoteRow] = yield* sql<{
-              document: string;
-            }>`SELECT document FROM preferences WHERE name = 'remotes'`;
-            const remotes = remoteRow ? decode(Remotes, JSON.parse(remoteRow.document)) : [];
-            const current = machineRetroConfiguration(prior, remotes);
-            if (
-              command.sources.length !== current.sources.length ||
-              command.sources.some((source) => {
-                const machine = current.sources.find((entry) => entry.id === source.id);
-                return (
-                  !machine ||
-                  (source.location &&
-                    JSON.stringify(source.location) !== JSON.stringify(machine.location))
-                );
-              })
-            )
-              return yield* Effect.fail(
-                new ScopeError(
-                  409,
-                  "Retrospective machines changed. Read the current settings. Machines come from this desktop and its paired remotes.",
-                ),
-              );
-            for (const source of command.sources)
-              if (
-                new Set(source.runtimes).size !== source.runtimes.length ||
-                source.runtimes.length === 0
-              )
-                return yield* Effect.fail(
-                  new ScopeError(400, "Configure distinct nonempty runtime selections."),
-                );
-            for (const destination of command.memory.destinations) {
-              if (destination.type === "claude-memory" && destination.scope !== "project")
-                return yield* Effect.fail(
-                  new ScopeError(
-                    400,
-                    "Claude memory destinations require their project repository.",
-                  ),
-                );
-              if (!command.sources.some((s) => s.id === destination.sourceId))
-                return yield* Effect.fail(
-                  new ScopeError(400, "Destination source is not configured."),
-                );
-              if ((destination.scope === "project") !== !!destination.repository)
-                return yield* Effect.fail(
-                  new ScopeError(
-                    400,
-                    "Project destinations require a repository; operator destinations omit it.",
-                  ),
-                );
-            }
-            const result = {
-              ...machineRetroConfiguration(
-                {
-                  ...command,
-                  sources: command.sources.map((source) => ({
-                    ...source,
-                    location: current.sources.find((machine) => machine.id === source.id)!.location,
-                  })),
-                },
-                remotes,
-              ),
-              version: prior.version + 1,
-            };
-            yield* sql`INSERT INTO preferences(name,document) VALUES ('retro-configuration',${JSON.stringify(result)}) ON CONFLICT(name) DO UPDATE SET document = excluded.document`;
-            yield* sql`INSERT INTO retro_configuration_receipts(request_id,payload,document) VALUES (${input.requestId},${payload},${JSON.stringify(result)})`;
-            return result;
-          }),
-        ),
-      ),
-    );
-    this.pending = task.then(
-      () => {},
-      () => {},
-    );
-    return task;
   }
 
   /** Whether the unified canvas toolbar is stowed, shared across every board and card. */

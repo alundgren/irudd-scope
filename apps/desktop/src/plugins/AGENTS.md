@@ -23,10 +23,10 @@ them; plugins pass bytes, a kind, a media type, and a title.
 - Reuse `../renderer/components/ui/` and `../renderer/tokens.css`.
   Preserve mounted views during navigation, and flush edits before quitting.
   Plugin contracts declare their lifecycle category: `category: "builtin"` for
-  single-instance workspace controls (`harnesses`, `sessions`, `sketchpad`),
+  single-instance workspace controls (`sessions`, `sketchpad`),
   `category: "app"` for always-permanent
   multi-instance apps (`app`, `github-workspace`, `pull-requests`), or omitted
-  for document/artifact tabs (`file`, `folder`, `plan`, `retro`, `canvas`, with
+  for document/artifact tabs (`file`, `folder`, `plan`, `canvas`, with
   `permanentOnCreate: true` on `canvas`). Closing permanent or built-in tabs
   saves their drafts and hides them while keeping their views mounted.
   Temporary close and explicit trash actions on trashable tabs (including

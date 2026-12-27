@@ -1,9 +1,3 @@
-import {
-  RetroCommand,
-  RetroReply,
-  MAX_RETRO_REQUEST_BYTES,
-  MAX_RETRO_REPLY_BYTES,
-} from "./retro.ts";
 import { Schema } from "effect";
 import {
   PullRequestsCommand,
@@ -32,16 +26,6 @@ import {
   MAX_FOLDER_COMMAND_BYTES,
   folderQuery,
 } from "./folder.ts";
-import {
-  HARNESSES_ROUTES,
-  HarnessFileReply,
-  HarnessFileRequest,
-  HarnessesReply,
-  HarnessesScanRequest,
-  MAX_HARNESS_FILE_REPLY_BYTES,
-  MAX_HARNESSES_REPLY_BYTES,
-  type HarnessesTarget,
-} from "./harnesses.ts";
 import {
   ShrinkRequest,
   ShrinkReceipt,
@@ -235,23 +219,6 @@ export class ScopeClient {
     }
   }
 
-  async retro(input: RetroCommand): Promise<RetroReply> {
-    const body = JSON.stringify(decode(RetroCommand, input));
-    if (new TextEncoder().encode(body).byteLength > MAX_RETRO_REQUEST_BYTES)
-      throw new Error("Retrospective command exceeds 2 MiB.");
-    return decode(
-      RetroReply,
-      await readRemoteJson(
-        await this.request("/v1/retros", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body,
-        }),
-        MAX_RETRO_REPLY_BYTES,
-      ),
-    );
-  }
-
   async pullRequests(input: PullRequestsCommand): Promise<PullRequestsReply> {
     const body = JSON.stringify(decode(PullRequestsCommand, input));
     if (new TextEncoder().encode(body).byteLength > MAX_PULL_REQUESTS_REQUEST_BYTES)
@@ -356,34 +323,6 @@ export class ScopeClient {
       method: "DELETE",
     });
     return decode(DeleteReceipt, await response.json());
-  }
-
-  /** Reads the latest harness scan. Fields a newer desktop adds pass through unchanged. */
-  async harnesses(machine: HarnessesTarget = "local"): Promise<HarnessesReply> {
-    const query = new URLSearchParams({ machine });
-    return harnessesReply(await this.request(`${HARNESSES_ROUTES.read}?${query.toString()}`));
-  }
-  /** Starts a scan and returns once every fact except folder sizes is known. */
-  async scanHarnesses(machine: HarnessesTarget = "local"): Promise<HarnessesReply> {
-    return harnessesReply(
-      await this.request(HARNESSES_ROUTES.scan, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(decode(HarnessesScanRequest, { machine })),
-      }),
-    );
-  }
-  /** Reads one instruction file or SKILL.md that the latest scan lists. */
-  async harnessFile(request: HarnessFileRequest): Promise<HarnessFileReply> {
-    const { machine, harness, path } = decode(HarnessFileRequest, request);
-    const query = new URLSearchParams({ machine, harness, path });
-    return decode(
-      HarnessFileReply,
-      await readRemoteJson(
-        await this.request(`${HARNESSES_ROUTES.file}?${query.toString()}`),
-        MAX_HARNESS_FILE_REPLY_BYTES,
-      ),
-    );
   }
 
   async hubQueue(): Promise<HubQueue> {
@@ -520,10 +459,4 @@ export class ScopeClient {
     }
     if (!signal.aborted) throw new Error("Scope disconnected.");
   }
-}
-
-async function harnessesReply(response: Response): Promise<HarnessesReply> {
-  const reply = await readRemoteJson(response, MAX_HARNESSES_REPLY_BYTES);
-  Schema.decodeUnknownSync(HarnessesReply)(reply);
-  return reply as HarnessesReply;
 }

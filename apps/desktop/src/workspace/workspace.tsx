@@ -10,7 +10,6 @@ import {
   Info,
   Bolt,
   Activity,
-  Bot,
   Trash2,
   LayoutDashboard,
 } from "lucide-react";
@@ -55,7 +54,6 @@ import {
   CANVAS_TAB_TYPE,
   canTrashTab,
   canvasTabState,
-  harnessesTabState,
   isAlwaysPermanentTab,
   sessionsTabState,
   sketchpadTabState,
@@ -284,17 +282,6 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
   }, [workspace.selected, workspace.tabs, focus]);
 
   async function activate(tab: Tab, keyboard = false, artifactRevision?: number) {
-    if (
-      tab.id !== workspace.selected &&
-      workspace.tabs.find((entry) => entry.id === workspace.selected)?.type === "retro"
-    ) {
-      try {
-        await flushWorkspace("save", workspace.selected ?? undefined);
-      } catch {
-        setError("Could not save report edits. Retry in the report before leaving.");
-        return false;
-      }
-    }
     if (
       !(await openTab(tab, artifactRevision ?? artifacts.get(tabArtifactId(tab) ?? "")?.revision))
     )
@@ -672,14 +659,6 @@ export function App({ initialSettings }: { initialSettings: SettingsView | undef
             keywords: "draw drawing sketch whiteboard scratchpad canvas excalidraw ideas",
             icon: PencilLine,
             onSelect: () => void openBuiltinTab("sketchpad", "Sketchpad", sketchpadTabState()),
-          },
-          {
-            id: "harnesses",
-            title: "Harnesses",
-            keywords:
-              "coding agents codex claude code cursor grok skills mcp servers instructions versions",
-            icon: Bot,
-            onSelect: () => void openBuiltinTab("harnesses", "Harnesses", harnessesTabState()),
           },
           {
             id: "sessions",
