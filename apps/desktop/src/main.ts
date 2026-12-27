@@ -51,7 +51,8 @@ async function main() {
       import.meta.url,
     ),
   );
-  if (!hideTestWindow) app.dock?.setIcon(icon);
+  // Packaged macOS builds rely on the bundle icon.icns; only unpackaged dev launches override the Dock icon.
+  if (!app.isPackaged && !hideTestWindow) app.dock?.setIcon(icon);
 
   const installation =
     app.isPackaged && (process.platform === "darwin" || process.platform === "win32")
