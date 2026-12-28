@@ -845,7 +845,14 @@
 .nb-ext-link {
   color: var(--fm-ink-link);
   text-decoration: underline;
+  text-decoration-thickness: 1px;
   text-underline-offset: 2px;
+  /* Inside contentEditable Chromium reverts the link cursor to an I-beam, even though
+     clicking opens the link directly. */
+  cursor: pointer;
+}
+.nb-ext-link:is(:hover, :focus-visible) {
+  text-decoration-thickness: 2px;
 }
 .nb-divider-row {
   position: relative;

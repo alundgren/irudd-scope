@@ -512,6 +512,55 @@ test("the Pages sidebar adds a top-level page and deletes a page with its subpag
   }
 }, 90_000);
 
+async function verifyExternalLinkCursor(
+  app: Awaited<ReturnType<Awaited<ReturnType<typeof desktopFixture>>["launch"]>>,
+  page: Awaited<ReturnType<typeof app.firstWindow>>,
+  editor: ReturnType<ReturnType<typeof pane>["getByRole"]>,
+) {
+  await editor.evaluate((el) => {
+    const text = el.querySelectorAll("li")[1]!.firstChild as Text;
+    document.getSelection()!.setBaseAndExtent(text, 0, text, text.data.length);
+  });
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByLabel("Link URL", { exact: true }).fill("https://example.com");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  const extLink = editor.locator("a.nb-ext-link").first();
+  await extLink.waitFor();
+  expect(await extLink.evaluate((el) => getComputedStyle(el).cursor)).toBe("pointer");
+
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]!;
+    const state = { cursor: "" };
+    (globalThis as unknown as { __notebookCursor: { cursor: string } }).__notebookCursor = state;
+    win.webContents.on("cursor-changed", (_event, type) => {
+      state.cursor = type;
+    });
+  });
+  const currentCursor = () =>
+    app.evaluate(
+      () =>
+        (globalThis as unknown as { __notebookCursor: { cursor: string } }).__notebookCursor.cursor,
+    );
+  const plainBox = (await editor.locator("li").first().boundingBox())!;
+  const linkBoxBefore = (await extLink.boundingBox())!;
+  await page.mouse.move(5, 400);
+  await page.mouse.move(
+    linkBoxBefore.x + linkBoxBefore.width / 2,
+    linkBoxBefore.y + linkBoxBefore.height / 2,
+  );
+  await expect.poll(currentCursor).toBe("hand");
+  expect(await extLink.evaluate((el) => getComputedStyle(el).textDecorationThickness)).toBe("2px");
+  expect(await extLink.boundingBox()).toEqual(linkBoxBefore);
+  await page.mouse.move(plainBox.x + 12, plainBox.y + plainBox.height / 2);
+  await expect.poll(currentCursor).toBe("text");
+  await editor.evaluate((el) => {
+    const li = el.querySelectorAll("li")[1]!;
+    const sel = document.getSelection()!;
+    sel.selectAllChildren(li);
+    sel.collapseToEnd();
+  });
+}
+
 test("a notebook page shows list numbers and hints, and sizes and floats a pasted image", async () => {
   const fixture = await desktopFixture();
   const app = await fixture.launch();
@@ -559,6 +608,10 @@ test("a notebook page shows list numbers and hints, and sizes and floats a paste
     await hint.waitFor();
     expect(await hint.textContent()).toMatch(/^Bold.?(⌘B|Ctrl\+B).?$/u);
     await page.mouse.move(5, 400);
+
+    // An external link inside the always-editable page shows a pointer cursor and thickens
+    // its underline on hover without shifting layout.
+    await verifyExternalLinkCursor(app, page, editor);
 
     // A pasted picture is drawn at its own size, not stretched to the width of the text.
     await page.keyboard.press("Enter");
