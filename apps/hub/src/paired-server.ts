@@ -1,6 +1,8 @@
 import { MAX_PULL_REQUESTS_REQUEST_BYTES } from "@irudd-scope/protocol/pull-requests";
 import { MAX_WORKSPACE_REQUEST_BYTES } from "@irudd-scope/protocol/github-workspace";
 import { MAX_APPS_REQUEST_BYTES } from "@irudd-scope/protocol/apps";
+import { MAX_CANVASES_REQUEST_BYTES } from "@irudd-scope/protocol/canvases";
+import { MAX_CHAT_REQUEST_BYTES } from "@irudd-scope/protocol/chat";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { Transform } from "node:stream";
@@ -408,9 +410,13 @@ export async function startPairedHub(
               ? MAX_WORKSPACE_REQUEST_BYTES
               : item.path === "/v1/apps"
                 ? MAX_APPS_REQUEST_BYTES
-                : item.path.endsWith("/blobs")
-                  ? MAX_CONTENT_BYTES
-                  : MAX_METADATA_BYTES,
+                : item.path === "/v1/canvases"
+                  ? MAX_CANVASES_REQUEST_BYTES
+                  : item.path === "/v1/chat"
+                    ? MAX_CHAT_REQUEST_BYTES
+                    : item.path.endsWith("/blobs")
+                      ? MAX_CONTENT_BYTES
+                      : MAX_METADATA_BYTES,
         ),
         response,
         { signal: item.controller.signal },
@@ -545,14 +551,18 @@ export async function startPairedHub(
           ? MAX_WORKSPACE_REQUEST_BYTES
           : request.url === "/v1/apps"
             ? MAX_APPS_REQUEST_BYTES
-            : MAX_CONTENT_BYTES;
+            : request.url === "/v1/canvases"
+              ? MAX_CANVASES_REQUEST_BYTES
+              : request.url === "/v1/chat"
+                ? MAX_CHAT_REQUEST_BYTES
+                : MAX_CONTENT_BYTES;
     if (Number(request.headers["content-length"]) > limit) {
       json(response, 413, { error: `Request exceeds the ${limit / (1024 * 1024)} MiB limit.` });
       return;
     }
     const timeoutMs = maintenanceRequest(request.url ?? "")
       ? MAX_MAINTENANCE_TIMEOUT_MS + 5000
-      : request.url === "/v1/apps"
+      : request.url === "/v1/apps" || request.url === "/v1/canvases" || request.url === "/v1/chat"
         ? 45_000
         : 30_000;
     request.setTimeout(timeoutMs);

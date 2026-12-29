@@ -34,6 +34,16 @@ function useViewState(tab: Tab, context: TabContext) {
   const state = useRef(savedState(tab));
   const [data, setData] = useState(state.current.data);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const incomingOpen = savedState(tab).data.open;
+  useEffect(() => {
+    if (incomingOpen === state.current.data.open) return;
+    const { open: _previous, ...rest } = state.current.data;
+    state.current = {
+      ...state.current,
+      data: incomingOpen ? { ...rest, open: incomingOpen } : rest,
+    };
+    setData(state.current.data);
+  }, [incomingOpen]);
   const save = useCallback(() => {
     clearTimeout(timer.current);
     timer.current = undefined;

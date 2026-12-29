@@ -5,7 +5,11 @@ desktop workspace. The desktop owns persisted truth. Direct publication requires
 computer running Scope; an optional paired hub relays requests over a desktop-initiated
 connection and temporarily buffers opted-in publications before delivery. Scope
 does not orchestrate coding sessions; the only agent process it launches is the person's own
-opted-in CLI inside isolated card chat.
+opted-in CLI inside isolated card chat. External agents (such as a T3 Code subagent) can also
+pair with a canvas card or app chat via `/v1/chat`, either locally by T3 Code thread ID
+(Scope Desktop delivers turns via T3 Code's installed `~/.t3/bin/t3 thread send` CLI) or
+remotely using a validated HTTPS or loopback HTTP webhook; active pairing targets and webhook
+secrets stay in main-process memory only and never enter SQLite or the renderer.
 
 ```mermaid
 flowchart LR

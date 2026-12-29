@@ -82,6 +82,8 @@ async function main() {
   let folderCommand: ReturnType<typeof registerDesktopIpc>["folderCommand"] | undefined;
   let watchFolder: ReturnType<typeof registerDesktopIpc>["watchFolder"] | undefined;
   let appsCommand: ReturnType<typeof registerDesktopIpc>["appsCommand"] | undefined;
+  let canvasesCommand: ReturnType<typeof registerDesktopIpc>["canvasesCommand"] | undefined;
+  let chatCommand: ReturnType<typeof registerDesktopIpc>["chatCommand"] | undefined;
   const artifacts = await startLocalArtifacts({
     initialize: async (artifacts) => {
       lifecycle = new DesktopLifecycle(artifacts, store);
@@ -99,6 +101,14 @@ async function main() {
     apps: (command, signal) => {
       if (!appsCommand) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
       return appsCommand(command, signal);
+    },
+    canvases: (command) => {
+      if (!canvasesCommand) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
+      return canvasesCommand(command);
+    },
+    chat: (command) => {
+      if (!chatCommand) throw new ScopeError(503, "Scope is still starting. Retry shortly.");
+      return chatCommand(command);
     },
     shrink: (timeoutMs) => lifecycle.shrink(timeoutMs),
     maintenanceStatus: () =>
@@ -199,6 +209,8 @@ async function main() {
   folderCommand = desktopIpc.folderCommand;
   watchFolder = desktopIpc.watchFolder;
   appsCommand = desktopIpc.appsCommand;
+  canvasesCommand = desktopIpc.canvasesCommand;
+  chatCommand = desktopIpc.chatCommand;
   const externalLinks = registerExternalLinks(window);
   lifecycle!.onRemoved = (ids) => desktopIpc.cancelTabs(ids);
   lifecycle!.onHidden = (ids) => desktopIpc.hiddenTabs(ids);

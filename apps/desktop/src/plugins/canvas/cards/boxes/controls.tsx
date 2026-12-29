@@ -76,6 +76,7 @@ export function KindPicker({
                 >
                   <svg width="24" height="16" viewBox="-1 -1 26 18" aria-hidden="true">
                     <Outline
+                      preview
                       box={{
                         type: "box",
                         kind: kind.id === "box" ? undefined : kind.id,

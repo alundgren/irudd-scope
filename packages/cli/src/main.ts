@@ -2,6 +2,8 @@
 import { PullRequestsGuide, pullRequestsCommand } from "./pull-requests.ts";
 import { GitHubWorkspaceGuide, githubWorkspaceCommand } from "./github-workspace.ts";
 import { AppsGuide, appCommand } from "./apps.ts";
+import { CanvasGuide, canvasCommand } from "./canvas.ts";
+import { ChatGuide, chatCommand } from "./chat.ts";
 import { parseArgs, promisify } from "node:util";
 import { execFile } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
@@ -35,6 +37,8 @@ irudd-scope update ID_OR_NAME FILE [--title TITLE]
 irudd-scope pull-requests guide|read|configure|sync|detail|apply [NAME_OR_FILE] [OWNER/REPO_OR_NODE_ID]
 irudd-scope github-workspace guide|read|configure|sync|pr-detail|issue-detail|apply [NAME_OR_FILE] [OWNER/REPO_OR_NODE_ID] [BOARD]
 irudd-scope app guide|list|tools|drive|vfs|apply [TAB_ID] [...]
+irudd-scope canvas guide|list|create|add-card|open-card|arrange|read|edit|set-prototype|extra|apply [...]
+irudd-scope chat guide|pair|status|post|tool|finish|read-image|unpair|apply [...]
 irudd-scope plan guide
 irudd-scope plan publish NAME PLAN.json OVERVIEW.html [--expected-revision REVISION]
 irudd-scope plan read NAME
@@ -205,6 +209,37 @@ function parseOptions() {
       recursive: { type: "boolean" },
       glob: { type: "string" },
       "ignore-case": { type: "boolean" },
+      type: { type: "string" },
+      x: { type: "string" },
+      y: { type: "string" },
+      w: { type: "string" },
+      h: { type: "string" },
+      open: { type: "boolean" },
+      version: { type: "string" },
+      "request-id": { type: "string" },
+      "turn-id": { type: "string" },
+      "output-png": { type: "string" },
+      file: { type: "string" },
+      html: { type: "string" },
+      css: { type: "string" },
+      js: { type: "string" },
+      screen: { type: "string" },
+      "color-scheme": { type: "string" },
+      viewport: { type: "string" },
+      label: { type: "string" },
+      "webhook-url": { type: "string" },
+      "webhook-secret": { type: "string" },
+      "signature-header": { type: "string" },
+      "signature-prefix": { type: "string" },
+      "signature-encoding": { type: "string" },
+      "thread-id": { type: "string" },
+      "no-open": { type: "boolean" },
+      session: { type: "string" },
+      "tool-id": { type: "string" },
+      detail: { type: "string" },
+      state: { type: "string" },
+      error: { type: "string" },
+      reason: { type: "string" },
     },
   });
 }
@@ -481,6 +516,39 @@ async function main() {
     console.log(
       JSON.stringify(
         await appCommand(await connect(values, signal), positionals, values, signal),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (command === "canvas") {
+    if (argument === "guide") {
+      console.log(JSON.stringify(CanvasGuide, null, 2));
+      return;
+    }
+    const defaultTimeout = ["read", "extra", "set-prototype"].includes(argument ?? "")
+      ? "60000"
+      : undefined;
+    const signal = AbortSignal.timeout(parseTimeout(values["timeout-ms"] ?? defaultTimeout));
+    console.log(
+      JSON.stringify(
+        await canvasCommand(await connect(values, signal), positionals, values, signal),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (command === "chat") {
+    if (argument === "guide") {
+      console.log(JSON.stringify(ChatGuide, null, 2));
+      return;
+    }
+    const signal = AbortSignal.timeout(parseTimeout(values["timeout-ms"]));
+    console.log(
+      JSON.stringify(
+        await chatCommand(await connect(values, signal), positionals, values, signal),
         null,
         2,
       ),

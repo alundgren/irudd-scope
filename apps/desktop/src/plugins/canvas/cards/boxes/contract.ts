@@ -17,8 +17,15 @@ export const BOX_KINDS = [
   { id: "queue", label: "Queue" },
   { id: "circle", label: "Circle" },
   { id: "diamond", label: "Diamond" },
+  { id: "note", label: "Note" },
 ] as const;
 export type BoxKind = (typeof BOX_KINDS)[number]["id"];
+
+export const BOX_TONES = ["teal", "blue", "brass", "rust", "chalk"] as const;
+export const BoxTone = Schema.Literals(BOX_TONES);
+export type BoxTone = typeof BoxTone.Type;
+export const BoxAlign = Schema.Literals(["top", "center"]);
+export type BoxAlign = typeof BoxAlign.Type;
 
 /** What a box or section is called in labels and messages: its first line, or its kind. */
 export const nameOf = (area: { type: string; kind?: string; text?: string }) =>
@@ -30,7 +37,9 @@ export const nameOf = (area: { type: string; kind?: string; text?: string }) =>
 /** A box. `kind` is left out for a plain box. */
 const BoxRecord = Schema.Struct({
   type: Schema.Literal("box"),
-  kind: Schema.optionalKey(Schema.Literals(["database", "queue", "circle", "diamond"])),
+  kind: Schema.optionalKey(Schema.Literals(["database", "queue", "circle", "diamond", "note"])),
+  tone: Schema.optionalKey(BoxTone),
+  align: Schema.optionalKey(BoxAlign),
   x: Coordinate,
   y: Coordinate,
   w: Length,
@@ -41,6 +50,7 @@ const BoxRecord = Schema.Struct({
 /** A dashed area with a title on its top border. `title` is where the title sits, 0 to 1. */
 const SectionRecord = Schema.Struct({
   type: Schema.Literal("section"),
+  tone: Schema.optionalKey(BoxTone),
   x: Coordinate,
   y: Coordinate,
   w: Length,
@@ -57,6 +67,8 @@ const ConnectorRecord = Schema.Struct({
   from: Anchor,
   to: Anchor,
   label: Schema.optionalKey(Text),
+  tone: Schema.optionalKey(BoxTone),
+  dashed: Schema.optionalKey(Schema.Boolean),
   arrowStart: Schema.optionalKey(Schema.Boolean),
   arrowEnd: Schema.optionalKey(Schema.Boolean),
   z: OrderKey,

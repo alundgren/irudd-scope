@@ -14,20 +14,22 @@ The paired hub forwards live requests and persists opted-in publications before 
 
 The API uses a bearer token on every `/v1` request. It has no browser CORS access. Content responses are downloads; desktop rendering applies its own isolation. HTTP is allowed only on loopback. Remote clients use HTTPS, normally Tailscale Serve.
 
-| Request                                              | Result                                                                                 |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `POST /v1/artifacts/:id/tab`, `{ expectedRevision }` | Persisted queued tab receipt `{ tabId }`                                               |
-| `POST /v1/tabs/:tabId/blobs`, raw bytes              | Tab-owned content receipt `{ blob }`                                                   |
-| `PUT /v1/artifacts/:id`, `ArtifactWrite` JSON        | Current `Artifact`; requires `tabId`, uploaded `blob`, and `expectedRevision`          |
-| `GET /v1/artifacts?after=:id`                        | `{ items, next }`, ID-ordered pages of 100                                             |
-| `GET /v1/artifacts/:id`                              | Current `Artifact`                                                                     |
-| `GET /v1/artifacts/:id/content?revision=N`           | Content, or 409 if the revision changed                                                |
-| `DELETE /v1/artifacts/:id`                           | `{ id, deleted }`; already absent returns `deleted: false` with success                |
-| `GET /v1/events`                                     | SSE `ready`, `artifact`, and `deleted` events                                          |
-| `POST /v1/maintenance/shrink`, `{ timeoutMs }`       | `ShrinkReceipt` for both desktop databases                                             |
-| `GET /v1/maintenance/status`                         | Latest available desktop maintenance receipts                                          |
-| `POST /v1/github-workspace`, `WorkspaceCommand` JSON | `WorkspaceReply` (`snapshot`, `pr-detail`, `pr-details`, `issue-detail`, `node-state`) |
-| `POST /v1/apps`, `AppsCommand` JSON                  | `AppsReply` (`list`, `tools`, `drive`, `vfs`)                                          |
+| Request                                              | Result                                                                                    |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `POST /v1/artifacts/:id/tab`, `{ expectedRevision }` | Persisted queued tab receipt `{ tabId }`                                                  |
+| `POST /v1/tabs/:tabId/blobs`, raw bytes              | Tab-owned content receipt `{ blob }`                                                      |
+| `PUT /v1/artifacts/:id`, `ArtifactWrite` JSON        | Current `Artifact`; requires `tabId`, uploaded `blob`, and `expectedRevision`             |
+| `GET /v1/artifacts?after=:id`                        | `{ items, next }`, ID-ordered pages of 100                                                |
+| `GET /v1/artifacts/:id`                              | Current `Artifact`                                                                        |
+| `GET /v1/artifacts/:id/content?revision=N`           | Content, or 409 if the revision changed                                                   |
+| `DELETE /v1/artifacts/:id`                           | `{ id, deleted }`; already absent returns `deleted: false` with success                   |
+| `GET /v1/events`                                     | SSE `ready`, `artifact`, and `deleted` events                                             |
+| `POST /v1/maintenance/shrink`, `{ timeoutMs }`       | `ShrinkReceipt` for both desktop databases                                                |
+| `GET /v1/maintenance/status`                         | Latest available desktop maintenance receipts                                             |
+| `POST /v1/github-workspace`, `WorkspaceCommand` JSON | `WorkspaceReply` (`snapshot`, `pr-detail`, `pr-details`, `issue-detail`, `node-state`)    |
+| `POST /v1/apps`, `AppsCommand` JSON                  | `AppsReply` (`list`, `tools`, `drive`, `vfs`)                                             |
+| `POST /v1/canvases`, `CanvasesCommand` JSON          | `CanvasesReply` (`list`, `created`, `card-added`, `card-opened`, `arranged`, `card-tool`) |
+| `POST /v1/chat`, `ChatCommand` JSON                  | `ChatReply` (`paired`, `status`, `posted`, `finished`, `image`, `unpaired`)               |
 
 Publication commits the tab first, then uploads content, then publishes metadata.
 `expectedRevision: 0` creates an artifact; updates require the revision last read.
@@ -729,3 +731,37 @@ requests return 503.
   the `vfs` grant dynamically (returning 403 and logging `denied` when off) and
   recording `author: "cli"` in `app_vfs_revisions` and `app_capability_log`.
   Writes on a paused app return HTTP 409 with `code: "app-paused"`.
+
+## Canvases and paired T3 Code chat
+
+`@irudd-scope/protocol/canvases` defines `CanvasesCommand` and `CanvasesReply`.
+Authenticated `POST /v1/canvases` accepts up to 1 MiB JSON requests and returns
+up to 32 MiB replies (`ScopeClient.canvases`, `irudd-scope canvas ...`). Paired
+hubs forward `POST /v1/canvases` while connected without storing canvas state.
+
+- `list`, `create`, `add-card`, `open-card`, and `arrange` manage canvas tabs
+  and their cards (`boxes`, `notebook`, `prototype`). Creating a canvas adds a
+  permanent tab unread without stealing selection.
+- `card-read`, `card-edit`, and `card-extra` invoke a card's registered agent
+  tools (`read_diagram`, `edit_diagram`, `read_prototype`, `edit_prototype`,
+  `inspect_prototype`, `read_ui_sdk_docs`, notebook tools) and return optional
+  rendered PNG pictures. Edits applied while a card is paired attach to its
+  active chat turn for Undo turn.
+
+`@irudd-scope/protocol/chat` defines `ChatCommand` and `ChatReply`.
+Authenticated `POST /v1/chat` accepts up to 256 KiB JSON requests and returns up
+to 32 MiB replies (`ScopeClient.chat`, `irudd-scope chat ...`). Paired hubs
+forward `POST /v1/chat` while connected without storing chat state.
+
+- `pair` attaches an external T3 Code agent to `(tabId, cardId)` using either a
+  local T3 Code `threadId` (delivered via T3 Code's installed `t3 thread send`
+  CLI) or a validated `https:` or loopback `http:` `webhookUrl` (with optional
+  HMAC-SHA256 secret, header, prefix, and encoding). Pairing targets and webhook
+  secrets stay in desktop main-process memory only and never enter SQLite or
+  the renderer.
+- When the person sends a message, clicks Stop, or unpairs in Scope, desktop
+  main pushes the event (`message`, `stop`, or `unpaired`) to the local T3 Code
+  thread via `t3 thread send --json <threadId> -` or POSTs JSON to the webhook.
+- `post`, `tool`, `finish`, `read-image`, `status`, and `unpair` let the paired
+  agent publish messages, tool activity, turn-end cards (with Undo turn), read
+  attached images, and detach cleanly.

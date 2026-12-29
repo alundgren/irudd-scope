@@ -106,6 +106,75 @@
   overflow-wrap: anywhere;
   pointer-events: none;
 }
+.boxes-label-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fm-space-1);
+  align-items: center;
+}
+.boxes-label-title {
+  font-weight: var(--fm-weight-strong);
+  color: var(--fm-bone);
+}
+.boxes-label-body {
+  font-size: var(--fm-text-detail);
+  line-height: var(--fm-leading-detail);
+  color: var(--fm-bone-dim);
+}
+.boxes-node-note .boxes-label {
+  padding: var(--fm-space-2) var(--fm-space-3);
+  font-size: var(--fm-text-detail);
+  line-height: var(--fm-leading-detail);
+  color: var(--fm-bone-dim);
+}
+.boxes-node-note.boxes-selected {
+  outline: 2px dashed var(--fm-bone);
+  border-radius: 6px;
+}
+.boxes-node-note.boxes-target {
+  outline: 3px solid var(--boxes-target);
+  border-radius: 6px;
+}
+:is(.boxes-editor, .boxes-picture) [data-align="top"] .boxes-label {
+  align-items: flex-start;
+  padding-top: 14px;
+}
+
+/* Oxide tones for boxes, sections, and connectors using Scope's workshop oxide set. */
+:is(.boxes-editor, .boxes-picture) [data-tone="teal"] {
+  --boxes-stroke: var(--fm-oxide-1);
+  --boxes-fill: color-mix(in srgb, var(--fm-oxide-1) 14%, var(--fm-steel-850));
+}
+:is(.boxes-editor, .boxes-picture) [data-tone="blue"] {
+  --boxes-stroke: var(--fm-oxide-2);
+  --boxes-fill: color-mix(in srgb, var(--fm-oxide-2) 16%, var(--fm-steel-850));
+}
+:is(.boxes-editor, .boxes-picture) [data-tone="brass"] {
+  --boxes-stroke: var(--fm-oxide-3);
+  --boxes-fill: color-mix(in srgb, var(--fm-oxide-3) 14%, var(--fm-steel-850));
+}
+:is(.boxes-editor, .boxes-picture) [data-tone="rust"] {
+  --boxes-stroke: var(--fm-oxide-4);
+  --boxes-text: color-mix(in srgb, var(--fm-oxide-4) 68%, var(--fm-bone));
+  --boxes-fill: color-mix(in srgb, var(--fm-oxide-4) 16%, var(--fm-steel-850));
+}
+:is(.boxes-editor, .boxes-picture) [data-tone="chalk"] {
+  --boxes-stroke: var(--fm-oxide-5);
+  --boxes-fill: color-mix(in srgb, var(--fm-oxide-5) 11%, var(--fm-steel-850));
+}
+:is(.boxes-editor, .boxes-picture) .boxes-node-section[data-tone] .boxes-section-title,
+.boxes-picture g[data-tone] .boxes-section-text {
+  color: var(--boxes-text, var(--boxes-stroke));
+  fill: var(--boxes-text, var(--boxes-stroke));
+}
+.boxes-line[data-dashed="true"] {
+  stroke-dasharray: 6 4;
+}
+:is(.boxes-editor, .boxes-picture) .boxes-line-label[data-tone],
+.boxes-picture .boxes-line-text[data-tone] {
+  color: var(--boxes-text, var(--boxes-stroke));
+  fill: var(--boxes-text, var(--boxes-stroke));
+}
 .boxes-node .boxes-text {
   position: relative;
   width: 100%;
@@ -406,6 +475,11 @@
 .boxes-node-section.boxes-agent {
   border-color: var(--fm-bone);
 }
+.boxes-node-note.boxes-agent {
+  outline: 3px solid var(--fm-bone);
+  border-radius: 6px;
+  animation: boxes-agent-mark 1.2s ease-in-out 3;
+}
 @keyframes boxes-agent-mark {
   50% {
     opacity: 0.35;
@@ -413,7 +487,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .boxes-agent .boxes-outline,
-  .boxes-line.boxes-line-agent {
+  .boxes-line.boxes-line-agent,
+  .boxes-node-note.boxes-agent {
     animation: none;
   }
 }

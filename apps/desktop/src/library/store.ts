@@ -61,6 +61,7 @@ import {
   staleFolderTab,
 } from "./folder-tab-store.ts";
 import { createAppTab, promotePrototypeToApp } from "./app-tab-store.ts";
+import { createCanvasTab, setCanvasOpenCard } from "./canvas-tab-store.ts";
 import { APP_CAPABILITIES_SCHEMA_VERSION, AppCapabilityStore } from "./app-capability-store.ts";
 import {
   APP_VFS_SCHEMA_VERSION,
@@ -1013,6 +1014,18 @@ export class ArtifactStore {
 
   async createAppTab(input: { groupId: string; title?: string }): Promise<Tab> {
     const tab = await this.run(createAppTab(this.sql, input));
+    for (const listener of this.listeners) listener();
+    return tab;
+  }
+
+  async createCanvasTab(input: { groupId: string; title?: string }): Promise<Tab> {
+    const tab = await this.run(createCanvasTab(this.sql, input));
+    for (const listener of this.listeners) listener();
+    return tab;
+  }
+
+  async setCanvasOpenCard(input: { tabId: string; cardId: string | null }): Promise<Tab> {
+    const tab = await this.run(setCanvasOpenCard(this.sql, input));
     for (const listener of this.listeners) listener();
     return tab;
   }

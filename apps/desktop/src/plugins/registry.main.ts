@@ -55,8 +55,11 @@ export function registerMainPlugins(context: MainPluginContext) {
       ...(await appGitHubTools(toolContext)),
     ],
   });
-  registerCanvasIpc(context, {
+  const canvas = registerCanvasIpc(context, {
     images,
+    cardTools: cardChat.tools,
+    ensureExternalTurn: cardChat.ensureExternalTurn,
+    recordExternalChanges: cardChat.recordExternalChanges,
     onCommitted: cardChat.sweepLater,
   });
   const sessions = registerSessionsIpc(context);
@@ -65,6 +68,8 @@ export function registerMainPlugins(context: MainPluginContext) {
   const folders = registerFolderIpc(context);
   return {
     appsCommand: apps.appsCommand,
+    canvasesCommand: canvas.canvasesCommand,
+    chatCommand: cardChat.chatCommand,
     folderCommand: folders.command,
     watchFolder: folders.watch,
     cancelPullRequests: () => {

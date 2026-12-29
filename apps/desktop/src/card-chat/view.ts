@@ -2,7 +2,8 @@ import { app, ipcMain, WebContentsView, type IpcMainInvokeEvent } from "electron
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { Schema } from "effect";
-import { decode } from "@irudd-scope/protocol";
+import { ScopeError, decode } from "@irudd-scope/protocol";
+import type { ChatCommand, ChatReply } from "@irudd-scope/protocol/chat";
 import type { CardTools } from "../canvas-records/card-types.ts";
 import type {
   CanvasActor,
@@ -41,7 +42,16 @@ import {
 } from "./service.ts";
 
 const PAGE = "scope://app/chat.html";
-const CHANNELS = ["state", "send", "image", "approve", "stop", "undo-turn", "hide"] as const;
+const CHANNELS = [
+  "state",
+  "send",
+  "image",
+  "approve",
+  "stop",
+  "undo-turn",
+  "unpair",
+  "hide",
+] as const;
 
 /** Tests shorten how long Scope waits for a program's models and how often it asks again. */
 function testTiming(): ListTiming {
@@ -146,6 +156,12 @@ export function registerCardChat(
     testTiming(),
     options.onTurnChange,
     options.extraTools,
+    {
+      isLocalEnabled: () => store.settings().cardChatEnabled,
+      onPairedChange: (targets) => {
+        if (!window.isDestroyed()) window.webContents.send("scope:paired-chats-changed", targets);
+      },
+    },
   );
   void chats.sweep();
 
@@ -218,6 +234,7 @@ export function registerCardChat(
   handle("scope:save-canvas-chat-panel", (input) =>
     store.saveCanvasChatPanel(decode(Schema.NullOr(ChatPanelState), input)),
   );
+  handle("scope:paired-chats", () => chats.pairedTargets());
   handle("scope:chat-prefill", (input) => {
     const prefill = decode(ChatPrefill, input);
     pendingDrafts.set(draftKey(prefill.target), prefill.text);
@@ -230,7 +247,8 @@ export function registerCardChat(
     const layout = decode(ChatLayout, input);
     const latest = ++layouts;
     if (layout.closed) chats.leave(layout.target);
-    if (!store.settings().cardChatEnabled || window.isDestroyed()) {
+    const allowed = store.settings().cardChatEnabled || chats.isPaired(layout.target);
+    if (!allowed || window.isDestroyed()) {
       target = null;
       place(null);
       return;
@@ -278,8 +296,9 @@ export function registerCardChat(
   }
   function fromChatView(event: IpcMainInvokeEvent) {
     trusted(event);
-    if (!store.settings().cardChatEnabled) throw new Error("Card chat is off in Settings.");
     if (!target) throw new Error("Open a card to chat about it.");
+    if (!store.settings().cardChatEnabled && !chats.isPaired(target))
+      throw new Error("Card chat is off in Settings.");
     return target;
   }
   function chatHandle(
@@ -321,9 +340,107 @@ export function registerCardChat(
   chatHandle("undo-turn", (current, input) =>
     chats.undoTurn(current, decode(ChatUndoTurn, input).turnId),
   );
+  chatHandle("unpair", async (current) => {
+    await chats.unpair(current, { notifyWebhook: true });
+  });
+
+  async function chatCommand(command: ChatCommand): Promise<ChatReply> {
+    if (command.action === "status") {
+      return {
+        type: "status",
+        sessions: chats.pairedStatus({
+          ...(command.tabId ? { tabId: command.tabId } : {}),
+          ...(command.cardId ? { cardId: command.cardId } : {}),
+        }),
+      };
+    }
+    const targetRef: ChatTarget = { tabId: command.tabId, cardId: command.cardId };
+    if (command.action === "pair") {
+      const card = await artifacts.canvases.card(command.tabId, command.cardId);
+      if (!card) throw new ScopeError(404, "Target card or app not found.");
+      const session = await chats.pair({
+        target: targetRef,
+        label: command.label,
+        ...(command.webhookUrl ? { webhookUrl: command.webhookUrl } : {}),
+        ...(command.webhookSecret ? { webhookSecret: command.webhookSecret } : {}),
+        ...(command.signatureHeader ? { signatureHeader: command.signatureHeader } : {}),
+        ...(command.signaturePrefix !== undefined
+          ? { signaturePrefix: command.signaturePrefix }
+          : {}),
+        ...(command.signatureEncoding ? { signatureEncoding: command.signatureEncoding } : {}),
+        ...(command.threadId ? { threadId: command.threadId } : {}),
+      });
+      if (command.openChat !== false) {
+        const currentPanel = (await store.canvasChatPanel()) ?? defaultChatPanel();
+        if (currentPanel.hidden) {
+          const next = { ...currentPanel, hidden: false };
+          await store.saveCanvasChatPanel(next);
+          if (!window.isDestroyed()) window.webContents.send("scope:canvas-chat-panel", next);
+        }
+      }
+      return { type: "paired", session };
+    }
+    if (command.action === "post") {
+      const { turnId } = await chats.postPaired({
+        target: targetRef,
+        ...(command.sessionId ? { sessionId: command.sessionId } : {}),
+        text: command.text,
+        ...(command.kind ? { kind: command.kind } : {}),
+      });
+      return {
+        type: "posted",
+        tabId: command.tabId,
+        cardId: command.cardId,
+        ...(turnId ? { turnId } : {}),
+      };
+    }
+    if (command.action === "tool") {
+      await chats.toolPaired({
+        target: targetRef,
+        ...(command.sessionId ? { sessionId: command.sessionId } : {}),
+        toolId: command.toolId,
+        name: command.name,
+        ...(command.detail !== undefined ? { detail: command.detail } : {}),
+        state: command.state,
+        ...(command.error !== undefined ? { error: command.error } : {}),
+      });
+      return { type: "posted", tabId: command.tabId, cardId: command.cardId };
+    }
+    if (command.action === "finish") {
+      const { turnId, state } = await chats.finishPaired({
+        target: targetRef,
+        ...(command.sessionId ? { sessionId: command.sessionId } : {}),
+        ...(command.state ? { state: command.state } : {}),
+        ...(command.error !== undefined ? { error: command.error } : {}),
+      });
+      return { type: "finished", tabId: command.tabId, cardId: command.cardId, turnId, state };
+    }
+    if (command.action === "read-image") {
+      const image = await chats.readImage(targetRef, command.imageId);
+      if (!image) throw new ScopeError(404, "Chat image not found.");
+      return {
+        type: "image",
+        id: command.imageId,
+        mediaType: image.mediaType,
+        base64: Buffer.from(image.bytes).toString("base64"),
+      };
+    }
+    const unpaired = await chats.unpair(targetRef, {
+      ...(command.sessionId ? { sessionId: command.sessionId } : {}),
+      ...(command.reason ? { reason: command.reason } : {}),
+      notifyWebhook: false,
+    });
+    return { type: "unpaired", tabId: command.tabId, cardId: command.cardId, unpaired };
+  }
 
   return {
     chats,
+    tools,
+    chatCommand,
+    ensureExternalTurn: (cardTarget: ChatTarget, preferredTurnId?: string) =>
+      chats.ensureExternalTurn(cardTarget, preferredTurnId),
+    recordExternalChanges: (cardTarget: ChatTarget, changes: readonly string[], turnId?: string) =>
+      chats.recordExternalChanges(cardTarget, changes, turnId),
     sweepLater,
     removed: (tabIds: readonly string[]) => chats.removed(tabIds),
     dispose() {

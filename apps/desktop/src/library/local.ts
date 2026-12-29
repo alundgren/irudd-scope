@@ -6,6 +6,8 @@ import { startArtifactServer } from "./server.ts";
 
 export async function startLocalArtifacts(options: {
   apps?: Parameters<typeof startArtifactServer>[0]["apps"];
+  canvases?: Parameters<typeof startArtifactServer>[0]["canvases"];
+  chat?: Parameters<typeof startArtifactServer>[0]["chat"];
   directory: string;
   connectionFile: string;
   port?: number;

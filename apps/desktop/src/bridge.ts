@@ -1,4 +1,5 @@
 import type {
+  CanvasTabUpdated,
   CreateAppRequest,
   FolderDropChoice,
   FolderDropPlan,
@@ -34,6 +35,7 @@ import type {
   ChatPrefill,
   ChatProgramModels,
   ChatProgramsRequest,
+  ChatTarget,
 } from "./card-chat/contract.ts";
 import type { RetentionSnapshot, TrashEntry } from "./workspace/retention.ts";
 import type { Tab, Workspace } from "./workspace/contract.ts";
@@ -265,6 +267,9 @@ export type ScopeBridge = {
   canvasChatPanel: () => Promise<ChatPanelState | null>;
   saveCanvasChatPanel: (panel: ChatPanelState | null) => Promise<void>;
   onCanvasChatPanel: (listener: (panel: ChatPanelState) => void) => () => void;
+  pairedChats: () => Promise<ChatTarget[]>;
+  onPairedChatsChanged: (listener: (targets: ChatTarget[]) => void) => () => void;
+  onCanvasTabUpdated: (listener: (updated: CanvasTabUpdated) => void) => () => void;
   /** Tells main where the open card editor keeps room for the chat panel, or that it has none. */
   chatLayout: (layout: ChatLayout) => Promise<void>;
   /** Pre-fills the chat composer draft for a card without sending a message automatically. */

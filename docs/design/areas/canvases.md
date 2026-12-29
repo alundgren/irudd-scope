@@ -83,21 +83,24 @@
 
 ### Card chat
 
-- **Off until its lever in Settings is on.** Then each card editor shows a top-right brass latch
+- **Off until its lever in Settings is on, or until an external T3 Code agent pairs with the
+  card or app.** Then each card editor shows a top-right brass latch
   in a cast-iron pocket (flush against the right edge when chat is closed, or against the left face
   of the chat divider when open) that clicks or horizontally drags to open and hide the resizable
   column on its right: 360 px by default, 260 to 720, arrow keys to adjust and Home to reset. Width
   and visibility persist across cards and restarts. The board omits the top-right latch.
-- **Hiding the column never stops a running turn.** Closing the card's editor does, ending
-  with "Stopped"; switching tabs does not. A turn cut off by quitting ends with "Interrupted
-  when Scope quit" and does not continue by itself.
+- **Hiding the column never stops a running turn.** Closing the card's editor stops a local
+  harness turn, ending with "Stopped", while keeping a paired T3 Code session attached until
+  unpaired or its tab is removed; switching tabs never stops a turn. A turn cut off by quitting
+  ends with "Interrupted when Scope quit" and does not continue by itself.
 - **The conversation shows** the person's messages on the right, replies as Markdown without
   raw HTML, one line per tool call, a card per approval request with Allow and Deny, and a card
   at the end of each turn. A turn that changed the card offers Undo turn.
 - **Card tools never ask for approval,** since they only read docs or touch the open card.
   What the agent changes lights up in the editor for a few seconds.
 - **The header has no menus.** One muted line names what runs, such as
-  "Codex · GPT-6.1 Terra · high · fast", and the plan once known.
+  "Codex · GPT-6.1 Terra · high · fast" or "T3 Code · Auth subagent", and the plan once known.
+  When paired with a T3 Code agent, one quiet Unpair icon button sits beside Hide chat.
 - **Enter sends, Shift+Enter starts a new line, Stop replaces Send during a turn.** When chat
   can't start, the reason shows above the message box.
 

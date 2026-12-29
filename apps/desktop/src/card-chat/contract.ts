@@ -235,12 +235,23 @@ export type ChatItem =
     }
   | { kind: "notice"; id: string; text: string };
 
+/** Sanitized metadata for a T3 Code agent currently paired with a card chat. */
+export type PairedChatInfo = {
+  sessionId: string;
+  label: string;
+  threadId?: string;
+};
+
 /** Everything the panel shows for one card's chat. Main sends it whole after each change. */
 export type ChatState = {
   target: ChatTarget | null;
   /** The program the next message goes to, from Settings; null when none is installed. */
   harness: ChatHarnessId | null;
-  /** What runs, such as "Codex · GPT-6.1 Terra · high · fast". */
+  /** Whether local Card chat is enabled in Settings (when unpaired). */
+  localEnabled?: boolean;
+  /** Active T3 Code pairing for this card, when paired. */
+  paired?: PairedChatInfo;
+  /** What runs, such as "Codex · GPT-6.1 Terra · high · fast" or "T3 Code · Auth subagent". */
   runs?: string;
   /** Names the account the chat uses, such as "Max plan", once the harness says. */
   account?: string;
@@ -261,6 +272,7 @@ export type ScopeChatBridge = {
   approve: (input: typeof ChatApprove.Type) => Promise<void>;
   stop: () => Promise<void>;
   undoTurn: (input: typeof ChatUndoTurn.Type) => Promise<void>;
+  unpair: () => Promise<void>;
   hide: () => Promise<void>;
   onState: (listener: (state: ChatState) => void) => () => void;
   onDraft: (listener: (text: string) => void) => () => void;

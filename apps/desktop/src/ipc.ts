@@ -241,6 +241,8 @@ export function registerDesktopIpc({
     folderCommand: plugins.folderCommand,
     watchFolder: plugins.watchFolder,
     appsCommand: plugins.appsCommand,
+    canvasesCommand: plugins.canvasesCommand,
+    chatCommand: plugins.chatCommand,
     dispose: () => {
       stopPullRequestsEvents();
       stopPullRequestsReconnects();

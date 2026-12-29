@@ -1,7 +1,9 @@
 import { Schema } from "effect";
 import { Camera, CANVAS_TAB_TYPE, CanvasId } from "../../canvas-records/contract.ts";
+import type { Tab } from "../../workspace/contract.ts";
 
 export { CANVAS_TAB_TYPE };
+export type CanvasTabUpdated = { tab: Tab; created: boolean };
 
 export const NotebookViewState = Schema.Struct({
   openPage: Schema.optionalKey(CanvasId),

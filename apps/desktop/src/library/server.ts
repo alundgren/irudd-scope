@@ -2,6 +2,8 @@ import { httpInputDeadline } from "@irudd-scope/protocol/http-input";
 import { handlePullRequestsHttp } from "./pull-requests-http.ts";
 import { handleGitHubWorkspaceHttp } from "./github-workspace-http.ts";
 import { handleAppsHttp, type AppsHttpHandler } from "./apps-http.ts";
+import { handleCanvasesHttp, type CanvasesHttpHandler } from "./canvases-http.ts";
+import { handleChatHttp, type ChatHttpHandler } from "./chat-http.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { RemoteId } from "@irudd-scope/protocol/remote";
@@ -37,6 +39,10 @@ import { ArtifactName } from "@irudd-scope/protocol";
 export async function startArtifactServer(options: {
   /** Runs external agent commands against standalone app tabs (`POST /v1/apps`). */
   apps?: AppsHttpHandler;
+  /** Runs external agent commands against canvas tabs and cards (`POST /v1/canvases`). */
+  canvases?: CanvasesHttpHandler;
+  /** Runs external agent paired chat commands (`POST /v1/chat`). */
+  chat?: ChatHttpHandler;
   directory: string;
   token: string;
   port?: number;
@@ -126,6 +132,8 @@ export async function startArtifactServer(options: {
     if (await handlePullRequestsHttp(request, response, url, store.pullRequests)) return;
     if (await handleGitHubWorkspaceHttp(request, response, url, store.githubWorkspaces)) return;
     if (await handleAppsHttp(request, response, url, options.apps)) return;
+    if (await handleCanvasesHttp(request, response, url, options.canvases)) return;
+    if (await handleChatHttp(request, response, url, options.chat)) return;
 
     const named = /^\/v1\/names\/([^/]+)$/.exec(url.pathname);
     if (request.method === "GET" && named && !url.search) {

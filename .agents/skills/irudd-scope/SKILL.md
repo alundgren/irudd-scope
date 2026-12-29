@@ -63,6 +63,10 @@ visual overview with structured goals, checks and independently usable work item
 Honor an explicitly requested planning tool or format. A planning request does not
 authorize implementation. Keep discussion and agreement in chat.
 
+### Canvases and T3 Code paired chat
+
+To create canvases with **Boxes and arrows** diagrams and **UI Prototype** cards, or to pair a T3 Code subagent directly with a Scope card/app's **Chat** panel (delivered directly via local `t3 thread send`, or via webhook for remote/T3 Connect agents — no CLI wait loops), read [T3 pairing and canvases](references/t3-pairing.md). Use `canvas guide` and `chat guide` for exact validated command schemas.
+
 Before presenting the first proposal, use a scout for a quick feasibility check
 against the code. After agreement, have an independent technical reviewer with
 its own scout check the work item breakdown before implementation. Fix issues
