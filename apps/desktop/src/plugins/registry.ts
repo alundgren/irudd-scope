@@ -65,7 +65,12 @@ export {
   type CreateAppRequest,
   type PromotePrototypeRequest,
 } from "./app/contract.ts";
-export { CANVAS_TAB_TYPE, canvasTabState } from "./canvas/contract.ts";
+export {
+  CANVAS_TAB_TYPE,
+  CanvasTabState,
+  canvasTabState,
+  type CanvasTabUpdated,
+} from "./canvas/contract.ts";
 export {
   FOLDER_TAB_TYPE,
   FolderTabState,

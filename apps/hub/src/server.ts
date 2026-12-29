@@ -80,7 +80,9 @@ export async function startHub(options: { endpoint: string; token: string; port?
       upstream.setTimeout(
         maintenanceRequest(request.url ?? "")
           ? MAX_MAINTENANCE_TIMEOUT_MS + 5000
-          : request.url === "/v1/apps"
+          : request.url === "/v1/apps" ||
+              request.url === "/v1/canvases" ||
+              request.url === "/v1/chat"
             ? 45_000
             : 30_000,
         () => upstream.destroy(new Error("Desktop request timed out.")),

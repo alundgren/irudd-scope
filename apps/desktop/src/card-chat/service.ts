@@ -3,6 +3,12 @@ import { mkdir, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ScopeError } from "@irudd-scope/protocol";
+import {
+  validateT3ThreadId,
+  validateWebhookUrl,
+  type PairedChatSummary,
+} from "@irudd-scope/protocol/chat";
 import { APP_CARD_ID } from "../canvas-records/contract.ts";
 import {
   MAX_ITEMS,
@@ -30,6 +36,13 @@ import type {
   HarnessSession,
   HarnessTool,
 } from "./harness.ts";
+import { checkT3CliAvailable, deliverT3ThreadMessage, type T3ThreadDeliver } from "./t3-cli.ts";
+import {
+  deliverChatWebhook,
+  type PairedWebhookConfig,
+  type PairedWebhookPayload,
+  type WebhookDeliver,
+} from "./webhook.ts";
 import type { SavedChatImage } from "../library/card-chat-store.ts";
 
 /** Where card chats are kept between restarts. */
@@ -129,11 +142,44 @@ export type ExtraChatToolsProvider = (context: {
   readonly getTurnId: () => string | undefined;
 }) => Promise<readonly HarnessTool[]>;
 
+type PairedDelivery =
+  | { readonly kind: "t3-thread"; readonly threadId: string }
+  | { readonly kind: "webhook"; readonly webhook: PairedWebhookConfig };
+
+type PairedSession = {
+  readonly sessionId: string;
+  readonly target: ChatTarget;
+  readonly label: string;
+  readonly threadId?: string;
+  readonly delivery: PairedDelivery;
+  readonly pairedAt: string;
+};
+
+const formatPairedRuns = (label: string) =>
+  /^t3\s*code\b/i.test(label.trim()) ? label.trim() : `T3 Code · ${label.trim()}`;
+
+/** Optional dependencies for paired T3 Code sessions. */
+export type PairedChatOptions = {
+  readonly deliverWebhook?: WebhookDeliver;
+  readonly deliverT3Thread?: T3ThreadDeliver;
+  readonly checkT3Cli?: () => Promise<unknown>;
+  readonly onPairedChange?: (targets: ChatTarget[]) => void;
+  readonly isLocalEnabled?: () => boolean;
+};
+
 /** Each open card's chat: what the panel shows and the harness session behind it. */
 export class CardChats {
   private readonly chats = new Map<string, Chat>();
+  /** Active T3 Code paired sessions; webhook URLs and secrets stay in memory only. */
+  private readonly paired = new Map<string, PairedSession>();
   /** Programs found the last time a card's chat was shown. */
   private found: ChatHarness[] = [];
+  private readonly deliverWebhook: WebhookDeliver;
+  private readonly deliverT3Thread: T3ThreadDeliver;
+  private readonly checkT3Cli: () => Promise<unknown>;
+  private readonly onPairedChange?: (targets: ChatTarget[]) => void;
+  private readonly isLocalEnabled: () => boolean;
+
   constructor(
     private readonly harnesses: ChatHarness[],
     private readonly changed: (target: ChatTarget) => void,
@@ -146,7 +192,282 @@ export class CardChats {
     private readonly timing: ListTiming = LIST_TIMING,
     private readonly onTurnChange?: (event: CardChatTurnEvent) => void,
     private readonly extraTools?: ExtraChatToolsProvider,
-  ) {}
+    pairedOptions?: PairedChatOptions,
+  ) {
+    this.deliverWebhook = pairedOptions?.deliverWebhook ?? deliverChatWebhook;
+    this.deliverT3Thread = pairedOptions?.deliverT3Thread ?? deliverT3ThreadMessage;
+    this.checkT3Cli =
+      pairedOptions?.checkT3Cli ??
+      (pairedOptions?.deliverT3Thread ? async () => "" : () => checkT3CliAvailable());
+    this.onPairedChange = pairedOptions?.onPairedChange;
+    this.isLocalEnabled = pairedOptions?.isLocalEnabled ?? (() => true);
+  }
+
+  private deliverPaired(session: PairedSession, payload: PairedWebhookPayload): Promise<void> {
+    if (session.delivery.kind === "t3-thread") {
+      return this.deliverT3Thread(session.delivery.threadId, payload);
+    }
+    return this.deliverWebhook(session.delivery.webhook, payload);
+  }
+
+  isPaired(target: ChatTarget): boolean {
+    return this.paired.has(keyOf(target));
+  }
+
+  pairedTargets(): ChatTarget[] {
+    return [...this.paired.values()].map((entry) => entry.target);
+  }
+
+  private emitPairedChanged() {
+    this.onPairedChange?.(this.pairedTargets());
+  }
+
+  private toPairedSummary(session: PairedSession): PairedChatSummary {
+    const chat = this.chats.get(keyOf(session.target));
+    return {
+      sessionId: session.sessionId,
+      tabId: session.target.tabId,
+      cardId: session.target.cardId,
+      label: session.label,
+      transport: session.delivery.kind,
+      ...(session.threadId ? { threadId: session.threadId } : {}),
+      running: chat?.running ?? false,
+      pairedAt: session.pairedAt,
+    };
+  }
+
+  private requirePaired(target: ChatTarget, sessionId?: string): PairedSession {
+    const session = this.paired.get(keyOf(target));
+    if (!session) throw new ScopeError(404, "No T3 Code agent is paired with this card.");
+    if (sessionId && session.sessionId !== sessionId) {
+      throw new ScopeError(409, "Another T3 Code session is now paired with this card.");
+    }
+    return session;
+  }
+
+  async pair(input: {
+    target: ChatTarget;
+    label: string;
+    webhookUrl?: string;
+    webhookSecret?: string;
+    signatureHeader?: string;
+    signaturePrefix?: string;
+    signatureEncoding?: "hex" | "base64";
+    threadId?: string;
+  }): Promise<PairedChatSummary> {
+    let delivery: PairedDelivery;
+    let normalizedThreadId = input.threadId?.trim() || undefined;
+    if (input.webhookUrl) {
+      let url: string;
+      try {
+        url = validateWebhookUrl(input.webhookUrl);
+      } catch (error) {
+        throw new ScopeError(400, error instanceof Error ? error.message : "Invalid webhook URL.");
+      }
+      delivery = {
+        kind: "webhook",
+        webhook: {
+          url,
+          ...(input.webhookSecret ? { secret: input.webhookSecret } : {}),
+          ...(input.signatureHeader ? { signatureHeader: input.signatureHeader } : {}),
+          ...(input.signaturePrefix !== undefined
+            ? { signaturePrefix: input.signaturePrefix }
+            : {}),
+          ...(input.signatureEncoding ? { signatureEncoding: input.signatureEncoding } : {}),
+        },
+      };
+    } else if (normalizedThreadId) {
+      try {
+        normalizedThreadId = validateT3ThreadId(normalizedThreadId);
+        await this.checkT3Cli();
+      } catch (error) {
+        throw new ScopeError(
+          400,
+          error instanceof Error ? error.message : "Local T3 Code CLI is unavailable.",
+        );
+      }
+      delivery = { kind: "t3-thread", threadId: normalizedThreadId };
+    } else {
+      throw new ScopeError(400, "Pair requires either threadId (local T3 Code) or webhookUrl.");
+    }
+    await this.load(input.target);
+    const chat = this.chat(input.target);
+    if (chat.session) {
+      const wasRunning = chat.running;
+      this.retire(chat);
+      if (wasRunning) this.finish(chat, { type: "turn-end", state: "stopped" });
+    } else if (chat.running && this.isPaired(input.target)) {
+      // The new agent never received the message the earlier agent was answering.
+      this.finish(chat, { type: "turn-end", state: "stopped" });
+    }
+    delete chat.blocked;
+    const session: PairedSession = {
+      sessionId: `t3-${randomUUID().slice(0, 12)}`,
+      target: input.target,
+      label: input.label.trim(),
+      ...(normalizedThreadId ? { threadId: normalizedThreadId } : {}),
+      delivery,
+      pairedAt: new Date().toISOString(),
+    };
+    this.paired.set(keyOf(input.target), session);
+    this.changed(input.target);
+    this.emitPairedChanged();
+    return this.toPairedSummary(session);
+  }
+
+  pairedStatus(filter?: { tabId?: string; cardId?: string }): PairedChatSummary[] {
+    const entries = [...this.paired.values()].filter(
+      (entry) =>
+        (!filter?.tabId || entry.target.tabId === filter.tabId) &&
+        (!filter?.cardId || entry.target.cardId === filter.cardId),
+    );
+    return entries.map((entry) => this.toPairedSummary(entry));
+  }
+
+  async postPaired(input: {
+    target: ChatTarget;
+    sessionId?: string;
+    text: string;
+    kind?: "agent" | "notice";
+  }): Promise<{ turnId?: string }> {
+    this.requirePaired(input.target, input.sessionId);
+    const chat = this.chat(input.target);
+    if (input.kind === "notice") {
+      this.push(chat, { kind: "notice", id: this.nextId("notice"), text: input.text });
+    } else {
+      this.push(chat, {
+        kind: "message",
+        id: this.nextId("agent"),
+        role: "agent",
+        text: input.text,
+      });
+    }
+    this.changed(input.target);
+    this.save(chat);
+    return chat.turn ? { turnId: chat.turn } : {};
+  }
+
+  async toolPaired(input: {
+    target: ChatTarget;
+    sessionId?: string;
+    toolId: string;
+    name: string;
+    detail?: string;
+    state: "running" | "done" | "failed";
+    error?: string;
+  }): Promise<void> {
+    this.requirePaired(input.target, input.sessionId);
+    const chat = this.chat(input.target);
+    const id = `tool-${input.toolId}`;
+    const existing = chat.items.find((entry) => entry.kind === "tool" && entry.id === id);
+    if (existing) {
+      this.update(chat, id, "tool", (item) => ({
+        ...item,
+        name: input.name,
+        state: input.state,
+        ...(input.detail !== undefined ? { detail: input.detail } : {}),
+        ...(input.state === "failed" && input.error ? { error: input.error.slice(0, 2000) } : {}),
+      }));
+    } else {
+      this.push(chat, {
+        kind: "tool",
+        id,
+        name: input.name,
+        state: input.state,
+        ...(input.detail ? { detail: input.detail } : {}),
+        ...(input.state === "failed" && input.error ? { error: input.error.slice(0, 2000) } : {}),
+      });
+    }
+    this.changed(input.target);
+    this.saveSoon(chat);
+  }
+
+  /** Ensures a turn ID exists for an external card edit so Undo turn can group it. */
+  ensureExternalTurn(target: ChatTarget, preferredTurnId?: string): string | undefined {
+    // Only pairing loads the saved chat here. Touching another card's chat would save over it.
+    if (!this.isPaired(target)) return undefined;
+    const chat = this.chat(target);
+    chat.turn ??= preferredTurnId ?? this.nextId("turn");
+    return chat.turn;
+  }
+
+  /** Records card edits applied through the HTTP API onto the active paired turn. */
+  recordExternalChanges(target: ChatTarget, changes: readonly string[], turnId: string): void {
+    if (!changes.length || !this.isPaired(target)) return;
+    const chat = this.chat(target);
+    // The turn can end while the edit is being saved.
+    if (chat.turn !== turnId) return;
+    chat.changes.push(...changes);
+    this.changed(target);
+    this.saveSoon(chat);
+  }
+
+  async finishPaired(input: {
+    target: ChatTarget;
+    sessionId?: string;
+    turnId?: string;
+    state?: "done" | "stopped" | "failed";
+    error?: string;
+  }): Promise<{ turnId: string; state: "done" | "stopped" | "failed" }> {
+    this.requirePaired(input.target, input.sessionId);
+    const chat = this.chat(input.target);
+    if (input.turnId && input.turnId !== chat.turn)
+      throw new ScopeError(409, "That turn has already ended.");
+    if (!input.turnId && chat.running)
+      throw new ScopeError(
+        409,
+        "The person's message is waiting. Finish it with the turnId from that message.",
+      );
+    const turnId = chat.turn ?? this.nextId("turn");
+    chat.turn = turnId;
+    const state = input.state ?? "done";
+    this.finish(chat, {
+      type: "turn-end",
+      state,
+      ...(input.error ? { error: input.error } : {}),
+    });
+    return { turnId, state };
+  }
+
+  async unpair(
+    target: ChatTarget,
+    options: { sessionId?: string; reason?: string; notifyWebhook?: boolean } = {},
+  ): Promise<boolean> {
+    const key = keyOf(target);
+    const session = this.paired.get(key);
+    if (!session) return false;
+    if (options.sessionId && session.sessionId !== options.sessionId) {
+      throw new ScopeError(409, "Another T3 Code session is now paired with this card.");
+    }
+    this.paired.delete(key);
+    const chat = this.chats.get(key);
+    if (chat) {
+      if (chat.running) {
+        this.finish(chat, { type: "turn-end", state: "stopped" });
+      }
+      this.push(chat, {
+        kind: "notice",
+        id: this.nextId("notice"),
+        text: options.reason?.trim() || "Unpaired from T3 Code.",
+      });
+      this.changed(target);
+      this.save(chat);
+    } else {
+      this.changed(target);
+    }
+    this.emitPairedChanged();
+    if (options.notifyWebhook) {
+      void this.deliverPaired(session, {
+        event: "unpaired",
+        sessionId: session.sessionId,
+        tabId: target.tabId,
+        cardId: target.cardId,
+        ...(options.reason ? { reason: options.reason } : {}),
+        sentAt: new Date().toISOString(),
+      }).catch(() => {});
+    }
+    return true;
+  }
 
   private hasRunningTurn(tabId: string): boolean {
     for (const chat of this.chats.values()) {
@@ -285,11 +606,30 @@ export class CardChats {
   }
 
   state(target: ChatTarget | null): ChatState {
-    const chat = target && this.chats.get(keyOf(target));
-    const harness = this.harnessNow();
+    const key = target ? keyOf(target) : null;
+    const chat = key ? this.chats.get(key) : undefined;
+    const paired = key ? this.paired.get(key) : undefined;
+    const localEnabled = this.isLocalEnabled();
+    if (paired) {
+      return {
+        target,
+        harness: null,
+        localEnabled,
+        paired: {
+          sessionId: paired.sessionId,
+          label: paired.label,
+          ...(paired.threadId ? { threadId: paired.threadId } : {}),
+        },
+        runs: formatPairedRuns(paired.label),
+        running: chat?.running ?? false,
+        items: chat?.items ?? [],
+      };
+    }
+    const harness = localEnabled ? this.harnessNow() : undefined;
     return {
       target,
       harness: harness?.id ?? null,
+      localEnabled,
       ...(harness ? { runs: this.runsLabel(harness) } : {}),
       running: chat?.running ?? false,
       items: chat?.items ?? [],
@@ -357,6 +697,14 @@ export class CardChats {
     }
     const chat = this.chat(target);
     if (chat.running) throw new Error("Wait for the current turn to finish, or stop it.");
+    const paired = this.paired.get(keyOf(target));
+    if (paired) {
+      await this.sendPaired(target, chat, paired, text, uploads);
+      return;
+    }
+    if (!this.isLocalEnabled()) {
+      throw new Error("Pair a T3 Code agent or turn on Card chat in Settings.");
+    }
     const harness = this.harnessNow();
     if (!harness) throw new Error("Scope can't find Claude Code or Codex on this computer.");
     // Settings may change while the program starts; this message keeps what it was sent with.
@@ -447,6 +795,81 @@ export class CardChats {
         type: "turn-end",
         state: "failed",
         error: error instanceof Error ? error.message : "The chat program could not start.",
+      });
+    }
+  }
+
+  private async sendPaired(
+    target: ChatTarget,
+    chat: Chat,
+    paired: PairedSession,
+    text: string,
+    uploads: readonly ChatImageUpload[],
+  ): Promise<void> {
+    if (uploads.length > 0) {
+      validateChatImages(uploads);
+    }
+    let hadSaveTimer = false;
+    if (chat.saveTimer) {
+      clearTimeout(chat.saveTimer);
+      chat.saveTimer = undefined;
+      hadSaveTimer = true;
+    }
+    chat.running = true;
+    let imageRefs: ChatImageRef[] = [];
+    if (uploads.length > 0) {
+      try {
+        const stored = await this.saved.saveImages(target, uploads);
+        imageRefs = stored.map((image) => ({
+          id: image.id,
+          mediaType: image.mediaType,
+          width: image.width,
+          height: image.height,
+          ...(image.name ? { name: image.name } : {}),
+        }));
+      } catch (error) {
+        chat.running = false;
+        if (hadSaveTimer) this.save(chat);
+        this.changed(target);
+        throw error;
+      }
+    }
+    this.push(chat, {
+      kind: "message",
+      id: this.nextId("person"),
+      role: "person",
+      text,
+      ...(imageRefs.length > 0 ? { images: imageRefs } : {}),
+    });
+    const turnId = this.nextId("turn");
+    chat.turn = turnId;
+    chat.changes = [];
+    this.onTurnChange?.({
+      tabId: target.tabId,
+      active: true,
+      turnId,
+      harness: null,
+    });
+    this.changed(target);
+    this.save(chat);
+    try {
+      await this.deliverPaired(paired, {
+        event: "message",
+        sessionId: paired.sessionId,
+        tabId: target.tabId,
+        cardId: target.cardId,
+        turnId,
+        text,
+        images: imageRefs,
+        sentAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      // The person may have stopped this turn and started another while delivery was failing.
+      if (chat.turn !== turnId) return;
+      this.finish(chat, {
+        type: "turn-end",
+        state: "failed",
+        error: error instanceof Error ? error.message : "Could not reach the paired T3 Code agent.",
       });
     }
   }
@@ -679,8 +1102,24 @@ export class CardChats {
   }
 
   async stop(target: ChatTarget): Promise<void> {
-    const chat = this.chats.get(keyOf(target));
-    if (!chat?.running || !chat.session) return;
+    const key = keyOf(target);
+    const chat = this.chats.get(key);
+    if (!chat?.running) return;
+    const paired = this.paired.get(key);
+    if (paired) {
+      const turnId = chat.turn;
+      this.finish(chat, { type: "turn-end", state: "stopped" });
+      void this.deliverPaired(paired, {
+        event: "stop",
+        sessionId: paired.sessionId,
+        tabId: target.tabId,
+        cardId: target.cardId,
+        ...(turnId ? { turnId } : {}),
+        sentAt: new Date().toISOString(),
+      }).catch(() => {});
+      return;
+    }
+    if (!chat.session) return;
     (await chat.session).stop();
   }
 
@@ -755,6 +1194,13 @@ export class CardChats {
 
   /** Ends the chats of tabs that were removed, then removes folders nothing can use again. */
   removed(tabIds: readonly string[]) {
+    let pairedRemoved = false;
+    for (const [key, session] of this.paired) {
+      if (tabIds.includes(session.target.tabId)) {
+        this.paired.delete(key);
+        pairedRemoved = true;
+      }
+    }
     for (const [key, chat] of this.chats)
       if (tabIds.includes(chat.target.tabId)) {
         const wasRunning = chat.running;
@@ -765,6 +1211,7 @@ export class CardChats {
         this.chats.delete(key);
         if (wasRunning) this.notifyTurnEnded(chat.target.tabId);
       }
+    if (pairedRemoved) this.emitPairedChanged();
     void this.sweep();
   }
 
@@ -772,6 +1219,7 @@ export class CardChats {
   close() {
     this.closed = true;
     this.closing.abort();
+    this.paired.clear();
     for (const chat of this.chats.values()) {
       if (chat.saveTimer) this.save(chat);
       void chat.session?.then((session) => session.close()).catch(() => {});

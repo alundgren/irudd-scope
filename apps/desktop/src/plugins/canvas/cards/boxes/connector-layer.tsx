@@ -41,6 +41,8 @@ const Line = memo(function Line({
     <g data-connector-id={id}>
       <path
         className={`boxes-line${selected ? " boxes-line-selected" : ""}${highlighted ? " boxes-line-agent" : ""}`}
+        data-tone={connector.tone}
+        data-dashed={connector.dashed ? "true" : undefined}
         d={path.d}
         markerStart={connector.arrowStart ? `url(#${tip})` : undefined}
         markerEnd={connector.arrowEnd === false ? undefined : `url(#${tip})`}
@@ -263,6 +265,7 @@ export function ConnectorLabels({
       <div
         key={id}
         className="boxes-line-label"
+        data-tone={connector.tone}
         style={style}
         onPointerDown={(event) => onPick(event, id)}
       >

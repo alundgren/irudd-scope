@@ -1,5 +1,6 @@
 import { memo, useId } from "react";
 import type { CardContent } from "../../../../canvas-records/contract.ts";
+import { BoxLabelText } from "./box-node.tsx";
 import type { BoxesContent } from "./contract.ts";
 import { areas, bounds, connectorPath, connectors, titleOffset, titleWidth } from "./geometry.ts";
 import { ArrowTip, Outline } from "./outline.tsx";
@@ -34,7 +35,7 @@ export const BoxesPicture = memo(function BoxesPicture({ content }: { content: C
       </defs>
       {areas(records).map(([id, area]) =>
         area.type === "section" ? (
-          <g key={id} transform={`translate(${area.x} ${area.y})`}>
+          <g key={id} data-tone={area.tone} transform={`translate(${area.x} ${area.y})`}>
             <rect className="boxes-section" width={area.w} height={area.h} rx={8} />
             <rect
               className="boxes-section-plate"
@@ -49,11 +50,19 @@ export const BoxesPicture = memo(function BoxesPicture({ content }: { content: C
             </text>
           </g>
         ) : (
-          <g key={id} transform={`translate(${area.x} ${area.y})`}>
+          <g
+            key={id}
+            className={`boxes-node-${area.kind ?? "box"}`}
+            data-tone={area.tone}
+            data-align={area.align}
+            transform={`translate(${area.x} ${area.y})`}
+          >
             <Outline box={area} />
             {area.text && (
               <foreignObject width={area.w} height={area.h}>
-                <div className="boxes-label">{area.text}</div>
+                <div className="boxes-label">
+                  <BoxLabelText text={area.text} note={area.kind === "note"} />
+                </div>
               </foreignObject>
             )}
           </g>
@@ -66,12 +75,19 @@ export const BoxesPicture = memo(function BoxesPicture({ content }: { content: C
           <g key={id}>
             <path
               className="boxes-line"
+              data-tone={connector.tone}
+              data-dashed={connector.dashed ? "true" : undefined}
               d={path.d}
               markerStart={connector.arrowStart ? `url(#${tip})` : undefined}
               markerEnd={connector.arrowEnd === false ? undefined : `url(#${tip})`}
             />
             {connector.label && (
-              <text className="boxes-line-text" x={path.middle.x} y={path.middle.y}>
+              <text
+                className="boxes-line-text"
+                data-tone={connector.tone}
+                x={path.middle.x}
+                y={path.middle.y}
+              >
                 {connector.label}
               </text>
             )}

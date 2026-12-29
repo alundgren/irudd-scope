@@ -39,7 +39,7 @@ import {
   MAX_MESSAGE,
   type ChatPanelState,
 } from "../../card-chat/contract.ts";
-import { useChatPanel } from "../../card-chat/panel-state.ts";
+import { useChatPaired, useChatPanel } from "../../card-chat/panel-state.ts";
 import {
   clampChatWidth,
   isPlainHomeKey,
@@ -836,7 +836,8 @@ export function AppView({
   );
 
   const settingsContext = useContext(SettingsContext);
-  const cardChatAllowed = Boolean(settingsContext?.settings?.cardChatEnabled);
+  const paired = useChatPaired(context.tabId, APP_CARD_ID);
+  const cardChatAllowed = Boolean(settingsContext?.settings?.cardChatEnabled || paired);
   const chatEnabled = Boolean(cardChatAllowed && editing && active && !tab.hidden);
   const { panel: chatPanel, save: saveChatPanel } = useChatPanel();
   const chatOpen = chatEnabled && !chatPanel.hidden;

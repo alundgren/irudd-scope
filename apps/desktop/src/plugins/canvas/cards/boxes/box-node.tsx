@@ -217,6 +217,21 @@ function SectionParts({
   );
 }
 
+/** Formats box text so multi-line boxes show a stronger title line over quieter detail lines. */
+export function BoxLabelText({ text, note }: { text: string; note?: boolean }) {
+  const breakAt = text.indexOf("\n");
+  if (note || breakAt < 0) return <>{text}</>;
+  const title = text.slice(0, breakAt);
+  const rest = text.slice(breakAt + 1);
+  if (!title.trim() || !rest.trim()) return <>{text}</>;
+  return (
+    <span className="boxes-label-stack">
+      <span className="boxes-label-title">{title}</span>
+      <span className="boxes-label-body">{rest}</span>
+    </span>
+  );
+}
+
 /** A box or section in the editor, with its text, strips and resize handles. */
 export const BoxNode = memo(function BoxNode({
   id,
@@ -272,7 +287,11 @@ export const BoxNode = memo(function BoxNode({
           <svg className="boxes-node-outline" width={area.w} height={area.h} aria-hidden="true">
             <Outline box={area} />
           </svg>
-          {!typing && area.text && <div className="boxes-label">{area.text}</div>}
+          {!typing && area.text && (
+            <div className="boxes-label">
+              <BoxLabelText text={area.text} note={area.kind === "note"} />
+            </div>
+          )}
         </>
       )}
       {typing && <TextField id={id} area={area} on={on} />}
@@ -324,6 +343,8 @@ export const BoxNode = memo(function BoxNode({
       <div
         aria-label={label}
         data-record-id={id}
+        data-tone={area.tone}
+        data-align={area.type === "box" ? area.align : undefined}
         className={className}
         style={{ left: area.x, top: area.y, width: area.w, height: area.h }}
       >
@@ -337,6 +358,8 @@ export const BoxNode = memo(function BoxNode({
       value={id}
       aria-label={label}
       data-record-id={id}
+      data-tone={area.tone}
+      data-align={area.type === "box" ? area.align : undefined}
       className={className}
       onDoubleClick={(event) => {
         if (!editable) return;

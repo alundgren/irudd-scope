@@ -12,6 +12,13 @@ import {
   MAX_WORKSPACE_REPLY_BYTES,
 } from "./github-workspace.ts";
 import { AppsCommand, AppsReply, MAX_APPS_REQUEST_BYTES, MAX_APPS_REPLY_BYTES } from "./apps.ts";
+import {
+  CanvasesCommand,
+  CanvasesReply,
+  MAX_CANVASES_REQUEST_BYTES,
+  MAX_CANVASES_REPLY_BYTES,
+} from "./canvases.ts";
+import { ChatCommand, ChatReply, MAX_CHAT_REQUEST_BYTES, MAX_CHAT_REPLY_BYTES } from "./chat.ts";
 import { readRemoteJson } from "./remote.ts";
 import {
   FOLDER_COMMAND_ROUTES,
@@ -267,6 +274,42 @@ export class ScopeClient {
           signal: AbortSignal.timeout(45_000),
         }),
         MAX_APPS_REPLY_BYTES,
+      ),
+    );
+  }
+
+  async canvases(input: CanvasesCommand): Promise<CanvasesReply> {
+    const body = JSON.stringify(decode(CanvasesCommand, input));
+    if (new TextEncoder().encode(body).byteLength > MAX_CANVASES_REQUEST_BYTES)
+      throw new Error("Canvas command exceeds 1 MiB.");
+    return decode(
+      CanvasesReply,
+      await readRemoteJson(
+        await this.request("/v1/canvases", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+          signal: AbortSignal.timeout(45_000),
+        }),
+        MAX_CANVASES_REPLY_BYTES,
+      ),
+    );
+  }
+
+  async chat(input: ChatCommand): Promise<ChatReply> {
+    const body = JSON.stringify(decode(ChatCommand, input));
+    if (new TextEncoder().encode(body).byteLength > MAX_CHAT_REQUEST_BYTES)
+      throw new Error("Chat command exceeds 256 KiB.");
+    return decode(
+      ChatReply,
+      await readRemoteJson(
+        await this.request("/v1/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+          signal: AbortSignal.timeout(30_000),
+        }),
+        MAX_CHAT_REPLY_BYTES,
       ),
     );
   }

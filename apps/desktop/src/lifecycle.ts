@@ -180,6 +180,26 @@ export class DesktopLifecycle {
     });
   }
 
+  createCanvasTab(input: { groupId?: string; title?: string }): Promise<Tab> {
+    return this.enqueue(async () => {
+      const layout = await this.desktop.layout();
+      const groupId = input.groupId ?? layout?.groups[0]?.id;
+      if (!groupId) throw new Error("Scope is still starting. Retry shortly.");
+      const tab = await this.artifacts.createCanvasTab({ groupId, title: input.title });
+      await this.moveLocalTabToEnd(tab.id);
+      await this.notifyRetention();
+      return tab;
+    });
+  }
+
+  setCanvasOpenCard(input: { tabId: string; cardId: string | null }): Promise<Tab> {
+    return this.enqueue(async () => {
+      const tab = await this.artifacts.setCanvasOpenCard(input);
+      await this.notifyRetention();
+      return tab;
+    });
+  }
+
   promotePrototypeToApp(input: { sourceTabId: string; sourceCardId: string }): Promise<Tab> {
     return this.enqueue(async () => {
       const tab = await this.artifacts.promotePrototypeToApp(input);

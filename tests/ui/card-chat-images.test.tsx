@@ -92,6 +92,7 @@ describe("ChatPanel image paste, attachment, validation, and lightbox", () => {
       approve: vi.fn().mockResolvedValue(undefined),
       stop: vi.fn().mockResolvedValue(undefined),
       undoTurn: vi.fn().mockResolvedValue(undefined),
+      unpair: vi.fn().mockResolvedValue(undefined),
       hide: vi.fn().mockResolvedValue(undefined),
       onState: vi.fn((listener: (next: ChatState) => void) => {
         stateListener = listener;

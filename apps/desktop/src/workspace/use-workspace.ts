@@ -113,6 +113,31 @@ export function useWorkspace(onError: (message: string) => void) {
       });
   }, [workspace.selected]);
   useEffect(() => window.scope.onFolderTabOpened((opened) => reconcileOpened(opened)), []);
+  useEffect(
+    () =>
+      window.scope.onCanvasTabUpdated?.(({ tab, created }) => {
+        const latest = current.current;
+        if (latest.selected !== tab.id) setUnreadTabs((previous) => new Set([...previous, tab.id]));
+        const existing = latest.tabs.find((entry) => entry.id === tab.id);
+        if (existing) {
+          hiding.current.delete(tab.id);
+          const { hidden: _hidden, ...visible } = tab;
+          replace(
+            decodeWorkspace({
+              ...latest,
+              tabs: latest.tabs.map((entry) => (entry.id === tab.id ? visible : entry)),
+            }),
+          );
+          return;
+        }
+        if (created) {
+          void addTabs([{ tab }]);
+          return;
+        }
+        replace(decodeWorkspace({ ...latest, tabs: [...latest.tabs, tab] }));
+      }),
+    [],
+  );
 
   /**
    * Applies an agent's folder command. Restored and unhidden tabs move to the end without

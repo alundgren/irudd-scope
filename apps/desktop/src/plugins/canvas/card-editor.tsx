@@ -21,7 +21,7 @@ import {
   CHAT_PANEL_MAX_WIDTH,
   CHAT_PANEL_MIN_WIDTH,
 } from "../../card-chat/contract.ts";
-import { useChatPanel } from "../../card-chat/panel-state.ts";
+import { useChatPaired, useChatPanel } from "../../card-chat/panel-state.ts";
 import {
   clampChatWidth,
   isPlainHomeKey,
@@ -108,9 +108,10 @@ export function CardEditor({
   promoting?: boolean;
   onPromote?: () => void;
 }) {
+  const paired = useChatPaired(tabId, cardId);
   // An older Scope keeps a newer card's content byte for byte and never edits it.
   const chatEnabled = Boolean(
-    useContext(SettingsContext)?.settings?.cardChatEnabled && editable && active,
+    (useContext(SettingsContext)?.settings?.cardChatEnabled || paired) && editable && active,
   );
   const { panel: chatPanel, save: saveChatPanel } = useChatPanel();
   const [resizable] = useState(createResizableController);

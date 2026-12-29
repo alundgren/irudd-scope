@@ -8,7 +8,16 @@ import {
   type DragEvent,
   type FormEvent,
 } from "react";
-import { Check, CircleAlert, ImagePlus, PanelRightClose, Square, Wrench, X } from "lucide-react";
+import {
+  Check,
+  CircleAlert,
+  ImagePlus,
+  PanelRightClose,
+  Square,
+  Unlink,
+  Wrench,
+  X,
+} from "lucide-react";
 import { APP_CARD_ID } from "../canvas-records/contract.ts";
 import { Button } from "../renderer/components/ui/button.tsx";
 import { Textarea } from "../renderer/components/ui/textarea.tsx";
@@ -109,6 +118,17 @@ function ChatHeader({ state, run }: { state: ChatState; run: Run }) {
         </span>
       )}
       {state.account && <span className="chat-account">{state.account}</span>}
+      {state.paired && (
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Unpair T3 Code agent"
+          title="Unpair T3 Code agent"
+          onClick={() => run(window.scopeChat.unpair())}
+        >
+          <Unlink />
+        </Button>
+      )}
       <Button
         size="icon-xs"
         variant="ghost"
@@ -154,9 +174,11 @@ function ChatItems({ state, run }: { state: ChatState; run: Run }) {
       >
         {state.items.length === 0 && (
           <li className="chat-empty">
-            {state.harness
+            {state.paired || state.harness
               ? emptyPrompt
-              : `Scope can't find Claude Code or Codex on ${LOCAL_MACHINE}.`}
+              : state.localEnabled === false
+                ? "Pair a T3 Code agent or turn on Card chat in Settings."
+                : `Scope can't find Claude Code or Codex on ${LOCAL_MACHINE}.`}
           </li>
         )}
         {state.items.map((item) => (
@@ -240,7 +262,7 @@ function ChatComposer({
     onConsumedPrefill();
   }, [prefill, onConsumedPrefill]);
 
-  const ready = Boolean(state.target && state.harness && !state.blocked);
+  const ready = Boolean(state.target && (state.paired || state.harness) && !state.blocked);
 
   const attachFiles = (files: readonly File[]) => {
     if (!ready || files.length === 0) return;
@@ -336,7 +358,13 @@ function ChatComposer({
     const rawDraft = draft;
     const text = draft.trim();
     const queued = pendingRef.current;
-    if ((!text && queued.length === 0) || !state.harness || state.running || sending) return;
+    if (
+      (!text && queued.length === 0) ||
+      (!state.paired && !state.harness) ||
+      state.running ||
+      sending
+    )
+      return;
     const images: ChatImageUpload[] = queued.map(({ mediaType, bytes, name }) => ({
       mediaType,
       bytes,
