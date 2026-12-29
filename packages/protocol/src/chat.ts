@@ -9,6 +9,7 @@ export const MAX_WEBHOOK_URL_CHARS = 2048;
 export const MAX_WEBHOOK_SECRET_CHARS = 512;
 
 const SessionId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(120));
+const TurnId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(120));
 const ThreadId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
 const ChatLabel = Schema.String.check(
   Schema.isMinLength(1),
@@ -126,6 +127,7 @@ export const ChatCommand = Schema.Union([
     tabId: CanvasTabId,
     cardId: CanvasCardId,
     sessionId: Schema.optionalKey(SessionId),
+    turnId: Schema.optionalKey(TurnId),
     state: Schema.optionalKey(Schema.Literals(["done", "stopped", "failed"])),
     error: Schema.optionalKey(ToolErrorText),
   }),

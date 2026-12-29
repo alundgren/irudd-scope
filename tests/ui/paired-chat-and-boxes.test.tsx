@@ -217,6 +217,77 @@ describe("high-fidelity Boxes and arrows model and tools", () => {
     expect(container.querySelector(".boxes-label-body")?.textContent).toBe("Coding thread");
     expect(container.querySelector(".boxes-node-note .boxes-outline")).toBeNull();
   });
+
+  test("a new connector never moves one that was placed on purpose", () => {
+    const box = (ref: string, x: number) =>
+      ({ action: "add", ref, text: ref, x, y: 0, w: 160, h: 80 }) as const;
+    const place = (ref: string, from: [number, number], to: [number, number]) => ({
+      action: "connect",
+      ref,
+      from: "$a",
+      to: "$b",
+      fromAnchor: { rx: from[0], ry: from[1] },
+      toAnchor: { rx: to[0], ry: to[1] },
+    });
+    const slotsAfter = (...placed: ReturnType<typeof place>[]) => {
+      const { ops } = planBoxesEdit({}, [
+        box("a", 0),
+        box("b", 400),
+        ...placed,
+        { action: "connect", ref: "added", from: "$b", to: "$a" },
+      ]);
+      const { content, refs } = applyOps({}, ops);
+      return Object.fromEntries(
+        [...placed.map(({ ref }) => ref), "added"].map((ref) => {
+          const { from, to } = content[refs.get(`$${ref}`)!] as ConnectorRecord;
+          return [
+            ref,
+            [
+              [from.rx, from.ry],
+              [to.rx, to.ry],
+            ],
+          ];
+        }),
+      );
+    };
+
+    expect(slotsAfter(place("low", [1, 0.9], [0, 0.9]))).toEqual({
+      low: [
+        [1, 0.9],
+        [0, 0.9],
+      ],
+      added: [
+        [0, 0.45],
+        [1, 0.45],
+      ],
+    });
+    // Two connectors already spread apart stay put, and the third takes the space between them.
+    expect(slotsAfter(place("one", [1, 0.3], [0, 0.3]), place("two", [1, 0.7], [0, 0.7]))).toEqual({
+      one: [
+        [1, 0.3],
+        [0, 0.3],
+      ],
+      two: [
+        [1, 0.7],
+        [0, 0.7],
+      ],
+      added: [
+        [0, 0.5],
+        [1, 0.5],
+      ],
+    });
+    // A connector over the top does not touch the facing sides.
+    expect(slotsAfter(place("over", [0.5, 0], [0.5, 0]))).toEqual({
+      over: [
+        [0.5, 0],
+        [0.5, 0],
+      ],
+      added: [
+        [0, 0.5],
+        [1, 0.5],
+      ],
+    });
+  });
 });
 
 describe("webhook URL and local T3 thread validation", () => {
@@ -258,7 +329,7 @@ describe("webhook URL and local T3 thread validation", () => {
     });
     expect(formatted).toContain("[Scope chat message]");
     expect(formatted).toContain("Move the webhook box right");
-    expect(formatted).toContain(`--session t3-abc`);
+    expect(formatted).toContain(`--session t3-abc --turn-id turn-1`);
   });
 });
 

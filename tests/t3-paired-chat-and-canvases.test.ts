@@ -361,7 +361,14 @@ describe("T3 Code paired chat, canvas creation, diagram, and prototype CLI workf
         boxesCard.cardId,
         "Added Session Store and relayed the change to the main agent.",
       ]);
-      await cli(["chat", "finish", tabId, boxesCard.cardId]);
+      await cli([
+        "chat",
+        "finish",
+        tabId,
+        boxesCard.cardId,
+        "--turn-id",
+        String(msgHit.body.turnId),
+      ]);
 
       const undoBtn = chat.getByRole("button", { name: "Undo turn" });
       await undoBtn.waitFor();

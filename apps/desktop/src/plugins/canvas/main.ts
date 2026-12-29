@@ -43,7 +43,7 @@ export function registerCanvasIpc(
     recordExternalChanges?: (
       target: ChatTarget,
       changes: readonly string[],
-      turnId?: string,
+      turnId: string,
     ) => void;
     onCommitted?: () => void;
   },

@@ -154,17 +154,28 @@ function parallelSlots(count: number): number[] {
   );
 }
 
-/** Whether a connector sits on a default facing midpoint and can be spread cleanly. */
-function isFacingMidpoint(connector: ConnectorRecord): boolean {
-  const horizontal =
-    (connector.from.rx === 0 || connector.from.rx === 1) &&
-    (connector.to.rx === 0 || connector.to.rx === 1) &&
-    connector.from.ry === connector.to.ry;
-  const vertical =
-    (connector.from.ry === 0 || connector.from.ry === 1) &&
-    (connector.to.ry === 0 || connector.to.ry === 1) &&
-    connector.from.rx === connector.to.rx;
-  return horizontal || vertical;
+/** Where a connector's ends sit along the facing sides of its boxes, or null on other sides. */
+function facingSlots({ from, to }: ConnectorRecord, a: BoxRecord, b: BoxRecord) {
+  const [defaultFrom, defaultTo] = facingAnchors(from.id, a, to.id, b);
+  const [side, along] = defaultFrom.ry === 0.5 ? (["rx", "ry"] as const) : (["ry", "rx"] as const);
+  if (from[side] !== defaultFrom[side] || to[side] !== defaultTo[side]) return null;
+  return [from[along], to[along]];
+}
+
+/** The middle of the widest free stretch along a box edge. */
+function freeSlot(taken: readonly number[]): number {
+  const marks = [0, ...taken, 1].toSorted((a, b) => a - b);
+  let slot = 0.5;
+  let widest = 0;
+  for (let index = 1; index < marks.length; index++) {
+    const gap = marks[index]! - marks[index - 1]!;
+    // Sums of decimals differ by rounding, which must not decide between equal stretches.
+    if (gap > widest + 0.001) {
+      widest = gap;
+      slot = marks[index - 1]! + gap / 2;
+    }
+  }
+  return Math.round(slot * 100) / 100;
 }
 
 /**
@@ -335,17 +346,25 @@ export function planBoxesEdit(content: CardContent, input: unknown) {
           ? { id: change.to, rx: change.toAnchor.rx, ry: change.toAnchor.ry }
           : defaultTo;
       } else {
-        const siblings = Object.entries(work).filter(
-          (entry): entry is [string, ConnectorRecord] => {
-            const record = entry[1];
-            if (record.type !== "connector") return false;
-            const samePair =
-              (record.from.id === change.from && record.to.id === change.to) ||
-              (record.from.id === change.to && record.to.id === change.from);
-            return samePair && isFacingMidpoint(record);
-          },
-        );
-        const slots = parallelSlots(siblings.length + 1);
+        const taken: number[] = [];
+        const siblings: [string, ConnectorRecord][] = [];
+        for (const [siblingId, record] of Object.entries(work)) {
+          if (record.type !== "connector") continue;
+          const forward = record.from.id === change.from && record.to.id === change.to;
+          const backward = record.from.id === change.to && record.to.id === change.from;
+          if (!forward && !backward) continue;
+          const ends = forward
+            ? facingSlots(record, fromBox, toBox)
+            : facingSlots(record, toBox, fromBox);
+          if (!ends) continue;
+          taken.push(...ends);
+          siblings.push([siblingId, record]);
+        }
+        // Only connectors still on the default midpoint move. Any other place was chosen.
+        const slots = taken.every((slot) => slot === 0.5)
+          ? parallelSlots(siblings.length + 1)
+          : [freeSlot(taken)];
+        if (slots.length === 1) siblings.length = 0;
         siblings.forEach(([siblingId, sibling], index) => {
           const slot = slots[index]!;
           const sFromBox = work[sibling.from.id] as BoxRecord;

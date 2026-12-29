@@ -76,6 +76,8 @@ export const deliverChatWebhook: WebhookDeliver = async (config, payload) => {
       method: "POST",
       headers,
       body,
+      // A redirect could lead to an address that pairing would have refused.
+      redirect: "manual",
       signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
     });
   } catch {

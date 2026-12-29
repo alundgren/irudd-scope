@@ -296,6 +296,9 @@ export class CardChats {
       const wasRunning = chat.running;
       this.retire(chat);
       if (wasRunning) this.finish(chat, { type: "turn-end", state: "stopped" });
+    } else if (chat.running && this.isPaired(input.target)) {
+      // The new agent never received the message the earlier agent was answering.
+      this.finish(chat, { type: "turn-end", state: "stopped" });
     }
     delete chat.blocked;
     const session: PairedSession = {
@@ -381,20 +384,19 @@ export class CardChats {
 
   /** Ensures a turn ID exists for an external card edit so Undo turn can group it. */
   ensureExternalTurn(target: ChatTarget, preferredTurnId?: string): string | undefined {
-    const key = keyOf(target);
-    if (!this.paired.has(key) && !preferredTurnId) return undefined;
+    // Only pairing loads the saved chat here. Touching another card's chat would save over it.
+    if (!this.isPaired(target)) return undefined;
     const chat = this.chat(target);
     chat.turn ??= preferredTurnId ?? this.nextId("turn");
     return chat.turn;
   }
 
   /** Records card edits applied through the HTTP API onto the active paired turn. */
-  recordExternalChanges(target: ChatTarget, changes: readonly string[], turnId?: string): void {
-    if (!changes.length) return;
-    const key = keyOf(target);
-    if (!this.paired.has(key) && !turnId) return;
+  recordExternalChanges(target: ChatTarget, changes: readonly string[], turnId: string): void {
+    if (!changes.length || !this.isPaired(target)) return;
     const chat = this.chat(target);
-    chat.turn ??= turnId ?? this.nextId("turn");
+    // The turn can end while the edit is being saved.
+    if (chat.turn !== turnId) return;
     chat.changes.push(...changes);
     this.changed(target);
     this.saveSoon(chat);
@@ -403,11 +405,19 @@ export class CardChats {
   async finishPaired(input: {
     target: ChatTarget;
     sessionId?: string;
+    turnId?: string;
     state?: "done" | "stopped" | "failed";
     error?: string;
   }): Promise<{ turnId: string; state: "done" | "stopped" | "failed" }> {
     this.requirePaired(input.target, input.sessionId);
     const chat = this.chat(input.target);
+    if (input.turnId && input.turnId !== chat.turn)
+      throw new ScopeError(409, "That turn has already ended.");
+    if (!input.turnId && chat.running)
+      throw new ScopeError(
+        409,
+        "The person's message is waiting. Finish it with the turnId from that message.",
+      );
     const turnId = chat.turn ?? this.nextId("turn");
     chat.turn = turnId;
     const state = input.state ?? "done";
@@ -854,6 +864,8 @@ export class CardChats {
         sentAt: new Date().toISOString(),
       });
     } catch (error) {
+      // The person may have stopped this turn and started another while delivery was failing.
+      if (chat.turn !== turnId) return;
       this.finish(chat, {
         type: "turn-end",
         state: "failed",

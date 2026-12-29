@@ -12,7 +12,7 @@ export const ChatGuide = {
   post: "Post an agent reply or notice into a paired Scope chat: `irudd-scope chat post TAB_ID CARD_ID TEXT [--session ID] [--kind agent|notice]`.",
   tool: "Report a tool activity line in a paired Scope chat: `irudd-scope chat tool TAB_ID CARD_ID --tool-id ID --name NAME --state running|done|failed [--detail TEXT] [--error TEXT] [--session ID]`.",
   finish:
-    "Finish the current paired turn (enabling Undo turn for card edits): `irudd-scope chat finish TAB_ID CARD_ID [--state done|stopped|failed] [--error TEXT] [--session ID]`.",
+    "Finish the current paired turn (enabling Undo turn for card edits): `irudd-scope chat finish TAB_ID CARD_ID [--turn-id ID] [--state done|stopped|failed] [--error TEXT] [--session ID]`. `--turn-id` is the `turnId` from the person's message and is required while that message waits for an answer.",
   readImage:
     "Save a user-attached image from a paired chat message: `irudd-scope chat read-image TAB_ID CARD_ID IMAGE_ID --output FILE`.",
   unpair:
@@ -31,6 +31,7 @@ export type ChatCliOptions = {
   readonly "thread-id"?: string;
   readonly "no-open"?: boolean;
   readonly session?: string;
+  readonly "turn-id"?: string;
   readonly kind?: string;
   readonly "tool-id"?: string;
   readonly name?: string;
@@ -149,7 +150,7 @@ export async function chatCommand(
   if (subcommand === "finish") {
     if (!arg1 || !arg2) {
       throw new Error(
-        "Use `irudd-scope chat finish TAB_ID CARD_ID [--state done|stopped|failed]`.",
+        "Use `irudd-scope chat finish TAB_ID CARD_ID [--turn-id ID] [--state done|stopped|failed]`.",
       );
     }
     const state = values.state;
@@ -160,6 +161,7 @@ export async function chatCommand(
       action: "finish",
       tabId: decode(CanvasTabId, arg1),
       cardId: decode(CanvasCardId, arg2),
+      ...(values["turn-id"] ? { turnId: values["turn-id"] } : {}),
       ...(state ? { state } : {}),
       ...(values.error !== undefined ? { error: values.error } : {}),
       ...(values.session ? { sessionId: values.session } : {}),

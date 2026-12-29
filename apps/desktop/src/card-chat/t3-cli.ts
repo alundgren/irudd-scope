@@ -53,7 +53,7 @@ export function formatT3ThreadMessage(payload: PairedWebhookPayload): string {
     }
     lines.push("", payload.text, "");
     lines.push(
-      `Reply in Scope with \`irudd-scope chat post ${payload.tabId} ${payload.cardId} "<reply>" --session ${payload.sessionId}\` (after any \`irudd-scope canvas\` edits) and close the turn with \`irudd-scope chat finish ${payload.tabId} ${payload.cardId} --session ${payload.sessionId}\`.`,
+      `Reply in Scope with \`irudd-scope chat post ${payload.tabId} ${payload.cardId} "<reply>" --session ${payload.sessionId}\` (after any \`irudd-scope canvas\` edits) and close the turn with \`irudd-scope chat finish ${payload.tabId} ${payload.cardId} --session ${payload.sessionId} --turn-id ${payload.turnId}\`.`,
     );
     return lines.join("\n");
   }

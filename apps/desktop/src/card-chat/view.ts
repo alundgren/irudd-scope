@@ -410,6 +410,7 @@ export function registerCardChat(
       const { turnId, state } = await chats.finishPaired({
         target: targetRef,
         ...(command.sessionId ? { sessionId: command.sessionId } : {}),
+        ...(command.turnId ? { turnId: command.turnId } : {}),
         ...(command.state ? { state: command.state } : {}),
         ...(command.error !== undefined ? { error: command.error } : {}),
       });
@@ -439,7 +440,7 @@ export function registerCardChat(
     chatCommand,
     ensureExternalTurn: (cardTarget: ChatTarget, preferredTurnId?: string) =>
       chats.ensureExternalTurn(cardTarget, preferredTurnId),
-    recordExternalChanges: (cardTarget: ChatTarget, changes: readonly string[], turnId?: string) =>
+    recordExternalChanges: (cardTarget: ChatTarget, changes: readonly string[], turnId: string) =>
       chats.recordExternalChanges(cardTarget, changes, turnId),
     sweepLater,
     removed: (tabIds: readonly string[]) => chats.removed(tabIds),

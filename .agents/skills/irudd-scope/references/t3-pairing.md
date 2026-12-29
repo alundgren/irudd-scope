@@ -89,6 +89,7 @@ Then **stop and go idle**. Do not poll or wait. 4. **When the person replies in 
 5. **Subagent responds**:
    - Optionally report tool activity with `irudd-scope chat tool ...`.
    - Apply card edits with `irudd-scope canvas edit` or `irudd-scope canvas set-prototype` (edits while paired automatically group under the active turn for **Undo turn**).
-   - Post the reply with `irudd-scope chat post TAB_ID CARD_ID "..." --session SESSION_ID` and close the turn with `irudd-scope chat finish TAB_ID CARD_ID --session SESSION_ID`.
+   - Post the reply with `irudd-scope chat post TAB_ID CARD_ID "..." --session SESSION_ID` and close the turn with `irudd-scope chat finish TAB_ID CARD_ID --session SESSION_ID --turn-id TURN_ID`.
+   - `TURN_ID` is the `turnId` from the message. Scope refuses to finish a turn that already ended.
    - Relay agreed specs or decisions back to the main T3 Code thread using `t3_thread_send`.
 6. **When done**, unpair cleanly with `irudd-scope chat unpair TAB_ID CARD_ID`.

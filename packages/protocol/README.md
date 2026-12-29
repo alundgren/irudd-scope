@@ -762,6 +762,8 @@ forward `POST /v1/chat` while connected without storing chat state.
 - When the person sends a message, clicks Stop, or unpairs in Scope, desktop
   main pushes the event (`message`, `stop`, or `unpaired`) to the local T3 Code
   thread via `t3 thread send --json <threadId> -` or POSTs JSON to the webhook.
+- `finish` needs the message's `turnId` while that message waits for an answer.
+  Scope returns 409 when `turnId` is missing or names a turn that has ended.
 - `post`, `tool`, `finish`, `read-image`, `status`, and `unpair` let the paired
   agent publish messages, tool activity, turn-end cards (with Undo turn), read
   attached images, and detach cleanly.
