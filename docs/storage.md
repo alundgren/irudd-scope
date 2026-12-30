@@ -204,7 +204,7 @@ token. The library and preferences remain intact.
 
 ## Supported data imports
 
-Scope reads artifact schema version 28, desktop schema version 8, and hub schema
+Scope reads artifact schema version 29, desktop schema version 8, and hub schema
 version 4. It rejects
 newer schema versions. Back up the complete data directories before an upgrade
 when you need the option to return to an older desktop.
@@ -357,6 +357,15 @@ the data folder, so another profile's copy of the same card uses its own. A chat
 removes a folder only once its card can no longer come back, and never touches
 folders it did not record. It changes no existing rows. Older builds reject
 schema 20.
+
+Artifact schema 29 adds `canvas_board_chat` and `canvas_board_chat_images` (indexed
+by `tab_id`), both referencing `canvas_boards(tab_id) ON DELETE CASCADE`, to store
+paired T3 Code conversations and attached screenshots for whole canvas boards without
+local harness columns or synthetic card rows. Active pairings remain in main-process
+memory only; after a restart, a canvas board's saved chat returns once an agent pairs
+with it again. Deleting or emptying a trashed canvas tab cascades deletion through
+`live_tabs` and `canvas_boards`. Older builds reject schema 29; restore a complete
+pre-upgrade backup to downgrade.
 
 Artifact schema 28 adds `canvas_chat_images` (indexed by `(tab_id, card_id)`) to
 store pasted or attached PNG, JPEG, WebP, and GIF screenshots for card and app

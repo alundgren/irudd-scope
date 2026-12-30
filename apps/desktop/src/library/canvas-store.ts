@@ -42,6 +42,20 @@ import { findCardType } from "../plugins/registry.ts";
 import { releaseUnusedTabBlobs } from "./blob-references.ts";
 import { validateImageBytes } from "./image-validation.ts";
 
+export type BoardTurnUndoResult =
+  | {
+      readonly ok: true;
+      readonly entries: readonly {
+        readonly target: CanvasTarget;
+        readonly result: CanvasWritten;
+      }[];
+    }
+  | {
+      readonly ok: false;
+      readonly code: "empty" | "missing" | "invalid";
+      readonly message: string;
+    };
+
 export type CardCommittedEvent = {
   readonly tabId: string;
   readonly tabType: string;
@@ -734,6 +748,40 @@ export class CanvasStore {
     return row?.type ? { type: row.type, version: row.version, content: row.content } : null;
   }
 
+  /** Ensures a live (opened, non-trashed) canvas tab has its `canvas_boards` row. */
+  async ensureBoard(tabId: string): Promise<boolean> {
+    const { sql, run } = this.database;
+    return run(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const [row] = yield* sql<{
+            document: string | null;
+          }>`SELECT document FROM live_tabs WHERE id = ${tabId} AND opened = 1 AND trashed_at IS NULL`;
+          const tab = row?.document ? (JSON.parse(row.document) as TabMeta) : null;
+          if (tab?.type !== CANVAS_TAB_TYPE) return false;
+          yield* sql`INSERT INTO canvas_boards(tab_id, version, document) VALUES (${tabId}, 0, '{}') ON CONFLICT(tab_id) DO NOTHING`;
+          return true;
+        }),
+      ),
+    );
+  }
+
+  /** Checks that a card or app belongs to an active (opened, non-trashed) tab and is not deleted. */
+  async hasLiveCard(tabId: string, cardId: string): Promise<boolean> {
+    const { sql, run } = this.database;
+    const [row] = await run(
+      sql<{ card_id: string }>`SELECT c.card_id
+        FROM canvas_cards c
+        JOIN live_tabs t ON t.id = c.tab_id
+        WHERE c.tab_id = ${tabId}
+          AND c.card_id = ${cardId}
+          AND c.deleted_at IS NULL
+          AND t.opened = 1
+          AND t.trashed_at IS NULL`,
+    );
+    return Boolean(row);
+  }
+
   /** Reads one live card inside an existing SQLite transaction. */
   readCardInTx(
     sql: Sql,
@@ -973,6 +1021,166 @@ export class CanvasStore {
           kept: guarded.kept,
         };
       }),
+    );
+  }
+
+  /**
+   * Undoes every change one board-agent turn made across cards and the board in one transaction,
+   * undoing card scopes before the board scope so newly created cards undo cleanly before removal.
+   */
+  undoBoardTurn(
+    tabId: string,
+    turnId: string,
+    requestIdPrefix: string,
+  ): Promise<BoardTurnUndoResult> {
+    const { sql, mutate, onCardCommittedInTx } = this.database;
+    const transaction = sql.withTransaction(
+      Effect.gen(function* () {
+        const tab = yield* resolveCanvasTab(sql, tabId);
+        if (!tab || tab.type !== CANVAS_TAB_TYPE) {
+          return {
+            ok: false,
+            code: "missing",
+            message: "This canvas is gone.",
+          } satisfies BoardTurnUndoResult;
+        }
+        const scopeRows = yield* sql<{
+          scope: string;
+        }>`SELECT DISTINCT scope FROM canvas_history WHERE tab_id = ${tabId} AND actor = 'agent' AND kind = 'do' AND turn_id = ${turnId}`;
+        if (!scopeRows.length) {
+          return {
+            ok: false,
+            code: "empty",
+            message: "That turn has nothing left to undo.",
+          } satisfies BoardTurnUndoResult;
+        }
+        // Undo card scopes before the board scope so a card created and edited in one turn
+        // is still live when its card-level edits are rolled back.
+        const scopes = scopeRows
+          .map((row) => row.scope)
+          .toSorted((a, b) => {
+            if (a === "") return 1;
+            if (b === "") return -1;
+            return a.localeCompare(b);
+          });
+        const entries: { target: CanvasTarget; result: CanvasWritten }[] = [];
+        let sawKept = false;
+        const now = Date.now();
+        for (const scope of scopes) {
+          const target: CanvasTarget = scope === "" ? { board: true } : { card: scope };
+          const requestId = `${requestIdPrefix}-${scope || "board"}`;
+          const hash = stableHash({ target, undoTurn: turnId });
+          const saved = yield* receipt(sql, tabId, requestId, hash);
+          if (saved) {
+            if (saved.ok) entries.push({ target, result: saved });
+            continue;
+          }
+          const current = yield* readTarget(sql, tabId, target);
+          if (!current) {
+            if (scope === "") {
+              return {
+                ok: false,
+                code: "missing",
+                message: "This canvas is gone.",
+              } satisfies BoardTurnUndoResult;
+            }
+            // A card edited in this turn may have been deleted by the person since.
+            sawKept = true;
+            continue;
+          }
+          const rows = yield* sql<{
+            ops: string;
+            inverse: string;
+          }>`SELECT ops, inverse FROM canvas_history WHERE tab_id = ${tabId} AND scope = ${scope} AND actor = 'agent' AND kind = 'do' AND turn_id = ${turnId} ORDER BY seq`;
+          let content = current.content;
+          const ops: CanvasOp[] = [];
+          const kept = new Map<string, KeptField>();
+          for (const row of rows.toReversed()) {
+            const step = guardedInverse(
+              content,
+              JSON.parse(row.ops) as CanvasOp[],
+              JSON.parse(row.inverse) as CanvasOp[],
+            );
+            content = applyOps(content, step.ops).content;
+            ops.push(...step.ops);
+            for (const field of step.kept) kept.set(`${field.id}/${field.field ?? ""}`, field);
+          }
+          const keptList = [...kept.values()];
+          if (keptList.length > 0) sawKept = true;
+          if (!ops.length) continue;
+          const commit: Commit = {
+            tabId,
+            target,
+            requestId,
+            hash,
+            actor: "person",
+            kind: "do",
+            undoes: null,
+            turnId: null,
+            label: "Undo turn",
+            ops,
+          };
+          yield* claimNewIds(sql, tabId, scope, current.content, ops);
+          const applied = yield* attempt(() => {
+            const result = applyOps(current.content, ops);
+            validate(target, current.content, result.content, current.type);
+            return result;
+          });
+          const { version, serializedContent } = yield* saveTarget(
+            sql,
+            commit,
+            current,
+            applied.content,
+            now,
+          );
+          const written: CanvasWritten = {
+            ok: true,
+            version,
+            refs: {},
+            replayedOver: [],
+            kept: keptList,
+            label: commit.label,
+          };
+          yield* record(sql, commit, applied.inverse, written, now);
+          yield* trimHistory(sql, tabId, scope, now);
+          if (!("board" in target) && onCardCommittedInTx && current.type) {
+            yield* onCardCommittedInTx(sql, {
+              tabId,
+              tabType: tab.type ?? "",
+              cardId: target.card,
+              cardType: current.type,
+              version,
+              content: applied.content,
+              serializedContent,
+              now,
+            });
+          }
+          entries.push({ target, result: written });
+        }
+        if (!entries.length) {
+          return {
+            ok: false,
+            code: "empty",
+            message: sawKept
+              ? "Everything that turn changed was changed again since."
+              : "That turn has nothing left to undo.",
+          } satisfies BoardTurnUndoResult;
+        }
+        return { ok: true, entries } satisfies BoardTurnUndoResult;
+      }),
+    );
+    return mutate(
+      Effect.catchIf(
+        transaction,
+        (error): error is ChangeError => error instanceof ChangeError,
+        (error) =>
+          Effect.succeed({
+            ok: false,
+            code: "invalid",
+            message: error.message,
+          } satisfies BoardTurnUndoResult),
+      ),
+      () => [],
     );
   }
 

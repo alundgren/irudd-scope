@@ -66,30 +66,34 @@ irudd-scope canvas extra TAB_ID PROTO_CARD_ID inspect_prototype '{"steps":[{"cli
 Never use CLI polling/wait loops. When running in T3 Code on the same machine as Scope, pair directly with your T3 Code thread (`T3CODE_THREAD_ID` is auto-detected by `irudd-scope chat pair`):
 
 1. **Main agent in T3 Code** spawns a subagent with `delegate_task` (giving it the repo context, the main thread ID so it can relay decisions back via `t3_thread_send`, and the canvas/diagram/mockup brief).
-2. **Subagent** pairs with the Scope card or standalone app (`cardId` is `app` for standalone app tabs) in one command — no scheduled task or webhook needed:
+2. **Subagent** pairs with the whole canvas (`board`), a specific card (`CARD_ID`), or a standalone app (`app`) in one command — no scheduled task or webhook needed:
 
 ```bash
+# Pair with a whole canvas (shows on the board AND carries into any unpaired card on that canvas)
+irudd-scope chat pair TAB_ID board --label "Canvas subagent"
+
+# Or pair with one specific card or standalone app tab
 irudd-scope chat pair TAB_ID CARD_ID --label "Architecture subagent"
 ```
 
 - `chat pair` reads `T3CODE_THREAD_ID` automatically (or pass `--thread-id SUBAGENT_THREAD_ID`).
 - Only for **remote / T3 Connect** pairing (when T3 Code is on another machine), create a T3 Code webhook (`schedule_task` with `schedule: { type: "webhook" }`, `bindToCurrentThread: true`, `sendMode: "auto"`) and pass `--webhook-url "WEBHOOK_URL"`.
 
-3. **Subagent** posts an opening message (and finishes its initial turn if it already edited the card):
+3. **Subagent** posts an opening message (and finishes its initial turn if it already edited the canvas or card):
 
 ```bash
-irudd-scope chat post TAB_ID CARD_ID "Paired from T3 Code. Ask about this diagram or request changes."
-irudd-scope chat finish TAB_ID CARD_ID
+irudd-scope chat post TAB_ID board "Paired from T3 Code. Ask about this canvas or its cards."
+irudd-scope chat finish TAB_ID board
 ```
 
 Then **stop and go idle**. Do not poll or wait. 4. **When the person replies in Scope**, Scope Desktop actively pushes the message to your T3 Code thread via `~/.t3/bin/t3 thread send --json <threadId> -` (or POSTs JSON to `webhookUrl` if remote), waking your thread for a new turn with:
 
-- `sessionId`, `tabId`, `cardId`, `turnId`, the message text, and any attached `images` (`[{ id, mediaType, name? }]`). Fetch any attached image with `irudd-scope chat read-image TAB_ID CARD_ID IMAGE_ID --output FILE`.
+- `sessionId`, `tabId`, `cardId` (`"board"`, a card ID, or `"app"`), `turnId`, optional `openCard` (`{ cardId, type, title }`, when paired to `"board"` while the person has a card open), the message text, and any attached `images` (`[{ id, mediaType, name? }]`). Fetch any attached image with `irudd-scope chat read-image TAB_ID CARD_ID IMAGE_ID --output FILE`.
 
 5. **Subagent responds**:
    - Optionally report tool activity with `irudd-scope chat tool ...`.
-   - Apply card edits with `irudd-scope canvas edit` or `irudd-scope canvas set-prototype` (edits while paired automatically group under the active turn for **Undo turn**).
-   - Post the reply with `irudd-scope chat post TAB_ID CARD_ID "..." --session SESSION_ID` and close the turn with `irudd-scope chat finish TAB_ID CARD_ID --session SESSION_ID --turn-id TURN_ID`.
+   - Apply canvas/card edits with `irudd-scope canvas add-card`, `arrange`, `edit`, or `set-prototype`, passing `--turn-id TURN_ID` so multi-card and board edits group under **Undo turn** for that turn.
+   - Post the reply to the paired target (always `board` for a canvas pairing, even when `openCard` is present) with `irudd-scope chat post TAB_ID board "..." --session SESSION_ID` and close the turn with `irudd-scope chat finish TAB_ID board --session SESSION_ID --turn-id TURN_ID`.
    - `TURN_ID` is the `turnId` from the message. Scope refuses to finish a turn that already ended.
    - Relay agreed specs or decisions back to the main T3 Code thread using `t3_thread_send`.
-6. **When done**, unpair cleanly with `irudd-scope chat unpair TAB_ID CARD_ID`.
+6. **When done**, unpair cleanly with `irudd-scope chat unpair TAB_ID board` (or `CARD_ID`).

@@ -6,6 +6,7 @@ import type { CanvasesCommand, CanvasesReply } from "@irudd-scope/protocol/canva
 import { Uuid } from "../../workspace/contract.ts";
 import type { MainPluginContext } from "../main-api.ts";
 import {
+  BOARD_CARD_ID,
   CANVAS_TAB_TYPE,
   CanvasBlobPutMeta,
   CanvasBlobReadRequest,
@@ -40,6 +41,10 @@ export function registerCanvasIpc(
     images: CardImages;
     cardTools?: CardToolService;
     ensureExternalTurn?: (target: ChatTarget, preferredTurnId?: string) => string | undefined;
+    resolveExternalTurn?: (
+      target: ChatTarget,
+      preferredTurnId?: string,
+    ) => { target: ChatTarget; turnId: string } | undefined;
     recordExternalChanges?: (
       target: ChatTarget,
       changes: readonly string[],
@@ -211,6 +216,8 @@ export function registerCanvasIpc(
         h,
         z: keyBetween(topZ, undefined),
       };
+      const boardChatTarget: ChatTarget = { tabId: command.tabId, cardId: BOARD_CARD_ID };
+      const resolvedTurn = options.resolveExternalTurn?.(boardChatTarget, command.turnId);
       const written = announce(
         command.tabId,
         BOARD_TARGET,
@@ -225,9 +232,23 @@ export function registerCanvasIpc(
             ops: [{ op: "put", id: "$card", value }],
           },
           "agent",
+          resolvedTurn
+            ? {
+                turnId: resolvedTurn.turnId,
+                request: { action: "add-card", type: command.type, title, x, y, w, h },
+                warnings: [],
+              }
+            : null,
         ),
       );
       if (!written.ok) throw new ScopeError(409, written.message);
+      if (resolvedTurn) {
+        options.recordExternalChanges?.(
+          resolvedTurn.target,
+          [`Added ${title}`],
+          resolvedTurn.turnId,
+        );
+      }
       const cardId = written.refs.$card;
       if (!cardId) throw new ScopeError(500, "Scope could not create the card.");
       if (command.open) {
@@ -275,6 +296,8 @@ export function registerCanvasIpc(
         )
         .map(([id, at]) => ({ op: "set", id, fields: at }));
       if (ops.length) {
+        const boardChatTarget: ChatTarget = { tabId: command.tabId, cardId: BOARD_CARD_ID };
+        const resolvedTurn = options.resolveExternalTurn?.(boardChatTarget, command.turnId);
         const written = announce(
           command.tabId,
           BOARD_TARGET,
@@ -289,9 +312,23 @@ export function registerCanvasIpc(
               ops,
             },
             "agent",
+            resolvedTurn
+              ? {
+                  turnId: resolvedTurn.turnId,
+                  request: { action: "arrange" },
+                  warnings: [],
+                }
+              : null,
           ),
         );
         if (!written.ok) throw new ScopeError(409, written.message);
+        if (resolvedTurn) {
+          options.recordExternalChanges?.(
+            resolvedTurn.target,
+            [`Arranged ${ordered.length} cards`],
+            resolvedTurn.turnId,
+          );
+        }
       }
       return { type: "arranged", tabId: command.tabId, count: ordered.length };
     }
@@ -312,7 +349,9 @@ export function registerCanvasIpc(
     }
 
     if (command.action === "card-edit") {
+      const resolved = options.resolveExternalTurn?.(cardTarget, command.turnId);
       const turnId =
+        resolved?.turnId ??
         options.ensureExternalTurn?.(cardTarget, command.turnId) ??
         command.turnId ??
         `ext-${randomUUID().slice(0, 8)}`;
@@ -327,7 +366,7 @@ export function registerCanvasIpc(
         undefined,
       );
       if (changes.length) {
-        options.recordExternalChanges?.(cardTarget, changes, turnId);
+        options.recordExternalChanges?.(resolved?.target ?? cardTarget, changes, turnId);
       }
       return {
         type: "card-tool",

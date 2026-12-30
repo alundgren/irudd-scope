@@ -741,27 +741,32 @@ hubs forward `POST /v1/canvases` while connected without storing canvas state.
 
 - `list`, `create`, `add-card`, `open-card`, and `arrange` manage canvas tabs
   and their cards (`boxes`, `notebook`, `prototype`). Creating a canvas adds a
-  permanent tab unread without stealing selection.
+  permanent tab unread without stealing selection. `add-card` and `arrange`
+  accept an optional `turnId` so board-paired edits group under Undo turn.
 - `card-read`, `card-edit`, and `card-extra` invoke a card's registered agent
   tools (`read_diagram`, `edit_diagram`, `read_prototype`, `edit_prototype`,
   `inspect_prototype`, `read_ui_sdk_docs`, notebook tools) and return optional
-  rendered PNG pictures. Edits applied while a card is paired attach to its
-  active chat turn for Undo turn.
+  rendered PNG pictures. Edits applied while a card or its canvas board is
+  paired attach to the matching active chat turn for Undo turn.
 
 `@irudd-scope/protocol/chat` defines `ChatCommand` and `ChatReply`.
 Authenticated `POST /v1/chat` accepts up to 256 KiB JSON requests and returns up
 to 32 MiB replies (`ScopeClient.chat`, `irudd-scope chat ...`). Paired hubs
 forward `POST /v1/chat` while connected without storing chat state.
 
-- `pair` attaches an external T3 Code agent to `(tabId, cardId)` using either a
-  local T3 Code `threadId` (delivered via T3 Code's installed `t3 thread send`
-  CLI) or a validated `https:` or loopback `http:` `webhookUrl` (with optional
-  HMAC-SHA256 secret, header, prefix, and encoding). Pairing targets and webhook
-  secrets stay in desktop main-process memory only and never enter SQLite or
-  the renderer.
+- `pair` attaches an external T3 Code agent to `(tabId, cardId)` — where
+  `cardId` is a card ID, `"app"` for a standalone app tab, or `"board"` for a
+  whole canvas — using either a local T3 Code `threadId` (delivered via T3
+  Code's installed `t3 thread send` CLI) or a validated `https:` or loopback
+  `http:` `webhookUrl` (with optional HMAC-SHA256 secret, header, prefix, and
+  encoding). Pairing targets and webhook secrets stay in desktop main-process
+  memory only and never enter SQLite or the renderer. Board chat is paired-only
+  and follows the person into unpaired cards on that canvas.
 - When the person sends a message, clicks Stop, or unpairs in Scope, desktop
   main pushes the event (`message`, `stop`, or `unpaired`) to the local T3 Code
   thread via `t3 thread send --json <threadId> -` or POSTs JSON to the webhook.
+  Messages sent to a `"board"` pairing include an optional `openCard` hint
+  (`{ cardId, type, title }`) when a live card is open on that canvas.
 - `finish` needs the message's `turnId` while that message waits for an answer.
   Scope returns 409 when `turnId` is missing or names a turn that has ended.
 - `post`, `tool`, `finish`, `read-image`, `status`, and `unpair` let the paired

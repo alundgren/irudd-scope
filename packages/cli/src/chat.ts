@@ -2,21 +2,22 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Schema } from "effect";
 import { decode } from "@irudd-scope/protocol";
-import { CanvasCardId, CanvasTabId } from "@irudd-scope/protocol/canvases";
-import { ChatCommand, MAX_CHAT_REQUEST_BYTES } from "@irudd-scope/protocol/chat";
+import { CanvasTabId } from "@irudd-scope/protocol/canvases";
+import { ChatCardId, ChatCommand, MAX_CHAT_REQUEST_BYTES } from "@irudd-scope/protocol/chat";
 import type { ScopeClient } from "@irudd-scope/protocol/client";
 
 export const ChatGuide = {
-  pair: "Pair a T3 Code agent/subagent with a Scope card or app chat. On the same machine as T3 Code, omit `--webhook-url` to deliver directly via T3 Code's local CLI (`--thread-id` defaults to `T3CODE_THREAD_ID`): `irudd-scope chat pair TAB_ID CARD_ID --label LABEL [--thread-id ID] [--no-open]`. For remote / T3 Connect pairing, pass `--webhook-url URL [--webhook-secret SECRET] [--signature-header H] [--signature-prefix P] [--signature-encoding hex|base64]`.",
-  status: "List active paired chat sessions: `irudd-scope chat status [TAB_ID] [CARD_ID]`.",
-  post: "Post an agent reply or notice into a paired Scope chat: `irudd-scope chat post TAB_ID CARD_ID TEXT [--session ID] [--kind agent|notice]`.",
-  tool: "Report a tool activity line in a paired Scope chat: `irudd-scope chat tool TAB_ID CARD_ID --tool-id ID --name NAME --state running|done|failed [--detail TEXT] [--error TEXT] [--session ID]`.",
+  pair: "Pair a T3 Code agent/subagent with a Scope card, app (`app`), or whole canvas (`board`) chat. On the same machine as T3 Code, omit `--webhook-url` to deliver directly via T3 Code's local CLI (`--thread-id` defaults to `T3CODE_THREAD_ID`): `irudd-scope chat pair TAB_ID CARD_ID|board|app --label LABEL [--thread-id ID] [--no-open]`. For remote / T3 Connect pairing, pass `--webhook-url URL [--webhook-secret SECRET] [--signature-header H] [--signature-prefix P] [--signature-encoding hex|base64]`.",
+  status:
+    "List active paired chat sessions: `irudd-scope chat status [TAB_ID] [CARD_ID|board|app]`.",
+  post: "Post an agent reply or notice into a paired Scope chat: `irudd-scope chat post TAB_ID CARD_ID|board|app TEXT [--session ID] [--kind agent|notice]`.",
+  tool: "Report a tool activity line in a paired Scope chat: `irudd-scope chat tool TAB_ID CARD_ID|board|app --tool-id ID --name NAME --state running|done|failed [--detail TEXT] [--error TEXT] [--session ID]`.",
   finish:
-    "Finish the current paired turn (enabling Undo turn for card edits): `irudd-scope chat finish TAB_ID CARD_ID [--turn-id ID] [--state done|stopped|failed] [--error TEXT] [--session ID]`. `--turn-id` is the `turnId` from the person's message and is required while that message waits for an answer.",
+    "Finish the current paired turn (enabling Undo turn for canvas/card edits): `irudd-scope chat finish TAB_ID CARD_ID|board|app [--turn-id ID] [--state done|stopped|failed] [--error TEXT] [--session ID]`. `--turn-id` is the `turnId` from the person's message and is required while that message waits for an answer.",
   readImage:
-    "Save a user-attached image from a paired chat message: `irudd-scope chat read-image TAB_ID CARD_ID IMAGE_ID --output FILE`.",
+    "Save a user-attached image from a paired chat message: `irudd-scope chat read-image TAB_ID CARD_ID|board|app IMAGE_ID --output FILE`.",
   unpair:
-    "Unpair from a Scope card or app chat: `irudd-scope chat unpair TAB_ID CARD_ID [--session ID] [--reason TEXT]`.",
+    "Unpair from a Scope card, app, or canvas chat: `irudd-scope chat unpair TAB_ID CARD_ID|board|app [--session ID] [--reason TEXT]`.",
   apply: "Send a validated `ChatCommand` JSON request file: `irudd-scope chat apply REQUEST.json`.",
   schema: Schema.toJsonSchemaDocument(ChatCommand, { onExcessProperty: "error" }).schema,
 };
@@ -63,7 +64,7 @@ export async function chatCommand(
     return client.chat({
       action: "status",
       ...(arg1 ? { tabId: decode(CanvasTabId, arg1) } : {}),
-      ...(arg2 ? { cardId: decode(CanvasCardId, arg2) } : {}),
+      ...(arg2 ? { cardId: decode(ChatCardId, arg2) } : {}),
     });
   }
 
@@ -89,7 +90,7 @@ export async function chatCommand(
     return client.chat({
       action: "pair",
       tabId: decode(CanvasTabId, arg1),
-      cardId: decode(CanvasCardId, arg2),
+      cardId: decode(ChatCardId, arg2),
       label: values.label,
       ...(webhookUrl ? { webhookUrl } : {}),
       ...(values["webhook-secret"] ? { webhookSecret: values["webhook-secret"] } : {}),
@@ -114,7 +115,7 @@ export async function chatCommand(
     return client.chat({
       action: "post",
       tabId: decode(CanvasTabId, arg1),
-      cardId: decode(CanvasCardId, arg2),
+      cardId: decode(ChatCardId, arg2),
       text: arg3,
       ...(values.session ? { sessionId: values.session } : {}),
       ...(kind ? { kind } : {}),
@@ -137,7 +138,7 @@ export async function chatCommand(
     return client.chat({
       action: "tool",
       tabId: decode(CanvasTabId, arg1),
-      cardId: decode(CanvasCardId, arg2),
+      cardId: decode(ChatCardId, arg2),
       toolId: values["tool-id"],
       name: values.name,
       state,
@@ -160,7 +161,7 @@ export async function chatCommand(
     return client.chat({
       action: "finish",
       tabId: decode(CanvasTabId, arg1),
-      cardId: decode(CanvasCardId, arg2),
+      cardId: decode(ChatCardId, arg2),
       ...(values["turn-id"] ? { turnId: values["turn-id"] } : {}),
       ...(state ? { state } : {}),
       ...(values.error !== undefined ? { error: values.error } : {}),
@@ -175,7 +176,7 @@ export async function chatCommand(
     const reply = await client.chat({
       action: "read-image",
       tabId: decode(CanvasTabId, arg1),
-      cardId: decode(CanvasCardId, arg2),
+      cardId: decode(ChatCardId, arg2),
       imageId: decode(CanvasTabId, arg3),
     });
     if (reply.type === "image" && values.output) {
@@ -199,7 +200,7 @@ export async function chatCommand(
     return client.chat({
       action: "unpair",
       tabId: decode(CanvasTabId, arg1),
-      cardId: decode(CanvasCardId, arg2),
+      cardId: decode(ChatCardId, arg2),
       ...(values.session ? { sessionId: values.session } : {}),
       ...(values.reason ? { reason: values.reason } : {}),
     });

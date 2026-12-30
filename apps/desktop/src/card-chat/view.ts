@@ -5,11 +5,12 @@ import { Schema } from "effect";
 import { ScopeError, decode } from "@irudd-scope/protocol";
 import type { ChatCommand, ChatReply } from "@irudd-scope/protocol/chat";
 import type { CardTools } from "../canvas-records/card-types.ts";
-import type {
-  CanvasActor,
-  CanvasChanged,
-  CanvasTarget,
-  CanvasWriteResult,
+import {
+  BOARD_CARD_ID,
+  type CanvasActor,
+  type CanvasChanged,
+  type CanvasTarget,
+  type CanvasWriteResult,
 } from "../canvas-records/contract.ts";
 import { leaveFullscreenOnShortcut } from "../fullscreen-shortcut.ts";
 import { findProgram, resolveHarnessPath } from "./program-path.ts";
@@ -22,9 +23,11 @@ import {
   ChatPrefill,
   ChatProgramsRequest,
   ChatUndoTurn,
+  ChatUnpair,
   defaultChatPanel,
   type ChatBounds,
   type ChatTarget,
+  type OpenCardContext,
 } from "./contract.ts";
 import { decodeChatSend } from "./images.ts";
 import type { CardImages } from "./card-image.ts";
@@ -90,6 +93,7 @@ export type CardChatOptions = {
   onTurnChange?: (event: CardChatTurnEvent) => void;
   beforeEdit?: (target: ChatTarget) => string | null;
   extraTools?: ExtraChatToolsProvider;
+  openCard?: (tabId: string) => Promise<OpenCardContext | null>;
 };
 
 /**
@@ -104,6 +108,7 @@ export function registerCardChat(
   let view: WebContentsView | undefined;
   let chatReady = false;
   let target: ChatTarget | null = null;
+  let pendingTarget: ChatTarget | null = null;
   const pendingDrafts = new Map<string, string>();
   const draftKey = (item: ChatTarget) => `${item.tabId}/${item.cardId}`;
   const saved = artifacts.chats;
@@ -158,6 +163,7 @@ export function registerCardChat(
     options.extraTools,
     {
       isLocalEnabled: () => store.settings().cardChatEnabled,
+      openCard: options.openCard,
       onPairedChange: (targets) => {
         if (!window.isDestroyed()) window.webContents.send("scope:paired-chats-changed", targets);
       },
@@ -243,28 +249,44 @@ export function registerCardChat(
 
   // Loading a chat takes a moment; a layout sent meanwhile wins over the one that waited.
   let layouts = 0;
+  const targetAllowed = (candidate: ChatTarget) =>
+    candidate.cardId === BOARD_CARD_ID
+      ? chats.isPaired(candidate)
+      : store.settings().cardChatEnabled || chats.isPaired(candidate);
   handle("scope:chat-layout", async (input) => {
     const layout = decode(ChatLayout, input);
-    const latest = ++layouts;
     if (layout.closed) chats.leave(layout.target);
-    const allowed = store.settings().cardChatEnabled || chats.isPaired(layout.target);
-    if (!allowed || window.isDestroyed()) {
-      target = null;
-      place(null);
+    if (!layout.bounds) {
+      const matchesCurrent = sameTarget(layout.target, target);
+      const matchesPending = sameTarget(layout.target, pendingTarget);
+      if (!matchesCurrent && !matchesPending) return;
+      ++layouts;
+      pendingTarget = null;
+      if (matchesCurrent) {
+        // Showing the card again loads it again, which lets a blocked chat check the login anew.
+        target = null;
+        place(null);
+      }
       return;
     }
-    if (layout.bounds) {
-      const moved = !sameTarget(layout.target, target);
-      if (!sameTarget(layout.target, target)) await chats.load(layout.target);
-      if (latest !== layouts) return;
-      target = layout.target;
-      place(layout.bounds);
-      if (moved) publish();
-    } else if (sameTarget(layout.target, target)) {
-      // Showing the card again loads it again, which lets a blocked chat check the login anew.
-      target = null;
-      place(null);
+    if (!targetAllowed(layout.target) || window.isDestroyed()) {
+      if (sameTarget(layout.target, target) || sameTarget(layout.target, pendingTarget)) {
+        ++layouts;
+        pendingTarget = null;
+        target = null;
+        place(null);
+      }
+      return;
     }
+    const latest = ++layouts;
+    pendingTarget = layout.target;
+    const moved = !sameTarget(layout.target, target);
+    if (moved) await chats.load(layout.target);
+    if (latest !== layouts) return;
+    pendingTarget = null;
+    target = layout.target;
+    place(layout.bounds);
+    if (moved) publish();
   });
   // Settings lists each installed program's models. Listing starts the program but sends no message.
   handle("scope:card-chat-programs", (input) => {
@@ -296,9 +318,14 @@ export function registerCardChat(
   }
   function fromChatView(event: IpcMainInvokeEvent) {
     trusted(event);
-    if (!target) throw new Error("Open a card to chat about it.");
-    if (!store.settings().cardChatEnabled && !chats.isPaired(target))
-      throw new Error("Card chat is off in Settings.");
+    if (!target) throw new Error("Open a card or paired canvas to chat.");
+    if (!targetAllowed(target)) {
+      throw new Error(
+        target.cardId === BOARD_CARD_ID
+          ? "No T3 Code agent is paired with this canvas."
+          : "Card chat is off in Settings.",
+      );
+    }
     return target;
   }
   function chatHandle(
@@ -340,8 +367,14 @@ export function registerCardChat(
   chatHandle("undo-turn", (current, input) =>
     chats.undoTurn(current, decode(ChatUndoTurn, input).turnId),
   );
-  chatHandle("unpair", async (current) => {
-    await chats.unpair(current, { notifyWebhook: true });
+  chatHandle("unpair", async (current, input) => {
+    const parsed = decode(ChatUnpair, input);
+    // Ignore stale sessionId clicks so double-clicking Unpair on a card cannot unpair the board chat underneath.
+    if (parsed?.sessionId && chats.pairedSessionId(current) !== parsed.sessionId) return;
+    await chats.unpair(current, {
+      ...(parsed?.sessionId ? { sessionId: parsed.sessionId } : {}),
+      notifyWebhook: true,
+    });
   });
 
   async function chatCommand(command: ChatCommand): Promise<ChatReply> {
@@ -356,8 +389,13 @@ export function registerCardChat(
     }
     const targetRef: ChatTarget = { tabId: command.tabId, cardId: command.cardId };
     if (command.action === "pair") {
-      const card = await artifacts.canvases.card(command.tabId, command.cardId);
-      if (!card) throw new ScopeError(404, "Target card or app not found.");
+      if (command.cardId === BOARD_CARD_ID) {
+        const ensured = await artifacts.canvases.ensureBoard(command.tabId);
+        if (!ensured) throw new ScopeError(404, "Canvas tab not found.");
+      } else {
+        const live = await artifacts.canvases.hasLiveCard(command.tabId, command.cardId);
+        if (!live) throw new ScopeError(404, "Target card or app not found.");
+      }
       const session = await chats.pair({
         target: targetRef,
         label: command.label,
@@ -440,6 +478,8 @@ export function registerCardChat(
     chatCommand,
     ensureExternalTurn: (cardTarget: ChatTarget, preferredTurnId?: string) =>
       chats.ensureExternalTurn(cardTarget, preferredTurnId),
+    resolveExternalTurn: (cardTarget: ChatTarget, preferredTurnId?: string) =>
+      chats.resolveExternalTurn(cardTarget, preferredTurnId),
     recordExternalChanges: (cardTarget: ChatTarget, changes: readonly string[], turnId: string) =>
       chats.recordExternalChanges(cardTarget, changes, turnId),
     sweepLater,

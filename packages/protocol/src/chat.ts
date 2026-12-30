@@ -1,6 +1,11 @@
 import { Schema } from "effect";
 import { CanvasCardId, CanvasTabId } from "./canvases.ts";
 
+export const BOARD_CHAT_ID = "board" as const;
+/** Any paired chat target: a canvas card ID, an app tab's `"app"` card, or a canvas `"board"`. */
+export const ChatCardId = Schema.Union([CanvasCardId, Schema.Literal(BOARD_CHAT_ID)]);
+export type ChatCardId = typeof ChatCardId.Type;
+
 export const MAX_CHAT_REQUEST_BYTES = 256 * 1024;
 export const MAX_CHAT_REPLY_BYTES = 32 * 1024 * 1024;
 export const MAX_CHAT_LABEL_CHARS = 120;
@@ -75,7 +80,7 @@ export type PairedChatTransport = typeof PairedChatTransport.Type;
 export const PairedChatSummary = Schema.Struct({
   sessionId: SessionId,
   tabId: CanvasTabId,
-  cardId: CanvasCardId,
+  cardId: ChatCardId,
   label: ChatLabel,
   transport: Schema.optionalKey(PairedChatTransport),
   threadId: Schema.optionalKey(ThreadId),
@@ -88,7 +93,7 @@ export const ChatCommand = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("pair"),
     tabId: CanvasTabId,
-    cardId: CanvasCardId,
+    cardId: ChatCardId,
     label: ChatLabel,
     webhookUrl: Schema.optionalKey(WebhookUrl),
     webhookSecret: Schema.optionalKey(WebhookSecret),
@@ -101,12 +106,12 @@ export const ChatCommand = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("status"),
     tabId: Schema.optionalKey(CanvasTabId),
-    cardId: Schema.optionalKey(CanvasCardId),
+    cardId: Schema.optionalKey(ChatCardId),
   }),
   Schema.Struct({
     action: Schema.Literal("post"),
     tabId: CanvasTabId,
-    cardId: CanvasCardId,
+    cardId: ChatCardId,
     sessionId: Schema.optionalKey(SessionId),
     text: ChatText,
     kind: Schema.optionalKey(Schema.Literals(["agent", "notice"])),
@@ -114,7 +119,7 @@ export const ChatCommand = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("tool"),
     tabId: CanvasTabId,
-    cardId: CanvasCardId,
+    cardId: ChatCardId,
     sessionId: Schema.optionalKey(SessionId),
     toolId: ToolId,
     name: ToolName,
@@ -125,7 +130,7 @@ export const ChatCommand = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("finish"),
     tabId: CanvasTabId,
-    cardId: CanvasCardId,
+    cardId: ChatCardId,
     sessionId: Schema.optionalKey(SessionId),
     turnId: Schema.optionalKey(TurnId),
     state: Schema.optionalKey(Schema.Literals(["done", "stopped", "failed"])),
@@ -134,13 +139,13 @@ export const ChatCommand = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("read-image"),
     tabId: CanvasTabId,
-    cardId: CanvasCardId,
+    cardId: ChatCardId,
     imageId: ImageId,
   }),
   Schema.Struct({
     action: Schema.Literal("unpair"),
     tabId: CanvasTabId,
-    cardId: CanvasCardId,
+    cardId: ChatCardId,
     sessionId: Schema.optionalKey(SessionId),
     reason: Schema.optionalKey(ToolDetail),
   }),
@@ -159,13 +164,13 @@ export const ChatReply = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("posted"),
     tabId: CanvasTabId,
-    cardId: CanvasCardId,
+    cardId: ChatCardId,
     turnId: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("finished"),
     tabId: CanvasTabId,
-    cardId: CanvasCardId,
+    cardId: ChatCardId,
     turnId: Schema.String,
     state: Schema.Literals(["done", "stopped", "failed"]),
   }),
@@ -178,7 +183,7 @@ export const ChatReply = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("unpaired"),
     tabId: CanvasTabId,
-    cardId: CanvasCardId,
+    cardId: ChatCardId,
     unpaired: Schema.Boolean,
   }),
 ]);

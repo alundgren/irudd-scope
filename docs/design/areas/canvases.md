@@ -8,7 +8,7 @@
 
 **Primary:** Making ([journeys.md](../journeys.md#areas-and-what-they-leave-out)).
 
-**Jobs:** Arrange cards on a board. Draw a boxes diagram. Talk to an agent about one card.
+**Jobs:** Arrange cards on a board. Draw a boxes diagram. Talk to an agent about a canvas or one card.
 
 ## Decisions
 
@@ -84,23 +84,36 @@
 ### Card chat
 
 - **Off until its lever in Settings is on, or until an external T3 Code agent pairs with the
-  card or app.** Then each card editor shows a top-right brass latch
-  in a cast-iron pocket (flush against the right edge when chat is closed, or against the left face
-  of the chat divider when open) that clicks or horizontally drags to open and hide the resizable
-  column on its right: 360 px by default, 260 to 720, arrow keys to adjust and Home to reset. Width
-  and visibility persist across cards and restarts. The board omits the top-right latch.
+  canvas board, card, or app.** A card editor shows the top-right brass latch in a cast-iron
+  pocket (flush against the right edge when chat is closed, or against the left face of the chat
+  divider when open) whenever local Card chat is on or an agent is paired; the board shows the
+  latch only when a T3 Code agent is paired with the canvas board. Clicking or horizontally
+  dragging the latch opens and hides the resizable column on its right: 360 px by default, 260
+  to 720, arrow keys to adjust and Home to reset. Width and visibility persist across canvases,
+  cards, and restarts.
+- **A board-paired agent follows into unpaired cards.** When a T3 Code agent is paired with a
+  canvas board, opening any card without its own pairing keeps the board's chat open beside it
+  (taking precedence over local Card chat, and stopping hidden local turns on that canvas when
+  the board pairs) and shares the open card's identity with each message. A card with its own
+  paired agent shows its own chat instead.
 - **Hiding the column never stops a running turn.** Closing the card's editor stops a local
   harness turn, ending with "Stopped", while keeping a paired T3 Code session attached until
-  unpaired or its tab is removed; switching tabs never stops a turn. A turn cut off by quitting
-  ends with "Interrupted when Scope quit" and does not continue by itself.
+  unpaired or its tab is removed; switching tabs never stops a turn. Paired sessions stay in
+  memory only; after a restart the board chat hides until an agent pairs again, when its saved
+  conversation returns. A turn cut off by quitting ends with "Interrupted when Scope quit" and
+  does not continue by itself.
 - **The conversation shows** the person's messages on the right, replies as Markdown without
   raw HTML, one line per tool call, a card per approval request with Allow and Deny, and a card
-  at the end of each turn. A turn that changed the card offers Undo turn.
+  at the end of each turn. A turn that changed a card or canvas offers Undo turn (rolling back
+  all card and board edits from that turn together while keeping later edits the person made).
 - **Card tools never ask for approval,** since they only read docs or touch the open card.
   What the agent changes lights up in the editor for a few seconds.
 - **The header has no menus.** One muted line names what runs, such as
-  "Codex · GPT-6.1 Terra · high · fast" or "T3 Code · Auth subagent", and the plan once known.
-  When paired with a T3 Code agent, one quiet Unpair icon button sits beside Hide chat.
+  "Codex · GPT-6.1 Terra · high · fast", "T3 Code · Auth subagent", or
+  "T3 Code · Canvas · Auth subagent", and the plan once known.
+  When paired with a T3 Code agent, one quiet Unpair icon button sits beside Hide chat
+  (labelled "Unpair from this canvas" for a board pairing and guarded against accidental
+  double-clicks across a target switch).
 - **Enter sends, Shift+Enter starts a new line, Stop replaces Send during a turn.** When chat
   can't start, the reason shows above the message box.
 

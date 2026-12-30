@@ -7,8 +7,11 @@ import { WorkspaceNavigationContext } from "../../workspace/navigation-context.t
 import { PROTOTYPE_CARD_TYPE } from "../../prototype/contract.ts";
 import { Button } from "../../renderer/components/ui/button.tsx";
 import { operationError } from "../../renderer/operation-error.ts";
+import { SettingsContext } from "../../renderer/settings-context.tsx";
+import { resolveCanvasChatTarget, usePairedTargets } from "../../card-chat/panel-state.ts";
 import { Board, defaultCamera } from "./board.tsx";
 import { CardEditor, useIdPool } from "./card-editor.tsx";
+import { CanvasChatHost } from "./chat-host.tsx";
 import { findCardView } from "./cards/views.ts";
 import type {
   CanvasCamera,
@@ -83,12 +86,28 @@ export function CanvasView({
 }) {
   const [notice, setNotice] = useState("");
   const [promoting, setPromoting] = useState(false);
+  const [dockVisible, setDockVisible] = useState(true);
   const nav = useContext(WorkspaceNavigationContext);
+  const localChatEnabled = Boolean(useContext(SettingsContext)?.settings?.cardChatEnabled);
+  const pairedTargets = usePairedTargets();
   const canvas = useCanvas(context.tabId, setNotice);
   const { data, update, flush } = useViewState(tab, context);
   const newId = useIdPool(context.tabId);
   const open = data.open;
   const openCard = open && canvas.snapshot?.cards[open] && canvas.snapshot.board.cards[open];
+  const openCardId = openCard && open ? open : undefined;
+  const chatTarget = resolveCanvasChatTarget({
+    tabId: context.tabId,
+    openCardId,
+    pairedTargets,
+    localEnabled: localChatEnabled,
+    editable: !viewing,
+    active,
+  });
+
+  useEffect(() => {
+    if (!openCardId) setDockVisible(true);
+  }, [openCardId]);
 
   const close = useCallback(() => update(({ open: _open, ...rest }) => rest, true), [update]);
   const editorEscape = useRef<(() => boolean) | undefined>(undefined);
@@ -207,53 +226,57 @@ export function CanvasView({
           </Button>
         </div>
       )}
-      {openCard && open ? (
-        <CardEditor
-          tabId={context.tabId}
-          cardId={open}
-          card={openCard}
-          row={canvas.snapshot.cards[open]}
-          highlighted={canvas.highlights[open]}
-          history={canvas.snapshot.history[open]}
-          editable={!viewing}
-          active={active}
-          camera={data.cameras?.[open] ?? EDITOR_CAMERA}
-          onCamera={(camera) =>
-            update((data) => ({ ...data, cameras: { ...data.cameras, [open]: camera } }))
-          }
-          onBack={close}
-          write={canvas.write}
-          step={(direction) => step({ card: open }, direction)}
-          newId={newId}
-          onFlush={onFlush}
-          onEscape={onEditorEscape}
-          notebookState={data.notebooks?.[open]}
-          onNotebookState={(next) =>
-            update((current) => ({
-              ...current,
-              notebooks: { ...current.notebooks, [open]: next },
-            }))
-          }
-          promoting={promoting}
-          onPromote={openCard.type === PROTOTYPE_CARD_TYPE ? () => void promote(open) : undefined}
-        />
-      ) : (
-        <Board
-          tabId={context.tabId}
-          name={tab.title}
-          onRename={context.rename}
-          snapshot={canvas.snapshot}
-          camera={data.camera ?? defaultCamera}
-          editable={!viewing}
-          active={active}
-          onCamera={(camera) => update((data) => ({ ...data, camera }), false, false)}
-          onOpen={(id) => update((data) => ({ ...data, open: id }), true)}
-          promoting={promoting}
-          onPromote={(id) => void promote(id)}
-          write={canvas.write}
-          step={(direction) => step({ board: true }, direction)}
-        />
-      )}
+      <CanvasChatHost target={chatTarget} headerOffset={Boolean(openCardId && !dockVisible)}>
+        {openCard && open ? (
+          <CardEditor
+            tabId={context.tabId}
+            cardId={open}
+            card={openCard}
+            row={canvas.snapshot.cards[open]}
+            highlighted={canvas.highlights[open]}
+            history={canvas.snapshot.history[open]}
+            editable={!viewing}
+            active={active}
+            camera={data.cameras?.[open] ?? EDITOR_CAMERA}
+            onCamera={(camera) =>
+              update((data) => ({ ...data, cameras: { ...data.cameras, [open]: camera } }))
+            }
+            onBack={close}
+            write={canvas.write}
+            step={(direction) => step({ card: open }, direction)}
+            newId={newId}
+            onFlush={onFlush}
+            onEscape={onEditorEscape}
+            notebookState={data.notebooks?.[open]}
+            onNotebookState={(next) =>
+              update((current) => ({
+                ...current,
+                notebooks: { ...current.notebooks, [open]: next },
+              }))
+            }
+            promoting={promoting}
+            onPromote={openCard.type === PROTOTYPE_CARD_TYPE ? () => void promote(open) : undefined}
+            hosted
+            onDockVisible={setDockVisible}
+          />
+        ) : (
+          <Board
+            tabId={context.tabId}
+            name={tab.title}
+            onRename={context.rename}
+            snapshot={canvas.snapshot}
+            camera={data.camera ?? defaultCamera}
+            editable={!viewing}
+            active={active}
+            onCamera={(camera) => update((data) => ({ ...data, camera }), false, false)}
+            onOpen={(id) => update((data) => ({ ...data, open: id }), true)}
+            promoting={promoting}
+            onPromote={(id) => void promote(id)}
+            write={canvas.write}
+            step={(direction) => step({ board: true }, direction)}
+          />
+        )}
+      </CanvasChatHost>
     </div>
   );
 }

@@ -59,6 +59,7 @@ export const CanvasesCommand = Schema.Union([
     w: Schema.optionalKey(Dimension),
     h: Schema.optionalKey(Dimension),
     open: Schema.optionalKey(Schema.Boolean),
+    turnId: Schema.optionalKey(TurnId),
   }),
   Schema.Struct({
     action: Schema.Literal("open-card"),
@@ -68,6 +69,7 @@ export const CanvasesCommand = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("arrange"),
     tabId: CanvasTabId,
+    turnId: Schema.optionalKey(TurnId),
   }),
   Schema.Struct({
     action: Schema.Literal("card-read"),

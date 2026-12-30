@@ -2,7 +2,9 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { ChatPanel } from "../../apps/desktop/src/card-chat/panel.tsx";
+import { resolveCanvasChatTarget } from "../../apps/desktop/src/card-chat/panel-state.ts";
 import type { ChatState, ScopeChatBridge } from "../../apps/desktop/src/card-chat/contract.ts";
+import { BOARD_CARD_ID } from "../../apps/desktop/src/canvas-records/contract.ts";
 import {
   boxesCard,
   type BoxRecord,
@@ -330,6 +332,113 @@ describe("webhook URL and local T3 thread validation", () => {
     expect(formatted).toContain("[Scope chat message]");
     expect(formatted).toContain("Move the webhook box right");
     expect(formatted).toContain(`--session t3-abc --turn-id turn-1`);
+
+    const boardFormatted = formatT3ThreadMessage({
+      event: "message",
+      sessionId: "t3-board",
+      tabId: TAB_ID,
+      cardId: BOARD_CARD_ID,
+      turnId: "turn-2",
+      openCard: { cardId: CARD_ID, type: "boxes", title: "Auth\nFlow" },
+      text: "Make the header blue",
+      images: [],
+      sentAt: "2026-12-29T13:01:00Z",
+    });
+    expect(boardFormatted).toContain(
+      `openCard: ${JSON.stringify({ cardId: CARD_ID, type: "boxes", title: "Auth\nFlow" })}`,
+    );
+    expect(boardFormatted).toContain(`--turn-id turn-2`);
+    expect(boardFormatted).toContain(`irudd-scope chat post ${TAB_ID} board`);
+
+    const boardUnpaired = formatT3ThreadMessage({
+      event: "unpaired",
+      sessionId: "t3-board",
+      tabId: TAB_ID,
+      cardId: BOARD_CARD_ID,
+      sentAt: "2026-12-29T13:02:00Z",
+    });
+    expect(boardUnpaired).toContain("unpaired this canvas");
+  });
+});
+
+describe("resolveCanvasChatTarget", () => {
+  test("resolves board-only pairing, Option B fallback into unpaired cards, and card override precedence", () => {
+    const boardPair = { tabId: TAB_ID, cardId: BOARD_CARD_ID };
+    const cardPair = { tabId: TAB_ID, cardId: CARD_ID };
+
+    // Board view: never shows local chat, only shows board pairing.
+    expect(
+      resolveCanvasChatTarget({
+        tabId: TAB_ID,
+        openCardId: undefined,
+        pairedTargets: [],
+        localEnabled: true,
+        editable: true,
+        active: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveCanvasChatTarget({
+        tabId: TAB_ID,
+        openCardId: undefined,
+        pairedTargets: [boardPair],
+        localEnabled: false,
+        editable: true,
+        active: true,
+      }),
+    ).toEqual(boardPair);
+
+    // Card open: card pairing > board pairing > local chat > none.
+    expect(
+      resolveCanvasChatTarget({
+        tabId: TAB_ID,
+        openCardId: CARD_ID,
+        pairedTargets: [boardPair, cardPair],
+        localEnabled: true,
+        editable: true,
+        active: true,
+      }),
+    ).toEqual(cardPair);
+    expect(
+      resolveCanvasChatTarget({
+        tabId: TAB_ID,
+        openCardId: CARD_ID,
+        pairedTargets: [boardPair],
+        localEnabled: true,
+        editable: true,
+        active: true,
+      }),
+    ).toEqual(boardPair);
+    expect(
+      resolveCanvasChatTarget({
+        tabId: TAB_ID,
+        openCardId: CARD_ID,
+        pairedTargets: [],
+        localEnabled: true,
+        editable: true,
+        active: true,
+      }),
+    ).toEqual(cardPair);
+    expect(
+      resolveCanvasChatTarget({
+        tabId: TAB_ID,
+        openCardId: CARD_ID,
+        pairedTargets: [],
+        localEnabled: false,
+        editable: true,
+        active: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveCanvasChatTarget({
+        tabId: TAB_ID,
+        openCardId: CARD_ID,
+        pairedTargets: [boardPair],
+        localEnabled: true,
+        editable: false,
+        active: true,
+      }),
+    ).toBeNull();
   });
 });
 
@@ -408,7 +517,7 @@ describe("ChatPanel paired T3 Code UI", () => {
     expect(sendMock).toHaveBeenCalledWith({ text: "Add a session store box" });
 
     await user.click(unpairBtn);
-    expect(unpairMock).toHaveBeenCalledTimes(1);
+    expect(unpairMock).toHaveBeenCalledWith({ sessionId: "t3-abc" });
 
     await act(async () => {
       onStateListener?.({
@@ -425,5 +534,74 @@ describe("ChatPanel paired T3 Code UI", () => {
       true,
     );
     expect(screen.getByText("Pair a T3 Code agent or turn on Card chat in Settings.")).toBeTruthy();
+  });
+
+  test("renders whole-canvas board header, copy, and guards Unpair briefly across a session switch", async () => {
+    const user = userEvent.setup();
+    const unpairMock = vi.fn().mockResolvedValue(undefined);
+    let onStateListener: ((state: ChatState) => void) | undefined;
+
+    const cardState: ChatState = {
+      target: { tabId: TAB_ID, cardId: CARD_ID },
+      harness: null,
+      localEnabled: false,
+      paired: { sessionId: "t3-card", label: "Card specialist" },
+      runs: "T3 Code · Card specialist",
+      running: false,
+      items: [],
+    };
+    const boardState: ChatState = {
+      target: { tabId: TAB_ID, cardId: BOARD_CARD_ID },
+      harness: null,
+      localEnabled: false,
+      paired: { sessionId: "t3-board", label: "Canvas coordinator" },
+      runs: "T3 Code · Canvas · Coordinator",
+      running: false,
+      items: [],
+    };
+    const bridge: ScopeChatBridge = {
+      state: vi.fn().mockResolvedValue(cardState),
+      send: vi.fn().mockResolvedValue(undefined),
+      image: vi.fn().mockResolvedValue(null),
+      approve: vi.fn().mockResolvedValue(undefined),
+      stop: vi.fn().mockResolvedValue(undefined),
+      undoTurn: vi.fn().mockResolvedValue(undefined),
+      unpair: unpairMock,
+      hide: vi.fn().mockResolvedValue(undefined),
+      onState: vi.fn((listener: (next: ChatState) => void) => {
+        onStateListener = listener;
+        return () => {
+          onStateListener = undefined;
+        };
+      }),
+      onDraft: vi.fn(() => () => {}),
+    };
+    Object.assign(window, { scopeChat: bridge });
+
+    render(<ChatPanel />);
+    await act(settle);
+
+    await user.click(screen.getByRole("button", { name: "Unpair T3 Code agent" }));
+    expect(unpairMock).toHaveBeenCalledWith({ sessionId: "t3-card" });
+
+    // Card unpairs and immediately reveals the canvas-wide board agent underneath.
+    await act(async () => {
+      onStateListener?.(boardState);
+    });
+
+    expect(screen.getByText("T3 Code · Canvas · Coordinator")).toBeTruthy();
+    expect(screen.getByText("Ask about this canvas or its cards.")).toBeTruthy();
+    const boardUnpairBtn = screen.getByRole("button", {
+      name: "Unpair from this canvas",
+    }) as HTMLButtonElement;
+    // Button stays enabled without flashing a disabled outline, but ignores immediate double-clicks.
+    expect(boardUnpairBtn.disabled).toBe(false);
+    await user.click(boardUnpairBtn);
+    expect(unpairMock).toHaveBeenCalledTimes(1);
+    await new Promise<void>((resolve) => setTimeout(resolve, 400));
+    await act(settle);
+    await user.click(boardUnpairBtn);
+    expect(unpairMock).toHaveBeenCalledTimes(2);
+    expect(unpairMock).toHaveBeenLastCalledWith({ sessionId: "t3-board" });
   });
 });

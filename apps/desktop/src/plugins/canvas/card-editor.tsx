@@ -1,12 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { Button } from "../../renderer/components/ui/button.tsx";
-import {
-  createResizableController,
-  Resizable,
-  ResizableHandle,
-  ResizablePanel,
-} from "../../renderer/components/ui/resizable.tsx";
 import { SettingsContext } from "../../renderer/settings-context.tsx";
 import type {
   BoardCard,
@@ -16,21 +10,10 @@ import type {
   CanvasOp,
 } from "../../canvas-records/contract.ts";
 import type { CanvasWrite } from "../../canvas-records/use-records.ts";
-import {
-  CHAT_PANEL_DEFAULT_WIDTH,
-  CHAT_PANEL_MAX_WIDTH,
-  CHAT_PANEL_MIN_WIDTH,
-} from "../../card-chat/contract.ts";
-import { useChatPaired, useChatPanel } from "../../card-chat/panel-state.ts";
-import {
-  clampChatWidth,
-  isPlainHomeKey,
-  measureChatWidth,
-  MIN_EDITOR_WIDTH,
-} from "../../card-chat/resizable.ts";
-import { ChatSlot } from "../../card-chat/slot.tsx";
+import { resolveCanvasChatTarget, usePairedTargets } from "../../card-chat/panel-state.ts";
 import { HistoryButtons } from "./board-toolbar.tsx";
-import { CanvasDock, ChatLatch } from "./canvas-dock.tsx";
+import { CanvasDock } from "./canvas-dock.tsx";
+import { CanvasChatHost } from "./chat-host.tsx";
 import { findCardType } from "./cards/registry.ts";
 import { findCardView } from "./cards/views.ts";
 import type { NotebookViewState } from "./contract.ts";
@@ -62,8 +45,9 @@ export function useIdPool(tabId: string) {
 }
 
 /**
- * A card's editor filling the tab, with a top-right brass latch for Card Chat and a
- * bottom-right telescoping toolbar holding Board, card tools, and view controls.
+ * A card's editor filling the tab, with a bottom-right telescoping toolbar holding Board,
+ * card tools, and view controls. When rendered inside `CanvasView`, `CanvasChatHost` sits
+ * above the board/card switch; when rendered standalone, this wraps itself in `CanvasChatHost`.
  */
 export function CardEditor({
   tabId,
@@ -86,6 +70,8 @@ export function CardEditor({
   onNotebookState,
   promoting = false,
   onPromote,
+  hosted = false,
+  onDockVisible,
 }: {
   tabId: string;
   cardId: string;
@@ -107,18 +93,22 @@ export function CardEditor({
   onNotebookState?: (next: NotebookViewState) => void;
   promoting?: boolean;
   onPromote?: () => void;
+  hosted?: boolean;
+  onDockVisible?: (visible: boolean) => void;
 }) {
-  const paired = useChatPaired(tabId, cardId);
+  const pairedTargets = usePairedTargets();
+  const localEnabled = Boolean(useContext(SettingsContext)?.settings?.cardChatEnabled);
+  const standaloneTarget = hosted
+    ? null
+    : resolveCanvasChatTarget({
+        tabId,
+        openCardId: cardId,
+        pairedTargets,
+        localEnabled,
+        editable,
+        active,
+      });
   // An older Scope keeps a newer card's content byte for byte and never edits it.
-  const chatEnabled = Boolean(
-    (useContext(SettingsContext)?.settings?.cardChatEnabled || paired) && editable && active,
-  );
-  const { panel: chatPanel, save: saveChatPanel } = useChatPanel();
-  const [resizable] = useState(createResizableController);
-  const editorRef = useRef<HTMLDivElement>(null);
-  const chatOpen = chatEnabled && !chatPanel.hidden;
-  const chatStateRef = useRef({ open: chatOpen, panel: chatPanel });
-  chatStateRef.current = { open: chatOpen, panel: chatPanel };
   const known = row.typeVersion <= (findCardType(row.type)?.version ?? 0);
   const view = known ? findCardView(row.type) : undefined;
   const target = { card: cardId };
@@ -136,145 +126,97 @@ export function CardEditor({
   const [viewTools, setViewTools] = useState<HTMLDivElement | null>(null);
   const [dockVisible, setDockVisible] = useState(true);
 
+  const handleDockVisible = useCallback(
+    (visible: boolean) => {
+      setDockVisible(visible);
+      onDockVisible?.(visible);
+    },
+    [onDockVisible],
+  );
+
   useEffect(() => {
     setDockVisible(true);
-  }, [cardId]);
+    onDockVisible?.(true);
+  }, [cardId, onDockVisible]);
 
-  useEffect(() => {
-    if (!chatOpen) return;
-    resizable.resize("chat", `${chatPanel.width}px`);
-  }, [chatOpen, chatPanel.width, resizable]);
-
-  return (
-    <Resizable
-      ref={editorRef}
-      controller={resizable}
-      orientation="horizontal"
-      step={2}
-      largeStep={6}
-      className="canvas-card-editor"
-      render={(props, state) => (
-        <div {...props} data-resizing={chatOpen && state.dragging ? "true" : undefined} />
+  const content = (
+    <>
+      {view ? (
+        <view.Editor
+          key={cardId}
+          tabId={tabId}
+          cardId={target.card}
+          cardTitle={card.title}
+          content={row.content}
+          history={history}
+          highlighted={highlighted}
+          editable={editable}
+          active={active}
+          camera={camera}
+          onCamera={onCamera}
+          onBack={onBack}
+          write={save}
+          step={step}
+          newId={newId}
+          onFlush={onFlush}
+          onEscape={onEscape}
+          tools={tools}
+          viewTools={viewTools}
+          onOpenToolbar={openToolbar}
+          onDockVisible={handleDockVisible}
+          notebookState={notebookState}
+          onNotebookState={onNotebookState}
+        />
+      ) : (
+        <p className="content-notice" role="status">
+          This card needs a newer Scope. Its content is kept as it is.
+        </p>
       )}
-      onLayoutCommit={(layout, details) => {
-        const current = chatStateRef.current;
-        if (!current.open || details.reason === "resize" || details.reason === "imperative") return;
-        const width = measureChatWidth(editorRef.current, layout, current.panel.width);
-        if (width !== null && width !== current.panel.width) {
-          saveChatPanel({ ...current.panel, width });
-        }
-      }}
-    >
-      <ResizablePanel
-        id="card"
-        minSize={`${MIN_EDITOR_WIDTH}px`}
-        className="canvas-card-area"
-        data-header-offset={!dockVisible ? "true" : undefined}
-      >
-        {view ? (
-          <view.Editor
-            key={cardId}
-            tabId={tabId}
-            cardId={target.card}
-            cardTitle={card.title}
-            content={row.content}
-            history={history}
-            highlighted={highlighted}
-            editable={editable}
-            active={active}
-            camera={camera}
-            onCamera={onCamera}
-            onBack={onBack}
-            write={save}
-            step={step}
-            newId={newId}
-            onFlush={onFlush}
-            onEscape={onEscape}
-            tools={tools}
-            viewTools={viewTools}
-            onOpenToolbar={openToolbar}
-            onDockVisible={setDockVisible}
-            notebookState={notebookState}
-            onNotebookState={onNotebookState}
-          />
-        ) : (
-          <p className="content-notice" role="status">
-            This card needs a newer Scope. Its content is kept as it is.
-          </p>
-        )}
-        {chatEnabled && (
-          <ChatLatch
-            open={chatOpen}
-            onOpenChange={(nextOpen) => saveChatPanel({ ...chatPanel, hidden: !nextOpen })}
-          />
-        )}
-        {dockVisible && (
-          <CanvasDock
-            label="Card"
-            stowed={toolbar.stowed}
-            ready={toolbarLoaded}
-            onStowedChange={(stowed) => saveToolbar({ stowed })}
+      {dockVisible && (
+        <CanvasDock
+          label="Card"
+          stowed={toolbar.stowed}
+          ready={toolbarLoaded}
+          onStowedChange={(stowed) => saveToolbar({ stowed })}
+        >
+          <Button
+            size="xs"
+            variant="ghost"
+            title={view?.keepsEscape ? "Back to board" : "Back to board · Escape"}
+            onClick={onBack}
           >
+            <ArrowLeft /> Board
+          </Button>
+          {editable && onPromote && (
             <Button
               size="xs"
               variant="ghost"
-              title={view?.keepsEscape ? "Back to board" : "Back to board · Escape"}
-              onClick={onBack}
+              title="Promote to standalone app tab"
+              disabled={promoting}
+              onClick={onPromote}
             >
-              <ArrowLeft /> Board
+              <ArrowUpRight /> Promote to App
             </Button>
-            {editable && onPromote && (
-              <Button
-                size="xs"
-                variant="ghost"
-                title="Promote to standalone app tab"
-                disabled={promoting}
-                onClick={onPromote}
-              >
-                <ArrowUpRight /> Promote to App
-              </Button>
-            )}
-            {view?.directEdits !== false && (
-              <>
-                <h2 className="canvas-card-heading" title={card.title}>
-                  {card.title}
-                </h2>
-                {editable && <HistoryButtons history={history} onStep={step} />}
-              </>
-            )}
-            <div ref={setTools} className="canvas-card-type-tools" />
-            <div ref={setViewTools} className="canvas-card-type-tools" />
-          </CanvasDock>
-        )}
-      </ResizablePanel>
-      {chatOpen && (
-        <>
-          <ResizableHandle
-            className="canvas-chat-resizer"
-            aria-label="Resize chat panel"
-            onKeyDownCapture={(event) => {
-              if (!isPlainHomeKey(event)) return;
-              event.preventDefault();
-              event.stopPropagation();
-              const width = clampChatWidth(
-                CHAT_PANEL_DEFAULT_WIDTH,
-                editorRef.current?.getBoundingClientRect().width || 1200,
-              );
-              resizable.resize("chat", `${width}px`);
-              saveChatPanel({ ...chatPanel, width });
-            }}
-          />
-          <ResizablePanel
-            id="chat"
-            className="canvas-chat-panel"
-            defaultSize={`${chatPanel.width}px`}
-            minSize={`${CHAT_PANEL_MIN_WIDTH}px`}
-            maxSize={`${CHAT_PANEL_MAX_WIDTH}px`}
-          >
-            <ChatSlot tabId={tabId} cardId={cardId} width={chatPanel.width} />
-          </ResizablePanel>
-        </>
+          )}
+          {view?.directEdits !== false && (
+            <>
+              <h2 className="canvas-card-heading" title={card.title}>
+                {card.title}
+              </h2>
+              {editable && <HistoryButtons history={history} onStep={step} />}
+            </>
+          )}
+          <div ref={setTools} className="canvas-card-type-tools" />
+          <div ref={setViewTools} className="canvas-card-type-tools" />
+        </CanvasDock>
       )}
-    </Resizable>
+    </>
+  );
+
+  if (hosted) return content;
+  return (
+    <CanvasChatHost target={standaloneTarget} headerOffset={!dockVisible}>
+      {content}
+    </CanvasChatHost>
   );
 }
