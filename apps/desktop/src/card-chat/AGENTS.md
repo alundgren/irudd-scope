@@ -1,8 +1,13 @@
 # Card chat
 
-Card chat runs an agent conversation beside a canvas card or standalone app tab
-and is registered in `../plugins/registry.main.ts`.
+Card chat runs an agent conversation beside a canvas board, canvas card, or
+standalone app tab and is registered in `../plugins/registry.main.ts`.
 
+- Board chat (`cardId = "board"`) is paired-only (T3 Code agents): never start
+  a local Claude/Codex harness or create a working folder for `"board"`, and
+  enforce paired-only in main (`scope:chat-layout`, `fromChatView`, `state`,
+  `send`). Persisted board chats live in dedicated `canvas_board_chat` and
+  `canvas_board_chat_images` tables referencing `canvas_boards(tab_id)`.
 - Its panel is a separate web view with its own page and preload (`preload.ts`),
   because published pages can reach anything the workspace preload offers. Never
   add chat operations to `../preload.ts` or `../bridge.ts`; the workspace page

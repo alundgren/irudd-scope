@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+import { CANVAS_TAB_TYPE } from "../canvas-records/contract.ts";
 import { registerPlanIpc } from "./plan/main.ts";
 import { registerSketchpadIpc } from "./sketchpad/main.ts";
 import { registerPullRequestsIpc } from "./pull-requests/main.ts";
@@ -8,6 +10,7 @@ import { registerSessionsIpc } from "./sessions/main.ts";
 import { cardImages } from "../card-chat/card-image.ts";
 import { registerCardChat } from "../card-chat/view.ts";
 import { findCardTools } from "./canvas/cards/registry.ts";
+import { CanvasTabState } from "./canvas/contract.ts";
 import { registerCanvasIpc } from "./canvas/main.ts";
 import { createAppGitHubWorkspaceToolsProvider } from "../capabilities/github-workspace/agent-tools.ts";
 import { startGitHubWorkspaceSync } from "../capabilities/github-workspace/runtime.ts";
@@ -54,11 +57,28 @@ export function registerMainPlugins(context: MainPluginContext) {
       ...(await appVfsTools(toolContext)),
       ...(await appGitHubTools(toolContext)),
     ],
+    openCard: async (tabId) => {
+      const ws = await context.workspace();
+      const tab = ws.tabs.find((entry) => entry.id === tabId && entry.type === CANVAS_TAB_TYPE);
+      if (!tab) return null;
+      let openCardId: string | undefined;
+      try {
+        openCardId = Schema.decodeUnknownSync(CanvasTabState)(tab.state).data.open;
+      } catch {
+        return null;
+      }
+      if (!openCardId) return null;
+      const row = await context.artifacts.canvases.card(tabId, openCardId);
+      if (!row) return null;
+      const title = await context.artifacts.canvases.cardTitle(tabId, openCardId);
+      return { cardId: openCardId, type: row.type, title };
+    },
   });
   const canvas = registerCanvasIpc(context, {
     images,
     cardTools: cardChat.tools,
     ensureExternalTurn: cardChat.ensureExternalTurn,
+    resolveExternalTurn: cardChat.resolveExternalTurn,
     recordExternalChanges: cardChat.recordExternalChanges,
     onCommitted: cardChat.sweepLater,
   });

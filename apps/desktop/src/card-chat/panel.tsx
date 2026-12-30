@@ -18,7 +18,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { APP_CARD_ID } from "../canvas-records/contract.ts";
+import { APP_CARD_ID, BOARD_CARD_ID } from "../canvas-records/contract.ts";
 import { Button } from "../renderer/components/ui/button.tsx";
 import { Textarea } from "../renderer/components/ui/textarea.tsx";
 import { Working } from "../renderer/components/ui/working.tsx";
@@ -107,8 +107,33 @@ export function ChatPanel() {
   );
 }
 
+const UNPAIR_SWITCH_GUARD_MS = 350;
+
 /** Names what runs, chosen in Settings, and the plan once the program says. */
 function ChatHeader({ state, run }: { state: ChatState; run: Run }) {
+  const sessionId = state.paired?.sessionId;
+  const previousSessionRef = useRef<string | undefined>(sessionId);
+  const unpairedSessionRef = useRef<string | undefined>(undefined);
+  const guardUntilRef = useRef(0);
+
+  if (previousSessionRef.current !== sessionId) {
+    // Only guard when an unpair click just revealed another paired session in the same spot.
+    if (
+      previousSessionRef.current &&
+      sessionId &&
+      unpairedSessionRef.current === previousSessionRef.current
+    ) {
+      guardUntilRef.current = Date.now() + UNPAIR_SWITCH_GUARD_MS;
+    } else {
+      guardUntilRef.current = 0;
+    }
+    unpairedSessionRef.current = undefined;
+    previousSessionRef.current = sessionId;
+  }
+
+  const unpairLabel =
+    state.target?.cardId === BOARD_CARD_ID ? "Unpair from this canvas" : "Unpair T3 Code agent";
+
   return (
     <header className="chat-header">
       <h2>Chat</h2>
@@ -122,9 +147,14 @@ function ChatHeader({ state, run }: { state: ChatState; run: Run }) {
         <Button
           size="icon-xs"
           variant="ghost"
-          aria-label="Unpair T3 Code agent"
-          title="Unpair T3 Code agent"
-          onClick={() => run(window.scopeChat.unpair())}
+          aria-label={unpairLabel}
+          title={unpairLabel}
+          onClick={() => {
+            if (Date.now() < guardUntilRef.current) return;
+            const currentSessionId = state.paired!.sessionId;
+            unpairedSessionRef.current = currentSessionId;
+            run(window.scopeChat.unpair({ sessionId: currentSessionId }));
+          }}
         >
           <Unlink />
         </Button>
@@ -157,8 +187,10 @@ function ChatItems({ state, run }: { state: ChatState; run: Run }) {
   useLayoutEffect(() => {
     if (pinned.current && list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [state]);
-  const emptyPrompt =
-    state.target?.cardId === APP_CARD_ID
+  const isBoard = state.target?.cardId === BOARD_CARD_ID;
+  const emptyPrompt = isBoard
+    ? "Ask about this canvas or its cards."
+    : state.target?.cardId === APP_CARD_ID
       ? "Ask about this app, or ask for changes to it."
       : "Ask about this card, or ask for changes to it.";
   return (
@@ -176,9 +208,11 @@ function ChatItems({ state, run }: { state: ChatState; run: Run }) {
           <li className="chat-empty">
             {state.paired || state.harness
               ? emptyPrompt
-              : state.localEnabled === false
-                ? "Pair a T3 Code agent or turn on Card chat in Settings."
-                : `Scope can't find Claude Code or Codex on ${LOCAL_MACHINE}.`}
+              : isBoard
+                ? "Pair a T3 Code agent with this canvas."
+                : state.localEnabled === false
+                  ? "Pair a T3 Code agent or turn on Card chat in Settings."
+                  : `Scope can't find Claude Code or Codex on ${LOCAL_MACHINE}.`}
           </li>
         )}
         {state.items.map((item) => (

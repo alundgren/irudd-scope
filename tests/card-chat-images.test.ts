@@ -134,7 +134,7 @@ describe("card chat image SQLite v28 storage, migration, pruning, cascade, and p
       // Verify schema v28 table and index exist and foreign keys are intact.
       const verify = new DatabaseSync(dbPath, { readOnly: true });
       try {
-        expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(28);
+        expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(29);
         const table = verify
           .prepare(
             "SELECT name FROM sqlite_schema WHERE type='table' AND name='canvas_chat_images'",

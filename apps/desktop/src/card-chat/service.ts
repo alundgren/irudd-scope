@@ -9,7 +9,7 @@ import {
   validateWebhookUrl,
   type PairedChatSummary,
 } from "@irudd-scope/protocol/chat";
-import { APP_CARD_ID } from "../canvas-records/contract.ts";
+import { APP_CARD_ID, BOARD_CARD_ID } from "../canvas-records/contract.ts";
 import {
   MAX_ITEMS,
   resolveChoice,
@@ -24,6 +24,7 @@ import {
   type ChatSendInput,
   type ChatState,
   type ChatTarget,
+  type OpenCardContext,
 } from "./contract.ts";
 import { validateChatImages } from "./images.ts";
 import { EDIT_INPUT, type CardToolService } from "./card-tools.ts";
@@ -96,6 +97,9 @@ type Chat = {
  * includes the profile, so two Scope profiles with a copy of the same board never share one.
  */
 export function chatFolderKey(target: ChatTarget): string {
+  if (target.cardId === BOARD_CARD_ID) {
+    throw new Error("Board chat does not use a local working folder.");
+  }
   return target.cardId === APP_CARD_ID ? `${APP_CARD_ID}-${target.tabId}` : target.cardId;
 }
 
@@ -155,8 +159,16 @@ type PairedSession = {
   readonly pairedAt: string;
 };
 
-const formatPairedRuns = (label: string) =>
-  /^t3\s*code\b/i.test(label.trim()) ? label.trim() : `T3 Code · ${label.trim()}`;
+const formatPairedRuns = (label: string, target?: ChatTarget) => {
+  const trimmed = label.trim();
+  const withoutPrefix = trimmed.replace(/^t3\s*code(?:\s*·\s*)?/i, "").trim();
+  if (target?.cardId === BOARD_CARD_ID) {
+    if (!withoutPrefix || /^canvas$/i.test(withoutPrefix)) return "T3 Code · Canvas";
+    if (/^canvas\s*·\s*/i.test(withoutPrefix)) return `T3 Code · ${withoutPrefix}`;
+    return `T3 Code · Canvas · ${withoutPrefix}`;
+  }
+  return /^t3\s*code\b/i.test(trimmed) ? trimmed : `T3 Code · ${trimmed}`;
+};
 
 /** Optional dependencies for paired T3 Code sessions. */
 export type PairedChatOptions = {
@@ -165,6 +177,7 @@ export type PairedChatOptions = {
   readonly checkT3Cli?: () => Promise<unknown>;
   readonly onPairedChange?: (targets: ChatTarget[]) => void;
   readonly isLocalEnabled?: () => boolean;
+  readonly openCard?: (tabId: string) => Promise<OpenCardContext | null>;
 };
 
 /** Each open card's chat: what the panel shows and the harness session behind it. */
@@ -179,6 +192,7 @@ export class CardChats {
   private readonly checkT3Cli: () => Promise<unknown>;
   private readonly onPairedChange?: (targets: ChatTarget[]) => void;
   private readonly isLocalEnabled: () => boolean;
+  private readonly openCard?: (tabId: string) => Promise<OpenCardContext | null>;
 
   constructor(
     private readonly harnesses: ChatHarness[],
@@ -201,6 +215,7 @@ export class CardChats {
       (pairedOptions?.deliverT3Thread ? async () => "" : () => checkT3CliAvailable());
     this.onPairedChange = pairedOptions?.onPairedChange;
     this.isLocalEnabled = pairedOptions?.isLocalEnabled ?? (() => true);
+    this.openCard = pairedOptions?.openCard;
   }
 
   private deliverPaired(session: PairedSession, payload: PairedWebhookPayload): Promise<void> {
@@ -212,6 +227,10 @@ export class CardChats {
 
   isPaired(target: ChatTarget): boolean {
     return this.paired.has(keyOf(target));
+  }
+
+  pairedSessionId(target: ChatTarget): string | undefined {
+    return this.paired.get(keyOf(target))?.sessionId;
   }
 
   pairedTargets(): ChatTarget[] {
@@ -237,10 +256,11 @@ export class CardChats {
   }
 
   private requirePaired(target: ChatTarget, sessionId?: string): PairedSession {
+    const noun = target.cardId === BOARD_CARD_ID ? "canvas" : "card";
     const session = this.paired.get(keyOf(target));
-    if (!session) throw new ScopeError(404, "No T3 Code agent is paired with this card.");
+    if (!session) throw new ScopeError(404, `No T3 Code agent is paired with this ${noun}.`);
     if (sessionId && session.sessionId !== sessionId) {
-      throw new ScopeError(409, "Another T3 Code session is now paired with this card.");
+      throw new ScopeError(409, `Another T3 Code session is now paired with this ${noun}.`);
     }
     return session;
   }
@@ -301,6 +321,19 @@ export class CardChats {
       this.finish(chat, { type: "turn-end", state: "stopped" });
     }
     delete chat.blocked;
+    if (input.target.cardId === BOARD_CARD_ID) {
+      // Stop local card sessions on this canvas whose chat panel is now superseded by the board agent.
+      for (const entry of this.chats.values()) {
+        if (
+          entry.target.tabId === input.target.tabId &&
+          entry.target.cardId !== BOARD_CARD_ID &&
+          !this.isPaired(entry.target) &&
+          entry.session
+        ) {
+          this.leave(entry.target);
+        }
+      }
+    }
     const session: PairedSession = {
       sessionId: `t3-${randomUUID().slice(0, 12)}`,
       target: input.target,
@@ -382,13 +415,47 @@ export class CardChats {
     this.saveSoon(chat);
   }
 
+  /**
+   * Resolves which paired chat turn owns an external edit. Matches an explicit `turnId` against
+   * active turns first so a board-paired agent editing a card with its own pairing never hijacks
+   * or opens a stray turn on that card.
+   */
+  resolveExternalTurn(
+    target: ChatTarget,
+    preferredTurnId?: string,
+  ): { target: ChatTarget; turnId: string } | undefined {
+    const boardTarget: ChatTarget = { tabId: target.tabId, cardId: BOARD_CARD_ID };
+    const ownPaired = this.isPaired(target);
+    const boardPaired = target.cardId !== BOARD_CARD_ID && this.isPaired(boardTarget);
+    if (preferredTurnId) {
+      if (ownPaired && this.chats.get(keyOf(target))?.turn === preferredTurnId) {
+        return { target, turnId: preferredTurnId };
+      }
+      if (boardPaired && this.chats.get(keyOf(boardTarget))?.turn === preferredTurnId) {
+        return { target: boardTarget, turnId: preferredTurnId };
+      }
+    }
+    if (ownPaired) {
+      const chat = this.chat(target);
+      if (!preferredTurnId || !chat.turn || chat.turn === preferredTurnId) {
+        chat.turn ??= preferredTurnId ?? this.nextId("turn");
+        return { target, turnId: chat.turn };
+      }
+    }
+    if (boardPaired) {
+      const boardChat = this.chat(boardTarget);
+      if (!preferredTurnId || !boardChat.turn || boardChat.turn === preferredTurnId) {
+        boardChat.turn ??= preferredTurnId ?? this.nextId("turn");
+        return { target: boardTarget, turnId: boardChat.turn };
+      }
+    }
+    return undefined;
+  }
+
   /** Ensures a turn ID exists for an external card edit so Undo turn can group it. */
   ensureExternalTurn(target: ChatTarget, preferredTurnId?: string): string | undefined {
     // Only pairing loads the saved chat here. Touching another card's chat would save over it.
-    if (!this.isPaired(target)) return undefined;
-    const chat = this.chat(target);
-    chat.turn ??= preferredTurnId ?? this.nextId("turn");
-    return chat.turn;
+    return this.resolveExternalTurn(target, preferredTurnId)?.turnId;
   }
 
   /** Records card edits applied through the HTTP API onto the active paired turn. */
@@ -437,7 +504,8 @@ export class CardChats {
     const session = this.paired.get(key);
     if (!session) return false;
     if (options.sessionId && session.sessionId !== options.sessionId) {
-      throw new ScopeError(409, "Another T3 Code session is now paired with this card.");
+      const noun = target.cardId === BOARD_CARD_ID ? "canvas" : "card";
+      throw new ScopeError(409, `Another T3 Code session is now paired with this ${noun}.`);
     }
     this.paired.delete(key);
     const chat = this.chats.get(key);
@@ -620,8 +688,17 @@ export class CardChats {
           label: paired.label,
           ...(paired.threadId ? { threadId: paired.threadId } : {}),
         },
-        runs: formatPairedRuns(paired.label),
+        runs: formatPairedRuns(paired.label, paired.target),
         running: chat?.running ?? false,
+        items: chat?.items ?? [],
+      };
+    }
+    if (target?.cardId === BOARD_CARD_ID) {
+      return {
+        target,
+        harness: null,
+        localEnabled: false,
+        running: false,
         items: chat?.items ?? [],
       };
     }
@@ -701,6 +778,9 @@ export class CardChats {
     if (paired) {
       await this.sendPaired(target, chat, paired, text, uploads);
       return;
+    }
+    if (target.cardId === BOARD_CARD_ID) {
+      throw new Error("Pair a T3 Code agent with this canvas to chat on the board.");
     }
     if (!this.isLocalEnabled()) {
       throw new Error("Pair a T3 Code agent or turn on Card chat in Settings.");
@@ -853,6 +933,10 @@ export class CardChats {
     this.changed(target);
     this.save(chat);
     try {
+      const openCard =
+        target.cardId === BOARD_CARD_ID && this.openCard
+          ? await this.openCard(target.tabId).catch(() => null)
+          : null;
       await this.deliverPaired(paired, {
         event: "message",
         sessionId: paired.sessionId,
@@ -861,6 +945,7 @@ export class CardChats {
         turnId,
         text,
         images: imageRefs,
+        ...(openCard ? { openCard } : {}),
         sentAt: new Date().toISOString(),
       });
     } catch (error) {

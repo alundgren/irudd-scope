@@ -1,8 +1,17 @@
 import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, test } from "vite-plus/test";
-import { CardChats, type PairedChatOptions } from "../apps/desktop/src/card-chat/service.ts";
-import { deliverChatWebhook } from "../apps/desktop/src/card-chat/webhook.ts";
+import { BOARD_CARD_ID } from "../apps/desktop/src/canvas-records/contract.ts";
+import {
+  CardChats,
+  chatFolderKey,
+  type PairedChatOptions,
+} from "../apps/desktop/src/card-chat/service.ts";
+import type { ChatHarness } from "../apps/desktop/src/card-chat/harness.ts";
+import {
+  deliverChatWebhook,
+  type PairedWebhookPayload,
+} from "../apps/desktop/src/card-chat/webhook.ts";
 import type { SavedChat } from "../apps/desktop/src/library/card-chat-store.ts";
 
 const target = { tabId: "11111111-1111-4111-8111-111111111111", cardId: "card1234" };
@@ -126,6 +135,155 @@ describe("paired chat turns", () => {
     expect(turns()).toMatchObject([{ id: sent[0], state: "stopped" }]);
     await chats.send(target, { text: "Second" });
     expect(sent).toHaveLength(2);
+    chats.close();
+  });
+
+  test("enforces paired-only on board targets and rejects local working folders", async () => {
+    const boardTarget = { tabId: target.tabId, cardId: BOARD_CARD_ID };
+    const { chats } = openChats({ isLocalEnabled: () => true });
+
+    expect(() => chatFolderKey(boardTarget)).toThrow(/working folder/i);
+    expect(chats.state(boardTarget)).toMatchObject({
+      target: boardTarget,
+      harness: null,
+      localEnabled: false,
+      running: false,
+    });
+    await expect(chats.send(boardTarget, { text: "Hello board" })).rejects.toThrow(
+      /Pair a T3 Code agent with this canvas/i,
+    );
+    chats.close();
+  });
+
+  test("board pairing includes Whole canvas header, attaches openCard context, and stops hidden local card turns", async () => {
+    const boardTarget = { tabId: target.tabId, cardId: BOARD_CARD_ID };
+    const otherTabCard = {
+      tabId: "22222222-2222-4222-8222-222222222222",
+      cardId: "other123",
+    };
+    const closedTargets: string[] = [];
+    const payloads: PairedWebhookPayload[] = [];
+    const fakeHarness: ChatHarness = {
+      id: "claude",
+      label: "Claude Code",
+      available: async () => true,
+      models: async () => [],
+      start: async (options) => ({
+        send: async () => {},
+        approve: () => {},
+        stop: () => {},
+        close: () => {
+          closedTargets.push(`${options.target.tabId}/${options.target.cardId}`);
+        },
+      }),
+    };
+    const chats = new CardChats(
+      [fakeHarness],
+      () => {},
+      {
+        read: async () => null,
+        save: async () => {},
+        saveImages: async () => [],
+        readImage: async () => null,
+        folderMade: async () => {},
+        goneFolders: async () => [],
+        forgetFolder: async () => {},
+      },
+      "paired-board-chat",
+      () => ({ harness: "claude" }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        isLocalEnabled: () => true,
+        openCard: async (tabId) =>
+          tabId === target.tabId
+            ? { cardId: target.cardId, type: "boxes", title: "Auth Flow" }
+            : null,
+        deliverWebhook: async (_config, payload) => {
+          payloads.push(payload);
+        },
+      },
+    );
+
+    await chats.load(target);
+    await chats.send(target, { text: "Local turn on same canvas" });
+    await chats.load(otherTabCard);
+    await chats.send(otherTabCard, { text: "Local turn on other canvas" });
+    expect(chats.state(target).running).toBe(true);
+    expect(chats.state(otherTabCard).running).toBe(true);
+
+    await chats.pair({
+      target: boardTarget,
+      label: "Canvas agent",
+      webhookUrl: "https://hooks.example.test/t3",
+    });
+
+    // Local turn on the paired canvas was stopped; the other canvas keeps running.
+    expect(chats.state(target).running).toBe(false);
+    expect(chats.state(otherTabCard).running).toBe(true);
+    expect(closedTargets).toEqual([`${target.tabId}/${target.cardId}`]);
+    expect(chats.state(boardTarget).runs).toBe("T3 Code · Canvas · Canvas agent");
+
+    await chats.send(boardTarget, { text: "Make this blue" });
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0]).toMatchObject({
+      event: "message",
+      tabId: target.tabId,
+      cardId: BOARD_CARD_ID,
+      text: "Make this blue",
+      openCard: { cardId: target.cardId, type: "boxes", title: "Auth Flow" },
+    });
+    chats.close();
+  });
+
+  test("resolves external turns by explicit turnId first so board edits do not hijack card pairings", async () => {
+    const boardTarget = { tabId: target.tabId, cardId: BOARD_CARD_ID };
+    const unpairedCard = { tabId: target.tabId, cardId: "unpair01" };
+    const sent: Record<string, string[]> = { [target.cardId]: [], [BOARD_CARD_ID]: [] };
+    const { chats } = openChats({
+      deliverWebhook: async (_config, payload) => {
+        if (payload.event === "message") {
+          (sent[payload.cardId] ??= []).push(payload.turnId);
+        }
+      },
+    });
+
+    await chats.pair(agent);
+    await chats.pair({
+      target: boardTarget,
+      label: "Canvas agent",
+      webhookUrl: "https://hooks.example.test/t3",
+    });
+
+    // Board has an active turn while the card is idle: explicit board turnId must attribute to board,
+    // not create a stray turn on the paired card.
+    await chats.send(boardTarget, { text: "Edit the paired card too" });
+    const boardTurnId = sent[BOARD_CARD_ID]![0]!;
+    expect(chats.resolveExternalTurn(target, boardTurnId)).toEqual({
+      target: boardTarget,
+      turnId: boardTurnId,
+    });
+    expect(chats.state(target).running).toBe(false);
+
+    // Card starts its own turn: each explicit turnId matches its own owner.
+    await chats.send(target, { text: "Card turn" });
+    const cardTurnId = sent[target.cardId]![0]!;
+    expect(chats.resolveExternalTurn(target, cardTurnId)).toEqual({
+      target,
+      turnId: cardTurnId,
+    });
+    expect(chats.resolveExternalTurn(target, boardTurnId)).toEqual({
+      target: boardTarget,
+      turnId: boardTurnId,
+    });
+
+    // Unpaired card on the same canvas falls back to the board pairing.
+    expect(chats.resolveExternalTurn(unpairedCard)).toEqual({
+      target: boardTarget,
+      turnId: boardTurnId,
+    });
     chats.close();
   });
 });

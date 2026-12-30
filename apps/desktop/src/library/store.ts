@@ -8,6 +8,7 @@ import {
 } from "./canvas-store.ts";
 import { releaseUnusedTabBlobs, unusedBlobBytes } from "./blob-references.ts";
 import {
+  BOARD_CHAT_SCHEMA_VERSION,
   CHAT_IMAGES_SCHEMA_VERSION,
   CHAT_SCHEMA_VERSION,
   CardChatStore,
@@ -199,6 +200,7 @@ export class ArtifactStore {
       await store.appVfs.migrateToVolumes();
       await store.canvases.initializeBlobs();
       await store.chats.initializeImages();
+      await store.chats.initializeBoardChat();
       store.maintenance = new DatabaseMaintenance(filename, "scope.db", () => store.reclaim());
       return store;
     } catch (error) {
@@ -293,6 +295,7 @@ export class ArtifactStore {
         CANVAS_TAB_FK_SCHEMA_VERSION,
         CANVAS_BLOBS_SCHEMA_VERSION,
         CHAT_IMAGES_SCHEMA_VERSION,
+        BOARD_CHAT_SCHEMA_VERSION,
       )
     )
       throw new Error("The artifact database requires a newer Scope version.");

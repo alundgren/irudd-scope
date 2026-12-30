@@ -540,4 +540,267 @@ process.stdout.write(JSON.stringify({ delivery: "sent", runId: "run-1" }) + "\\n
       await rm(fakeT3Home, { recursive: true, force: true });
     }
   }, 120_000);
+
+  test("pairs a T3 Code agent with a canvas board, follows into unpaired cards with openCard context, supports multi-scope Undo turn, survives restart, and respects Trashcan", async () => {
+    const webhook = await startMockWebhookServer();
+    const fixture = await desktopFixture();
+    let application = await fixture.launch();
+    let page = await application.firstWindow();
+    const cli = async (args: string[]) => (await fixture.cli(...args)).stdout;
+
+    try {
+      await page.getByRole("main").waitFor();
+
+      // 1. Create a canvas and open it on the board. No chat latch should show before pairing.
+      const created = JSON.parse(
+        await cli(["canvas", "create", "--title", "POE Build Planner"]),
+      ) as { tabId: string };
+      const tabId = created.tabId;
+      await page.getByRole("tab", { name: "POE Build Planner" }).click();
+      await page.getByRole("toolbar", { name: "Board" }).waitFor();
+      expect(await page.getByRole("button", { name: /Show chat|Hide chat/i }).count()).toBe(0);
+
+      // 2. Pair a T3 Code agent to `board`.
+      const paired = JSON.parse(
+        await cli([
+          "chat",
+          "pair",
+          tabId,
+          "board",
+          "--label",
+          "Canvas coordinator",
+          "--webhook-url",
+          webhook.url,
+        ]),
+      ) as { type: string; session: { sessionId: string; cardId: string } };
+      expect(paired.type).toBe("paired");
+      expect(paired.session.cardId).toBe("board");
+
+      // Board now shows the chat latch and chat panel with whole-canvas header.
+      await page.getByRole("button", { name: "Hide chat" }).waitFor();
+      await expect
+        .poll(() => application.windows().find((win) => win.url() === "scope://app/chat.html"), {
+          timeout: 15_000,
+        })
+        .toBeTruthy();
+      let chat = application.windows().find((win) => win.url() === "scope://app/chat.html")!;
+      await chat.getByText("T3 Code · Canvas · Canvas coordinator").waitFor();
+      await chat.getByText("Ask about this canvas or its cards.").waitFor();
+      await chat.getByRole("button", { name: "Unpair from this canvas" }).waitFor();
+
+      // 3. Send a message from the board -> webhook gets cardId "board" without openCard.
+      let field = chat.getByLabel("Message", { exact: true });
+      await expect.poll(() => field.isEnabled()).toBe(true);
+      await field.fill("Add an architecture card with one box");
+      await field.press("Enter");
+      await expect.poll(() => webhook.hits.length, { timeout: 10_000 }).toBe(1);
+      const firstHit = webhook.hits[0]!.body as {
+        event: string;
+        cardId: string;
+        turnId: string;
+        openCard?: unknown;
+      };
+      expect(firstHit.event).toBe("message");
+      expect(firstHit.cardId).toBe("board");
+      expect(firstHit.openCard).toBeUndefined();
+
+      // 4. Agent adds a card, edits it, and arranges using the board turnId, then finishes the turn.
+      const added = JSON.parse(
+        await cli([
+          "canvas",
+          "add-card",
+          tabId,
+          "--type",
+          "boxes",
+          "--title",
+          "Passive Tree",
+          "--turn-id",
+          firstHit.turnId,
+        ]),
+      ) as { cardId: string };
+      const edited = JSON.parse(
+        await cli([
+          "canvas",
+          "edit",
+          tabId,
+          added.cardId,
+          JSON.stringify([{ action: "add", text: "Keystone Node", x: 40, y: 40, w: 180, h: 80 }]),
+          "--turn-id",
+          firstHit.turnId,
+        ]),
+      ) as { ok: boolean };
+      expect(edited.ok).toBe(true);
+      await cli(["canvas", "arrange", tabId, "--turn-id", firstHit.turnId]);
+      await cli(["chat", "post", tabId, "board", "Added Passive Tree card with Keystone Node."]);
+      await cli(["chat", "finish", tabId, "board", "--turn-id", firstHit.turnId]);
+
+      // 5. Undo turn rolls back BOTH the card edit and the board card creation atomically.
+      const undoBtn = chat.getByRole("button", { name: "Undo turn" });
+      await undoBtn.waitFor();
+      await undoBtn.click();
+      await chat.getByText("Undone").waitFor();
+      const afterUndoList = JSON.parse(await cli(["canvas", "list"])) as {
+        canvases: { tabId: string; cards: unknown[] }[];
+      };
+      expect(afterUndoList.canvases.find((c) => c.tabId === tabId)?.cards).toEqual([]);
+
+      // 6. Add a fresh card, type a draft in the chat box, then have the agent call `open-card`:
+      //    the persistent board chat must stay mounted and keep the user's draft!
+      const liveCard = JSON.parse(
+        await cli(["canvas", "add-card", tabId, "--type", "boxes", "--title", "Skill Gems"]),
+      ) as { cardId: string };
+      await field.fill("Make the title bold");
+      await cli(["canvas", "open-card", tabId, liveCard.cardId]);
+      await page.getByRole("button", { name: "Board" }).waitFor();
+      expect(await field.inputValue()).toBe("Make the title bold");
+
+      // Send the draft while the card is open -> webhook includes validated `openCard` context!
+      await field.press("Enter");
+      await expect.poll(() => webhook.hits.length, { timeout: 10_000 }).toBe(2);
+      const secondHit = webhook.hits[1]!.body as {
+        cardId: string;
+        turnId: string;
+        openCard?: { cardId: string; type: string; title: string };
+      };
+      expect(secondHit.cardId).toBe("board");
+      expect(secondHit.openCard).toEqual({
+        cardId: liveCard.cardId,
+        type: "boxes",
+        title: "Skill Gems",
+      });
+      await cli(["chat", "post", tabId, "board", "Got it, updating Skill Gems."]);
+      await cli(["chat", "finish", tabId, "board", "--turn-id", secondHit.turnId]);
+
+      // 7. Close the unpaired card back to the board (with local chat OFF, then ON):
+      //    the board chat panel must stay open and never vanish!
+      await page.getByRole("button", { name: "Board" }).click();
+      await page.getByRole("toolbar", { name: "Board" }).waitFor();
+      await chat.getByText("Got it, updating Skill Gems.").waitFor();
+      await page.getByRole("button", { name: "Hide chat" }).waitFor();
+
+      await page.evaluate(() => window.scope.saveSettings({ cardChatEnabled: true }));
+      await cli(["canvas", "open-card", tabId, liveCard.cardId]);
+      await page.getByRole("button", { name: "Board" }).waitFor();
+      await page.getByRole("button", { name: "Board" }).click();
+      await page.getByRole("toolbar", { name: "Board" }).waitFor();
+      await chat.getByText("T3 Code · Canvas · Canvas coordinator").waitFor();
+
+      // 8. Pair a card-specific agent on Skill Gems -> card shows card agent; unpairing it reveals board agent.
+      const cardPair = JSON.parse(
+        await cli([
+          "chat",
+          "pair",
+          tabId,
+          liveCard.cardId,
+          "--label",
+          "Card specialist",
+          "--webhook-url",
+          webhook.url,
+        ]),
+      ) as { session: { sessionId: string } };
+      await cli(["canvas", "open-card", tabId, liveCard.cardId]);
+      await chat.getByText("T3 Code · Card specialist").waitFor();
+      await chat.getByRole("button", { name: "Unpair T3 Code agent" }).click();
+      await expect.poll(() => webhook.hits.length, { timeout: 10_000 }).toBe(3);
+      expect(webhook.hits[2]!.body).toMatchObject({
+        event: "unpaired",
+        sessionId: cardPair.session.sessionId,
+        cardId: liveCard.cardId,
+      });
+      await chat.getByText("T3 Code · Canvas · Canvas coordinator").waitFor();
+
+      // 9. Verify schema v29 persistence in `canvas_board_chat` (no secrets, no synthetic card row).
+      const dbPath = join(fixture.directory, "desktop", "artifacts", "scope.db");
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(29);
+        expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+        const boardRows = db
+          .prepare("SELECT tab_id, items FROM canvas_board_chat WHERE tab_id = ?")
+          .all(tabId) as { tab_id: string; items: string }[];
+        expect(boardRows).toHaveLength(1);
+        expect(boardRows[0]!.items).toContain("Got it, updating Skill Gems.");
+        expect(boardRows[0]!.items).not.toContain(webhook.url);
+        const fakeCard = db
+          .prepare("SELECT card_id FROM canvas_cards WHERE tab_id = ? AND card_id = 'board'")
+          .get(tabId);
+        expect(fakeCard).toBeUndefined();
+      } finally {
+        db.close();
+      }
+
+      // 10. Restart Scope -> board chat is hidden until paired again, then saved history returns!
+      await application.close();
+      application = await fixture.launch();
+      page = await application.firstWindow();
+      await page.getByRole("main").waitFor();
+      await page.getByRole("tab", { name: "POE Build Planner" }).click();
+      await cli(["canvas", "open-card", tabId, "board"]);
+      await page.getByRole("toolbar", { name: "Board" }).waitFor();
+      expect(await page.getByRole("button", { name: /Show chat|Hide chat/i }).count()).toBe(0);
+
+      await cli([
+        "chat",
+        "pair",
+        tabId,
+        "board",
+        "--label",
+        "Canvas coordinator",
+        "--webhook-url",
+        webhook.url,
+      ]);
+      await expect
+        .poll(() => application.windows().find((win) => win.url() === "scope://app/chat.html"), {
+          timeout: 15_000,
+        })
+        .toBeTruthy();
+      chat = application.windows().find((win) => win.url() === "scope://app/chat.html")!;
+      await chat.getByText("Got it, updating Skill Gems.").waitFor();
+      field = chat.getByLabel("Message", { exact: true });
+      expect(await field.isEnabled()).toBe(true);
+
+      // 11. Trashing the canvas rejects board pairing; restoring preserves saved chat and allows pairing again.
+      await page.evaluate((id) => window.scope.closeTab(id), tabId);
+      await expect(
+        fixture.cli(
+          "chat",
+          "pair",
+          tabId,
+          "board",
+          "--label",
+          "Should fail",
+          "--webhook-url",
+          webhook.url,
+        ),
+      ).rejects.toThrow();
+
+      await page.evaluate((id) => window.scope.restoreTab(id), tabId);
+      await page.reload();
+      await page.getByRole("main").waitFor();
+      const restoredPair = JSON.parse(
+        await cli([
+          "chat",
+          "pair",
+          tabId,
+          "board",
+          "--label",
+          "Canvas coordinator",
+          "--webhook-url",
+          webhook.url,
+        ]),
+      ) as { type: string };
+      expect(restoredPair.type).toBe("paired");
+      await page.getByRole("tab", { name: "POE Build Planner" }).click();
+      await expect
+        .poll(() => application.windows().find((win) => win.url() === "scope://app/chat.html"), {
+          timeout: 15_000,
+        })
+        .toBeTruthy();
+      chat = application.windows().find((win) => win.url() === "scope://app/chat.html")!;
+      await chat.getByText("Got it, updating Skill Gems.").waitFor();
+    } finally {
+      await application.close();
+      await webhook.close();
+    }
+  }, 150_000);
 });

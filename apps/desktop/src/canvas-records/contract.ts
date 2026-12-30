@@ -5,6 +5,8 @@ export const CANVAS_TAB_TYPE = "canvas";
 export const APP_TAB_TYPE = "app";
 /** Fixed card ID for an app tab's single prototype card in `canvas_cards`. */
 export const APP_CARD_ID = "app" as const;
+/** Fixed chat target ID for a canvas board's paired T3 Code chat. */
+export const BOARD_CARD_ID = "board" as const;
 
 /** Card and record IDs. Main makes them; they are unique across scope.db and never reused. */
 export const CanvasId = Schema.String.check(Schema.isPattern(/^[a-z0-9]{8}$/));

@@ -15,10 +15,11 @@ export const CanvasGuide = {
   list: "List open/hidden canvas tabs and their cards: `irudd-scope canvas list`.",
   create: "Create a new permanent Canvas tab: `irudd-scope canvas create [--title TITLE]`.",
   addCard:
-    "Add a card to a canvas: `irudd-scope canvas add-card TAB_ID --type boxes|notebook|prototype [--title TITLE] [--x N --y N --w N --h N] [--open]`.",
+    "Add a card to a canvas: `irudd-scope canvas add-card TAB_ID --type boxes|notebook|prototype [--title TITLE] [--x N --y N --w N --h N] [--open] [--turn-id ID]`.",
   openCard:
     "Open a card in the canvas editor (or omit CARD_ID / pass `board` to return to the board): `irudd-scope canvas open-card TAB_ID [CARD_ID]`.",
-  arrange: "Arrange cards on a canvas neatly without overlap: `irudd-scope canvas arrange TAB_ID`.",
+  arrange:
+    "Arrange cards on a canvas neatly without overlap: `irudd-scope canvas arrange TAB_ID [--turn-id ID]`.",
   read: "Read a card with its registered read tool (and optionally save its rendered PNG): `irudd-scope canvas read TAB_ID CARD_ID [INPUT_JSON_OR_FILE] [--output-png FILE]`.",
   edit: "Apply edits to a card (Boxes, Notebook, or Prototype): `irudd-scope canvas edit TAB_ID CARD_ID CHANGES_JSON_OR_FILE [--version N] [--request-id ID] [--turn-id ID]`.",
   setPrototype:
@@ -222,6 +223,7 @@ export async function canvasCommand(
       ...(w !== undefined ? { w } : {}),
       ...(h !== undefined ? { h } : {}),
       ...(values.open ? { open: true } : {}),
+      ...(values["turn-id"] ? { turnId: values["turn-id"] } : {}),
     });
   }
 
@@ -237,7 +239,11 @@ export async function canvasCommand(
 
   if (subcommand === "arrange") {
     if (!arg1) throw new Error("Provide a canvas tab ID.");
-    return client.canvases({ action: "arrange", tabId: decode(CanvasTabId, arg1) });
+    return client.canvases({
+      action: "arrange",
+      tabId: decode(CanvasTabId, arg1),
+      ...(values["turn-id"] ? { turnId: values["turn-id"] } : {}),
+    });
   }
 
   if (subcommand === "read") {

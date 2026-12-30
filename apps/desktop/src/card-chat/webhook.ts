@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import type { ChatImageRef } from "./contract.ts";
+import type { ChatImageRef, OpenCardContext } from "./contract.ts";
 
 export type PairedWebhookConfig = {
   readonly url: string;
@@ -18,6 +18,7 @@ export type PairedWebhookPayload =
       readonly turnId: string;
       readonly text: string;
       readonly images: readonly ChatImageRef[];
+      readonly openCard?: OpenCardContext;
       readonly sentAt: string;
     }
   | {

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { BOARD_CARD_ID } from "../canvas-records/contract.ts";
 import { defaultChatPanel, type ChatPanelState, type ChatTarget } from "./contract.ts";
 
 // One panel width and visibility for every card and app chat, read from main once per window.
@@ -71,8 +72,52 @@ function subscribePaired(listener: () => void) {
   };
 }
 
+/** All currently paired T3 Code chat targets in this window. */
+export function usePairedTargets(): readonly ChatTarget[] {
+  return useSyncExternalStore(subscribePaired, () => pairedTargets);
+}
+
 /** Whether an external T3 Code agent is currently paired with `(tabId, cardId)`. */
 export function useChatPaired(tabId: string, cardId: string): boolean {
-  const targets = useSyncExternalStore(subscribePaired, () => pairedTargets);
+  const targets = usePairedTargets();
   return targets.some((entry) => entry.tabId === tabId && entry.cardId === cardId);
+}
+
+/**
+ * Resolves which chat target (if any) a canvas tab should display.
+ * When a card is open: card's own pairing > canvas board pairing > local Card chat.
+ * On the board view: paired board agent only.
+ */
+export function resolveCanvasChatTarget({
+  tabId,
+  openCardId,
+  pairedTargets: paired,
+  localEnabled,
+  editable,
+  active,
+}: {
+  tabId: string;
+  openCardId: string | undefined;
+  pairedTargets: readonly ChatTarget[];
+  localEnabled: boolean;
+  editable: boolean;
+  active: boolean;
+}): ChatTarget | null {
+  if (!editable || !active) return null;
+  if (openCardId) {
+    if (paired.some((entry) => entry.tabId === tabId && entry.cardId === openCardId)) {
+      return { tabId, cardId: openCardId };
+    }
+    if (paired.some((entry) => entry.tabId === tabId && entry.cardId === BOARD_CARD_ID)) {
+      return { tabId, cardId: BOARD_CARD_ID };
+    }
+    if (localEnabled) {
+      return { tabId, cardId: openCardId };
+    }
+    return null;
+  }
+  if (paired.some((entry) => entry.tabId === tabId && entry.cardId === BOARD_CARD_ID)) {
+    return { tabId, cardId: BOARD_CARD_ID };
+  }
+  return null;
 }

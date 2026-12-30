@@ -2,8 +2,9 @@ import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { posix, win32 } from "node:path";
 import { validateT3ThreadId } from "@irudd-scope/protocol/chat";
+import { BOARD_CARD_ID } from "../canvas-records/contract.ts";
 import type { PairedWebhookPayload } from "./webhook.ts";
 
 export type T3ThreadDeliver = (threadId: string, payload: PairedWebhookPayload) => Promise<void>;
@@ -17,8 +18,9 @@ export function resolveT3CliPath(
   platform: NodeJS.Platform = process.platform,
   home: string = homedir(),
 ): string {
-  const baseDir = env.T3CODE_HOME?.trim() || join(home, ".t3");
-  return join(baseDir, "bin", platform === "win32" ? "t3.cmd" : "t3");
+  const pathMod = platform === "win32" ? win32 : posix;
+  const baseDir = env.T3CODE_HOME?.trim() || pathMod.join(home, ".t3");
+  return pathMod.join(baseDir, "bin", platform === "win32" ? "t3.cmd" : "t3");
 }
 
 /** Checks that T3 Code's local CLI launcher exists and can be invoked. */
@@ -40,6 +42,7 @@ export async function checkT3CliAvailable(
 
 /** Formats a Scope paired-chat event as a concise self-contained prompt for `t3 thread send`. */
 export function formatT3ThreadMessage(payload: PairedWebhookPayload): string {
+  const isBoard = payload.cardId === BOARD_CARD_ID;
   if (payload.event === "message") {
     const lines = [
       "[Scope chat message]",
@@ -48,13 +51,22 @@ export function formatT3ThreadMessage(payload: PairedWebhookPayload): string {
       `cardId: ${payload.cardId}`,
       `turnId: ${payload.turnId}`,
     ];
+    if (payload.openCard) {
+      lines.push(`openCard: ${JSON.stringify(payload.openCard)}`);
+    }
     if (payload.images.length > 0) {
       lines.push(`images: ${JSON.stringify(payload.images)}`);
     }
     lines.push("", payload.text, "");
-    lines.push(
-      `Reply in Scope with \`irudd-scope chat post ${payload.tabId} ${payload.cardId} "<reply>" --session ${payload.sessionId}\` (after any \`irudd-scope canvas\` edits) and close the turn with \`irudd-scope chat finish ${payload.tabId} ${payload.cardId} --session ${payload.sessionId} --turn-id ${payload.turnId}\`.`,
-    );
+    if (isBoard) {
+      lines.push(
+        `This chat is paired with the whole canvas (\`${BOARD_CARD_ID}\`). Pass \`--turn-id ${payload.turnId}\` on \`irudd-scope canvas add-card|arrange|edit|set-prototype\` edits, reply to \`${BOARD_CARD_ID}\` with \`irudd-scope chat post ${payload.tabId} ${BOARD_CARD_ID} "<reply>" --session ${payload.sessionId}\`, and close the turn with \`irudd-scope chat finish ${payload.tabId} ${BOARD_CARD_ID} --session ${payload.sessionId} --turn-id ${payload.turnId}\`.`,
+      );
+    } else {
+      lines.push(
+        `Reply in Scope with \`irudd-scope chat post ${payload.tabId} ${payload.cardId} "<reply>" --session ${payload.sessionId}\` (after any \`irudd-scope canvas\` edits) and close the turn with \`irudd-scope chat finish ${payload.tabId} ${payload.cardId} --session ${payload.sessionId} --turn-id ${payload.turnId}\`.`,
+      );
+    }
     return lines.join("\n");
   }
   if (payload.event === "stop") {
@@ -75,7 +87,9 @@ export function formatT3ThreadMessage(payload: PairedWebhookPayload): string {
     `cardId: ${payload.cardId}`,
     ...(payload.reason ? [`reason: ${payload.reason}`] : []),
     "",
-    "The person unpaired this card in Scope. Do not post further replies to this session.",
+    isBoard
+      ? "The person unpaired this canvas in Scope. Do not post further replies to this session."
+      : "The person unpaired this card in Scope. Do not post further replies to this session.",
   ].join("\n");
 }
 

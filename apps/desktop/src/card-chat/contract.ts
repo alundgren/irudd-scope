@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { Uuid } from "../workspace/contract.ts";
-import { CardId } from "../canvas-records/contract.ts";
+import { BOARD_CARD_ID, CardId } from "../canvas-records/contract.ts";
 
 export const MAX_MESSAGE = 20_000;
 /** The panel keeps the newest items; older ones stay in the harness's own history. */
@@ -135,9 +135,21 @@ export function resolveChoice(
   };
 }
 
-/** The card a chat belongs to. Each card has at most one chat. */
-export const ChatTarget = Schema.Struct({ tabId: Uuid, cardId: CardId });
+/** A card, standalone app, or canvas board chat target. Each target has at most one chat. */
+export const ChatCardId = Schema.Union([CardId, Schema.Literal(BOARD_CARD_ID)]);
+export type ChatCardId = typeof ChatCardId.Type;
+export const ChatTarget = Schema.Struct({ tabId: Uuid, cardId: ChatCardId });
 export type ChatTarget = typeof ChatTarget.Type;
+
+export const isBoardTarget = (target: ChatTarget | null | undefined): boolean =>
+  target?.cardId === BOARD_CARD_ID;
+
+/** Validated open-card hint attached to messages sent to a board-paired agent. */
+export type OpenCardContext = {
+  readonly cardId: string;
+  readonly type: string;
+  readonly title: string;
+};
 
 /** Where the card editor keeps room for the panel, in the workspace page's CSS pixels. */
 export const ChatBounds = Schema.Struct({
@@ -199,6 +211,14 @@ export const ChatApprove = Schema.Struct({
 export const ChatUndoTurn = Schema.Struct({
   turnId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
 });
+export const ChatUnpair = Schema.UndefinedOr(
+  Schema.Struct({
+    sessionId: Schema.optionalKey(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(120)),
+    ),
+  }),
+);
+export type ChatUnpair = typeof ChatUnpair.Type;
 
 export type ChatItem =
   | {
@@ -272,7 +292,7 @@ export type ScopeChatBridge = {
   approve: (input: typeof ChatApprove.Type) => Promise<void>;
   stop: () => Promise<void>;
   undoTurn: (input: typeof ChatUndoTurn.Type) => Promise<void>;
-  unpair: () => Promise<void>;
+  unpair: (input?: { sessionId?: string }) => Promise<void>;
   hide: () => Promise<void>;
   onState: (listener: (state: ChatState) => void) => () => void;
   onDraft: (listener: (text: string) => void) => () => void;

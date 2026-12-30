@@ -4,12 +4,13 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { CardTools, FrameRun, ReadRun } from "../canvas-records/card-types.ts";
-import type {
-  CanvasActor,
-  CanvasTarget,
-  CanvasWriteResult,
-  CardContent,
-  KeptField,
+import {
+  BOARD_CARD_ID,
+  type CanvasActor,
+  type CanvasTarget,
+  type CanvasWriteResult,
+  type CardContent,
+  type KeptField,
 } from "../canvas-records/contract.ts";
 import type { ChatTarget, ToolAnswer } from "./contract.ts";
 import type { CanvasStore } from "../library/canvas-store.ts";
@@ -199,6 +200,27 @@ export function cardToolService(
 
     /** Undoes an agent turn on its card and says what it kept because someone changed it since. */
     async undoTurn(target: ChatTarget, turnId: string): Promise<string[]> {
+      if (target.cardId === BOARD_CARD_ID) {
+        const undone = await canvases.undoBoardTurn(target.tabId, turnId, `undo-${turnId}`);
+        if (!undone.ok) throw new Error(undone.message);
+        const notices = new Set<string>();
+        const snapshot = await canvases.snapshot(target.tabId).catch(() => null);
+        for (const entry of undone.entries) {
+          announce(target.tabId, entry.target, "person", entry.result);
+          if (!entry.result.kept.length) continue;
+          const content =
+            "board" in entry.target
+              ? (snapshot?.board.cards ?? {})
+              : (snapshot?.cards[entry.target.card]?.content ?? {});
+          for (const notice of keptNotices(
+            entry.result.kept,
+            content as Record<string, Record<string, unknown>>,
+          )) {
+            notices.add(notice);
+          }
+        }
+        return [...notices];
+      }
       const written = announce(
         target.tabId,
         { card: target.cardId },
