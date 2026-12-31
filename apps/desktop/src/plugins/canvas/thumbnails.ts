@@ -4,7 +4,7 @@ import { findCardThumbnail } from "./cards/registry.ts";
 import type { CardImages } from "../../card-chat/card-image.ts";
 
 /** Thumbnails kept in memory, the least recently asked for going first. */
-const KEPT = 200;
+const KEPT = 64;
 
 /**
  * Board thumbnails for card types that capture one offscreen. Each is captured once per card
