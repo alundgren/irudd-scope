@@ -1,6 +1,7 @@
 import { BrowserWindow } from "electron";
 import type { FrameRun, FrameRunResult } from "../canvas-records/card-types.ts";
 import type { CardContent } from "../canvas-records/contract.ts";
+import { CARD_IMAGE_PARTITION } from "../renderer-content.ts";
 
 const PAGE = "scope://app/card-image.html";
 /** The longest side of a picture, in pixels. Larger cards are scaled down to fit. */
@@ -18,6 +19,15 @@ export type DrawnCard = { width: number; height: number; scale: number; left: nu
 /** A picture of a whole card as base64 PNG, with how its pixels map to card coordinates. */
 export type CardImage = DrawnCard & { png: string };
 
+async function shoot(devtools: Electron.Debugger, width: number, height: number, scale = 1) {
+  const shot = (await devtools.sendCommand("Page.captureScreenshot", {
+    format: "png",
+    clip: { x: 0, y: 0, width, height, scale },
+    captureBeyondViewport: true,
+  })) as { data?: string };
+  return shot.data;
+}
+
 /**
  * Draws cards as the editor shows them, and runs documents in sandboxed frames, in one hidden
  * offscreen window that loads Scope's image page with no preload. It captures them as PNG
@@ -26,6 +36,8 @@ export type CardImage = DrawnCard & { png: string };
 export function cardImages() {
   let window: BrowserWindow | undefined;
   let loaded: Promise<unknown> | undefined;
+  let appliedZoom: number | undefined;
+  let viewport: { width: number; height: number } | undefined;
   let idle: ReturnType<typeof setTimeout> | undefined;
   let queue: Promise<unknown> = Promise.resolve();
   let closed = false;
@@ -35,6 +47,8 @@ export function cardImages() {
     if (window && !window.isDestroyed()) window.destroy();
     window = undefined;
     loaded = undefined;
+    appliedZoom = undefined;
+    viewport = undefined;
   }
 
   function open() {
@@ -46,6 +60,7 @@ export function cardImages() {
       frame: false,
       skipTaskbar: true,
       webPreferences: {
+        partition: CARD_IMAGE_PARTITION,
         offscreen: true,
         sandbox: true,
         contextIsolation: true,
@@ -72,36 +87,37 @@ export function cardImages() {
     return { window: created, loaded };
   }
 
-  /** The loaded window and its DevTools connection, at a fixed page size and density. */
-  async function ready() {
+  /** The loaded window and its DevTools connection, at a fixed page size, zoom and density. */
+  async function ready(width = IMAGE_SIDE, height = IMAGE_SIDE, zoom = 1) {
     const { window, loaded } = open();
     await loaded;
     const devtools = window.webContents.debugger;
     if (!devtools.isAttached()) {
       devtools.attach("1.3");
+      viewport = undefined;
+    }
+    if (appliedZoom !== zoom) {
+      window.webContents.setZoomFactor(zoom);
+      appliedZoom = zoom;
+    }
+    if (!viewport || viewport.width !== width || viewport.height !== height) {
       // The window manager can shrink a hidden window to the screen, and a high-density
-      // display doubles its pixels; a fixed page size and density keep pictures the same.
+      // display doubles its pixels; a fixed page size and density keep pictures predictable.
+      // High-resolution captures use page zoom instead of deviceScaleFactor override because
+      // Chromium's offscreen OOPIF compositor mis-sizes sandboxed iframes under emulated DPR.
       await devtools.sendCommand("Emulation.setDeviceMetricsOverride", {
-        width: IMAGE_SIDE,
-        height: IMAGE_SIDE,
+        width,
+        height,
         deviceScaleFactor: 1,
         mobile: false,
       });
+      viewport = { width, height };
     }
     return { window, devtools };
   }
 
-  async function shoot(devtools: Electron.Debugger, width: number, height: number, scale = 1) {
-    const shot = (await devtools.sendCommand("Page.captureScreenshot", {
-      format: "png",
-      clip: { x: 0, y: 0, width, height, scale },
-      captureBeyondViewport: true,
-    })) as { data?: string };
-    return shot.data;
-  }
-
   async function capture(type: string, content: CardContent): Promise<CardImage | null> {
-    const { window, devtools } = await ready();
+    const { window, devtools } = await ready(IMAGE_SIDE, IMAGE_SIDE, 1);
     // JSON is a valid JavaScript expression, so the card's text cannot become code here.
     const drawn = (await window.webContents.executeJavaScript(
       `drawCard(${JSON.stringify(type)}, ${JSON.stringify(content)}, ${IMAGE_SIDE}, ${MARGIN})`,
@@ -112,7 +128,15 @@ export function cardImages() {
   }
 
   async function runFrame(run: FrameRun): Promise<FrameRunResult> {
-    const { window, devtools } = await ready();
+    const targetScale = run.scale ?? 1;
+    const zoom = Math.max(1, targetScale);
+    const clipWidth = Math.round(run.width * zoom);
+    const clipHeight = Math.round(run.height * zoom);
+    const { window, devtools } = await ready(
+      Math.max(IMAGE_SIDE, clipWidth),
+      Math.max(IMAGE_SIDE, clipHeight),
+      zoom,
+    );
     const contents = window.webContents;
     // The document and commands travel as JSON, which cannot become code in the page.
     const ran = (await contents.executeJavaScript(`runFrame(${JSON.stringify(run)})`)) as Omit<
@@ -122,7 +146,7 @@ export function cardImages() {
     try {
       const png =
         run.picture && ran.ready
-          ? await shoot(devtools, run.width, run.height, run.scale)
+          ? await shoot(devtools, clipWidth, clipHeight, targetScale / zoom)
           : undefined;
       return png ? { ...ran, png } : ran;
     } finally {

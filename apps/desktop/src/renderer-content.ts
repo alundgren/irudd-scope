@@ -1,6 +1,12 @@
-import { protocol } from "electron";
+import { protocol, session } from "electron";
 import { readFile } from "node:fs/promises";
 import { resolve, extname, sep } from "node:path";
+
+/**
+ * In-memory partition for the hidden offscreen card-image window so its `scope://app` origin
+ * keeps its own HostZoomMap at 100% regardless of how the person zooms the main window.
+ */
+export const CARD_IMAGE_PARTITION = "card-image";
 
 const mediaTypes: Record<string, string> = {
   ".html": "text/html",
@@ -24,7 +30,7 @@ export function serveRendererContent(directories: { app: string; uiSdk: string }
     // Sandboxed prototype frames have an opaque origin and import these modules cross-origin.
     ["ui-sdk", { directory: directories.uiSdk, shared: true }],
   ]);
-  protocol.handle("scope", async (request) => {
+  const handleScope = async (request: Request) => {
     const url = new URL(request.url);
     const host = hosts.get(url.host);
     if (!host || !["GET", "HEAD"].includes(request.method))
@@ -45,5 +51,7 @@ export function serveRendererContent(directories: { app: string; uiSdk: string }
     } catch {
       return new Response(null, { status: 404 });
     }
-  });
+  };
+  protocol.handle("scope", handleScope);
+  session.fromPartition(CARD_IMAGE_PARTITION).protocol.handle("scope", handleScope);
 }

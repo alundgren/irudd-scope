@@ -191,8 +191,11 @@ export const readPrototypePicture: ReadRun = async (content, runFrame) => {
   };
 };
 
-/** Board cards are small, so half the frame's pixels keep the PNG light and still sharp. */
-const THUMBNAIL_SCALE = 0.5;
+/**
+ * Board cards can be resized large, zoomed in, and shown on high-DPI displays, so capturing at
+ * 2x native pixel density keeps text and controls sharp without running live iframes on the board.
+ */
+const THUMBNAIL_SCALE = 2;
 
 /**
  * The offscreen run behind the board's thumbnail: the default screen at the card's own

@@ -628,15 +628,113 @@ test(
       expect(await content()).toEqual(updated);
       await shows({ frame: true, chat: true });
 
-      // The board shows a PNG of the default screen captured offscreen, and runs no frame itself.
+      // The board shows a high-DPI PNG of the default screen captured offscreen, and runs no frame itself.
       await tools.getByRole("button", { name: "Board" }).click();
       const thumbnail = board
         .getByRole("group", { name: "UI prototype", exact: true })
         .getByRole("img", { name: "Home screen, 2 screens" });
       await thumbnail.waitFor();
-      expect(await thumbnail.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+      const thumbnailSrc = (await thumbnail.getAttribute("src")) ?? "";
+      expect(thumbnailSrc).toMatch(/^data:image\/png;base64,/);
+      const thumbnailPng = thumbnailSrc.slice("data:image/png;base64,".length);
+      expect(pngSize(thumbnailPng)).toEqual({ width: 2560, height: 1600 });
       expect(await board.locator("iframe").count()).toBe(0);
       await shows({ frame: false, chat: false });
+
+      // Zooming the main window never magnifies or clips offscreen captures, and never resets
+      // the main window's own zoom factor.
+      await application.evaluate(({ BrowserWindow }) => {
+        const main = BrowserWindow.getAllWindows().find((w) =>
+          w.webContents.getURL().endsWith("/index.html"),
+        );
+        main?.webContents.setZoomFactor(1.25);
+      });
+      await seed("Add edge marker", [
+        {
+          op: "put",
+          id: "$edge",
+          value: {
+            type: "style",
+            name: "edge",
+            order: "z",
+            css: "body { margin: 0; } #edge-marker { position: fixed; top: 0; right: 0; width: 40px; height: 40px; background: rgb(255, 0, 128); }",
+          },
+        },
+        {
+          op: "set",
+          id: (await idOf(page, tabId, cardId, "home"))!,
+          fields: { html: `${home}<div id="edge-marker"></div>` },
+        },
+      ]);
+      const zoomedThumb = await page.evaluate(
+        ({ tabId, cardId }) => window.scope.canvasThumbnail({ tabId, cardId }),
+        { tabId, cardId },
+      );
+      expect(zoomedThumb).not.toBeNull();
+      expect(pngSize(zoomedThumb!.png)).toEqual({ width: 2560, height: 1600 });
+      const markerBounds = await page.evaluate(async (png: string) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${png}`;
+        await img.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext("2d")!;
+        ctx.drawImage(img, 0, 0);
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let minX = Infinity;
+        let maxX = -1;
+        let minY = Infinity;
+        let maxY = -1;
+        for (let y = 0; y < canvas.height; y++) {
+          for (let x = 0; x < canvas.width; x++) {
+            const o = (y * canvas.width + x) * 4;
+            if (data[o] > 200 && data[o + 1] < 40 && data[o + 2] > 90) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        return { w: canvas.width, h: canvas.height, minX, maxX, minY, maxY };
+      }, zoomedThumb!.png);
+      expect(markerBounds).toEqual({
+        w: 2560,
+        h: 1600,
+        minX: 2480,
+        maxX: 2559,
+        minY: 0,
+        maxY: 79,
+      });
+      const mainZoomAfter = await application.evaluate(({ BrowserWindow }) => {
+        const main = BrowserWindow.getAllWindows().find((w) =>
+          w.webContents.getURL().endsWith("/index.html"),
+        );
+        return main?.webContents.getZoomFactor();
+      });
+      expect(mainZoomAfter).toBeCloseTo(1.25, 2);
+      await application.evaluate(({ BrowserWindow }) => {
+        const main = BrowserWindow.getAllWindows().find((w) =>
+          w.webContents.getURL().endsWith("/index.html"),
+        );
+        main?.webContents.setZoomFactor(1);
+      });
+
+      // Mobile thumbnails capture at 2x height beyond the 1600px default window side without clipping.
+      const metaId = Object.entries(await content()).find(
+        ([, record]) => record.type === "meta",
+      )?.[0];
+      await seed("Switch to mobile viewport", [
+        { op: "set", id: metaId!, fields: { viewport: "mobile" } },
+      ]);
+      const mobileThumb = await page.evaluate(
+        ({ tabId, cardId }) => window.scope.canvasThumbnail({ tabId, cardId }),
+        { tabId, cardId },
+      );
+      expect(mobileThumb).not.toBeNull();
+      expect(pngSize(mobileThumb!.png)).toEqual({ width: 780, height: 1688 });
+      await seed("Restore fit viewport", [{ op: "set", id: metaId!, fields: { viewport: "fit" } }]);
 
       // Opening the card again brings back the laid-out frame and the chat panel.
       await openCard(page, "UI prototype");
