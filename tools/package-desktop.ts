@@ -110,6 +110,8 @@ try {
   const [directory] = await packager({
     dir: source,
     out: join(temporary, "output"),
+    // Isolate from the shared os.tmpdir()/electron-packager directory that @electron/packager wipes on start.
+    tmpdir: join(temporary, "packager"),
     name: "Scope",
     appBundleId: "alundgren.irudd-scope",
     appCategoryType: "public.app-category.developer-tools",
